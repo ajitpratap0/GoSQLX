@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -167,6 +168,7 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 		}
 		for _, def := range defs {
 			table.AddColumn(extractColumnFromDef(def))
+			placeColumn(table, def.Name, op.ColumnPosition)
 		}
 
 	case ast.DropColumn:
@@ -190,6 +192,7 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 				col.Name = strings.Clone(op.NewColumnName.Name)
 				delete(table.Columns, oldKey)
 				table.Columns[strings.ToLower(col.Name)] = col
+				renameOrder(table, oldKey, strings.ToLower(col.Name))
 			}
 		}
 
@@ -203,12 +206,47 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 		}
 		if op.Type == ast.ChangeColumn && op.ColumnName != nil && len(defs) > 0 {
 			// CHANGE old new def renames the column.
-			delete(table.Columns, strings.ToLower(op.ColumnName.Name))
+			col, oldKey := extractColumnFromDef(defs[0]), strings.ToLower(op.ColumnName.Name)
+			delete(table.Columns, oldKey)
+			table.Columns[strings.ToLower(col.Name)] = col
+			renameOrder(table, oldKey, strings.ToLower(col.Name))
 		}
 		for _, def := range defs {
 			table.AddColumn(extractColumnFromDef(def))
+			placeColumn(table, def.Name, op.ColumnPosition)
 		}
 	}
+}
+
+// renameOrder gives a renamed column the place of its old name.
+func renameOrder(table *Table, oldKey, newKey string) {
+	table.ownOrder()
+	if i := slices.Index(table.order, oldKey); i >= 0 {
+		table.order[i] = newKey
+	}
+}
+
+// placeColumn applies the FIRST or AFTER clause of an ALTER TABLE action to the
+// column order.
+func placeColumn(table *Table, name string, pos *ast.ColumnPosition) {
+	if pos == nil || !pos.First && pos.After == nil {
+		return
+	}
+	table.ownOrder()
+	key := strings.ToLower(name)
+	from := slices.Index(table.order, key)
+	if from < 0 {
+		return
+	}
+	order, to := slices.Delete(table.order, from, from+1), 0
+	if !pos.First {
+		// An unknown neighbour is not valid SQL. Leave the column at the end.
+		to = slices.Index(order, strings.ToLower(pos.After.Name)) + 1
+		if to == 0 {
+			to = len(order)
+		}
+	}
+	table.order = slices.Insert(order, to, strings.Clone(key))
 }
 
 // cloneStrings returns a copy of s whose elements are independent of the

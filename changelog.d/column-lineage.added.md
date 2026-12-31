@@ -1,0 +1,2 @@
+- Add `schema.TraceColumnLineage` to report the physical columns behind each output of a query, through CTEs (recursive ones too), derived and `LATERAL` tables, `VALUES`, set operations, `USING` and `NATURAL` joins, functions, window functions, `CASE`, scalar subqueries and wildcards. The older trace functions are unchanged.
+- Add `schema.Table.OrderedColumns`, which returns the columns in the order of the `CREATE TABLE` statement or of the `AddColumn` calls. `ALTER TABLE ... FIRST`, `AFTER`, `RENAME` and `CHANGE` are followed.

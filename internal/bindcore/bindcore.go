@@ -12,6 +12,7 @@ package bindcore
 import (
 	"fmt"
 
+	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/pkg/advisor"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
@@ -182,8 +183,14 @@ func parse(sql, dialect string) (*ast.AST, error) {
 	if err != nil {
 		return nil, &DialectError{Err: err}
 	}
+	var tree *ast.AST
 	if d == "" {
-		return gosqlx.Parse(sql)
+		tree, err = gosqlx.Parse(sql)
+	} else {
+		tree, err = gosqlx.ParseWithDialect(sql, d)
 	}
-	return gosqlx.ParseWithDialect(sql, d)
+	if err != nil && emptyinput.HoldsNoStatements(sql, d) {
+		return ast.NewAST(), nil // valid with no statements, as everywhere else
+	}
+	return tree, err
 }

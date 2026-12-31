@@ -214,6 +214,44 @@ for f in scan.findings:
     print(f.severity, f.pattern, f.description)
 ```
 
+### Optimizer advice
+
+`optimize()` runs the rules of `gosqlx optimize`. They read the SQL only, not
+your database.
+
+```python
+result = pygosqlx.optimize("SELECT * FROM users")
+print(result.score, result.complexity)
+for s in result.suggestions:
+    print(s.rule_id, s.severity, s.message)
+```
+
+### Schema check and column lineage
+
+Both take the schema as `CREATE TABLE` statements in the same dialect.
+
+```python
+schema = """
+CREATE TABLE users (id INT, name TEXT);
+CREATE TABLE orders (id INT, user_id INT, total INT);
+"""
+
+result = pygosqlx.check_schema("SELECT age FROM users", schema)
+print(result.valid, result.issues[0].message)
+
+trace = pygosqlx.lineage(
+    "SELECT u.name AS who, o.total FROM users u JOIN orders o ON o.user_id = u.id",
+    schema,
+)
+for column in trace.outputs:
+    print(column.name, [str(c) for c in column.inputs])
+# who ['default.users.name']
+# total ['default.orders.total']
+```
+
+`lineage()` can't trace every query. Check `complete`, or `resolved` of an
+output, before you use `inputs`; `issues` says what stopped it.
+
 ### Transpiling
 
 ```python
@@ -243,7 +281,8 @@ The functions and the `dialect=` argument added in 1.16.0 need a shared
 library built from a matching GoSQLX checkout. With an older library, calls
 without `dialect=` keep working, while `dialect=`, `lint()`,
 `security_scan()`, `transpile()` and `dialects()` raise `GoSQLXError` asking
-you to rebuild the library.
+you to rebuild the library. `optimize()`, `check_schema()` and `lineage()` need
+1.21.0 in the same way.
 
 ### Error Handling
 
@@ -290,6 +329,9 @@ except GoSQLXError as e:
 | `extract_metadata(sql, *, dialect=None)` | `Metadata` | Extract tables, columns, functions, and qualified names |
 | `lint(sql, *, dialect=None, max_line_length=None, profile=None)` | `LintResult` | Lint with the `gosqlx lint` rules: L001-L010, or all 30 with `profile="full"`; `max_line_length` defaults to 100 |
 | `security_scan(sql)` | `SecurityScanResult` | Scan for SQL injection patterns |
+| `optimize(sql, *, dialect=None)` | `OptimizationResult` | Optimizer advice; raises `ParseError` on failure |
+| `check_schema(sql, schema, *, dialect=None)` | `SchemaCheckResult` | Check tables and columns against `CREATE TABLE` statements |
+| `lineage(sql, schema, *, dialect=None)` | `LineageResult` | Table columns behind each result column of a `SELECT` |
 | `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects (`""` for input with no statements); raises `TranspileError` on failure |
 | `dialects()` | `list[str]` | Names accepted by every `dialect` argument |
 | `version()` | `str` | Get the GoSQLX library version |
@@ -310,6 +352,12 @@ aliases (see [Dialects](#dialects)), in any letter case; an unknown name raises
 | `LintViolation` | `rule`, `rule_name`, `severity`, `message`, `line`, `column`, `suggestion`, `can_auto_fix` |
 | `SecurityScanResult` | `findings: list[SecurityFinding]`, `total_count`, `critical_count`, `high_count`, `medium_count`, `low_count`; properties `is_clean`, `has_critical`, `has_high` |
 | `SecurityFinding` | `severity`, `pattern`, `description`, `risk`, `line: int?`, `column: int?`, `sql`, `suggestion` |
+| `OptimizationResult` | `score: int`, `complexity: str`, `suggestions: list[Suggestion]` |
+| `Suggestion` | `rule_id`, `severity`, `message`, `detail`, `line`, `column`, `suggested_sql` |
+| `SchemaCheckResult` | `valid: bool`, `issues: list[SchemaIssue]` |
+| `SchemaIssue` | `severity`, `message`, `suggestion`, `line`, `column` |
+| `LineageResult` | `complete: bool`, `outputs: list[LineageOutput]`, `issues: list[SchemaIssue]` |
+| `LineageOutput` | `ordinal: int`, `name: str`, `resolved: bool`, `inputs: list[QualifiedName]` |
 
 ### Exceptions
 
@@ -319,6 +367,7 @@ aliases (see [Dialects](#dialects)), in any letter case; an unknown name raises
 | `ParseError` | `GoSQLXError` | SQL parsing fails |
 | `FormatError` | `GoSQLXError` | SQL formatting fails |
 | `ValidationError` | `GoSQLXError` | SQL validation fails |
+| `SchemaError` | `GoSQLXError` | The `schema` argument is invalid or holds no `CREATE TABLE` |
 | `TranspileError` | `GoSQLXError` | `transpile()` cannot parse or rewrite the SQL |
 | `UnsupportedDialectError` | `GoSQLXError`, `ValueError` | A `dialect` argument is not a supported dialect (`code` is `E4002`) |
 

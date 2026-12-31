@@ -39,10 +39,10 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 		switch {
 		case p.isType(models.TokenTypePeriod) && p.isTupleElementAccess():
 			// ClickHouse tuple element by position: (1, 'a').1
-			pos := p.currentLocation()
-			p.advance() // Consume .
-			expr = &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Pos: pos}
-			p.advance() // Consume the element number
+			var err error
+			if expr, err = p.parseTupleFields(expr, false); err != nil {
+				return nil, err
+			}
 		case p.isType(models.TokenTypePeriod) && p.isSQLServerMethodCall():
 			// SQL Server method call on a value: (subquery).value('.', 'type')
 			call, err := p.parseMethodCall(expr, false)
@@ -357,13 +357,8 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 	properties := 0
 	for p.isType(models.TokenTypePeriod) {
 		switch {
-		case p.isTupleElementAccess() && isCallResult(expr, false):
-			pos := p.currentLocation()
-			p.advance() // Consume .
-			for _, elem := range strings.Split(p.currentToken.Token.Value, ".") {
-				expr = &ast.FieldAccessExpression{Expr: expr, Field: elem, Bare: true, Pos: pos}
-			}
-			p.advance() // Consume the element number(s)
+		case p.isTupleElementAccess() && p.tupleAccessBase(expr):
+			return p.parseTupleFields(expr, true)
 		case p.isSQLServerMethodCall() && isCallResult(expr, true), p.isOracleMethodCall(expr):
 			call, err := p.parseMethodCall(expr, true)
 			if err != nil {

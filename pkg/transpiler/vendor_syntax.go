@@ -68,6 +68,9 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		for end < len(sql) && vendorBytes[sql[end]]&vendorWordByte != 0 {
 			end++
 		}
+		if from == dClickHouse && i > 0 && sql[i-1] == '.' && sql[i] >= '0' && sql[i] <= '9' {
+			return true
+		}
 		if vendorWord(sql[i:end], from) {
 			return true
 		}
@@ -261,6 +264,9 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			return "ClickHouse PASTE JOIN"
 		}
 	case *ast.FieldAccessExpression:
+		if name := tupleFieldSyntax(s); name != "" {
+			return name
+		}
 		if s.DynamicType {
 			return "ClickHouse JSON .:Type access"
 		}

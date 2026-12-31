@@ -59,3 +59,8 @@ func TestOperatorBindingPostfix(t *testing.T) {
 	bindingOutput(t, dSnowflake, dPostgres, sql, `SELECT (ts AT TIME ZONE tz) COLLATE "C" FROM t`)
 	bindingRefusal(t, dSnowflake, "SELECT -v:k::NUMBER FROM t", "Snowflake : path")
 }
+
+func TestOperatorBindingTuple(t *testing.T) {
+	bindingRefusal(t, dClickHouse, "SELECT p.1.2 FROM t", "tuple field .1")
+	bindingRefusal(t, dClickHouse, "SELECT a[1].1 FROM t", "tuple field .1")
+}

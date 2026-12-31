@@ -1103,3 +1103,15 @@ func bindingSyntax(n ast.Node, to keywords.SQLDialect) string {
 	}
 	return ""
 }
+
+func tupleFieldSyntax(s *ast.FieldAccessExpression) string {
+	if s.Quoted || s.DynamicType || s.Subobject || s.Field == "" {
+		return ""
+	}
+	for i := range len(s.Field) {
+		if s.Field[i] < '0' || s.Field[i] > '9' {
+			return ""
+		}
+	}
+	return "ClickHouse tuple field ." + s.Field
+}

@@ -160,3 +160,23 @@ func TestOperatorBindingPostfix(t *testing.T) {
 	}
 	bindingReject(t, "postgresql", variant)
 }
+
+func TestOperatorBindingTuple(t *testing.T) {
+	for _, sql := range []string{"SELECT p.1.2 FROM t", "SELECT t.p.1.2 FROM t", "SELECT (p).1.2 FROM t", "SELECT tuple(1, 2).1.2 FROM t"} {
+		s := bindingSelect(t, "clickhouse", sql)
+		outer := s.Columns[0].(*ast.FieldAccessExpression)
+		inner := outer.Expr.(*ast.FieldAccessExpression)
+		if inner.Field != "1" || outer.Field != "2" || inner.Pos.Column+2 != outer.Pos.Column || s.SQL() != sql {
+			t.Fatalf("%s: %s", sql, s.SQL())
+		}
+	}
+	s := bindingSelect(t, "clickhouse", "SELECT a[1].1 FROM t")
+	f := s.Columns[0].(*ast.FieldAccessExpression)
+	if _, ok := f.Expr.(*ast.ArraySubscriptExpression); !ok || f.Field != "1" || s.SQL() != "SELECT a[1].1 FROM t" {
+		t.Fatal(s.SQL())
+	}
+	for _, d := range []keywords.SQLDialect{"postgresql", "mysql", "snowflake"} {
+		bindingReject(t, d, "SELECT p.1.2 FROM t")
+		bindingReject(t, d, "SELECT a[1].1 FROM t")
+	}
+}

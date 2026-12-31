@@ -759,7 +759,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 	parts[0], parts[1] = ident.Table, ident.Name
 	n := 2
 	lastQuoted := ident.Quoted
-	for p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
+	for p.isType(models.TokenTypePeriod) && !p.clickHouseValueAccess() {
 		if p.duckDB() && n == maxColumnRefParts {
 			return nil // parseDuckDBOperand reads the rest as struct fields and calls
 		}
@@ -1137,8 +1137,8 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
 	if p.isType(models.TokenTypePeriod) {
-		if p.clickHouseJSONAccess() {
-			return p.parseClickHouseJSONAccess(ident)
+		if p.clickHouseValueAccess() {
+			return p.parseClickHouseValueAccess(ident)
 		}
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
@@ -1184,7 +1184,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 					return nil, err
 				}
 				if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
-					return p.parseClickHouseJSONAccess(ident)
+					return p.parseClickHouseValueAccess(ident)
 				}
 			}
 			if ident.Quotes != 0 && (strings.IndexByte(ident.Table, '.') >= 0 || strings.IndexByte(ident.Name, '.') >= 0) {

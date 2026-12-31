@@ -19,17 +19,17 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
-// Leave .:Type and .^path for JSON access when reading a dotted name.
-func (p *Parser) clickHouseJSONAccess() bool {
-	return p.IsClickHouse() && p.clickHouseJSONAhead()
+// Leave JSON paths and tuple element accesses out of a qualified name.
+func (p *Parser) clickHouseValueAccess() bool {
+	return p.IsClickHouse() && p.clickHouseValueAhead()
 }
 
-// clickHouseJSONAhead is clickHouseJSONAccess past its inline dialect test.
+// clickHouseValueAhead is clickHouseValueAccess past its inline dialect test.
 //
 //go:noinline
-func (p *Parser) clickHouseJSONAhead() bool {
+func (p *Parser) clickHouseValueAhead() bool {
 	next := p.peekTypeAt(1)
-	return next == models.TokenTypeColon || next == models.TokenTypeCaret
+	return next == models.TokenTypeColon || next == models.TokenTypeCaret || next == models.TokenTypeNumber && p.isTupleElementAccess()
 }
 
 // isClickHouseFloatWord reports whether the current token is the float

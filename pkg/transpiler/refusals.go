@@ -13,6 +13,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
 // UnsupportedConstructsError is returned when a transpile finds more than one
@@ -82,6 +83,12 @@ type foundRefusal struct {
 func (r *refusals) add(i int, err error) {
 	if several, ok := errors.AsType[*UnsupportedConstructsError](err); ok {
 		for _, e := range several.Errors {
+			r.add(i, e)
+		}
+		return
+	}
+	if several, ok := errors.AsType[rules.TypeErrors](err); ok {
+		for _, e := range several {
 			r.add(i, e)
 		}
 		return

@@ -92,7 +92,7 @@ func TestTranspileSubstringLimits(t *testing.T) {
 		{name: "zero start", from: dPostgres, to: dSQLite,
 			sql: "SELECT SUBSTRING(s FROM 0) FROM t", refusal: refusedSubstring},
 		{name: "column start", from: dPostgres, to: dSQLite,
-			sql: "SELECT SUBSTRING(s FROM n) FROM t", refusal: refusedSubstring},
+			sql: "SELECT SUBSTRING(s FROM n) FROM t", want: "SELECT SUBSTRING(s, CASE WHEN n < 0 THEN 1 ELSE n END) FROM t"},
 		{name: "column length", from: dPostgres, to: dSQLite,
 			sql: "SELECT SUBSTRING(s FROM 2 FOR n) FROM t", refusal: refusedSubstring},
 		{name: "length only", from: dPostgres, to: dSQLite,

@@ -396,12 +396,11 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				}
 			}
 			if mode == releaseAll {
-				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and
-				// Over are rare and left to the GC.
-				args, params := e.Arguments, e.Parameters
+				// Only Arguments is reused. A non-nil Parameters slice,
+				// even an empty one, denotes a ClickHouse parameter list.
+				args := e.Arguments
 				clear(args)
-				clear(params)
-				*e = FunctionCall{Arguments: args[:0], Parameters: params[:0]}
+				*e = FunctionCall{Arguments: args[:0]}
 				functionCallPool.Put(e)
 			}
 
@@ -952,7 +951,7 @@ func appendWindowSpecExprs(q []Expression, w *WindowSpec) []Expression {
 // GetFunctionCall gets a FunctionCall from the pool
 func GetFunctionCall() *FunctionCall {
 	fc := functionCallPool.Get().(*FunctionCall)
-	fc.Parameters = fc.Parameters[:0]
+	fc.Parameters = nil
 	fc.Arguments = fc.Arguments[:0]
 	return fc
 }

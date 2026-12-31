@@ -69,3 +69,31 @@ func TestFaithfulNames(t *testing.T) {
 	rejectFaithful(t, "SELECT * FROM srv...t", "postgresql", "mysql", "clickhouse")
 	rejectFaithful(t, "ALTER TABLE t UPDATE `info.id` = 1 WHERE 1", "mysql", "sqlserver")
 }
+
+func TestFaithfulClickHouseExpressions(t *testing.T) {
+	const query = "SELECT medianGK()(x), count() FROM t WHERE x GLOBAL NOT IN ()"
+	tree := parseWith(t, query, "clickhouse")
+	s := tree.Statements[0].(*ast.SelectStatement)
+	f := s.Columns[0].(*ast.FunctionCall)
+	if f.Parameters == nil || len(f.Parameters) != 0 || len(f.Arguments) != 1 || s.Columns[1].(*ast.FunctionCall).Parameters != nil {
+		t.Error(tree.SQL())
+	}
+	if in := s.Where.(*ast.InExpression); !in.Global || !in.Not || len(in.List) > 0 {
+		t.Error(in)
+	}
+	for _, out := range formatterOutputs(tree) {
+		if !strings.EqualFold(strings.TrimSuffix(strings.Join(strings.Fields(out), " "), ";"), query) {
+			t.Errorf("%s -> %s", query, out)
+		}
+	}
+	const modifiers = "SELECT * REPLACE (a + 1 AS a) EXCEPT (b) APPLY (sum) FROM t"
+	tree = parseWith(t, modifiers, "clickhouse")
+	outer := tree.Statements[0].(*ast.SelectStatement).Columns[0].(*ast.StarExpression)
+	inner := outer.Star.(*ast.StarExpression)
+	if len(inner.Replace) != 1 || len(outer.Exclude) != 1 || len(outer.Apply) != 1 || tree.SQL() != modifiers {
+		t.Fatalf("order: %s", tree.SQL())
+	}
+	for _, q := range []string{modifiers, "SELECT * FROM t WHERE x GLOBAL IN ()", "SELECT medianGK()(x) FROM t"} {
+		rejectFaithful(t, q, "postgresql", "mysql", "sqlite", "sqlserver", "bigquery", "snowflake")
+	}
+}

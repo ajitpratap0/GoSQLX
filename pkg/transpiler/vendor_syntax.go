@@ -55,6 +55,17 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		if k&(first|special) == 0 {
 			continue
 		}
+		if sql[i] == ')' {
+			// A ClickHouse parametric call has a second argument list.
+			j := i + 1
+			for j < len(sql) && sql[j] <= ' ' {
+				j++
+			}
+			if j < len(sql) && (sql[j] == '(' || sql[j] == '/' || sql[j] == '-') {
+				return true
+			}
+			continue
+		}
 		if k&special != 0 {
 			return true
 		}
@@ -94,7 +105,8 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("0123456789nivpcdgare", vendorFirstClickHouse)
+	t[')'] |= vendorFirstClickHouse
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -116,9 +128,11 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			// DESC is mostly a sort order: the caller looks at the statement.
 			return strings.EqualFold(word, "view")
 		case 5:
-			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
+			return strings.EqualFold(word, "apply") || strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
-			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "global") || strings.EqualFold(word, "except") || strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+		case 7:
+			return strings.EqualFold(word, "replace")
 		case 8:
 			return strings.EqualFold(word, "describe")
 		}
@@ -156,7 +170,10 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	} else if w.from == dBigQuery {
 		name = bigQuerySyntax(n, w.to)
 	} else {
-		name = clickHouseSyntax(n, w.to)
+		name = clickHouseOrderedSyntax(n)
+		if name == "" {
+			name = clickHouseSyntax(n, w.to)
+		}
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

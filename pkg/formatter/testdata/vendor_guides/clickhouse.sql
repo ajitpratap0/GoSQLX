@@ -161,3 +161,9 @@ ALTER TABLE t UPDATE `info.id` = 1 WHERE 1
 SHOW CREATE TABLE db.`tab.with.dots`
 DESCRIBE TABLE `db.name`.`a.b`
 ALTER TABLE t UPDATE info.id = 1, `name.part` = 2 WHERE 1
+SELECT medianGK()(x) FROM t
+SELECT * FROM t WHERE a GLOBAL NOT IN ()
+SELECT * REPLACE(a + 1 AS a) EXCEPT(b) APPLY(sum) FROM t
+SELECT quantile()(DISTINCT x), count() FROM t WHERE a GLOBAL IN ()
+SELECT * APPLY toString EXCEPT (b) REPLACE STRICT (x AS x) APPLY (length) FROM t
+SELECT * REPLACE (x + 1 AS x) REPLACE (x * 2 AS x) EXCEPT (a) EXCEPT (b) FROM t

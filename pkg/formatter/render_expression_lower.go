@@ -204,7 +204,7 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			}
 		}
 		f.writeLowerFunctionName(out, v)
-		if len(v.Parameters) > 0 {
+		if v.Parameters != nil {
 			out.WriteByte('(')
 			f.writeLowerList(out, v.Parameters)
 			out.WriteByte(')')

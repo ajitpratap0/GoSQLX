@@ -142,7 +142,7 @@ func (g GroupingSetsExpression) Children() []Node {
 type FunctionCall struct {
 	Name          string
 	Arguments     []Expression // Renamed from Args for consistency
-	Parameters    []Expression // ClickHouse parametric aggregates: quantile(0.5)(x) — params before args
+	Parameters    []Expression // ClickHouse f(params)(args). Non-nil even for f()(args).
 	Over          *WindowSpec  // For window functions
 	Distinct      bool
 	NameQuote     NameQuote           // Delimited parts of Name to keep, as in s."select"(1) (see NameQuote); shares Distinct's padding

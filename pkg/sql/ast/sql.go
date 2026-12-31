@@ -1041,7 +1041,7 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	if f.Extras != nil && f.Extras.TypeArgs != "" {
 		buf.WriteString(f.Extras.TypeArgs)
 	}
-	if len(f.Parameters) > 0 {
+	if f.Parameters != nil {
 		// ClickHouse parametric aggregates: quantile(0.5)(x).
 		// Parameters are rendered in their own parenthesis group before args.
 		buf.WriteByte('(')

@@ -73,3 +73,36 @@ func (p *Parser) parseUtilityName(quote *ast.NameQuote, dots *ast.NameDots) (str
 	}
 	return name, err
 }
+
+// Preserve the distinction between f()(x) and f(x).
+func clickHouseParameters(args []ast.Expression) []ast.Expression {
+	if args == nil {
+		return []ast.Expression{}
+	}
+	return args
+}
+
+// A StarExpression represents LIKE, EXCEPT, REPLACE and then APPLY, in
+// that order. Start a new one whenever combining stages would reorder
+// them or merge two lists (possibly with different STRICT modifiers).
+func (p *Parser) newStarStage(s *ast.StarExpression) bool {
+	switch {
+	case p.isUnquotedWord("APPLY"):
+		return len(s.Apply) >= 64 // ApplyBare marks 64 items per node.
+	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
+		return len(s.Apply)+len(s.Replace) > 0
+	case p.isType(models.TokenTypeExcept):
+		return len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
+	default:
+		return s.Ilike != nil || len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
+	}
+}
+
+func (p *Parser) nextStarStage(star *ast.StarExpression) (ast.Expression, error) {
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
+		return nil, err
+	}
+	return p.parseStarModifiers(star)
+}

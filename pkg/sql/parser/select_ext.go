@@ -245,6 +245,9 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	}
 	se := &ast.StarExpression{Star: star}
 	for p.isStarModifierStart() {
+		if p.IsClickHouse() && p.newStarStage(se) {
+			return p.nextStarStage(se)
+		}
 		switch {
 		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
 			se.Like = p.isType(models.TokenTypeLike)
@@ -312,7 +315,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("column name after AS")
 				}
-				se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: p.currentToken.Token.Value})
+				se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()})
 				p.advance()
 				if !p.isType(models.TokenTypeComma) {
 					break
@@ -332,7 +335,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if i := len(se.Apply); i < 64 {
 					se.ApplyBare |= 1 << uint(i)
 				}
-				se.Apply = append(se.Apply, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: pos})
+				se.Apply = append(se.Apply, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: pos, Quotes: p.currentNameQuote()})
 				p.advance()
 				continue
 			}

@@ -1084,3 +1084,26 @@ func postgresSymbolSyntax(n ast.Node) string {
 	}
 	return ""
 }
+
+// Check these before rewrites that can discard distribution, the
+// parameter group or the order of column transformations.
+func clickHouseOrderedSyntax(n ast.Node) string {
+	switch x := n.(type) {
+	case *ast.FunctionCall:
+		if x.Parameters != nil && len(x.Parameters) == 0 {
+			return "ClickHouse parametric function " + x.Name + "()"
+		}
+	case *ast.InExpression:
+		if x.Global && len(x.List) == 0 && x.Subquery == nil {
+			if x.Not {
+				return "GLOBAL NOT IN ()"
+			}
+			return "GLOBAL IN ()"
+		}
+	case *ast.StarExpression:
+		if _, ok := x.Star.(*ast.StarExpression); ok {
+			return "ClickHouse ordered * modifiers (EXCEPT, REPLACE, APPLY)"
+		}
+	}
+	return ""
+}

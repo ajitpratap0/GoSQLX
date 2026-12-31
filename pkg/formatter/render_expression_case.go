@@ -120,7 +120,9 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				copy.Arguments[i] = c.expr(arg)
 			}
 		}
-		copy.Parameters = c.exprs(v.Parameters)
+		if v.Parameters != nil {
+			copy.Parameters = c.exprs(v.Parameters)
+		}
 		copy.Filter = c.expr(v.Filter)
 		copy.OrderBy = c.orders(v.OrderBy)
 		copy.WithinGroup = c.orders(v.WithinGroup)
@@ -395,7 +397,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Replace = make([]*ast.AliasedExpression, len(v.Replace))
 		for i, item := range v.Replace {
 			if item != nil {
-				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(ast.QuoteName(item.Alias))}
+				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(ast.QuoteNameWith(item.Alias, item.AliasQuote))}
 			}
 		}
 		copy.Rename = append([]ast.StarRename(nil), v.Rename...)

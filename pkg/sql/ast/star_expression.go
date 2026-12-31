@@ -31,7 +31,8 @@ import (
 // StarExpression is only produced when at least one modifier is present.
 type StarExpression struct {
 	// Star is the wildcard itself: an *Identifier with Name "*" and an
-	// optional Table qualifier.
+	// optional Table qualifier. ClickHouse also allows the result of earlier
+	// modifiers here, preserving the order of repeated or interleaved stages.
 	Star Expression
 	// Ilike is the Snowflake / ClickHouse ILIKE pattern (a string literal),
 	// or nil. With Like set it is a ClickHouse LIKE pattern instead, matched
@@ -173,7 +174,7 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 			}
 			writeExpr(buf, r.Expr)
 			buf.WriteString(" AS ")
-			writeName(buf, r.Alias)
+			writeNameQ(buf, r.Alias, r.AliasQuote)
 		}
 		buf.WriteByte(')')
 	}

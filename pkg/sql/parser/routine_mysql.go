@@ -458,16 +458,24 @@ func (r *routineParser) mysqlDeclare(block *ast.ProcedureStatement) bool {
 	if name == "" {
 		return false
 	}
+	index := len(block.Names)
 	block.Names = append(block.Names, name)
 	s := &ast.ProcedureStatement{Kind: "DECLARE"}
 	var ok bool
 	switch {
 	case r.acceptWords("CURSOR"):
+		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
+		if r.isType(models.TokenTypeLParen) {
+			if !r.IsMariaDB() || !r.mysqlCursorParameters(s) {
+				break
+			}
+		}
 		if r.acceptWords("FOR") && r.currentPos < end {
 			s.Query = r.sql(end)
 			ok = true
 		}
 	case r.acceptWords("CONDITION"):
+		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
 		ok = r.acceptWords("FOR") && r.mysqlCondition()
 	default:
 		for r.matchType(models.TokenTypeComma) {
@@ -493,6 +501,26 @@ func (r *routineParser) mysqlDeclare(block *ast.ProcedureStatement) bool {
 	part := &block.Parts[0]
 	part.Statements = append(part.Statements, stmt)
 	return true
+}
+
+// mysqlCursorParameters binds MariaDB cursor parameters on the declaration
+// itself. Their names are visible in its query, then go out of scope.
+func (r *routineParser) mysqlCursorParameters(s *ast.ProcedureStatement) bool {
+	r.advance() // (
+	for {
+		r.acceptWords("IN")
+		if !r.isIdentifier() {
+			return false
+		}
+		name := r.name()
+		if !r.mysqlType() {
+			return false
+		}
+		s.Names = append(s.Names, name)
+		if !r.matchType(models.TokenTypeComma) {
+			return r.matchType(models.TokenTypeRParen)
+		}
+	}
 }
 
 func (r *routineParser) mysqlCondition() bool {
@@ -530,6 +558,9 @@ func (r *routineParser) mysqlOperands(s *ast.ProcedureStatement) bool {
 		}
 		if !r.isType(models.TokenTypeLParen) {
 			return true
+		}
+		if !r.IsMariaDB() {
+			return false
 		}
 		args, err := r.parseParenExprList()
 		s.Exprs = args

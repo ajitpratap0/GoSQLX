@@ -620,10 +620,9 @@ func (p *Parser) parseReplicationControl(word, next string) (ast.Statement, bool
 	return p.parseVerbatimStatement(word)
 }
 
-// atStatementBoundary reports whether the current token starts the input or
-// follows a ';' or a T-SQL utility statement that ended where this one begins
-// (see implicitEnd). Statements may follow one another without a semicolon, so
-// without this check the tail of a statement the parser stopped short in
+// atStatementBoundary reports whether the current token starts the input,
+// follows ';', or begins a statement at a known boundary (see implicitEnd).
+// Without this check the tail of a statement the parser stopped short in
 // (ALTER ... SET DEFAULT, FROM t USE INDEX) would be taken for a utility
 // statement and silently split off.
 func (p *Parser) atStatementBoundary() bool {

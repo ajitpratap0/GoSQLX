@@ -112,6 +112,13 @@ func (r *routineParser) finish(s *ast.ProcedureStatement, start int) {
 	}
 }
 
+// statementTo decodes the SQL statement ending at end. A body statement also
+// starts after BEGIN, THEN, ELSE, LOOP or a label, where the parser takes a
+// word such as COMMIT or CALL for a statement only when told so.
+func (r *routineParser) statementTo(end int) (ast.Statement, bool) {
+	return r.statementInView(end, true)
+}
+
 // sql keeps a failed statement local to its range. In particular, it
 // cannot consume a separator, a sibling or an enclosing END.
 func (r *routineParser) sql(end int) ast.Statement {
@@ -120,14 +127,6 @@ func (r *routineParser) sql(end int) ast.Statement {
 		return stmt
 	}
 	return r.verbatimLeaf(start, end)
-}
-
-// statementTo decodes the SQL statement ending at end. A body statement also
-// starts after BEGIN, THEN, ELSE, LOOP or a label, where the parser takes a
-// word such as COMMIT or CALL for a statement only when told so.
-func (r *routineParser) statementTo(end int) (ast.Statement, bool) {
-	r.markImplicitEnd(r.currentPos)
-	return r.decodeStatementTo(end)
 }
 
 // verbatimLeaf keeps the range as written. Unlike a statement kept in a form

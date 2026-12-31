@@ -538,7 +538,19 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 // for any function words. These clauses must be checked before rewrites.
 func jsonXMLSyntaxNeeded(sql string, from keywords.SQLDialect) bool {
 	switch from {
-	case dPostgres, dOracle, dSQLServer, dMySQL:
+	case dPostgres, dOracle:
+		if (strings.IndexByte(sql, 'x') >= 0 || strings.IndexByte(sql, 'X') >= 0) && containsFold(sql, "xml") {
+			return true
+		}
+		if from == dPostgres {
+			if (strings.IndexByte(sql, 'd') >= 0 || strings.IndexByte(sql, 'D') >= 0) && containsFold(sql, "document") {
+				return true
+			}
+		} else if (strings.IndexByte(sql, 'v') >= 0 || strings.IndexByte(sql, 'V') >= 0) && containsFold(sql, "conversion") {
+			return true
+		}
+		fallthrough
+	case dSQLServer, dMySQL:
 		return (strings.IndexByte(sql, 'j') >= 0 || strings.IndexByte(sql, 'J') >= 0) && containsFold(sql, "json")
 	}
 	return false

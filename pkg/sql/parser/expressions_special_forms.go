@@ -104,6 +104,10 @@ func specialFormOf(name string) specialForm {
 func (p *Parser) specialFormFor(name string) specialForm {
 	form := specialFormOf(name)
 	switch form {
+	case formNone:
+		if len(name) >= 5 && (name[0]|32 == 'x' || name[2] == '_' || len(name) == len("VALIDATE_CONVERSION")) {
+			return p.jsonXMLForm(name)
+		}
 	case formTreat:
 		if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.Oracle) {
 			return formNone
@@ -143,6 +147,9 @@ func (p *Parser) tokenAt(n int) models.TokenWithSpan {
 // commas as usual; keyword-introduced arguments are returned as
 // *ast.KeywordArgument.
 func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error) {
+	if form >= formXMLRoot {
+		return p.parseXMLConversionArgs(form)
+	}
 	var args []ast.Expression
 
 	// TRIM(BOTH|LEADING|TRAILING [chars] FROM s)

@@ -53,6 +53,19 @@ func TestJSONXMLGates(t *testing.T) {
 		sql     string
 		allowed []keywords.SQLDialect
 	}{
+		{`SELECT x IS NOT DOCUMENT FROM t`, []keywords.SQLDialect{pg, keywords.DialectSQLite}}, // SQLite compares two columns with IS NOT.
+		{`SELECT xmlparse(DOCUMENT x PRESERVE WHITESPACE)`, []keywords.SQLDialect{pg}},
+		{`SELECT xmlparse(CONTENT x WELLFORMED)`, []keywords.SQLDialect{ora}},
+		{`SELECT xmlroot(x, VERSION NO VALUE, STANDALONE NO)`, []keywords.SQLDialect{pg, ora}},
+		{`SELECT xmlpi(NAME foo, 'text')`, []keywords.SQLDialect{pg, ora}},
+		{`SELECT xmlserialize(CONTENT x AS text INDENT)`, []keywords.SQLDialect{pg, ora}},
+		{`SELECT xmlserialize(CONTENT x AS CLOB INDENT SIZE = 4)`, []keywords.SQLDialect{ora}},
+		{`SELECT TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR)`, []keywords.SQLDialect{ora}},
+		{`SELECT VALIDATE_CONVERSION('1' AS NUMBER)`, []keywords.SQLDialect{ora}},
+		{`SELECT XMLROOT(x, VERSION NO VALUE, STANDALONE MAYBE)`, nil},
+		{`SELECT XMLSERIALIZE(CONTENT x AS CLOB NO INDENT SIZE = 2)`, nil},
+		{`SELECT TO_CHAR(x DEFAULT 0 ON CONVERSION ERROR)`, nil},
+		{`SELECT TO_NUMBER(x DEFAULT 0 ON ERROR)`, nil},
 		{`SELECT * FROM JSON_TABLE(d, '$' AS root COLUMNS(a int PATH '$')) jt`, []keywords.SQLDialect{pg}},
 		{`SELECT * FROM JSON_TABLE(d FORMAT JSON, '$' COLUMNS(a int PATH '$')) jt`, []keywords.SQLDialect{pg, ora}},
 		{`SELECT * FROM JSON_TABLE(d, '$' COLUMNS(a int PATH '$') ERROR ON ERROR) jt`, []keywords.SQLDialect{pg}},
@@ -118,5 +131,24 @@ func TestJSONXMLOpenJSON(t *testing.T) {
 			ast.ReleaseAST(tree)
 			t.Errorf("%s accepted %s", d, sql)
 		}
+	}
+}
+
+func TestJSONXMLKeywordTree(t *testing.T) {
+	f := openSourceNode[*ast.FunctionCall](t, keywords.DialectOracle, `SELECT XMLSERIALIZE(CONTENT x AS CLOB INDENT SIZE = 2) FROM t`)
+	if len(f.Children()) != 4 || f.Arguments[1].(*ast.KeywordArgument).TypeName != "CLOB" || len(f.Arguments[3].Children()) != 1 {
+		t.Fatal(f.SQL())
+	}
+	sqlite := openSourceNode[*ast.BinaryExpression](t, keywords.DialectSQLite, `SELECT x IS NOT DOCUMENT FROM t`)
+	if _, ok := sqlite.Right.(*ast.Identifier); !ok {
+		t.Fatal(sqlite.SQL())
+	}
+	pred := openSourceNode[*ast.IsPredicateExpression](t, keywords.DialectPostgreSQL, `SELECT x IS NOT DOCUMENT FROM t`)
+	if !pred.Not || pred.Predicate != "DOCUMENT" || len(pred.Children()) != 1 {
+		t.Fatal(pred.SQL())
+	}
+	conv := openSourceNode[*ast.FunctionCall](t, keywords.DialectOracle, `SELECT TO_NUMBER(s DEFAULT a+b ON CONVERSION ERROR) FROM t`)
+	if len(conv.Arguments) != 3 || len(conv.Arguments[1].Children()) != 1 || conv.Arguments[2].TokenLiteral() != "ON CONVERSION ERROR" {
+		t.Fatal(conv.SQL())
 	}
 }

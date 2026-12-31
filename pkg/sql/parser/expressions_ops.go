@@ -736,7 +736,7 @@ func (p *Parser) parseIsKeywordPredicate() string {
 		p.advance() // Consume JSON
 		return p.parseIsJSONOptions(oracleLike)
 	case p.IsPostgreSQL():
-		return p.postgresNormalized()
+		return p.postgresXMLPredicate()
 	}
 	return ""
 }

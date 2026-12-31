@@ -101,7 +101,7 @@ func functionFormTargets(x *FunctionCall) (form, targets string) {
 		if k.Keyword == "VARIADIC" {
 			return "VARIADIC argument", " postgresql "
 		}
-		if k.Comma {
+		if k.Comma && strings.EqualFold(x.Name, "JSON_TRANSFORM") {
 			return "JSON_TRANSFORM operation", " "
 		}
 		if k.Keyword == "SIMILAR" {

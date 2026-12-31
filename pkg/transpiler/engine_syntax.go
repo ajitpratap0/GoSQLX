@@ -1076,6 +1076,9 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // jsonXMLSyntax runs on the source tree, including arguments which may
 // otherwise turn into plain calls or disappear during a rewrite.
 func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
+	if pred, ok := n.(*ast.IsPredicateExpression); ok && pred.Predicate == "DOCUMENT" {
+		return "IS DOCUMENT"
+	}
 	if r, ok := n.(*ast.TableReference); ok && from == dSQLServer && r.Modifiers != nil {
 		for _, col := range r.Modifiers.WithSchema {
 			if col.Collation != "" {
@@ -1089,6 +1092,15 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 	}
 	name := strings.ToUpper(f.Name)
 	switch name {
+	case "XMLROOT", "XMLPI", "XMLSERIALIZE", "XMLPARSE", "VALIDATE_CONVERSION", "TO_NUMBER", "TO_DATE", "TO_TIMESTAMP", "TO_TIMESTAMP_TZ", "TO_BINARY_FLOAT", "TO_BINARY_DOUBLE":
+		for _, a := range f.Arguments {
+			if k, ok := a.(*ast.KeywordArgument); ok {
+				if strings.HasPrefix(name, "TO_") {
+					return name + " DEFAULT ON CONVERSION ERROR"
+				}
+				return name + " " + k.Keyword
+			}
+		}
 	case "JSON_TABLE":
 		for _, a := range f.Arguments {
 			if arg, ok := a.(*ast.ClauseArgument); ok && arg.Table != nil {

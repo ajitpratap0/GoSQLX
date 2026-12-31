@@ -26,6 +26,13 @@ func TestJSONXMLRefusals(t *testing.T) {
 		from      keywords.SQLDialect
 		sql, form string
 	}{
+		{dPostgres, `SELECT x IS NOT DOCUMENT FROM t`, "IS DOCUMENT"},
+		{dPostgres, `SELECT xmlpi(NAME x, 'a')`, "XMLPI"},
+		{dPostgres, `SELECT xmlparse(CONTENT x STRIP WHITESPACE)`, "XMLPARSE"},
+		{dOracle, `SELECT XMLROOT(x, VERSION '1.0') FROM dual`, "XMLROOT"},
+		{dOracle, `SELECT XMLSERIALIZE(CONTENT x AS CLOB INDENT SIZE = 2) FROM t`, "XMLSERIALIZE"},
+		{dOracle, `SELECT TO_NUMBER(x DEFAULT 0 ON CONVERSION ERROR) FROM t`, "CONVERSION ERROR"},
+		{dOracle, `SELECT VALIDATE_CONVERSION(x AS NUMBER) FROM t`, "VALIDATE_CONVERSION"},
 		{dPostgres, `SELECT * FROM JSON_TABLE(d, '$' AS root COLUMNS (i FOR ORDINALITY)) jt`, "JSON_TABLE"},
 		{dOracle, `SELECT * FROM JSON_TABLE(d FORMAT JSON, '$' COLUMNS (a NUMBER PATH '$.a')) jt`, "JSON_TABLE"},
 		{dPostgres, `SELECT json_query(js, '$' OMIT QUOTES)`, "JSON_QUERY"},

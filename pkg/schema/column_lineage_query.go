@@ -114,6 +114,7 @@ func (t *columnTracer) setOperation(s *ast.SetOperation, env *lineageCTE, outer 
 	if strings.EqualFold(s.Operator, "EXCEPT") {
 		return left // The right side only removes rows.
 	}
+	// The left side names the columns. The right one adds inputs by position.
 	r := &lineageRelation{cols: slices.Clone(left.cols), unknown: left.unknown, unnamed: left.unnamed}
 	for i := range r.cols {
 		r.cols[i].value = t.merge(left.cols[i].value, right.cols[i].value)

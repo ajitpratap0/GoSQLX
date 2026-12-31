@@ -32,9 +32,10 @@ import (
 //
 // The function assumes that the query is valid. It has no dialect: where
 // dialects read a name differently and the answers differ, the output is not
-// Resolved and a diagnostic says why. It reads $1 as a bind parameter. Complete reports that every output is
-// Resolved. The caller keeps tree and cat read-only during the call and retains
-// ownership of both.
+// Resolved and a diagnostic says why. It reads $1 as a bind parameter.
+//
+// Complete reports that every output is Resolved. The caller keeps tree and cat
+// read-only during the call and retains ownership of both.
 func TraceColumnLineage(tree *ast.AST, cat *Catalog) LineageReport {
 	if cat == nil || tree == nil || len(tree.Statements) != 1 {
 		return noLineage("expected a catalog and one query")

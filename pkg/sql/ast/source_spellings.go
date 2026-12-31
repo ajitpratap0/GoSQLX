@@ -143,7 +143,9 @@ func sourceSpelling(n Node, reset bool) bool {
 		if x != nil {
 			set(&x.AmpAnd)
 			set(&x.PostfixNull)
-			set(&x.NotInline)
+			if x.NotInline && (x.Extras == nil || x.Extras.Escape == nil) {
+				set(&x.NotInline)
+			}
 		}
 	case *VariantPath:
 		if x != nil {

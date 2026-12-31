@@ -40,12 +40,21 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to {
+		return false
+	}
+	if from == dOracle {
+		return containsFold(sql, "nth_value")
+	}
+	if from != dBigQuery && from != dClickHouse && from != dSnowflake {
 		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
-	if from == dClickHouse {
+	switch from {
+	case dClickHouse:
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
+	case dSnowflake:
+		first = vendorFirstSnowflake
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -75,6 +84,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorFirstSnowflake
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -92,6 +102,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("cen", vendorFirstSnowflake)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -102,6 +113,9 @@ var vendorBytes = func() (t [256]uint8) {
 // vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
+	if from == dSnowflake {
+		return strings.EqualFold(word, "changes") || strings.EqualFold(word, "escape") || strings.EqualFold(word, "nth_value")
+	}
 	if from == dClickHouse {
 		if word[0] <= '9' {
 			return strings.IndexByte(word, '_') > 0 // 1_000
@@ -148,10 +162,13 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		return
 	}
 	var name string
-	if w.from == dBigQuery {
+	switch w.from {
+	case dBigQuery:
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
+	case dSnowflake, dOracle:
+		name = snowflakeCoverageSyntax(n, w.to)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

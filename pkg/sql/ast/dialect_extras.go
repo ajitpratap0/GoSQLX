@@ -100,6 +100,14 @@ type StringPieces struct {
 	OnLines bool
 }
 
+// NthValueOrigin specifies which end of the window supplies the first value.
+type NthValueOrigin uint8
+
+const (
+	NthValueFromFirst NthValueOrigin = iota + 1
+	NthValueFromLast
+)
+
 // FunctionExtras holds dialect aggregate clauses.
 type FunctionExtras struct {
 	OpenXML      []OpenXMLColumn
@@ -133,6 +141,7 @@ type FunctionExtras struct {
 	// NullsAfterOrder marks a NullsInside written after the ORDER BY of the
 	// call, its place in DuckDB: first(x ORDER BY y IGNORE NULLS).
 	NullsAfterOrder bool
+	NthValueFrom    NthValueOrigin // explicit FROM FIRST or FROM LAST on NTH_VALUE
 	// FilterBare marks a Filter written without WHERE, as DuckDB allows:
 	// count(*) FILTER (a > 1).
 	FilterBare bool

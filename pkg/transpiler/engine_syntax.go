@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
@@ -1048,6 +1049,29 @@ func (w *hazardWalk) warehouseObject(name string, q ast.NameQuote, dots ast.Name
 	}
 	if w.from == dRedshift && strings.HasPrefix(name, "#") && !q.Part(0) {
 		return "Redshift #temporary table"
+	}
+	return ""
+}
+
+// snowflakeCoverageSyntax checks source forms before any retargeting can
+// change their spelling or remove a clause.
+func snowflakeCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch s := n.(type) {
+	case *ast.BinaryExpression:
+		if s.Extras != nil && s.Extras.Escape != nil {
+			switch op := strings.ToUpper(s.Operator); op {
+			case "LIKE ANY", "LIKE ALL", "ILIKE ANY", "ILIKE ALL":
+				return op + " ESCAPE"
+			}
+		}
+	case *ast.TimeTravelClause:
+		if s.Kind == "END" {
+			return "CHANGES ... END"
+		}
+	case *ast.FunctionCall:
+		if s.Extras != nil && s.Extras.NthValueFrom != 0 && !dialect.Dialect(to).SupportsNthValueFrom() {
+			return "NTH_VALUE FROM FIRST/LAST"
+		}
 	}
 	return ""
 }

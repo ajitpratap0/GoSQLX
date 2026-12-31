@@ -628,7 +628,7 @@ func writeForSystemTime(w textWriter, c *ForSystemTimeClause, kw func(string) st
 }
 
 // timeTravelKinds are the Snowflake time-travel clause keywords.
-var timeTravelKinds = []string{"AT", "BEFORE", "CHANGES"}
+var timeTravelKinds = []string{"AT", "BEFORE", "CHANGES", "END"}
 
 // writeTimeTravel writes " AT (NAME => expr, ...)" and any chained clauses.
 // Named arguments are written in name order; their order has no meaning.

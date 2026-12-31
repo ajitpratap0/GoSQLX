@@ -355,6 +355,11 @@ type Capabilities struct {
 	SupportsTableFunction bool
 }
 
+// SupportsNthValueFrom indicates NTH_VALUE(...) FROM FIRST or FROM LAST.
+func (d Dialect) SupportsNthValueFrom() bool {
+	return d == Snowflake || d == Oracle
+}
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

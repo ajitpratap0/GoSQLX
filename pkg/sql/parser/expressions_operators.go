@@ -186,30 +186,9 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		opPos := p.currentLocation()
 		p.advance() // Consume LIKE/ILIKE
 
-		// Snowflake LIKE ANY / LIKE ALL / ILIKE ANY / ILIKE ALL:
-		//   expr [NOT] LIKE ANY ('pattern1', 'pattern2', ...)
-		//   expr [NOT] ILIKE ALL ('%a%', '%b%')
-		// The ANY/ALL quantifier is followed by a parenthesised tuple.
+		// Quantified LIKE and ILIKE use a parenthesized pattern list.
 		if p.isType(models.TokenTypeAny) || p.isType(models.TokenTypeAll) {
-			quantifier := strings.ToUpper(p.currentToken.Token.Value)
-			operator = strings.ToUpper(operator) + " " + quantifier
-			p.advance() // Consume ANY/ALL
-			// BigQuery also accepts an array via UNNEST.
-			if !p.isType(models.TokenTypeLParen) && !p.isBigQueryUnnest() {
-				return nil, suffixNone, p.expectedError("( after " + quantifier)
-			}
-			tuple, err := p.parsePrimaryExpression()
-			if err != nil {
-				return nil, suffixNone, err
-			}
-			return &ast.BinaryExpression{
-				Left:      left,
-				Operator:  operator,
-				Right:     tuple,
-				Not:       notPrefix,
-				NotInline: notPrefix,
-				Pos:       opPos,
-			}, suffixPredicate, nil
+			return p.parseCoverageQuantifiedLike(left, operator, notPrefix, opPos)
 		}
 
 		// Parse the pattern at the string-concatenation level so arithmetic

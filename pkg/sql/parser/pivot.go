@@ -551,6 +551,11 @@ func (p *Parser) parseSnowflakeTimeTravel() (*ast.TimeTravelClause, error) {
 		}
 		head.Chained = append(head.Chained, next)
 	}
+	if p.isType(models.TokenTypeEnd) {
+		if err := p.parseCoverageChangesEnd(head); err != nil {
+			return nil, err
+		}
+	}
 	return head, nil
 }
 

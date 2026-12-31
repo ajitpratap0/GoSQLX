@@ -23,6 +23,9 @@ coverage.html
 !**/testdata/*.sarif
 gosec-*.json
 
+# GoReleaser output
+/dist/
+
 # Test directories
 test-action/
 

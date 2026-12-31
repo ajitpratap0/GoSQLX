@@ -323,7 +323,8 @@ The tag starts `release.yml`, `vscode-publish.yml`, `pygosqlx-release.yml` and
 `container.yml` and `publish-mcp.yml`. Watch all seven. **(M)** Approve any
 environment that asks.
 
-- GitHub release: six archives and `checksums.txt`. The Action's Marketplace
+- GitHub release: twelve archives (six `gosqlx_X.Y.Z_*` with the CLI, six
+  `gosqlx_tools_*`) and `checksums.txt`. The Action's Marketplace
   listing shows `vX.Y.Z` (**(M)** if not, edit the release and publish it to the
   Marketplace).
 - `GOPROXY=https://proxy.golang.org go list -m github.com/ajitpratap0/GoSQLX@vX.Y.Z`
@@ -332,6 +333,8 @@ environment that asks.
   a runner, use "Re-run failed jobs".
 - `docker buildx imagetools inspect ghcr.io/ajitpratap0/gosqlx-mcp:X.Y.Z`, and
   the same digest on `latest`.
+- Homebrew formula: `scripts/release/homebrew-formula.sh vX.Y.Z` prints it with
+  the hashes of the release; put it in the tap as `Formula/gosqlx.rb`.
 - MCP Registry lists `X.Y.Z` as latest.
 - **(M)** Glama: follow the job summary of `glama-sync.yml`; publishing the Glama
   release is manual.

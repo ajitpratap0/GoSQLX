@@ -125,13 +125,15 @@ func CheckSchema(sql, ddl, dialect string) (*SchemaReport, error) {
 }
 
 // Lineage reports the table columns behind each result column of the single
-// SELECT in sql, given the CREATE TABLE statements in ddl.
+// query in sql, given the CREATE TABLE statements in ddl. It follows WITH
+// queries, subqueries, UNION and wildcards. Columns that only choose rows, as
+// in WHERE and ON, are neither listed nor checked.
 func Lineage(sql, ddl, dialect string) (*LineageReport, error) {
 	tree, cat, err := load(sql, ddl, dialect)
 	if err != nil {
 		return nil, err
 	}
-	report := schema.TraceSelectLineage(tree, cat)
+	report := schema.TraceColumnLineage(tree, cat)
 	out := &LineageReport{Complete: report.Complete, Outputs: make([]LineageOutput, 0, len(report.Outputs)), Issues: issues(report.Diagnostics)}
 	for _, o := range report.Outputs {
 		inputs := make([]Column, 0, len(o.Inputs))

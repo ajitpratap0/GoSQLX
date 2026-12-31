@@ -1,2 +1,2 @@
-- Python: `optimize()` returns optimizer advice, `check_schema()` checks tables and columns against `CREATE TABLE` statements, and `lineage()` finds the table columns behind each result column of a `SELECT`. The C library has the same functions as `gosqlx_optimize`, `gosqlx_check_schema` and `gosqlx_lineage`.
+- Python: `optimize()` returns optimizer advice, `check_schema()` checks tables and columns against `CREATE TABLE` statements, and `lineage()` finds the table columns behind each result column of a query, through `WITH` queries, subqueries, `UNION` and wildcards. The C library has the same functions as `gosqlx_optimize`, `gosqlx_check_schema` and `gosqlx_lineage`.
 - Add `schema.LoadCatalogFromAST` to build a catalog from statements parsed in any dialect.

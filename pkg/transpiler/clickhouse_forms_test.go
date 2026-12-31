@@ -36,3 +36,43 @@ func TestClickHouseSettings(t *testing.T) {
 		t.Errorf("unexpected refusals: %v", err)
 	}
 }
+
+func TestClickHouseScalarWith(t *testing.T) {
+	for _, to := range chFormTargets {
+		wantTranspiled(t, "WITH 2+3 AS k SELECT k * x FROM (SELECT x FROM t) d WHERE x > k", dClickHouse, to, "SELECT (2 + 3) * x FROM (SELECT x FROM t) d WHERE x > 2 + 3")
+		wantRefusal(t, "WITH (1,2) AS v SELECT v", dClickHouse, to, "ClickHouse WITH")
+		wantRefusal(t, "WITH 1 AS x SELECT x FROM t", dClickHouse, to, "ClickHouse WITH")
+	}
+	for _, tc := range []struct{ sql, want string }{
+		{"WITH 1 AS k SELECT k", "SELECT 1 AS k"},
+		{"WITH 3 AS k SELECT 1 LIMIT k", "SELECT 1 LIMIT 3"},
+		{"WITH (SELECT count(*) FROM t) AS n SELECT n+n", "SELECT (SELECT count(*) FROM t) + (SELECT count(*) FROM t)"},
+		{"WITH 1 AS k, k+2 AS n SELECT n * 3", "SELECT (1 + 2) * 3"},
+		{"WITH (SELECT count(*) FROM t) AS n SELECT n", "SELECT (SELECT count(*) FROM t) AS n"},
+		{"WITH c AS (SELECT a FROM t) SELECT a FROM c", "WITH c AS (SELECT a FROM t) SELECT a FROM c"},
+		{"WITH 1 AS k, c AS (SELECT a FROM t) SELECT k+a FROM c", "WITH c AS (SELECT a FROM t) SELECT 1 + a FROM c"},
+		{"WITH 1 AS k SELECT k, (SELECT k FROM t)", "SELECT 1 AS k, (SELECT k FROM t)"},
+		{"WITH 1 AS k SELECT k+1 AS a, a*3", "SELECT 1 + 1 AS a, (1 + 1) * 3"},
+		{"WITH random() AS r SELECT r", "SELECT random() AS r"},
+	} {
+		wantTranspiled(t, tc.sql, dClickHouse, dPostgres, tc.want)
+	}
+	for _, sql := range []string{
+		"WITH 1 AS x SELECT x FROM (SELECT x FROM t) d",
+		"WITH 1 AS x SELECT x AS x",
+		"WITH rand() AS r SELECT r",
+		"WITH k+1 AS n SELECT 2 AS k,n",
+		"WITH tuple(1,2) AS x SELECT x",
+		"WITH random() AS x SELECT x, x",
+		"WITH random() AS x SELECT x AS y, y+1",
+		"WITH (SELECT a FROM t) AS x SELECT x",
+		"WITH (SELECT count(*) FROM t GROUP BY a) AS x SELECT x",
+		"WITH (SELECT count(*) FROM t LIMIT 0) AS x SELECT x",
+		"WITH (SELECT max(a) FROM t) AS x SELECT x",
+		"WITH 1 AS k SELECT count(*) GROUP BY k",
+		"WITH 2 AS k SELECT 1 ORDER BY k",
+		"WITH random() AS r, r+1 AS a SELECT a,r",
+	} {
+		wantRefusal(t, sql, dClickHouse, dPostgres, "ClickHouse WITH")
+	}
+}

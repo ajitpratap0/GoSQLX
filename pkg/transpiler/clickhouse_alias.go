@@ -118,11 +118,13 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 			return nil
 		}
 		r.selectForms(s)
-		if !hasAliasedColumn(s) {
-			return nil
+		if hasAliasedColumn(s) {
+			r.done = append(r.done, s)
+			if err := resolveSelectAliases(s, r.to); err != nil {
+				return err
+			}
 		}
-		r.done = append(r.done, s)
-		return resolveSelectAliases(s, r.to)
+		return r.afterAliases(s)
 	case reflect.Struct:
 		if p.Type == insertType {
 			if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {

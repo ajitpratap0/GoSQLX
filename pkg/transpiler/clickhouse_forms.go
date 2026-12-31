@@ -4,6 +4,8 @@
 package transpiler
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -45,4 +47,232 @@ func (r *aliasResolver) settings(list *[]ast.QuerySetting) {
 		}
 	}
 	*list = nil
+}
+
+// Expand select-list aliases first so that each copy of a scalar counts
+// as a use. Resolve names before moving any join into another SELECT.
+// https://clickhouse.com/docs/sql-reference/statements/select/with
+// https://clickhouse.com/docs/sql-reference/syntax#expression-aliases
+func (r *aliasResolver) afterAliases(s *ast.SelectStatement) error {
+	if s.With != nil {
+		for _, cte := range s.With.CTEs {
+			if cte.ScalarExpr != nil {
+				return r.scalarWith(s)
+			}
+		}
+	}
+	return nil
+}
+
+func (r *aliasResolver) scalarWith(s *ast.SelectStatement) error {
+	aliases := chAliases{s: s, to: r.to, byName: map[string]*ast.AliasedExpression{},
+		templates: map[string]ast.Expression{}, expanded: map[string]bool{},
+		sizes: map[string]int{}, volatile: map[string]bool{}}
+	before := len(r.found)
+	keep := s.With.CTEs[:0]
+	for _, cte := range s.With.CTEs {
+		if cte.ScalarExpr == nil {
+			keep = append(keep, cte)
+			continue
+		}
+		name := cte.Name
+		switch {
+		case aliases.byName[name] != nil || isSelectAlias(s, name):
+			r.refuseForm("WITH expression AS "+name, cte.Pos, "give each scalar and select-list alias its own name")
+		case !scalarValue(cte.ScalarExpr):
+			r.refuseForm("WITH expression AS "+name, cte.Pos, "use a single value or a scalar aggregate with a known result on empty input")
+		default:
+			aliases.byName[name] = &ast.AliasedExpression{Alias: name, Expr: cte.ScalarExpr}
+		}
+	}
+	s.With.CTEs = keep
+	if len(keep) == 0 {
+		s.With = nil
+	}
+	for _, a := range aliases.byName {
+		walkExpr(reflect.ValueOf(&a.Expr).Elem(), func(_ any, _ reflect.Value, id *ast.Identifier) bool {
+			if id.Table == "" && isSelectAlias(s, id.Name) {
+				r.refuseForm("WITH expression AS "+a.Alias, id.Pos, "write the select-list expression in the scalar definition")
+			}
+			if name, ok := aliases.ref(id, a.Alias); ok && (scalarColumnPossible(s, name) || !repeatableScalar(aliases.byName[name].Expr)) {
+				r.refuseForm("WITH expression AS "+name, id.Pos, "use an unambiguous repeatable value in another scalar expression")
+			}
+			return false
+		})
+	}
+	if before != len(r.found) {
+		return nil
+	}
+	// Use the same dependency, cycle and expansion limits as select aliases.
+	// Each copy is independent because later passes mutate expressions.
+	used := map[string]bool{}
+	var failure error
+	replace := func(parent any, slot reflect.Value, id *ast.Identifier) bool {
+		name, ok := aliases.ref(id, "")
+		if !ok || failure != nil {
+			return false
+		}
+		expr, err := aliases.template(name, nil)
+		if err != nil {
+			failure = err
+			return false
+		}
+		switch {
+		case !used[name] && scalarColumnPossible(s, name):
+			r.refuseForm("WITH expression AS "+name, id.Pos, "list the input columns in a derived table so the scalar cannot hide a column")
+		case used[name] && !repeatableScalar(expr):
+			r.refuseForm("WITH expression AS "+name, id.Pos, "evaluate the expression once in a derived table")
+		case aliases.copied+aliases.sizes[name] > maxAliasNodes:
+			failure = aliases.refuseAt(sizeConstruct(name), sizeWhy, aliasSubqueryHint, id)
+			return false
+		default:
+			aliases.copied += aliases.sizes[name]
+			used[name] = true
+			return setSlot(slot, groupUnder(parent, aliases.copyOf(name)))
+		}
+		return false
+	}
+	for i, c := range s.Columns {
+		slot := reflect.ValueOf(&s.Columns[i]).Elem()
+		if id, ok := c.(*ast.Identifier); ok {
+			if replace(nil, slot, id) {
+				s.Columns[i] = &ast.AliasedExpression{Expr: s.Columns[i], Alias: id.Name}
+			}
+		} else {
+			walkExpr(slot, replace)
+		}
+	}
+	if x := s.Extras; x != nil {
+		walkExpr(reflect.ValueOf(&x.LimitExpr).Elem(), replace)
+		walkExpr(reflect.ValueOf(&x.OffsetExpr).Elem(), replace)
+	}
+	walkExpr(reflect.ValueOf(&s.Where).Elem(), replace)
+	for i := range s.Joins {
+		walkExpr(reflect.ValueOf(&s.Joins[i].Condition).Elem(), replace)
+	}
+	walkExpr(reflect.ValueOf(&s.Having).Elem(), replace)
+	walkExpr(reflect.ValueOf(&s.Qualify).Elem(), replace)
+	walkExpr(reflect.ValueOf(&s.Windows).Elem(), replace)
+	for i := range s.OrderBy {
+		key := &s.OrderBy[i].Expression
+		if id, ok := (*key).(*ast.Identifier); ok && id.Table == "" && isSelectAlias(s, id.Name) {
+			continue
+		}
+		original := *key
+		walkExpr(reflect.ValueOf(key).Elem(), replace)
+		if id, ok := original.(*ast.Identifier); ok && *key != original && constantGroupKey(*key, r.to) {
+			r.refuseForm("WITH expression AS "+id.Name+" in ORDER BY", id.Pos, "drop the constant sort key")
+		}
+	}
+	walkExpr(reflect.ValueOf(s.DistinctOnColumns), replace)
+	for i, key := range s.GroupBy {
+		walkExpr(reflect.ValueOf(&s.GroupBy[i]).Elem(), replace)
+		if id, ok := key.(*ast.Identifier); ok && s.GroupBy[i] != key && constantGroupKey(s.GroupBy[i], r.to) {
+			r.refuseForm("WITH expression AS "+id.Name+" in GROUP BY", id.Pos, aliasConstantHint)
+		}
+	}
+	return failure
+}
+
+// A plain aggregate over one table can be repeated when every operand
+// and filter is repeatable. A table function can read different rows.
+func repeatableScalar(e ast.Expression) bool {
+	q, ok := withoutParens(e).(*ast.SubqueryExpression)
+	if !ok {
+		return repeatable(e)
+	}
+	s, ok := q.Subquery.(*ast.SelectStatement)
+	if !ok || len(s.Columns) != 1 || s.With != nil || len(s.From) > 1 || len(s.Joins) > 0 ||
+		s.ArrayJoin != nil || s.Sample != nil || s.PrewhereClause != nil || len(s.OrderBy) > 0 ||
+		s.Where != nil && !repeatable(s.Where) {
+		return false
+	}
+	if len(s.From) == 1 {
+		t := &s.From[0]
+		if t.Name == "" || t.TableFunc != nil || t.Modifiers != nil {
+			return false
+		}
+	}
+	c, _, _ := unalias(s.Columns[0])
+	return repeatable(c)
+}
+
+// An unqualified name can bind to an input column. A base table or a
+// wildcard does not tell us which columns exist without a catalog.
+// https://clickhouse.com/docs/sql-reference/statements/select/with#common-scalar-expressions
+func scalarColumnPossible(s *ast.SelectStatement, name string) bool {
+	possible := func(t *ast.TableReference) bool {
+		q := t.Subquery
+		if q == nil && s.With != nil {
+			for _, cte := range s.With.CTEs {
+				if cte.Name == t.Name {
+					if len(cte.Columns) > 0 {
+						return slices.Contains(cte.Columns, name)
+					}
+					q, _ = cte.Statement.(*ast.SelectStatement)
+				}
+			}
+		}
+		if q == nil {
+			return true
+		}
+		for _, c := range q.Columns {
+			if n := columnNameOf(c); n == "" || n == name {
+				return true
+			}
+		}
+		return false
+	}
+	for i := range s.From {
+		if possible(&s.From[i]) {
+			return true
+		}
+	}
+	for i := range s.Joins {
+		if possible(&s.Joins[i].Right) {
+			return true
+		}
+	}
+	return false
+}
+
+// An aggregate without grouping produces one row. A correlated COUNT can
+// still yield NULL for an unmatched row (see translateEmptyCount). Other
+// aggregates can return a type default on empty input instead of NULL.
+// https://clickhouse.com/docs/sql-reference/statements/select/group-by
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/count
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/combinators#-ornull
+func scalarValue(e ast.Expression) bool {
+	valid := true
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.TupleExpression:
+			valid = false
+		case *ast.FunctionCall:
+			// ClickHouse rand returns an unsigned integer. A target's
+			// random fraction cannot stand in for it.
+			// https://clickhouse.com/docs/sql-reference/functions/random-functions
+			if x.NameQuote == 0 && (strings.EqualFold(x.Name, "tuple") || strings.EqualFold(x.Name, "rand") || strings.EqualFold(x.Name, "rand64")) {
+				valid = false
+			}
+		case *ast.SubqueryExpression:
+			s, ok := x.Subquery.(*ast.SelectStatement)
+			if !ok || len(s.Columns) != 1 || len(s.GroupBy) != 0 || s.Having != nil || s.Qualify != nil || s.HasLimit() || s.HasOffset() || s.Fetch != nil || s.Top != nil {
+				valid = false
+				return false
+			}
+			col, _, _ := unalias(s.Columns[0])
+			f, ok := withoutParens(col).(*ast.FunctionCall)
+			if !ok || f.NameQuote != 0 || f.Over != nil || !isAggregateName(f.Name) || !holdsAggregate(f) {
+				valid = false
+				return false
+			}
+			qualified, _ := outerNames(s)
+			if qualified || !strings.EqualFold(f.Name, "count") && (len(s.From) != 0 || s.Where != nil) {
+				valid = false
+			}
+		}
+		return valid
+	})
+	return valid
 }

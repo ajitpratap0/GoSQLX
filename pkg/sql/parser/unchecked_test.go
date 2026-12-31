@@ -38,7 +38,7 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		{"top-level GRANT", "sqlserver", "GRANT SELECT ON t TO u", nil},
 		{"T-SQL block with typed WAITFOR", "sqlserver", "BEGIN WAITFOR DELAY '00:00:01'; SELECT 1; END", nil},
 		{"T-SQL block with verbatim WAITFOR leaf", "sqlserver", "BEGIN WAITFOR (RECEIVE 1); SELECT 1; END", []string{"WAITFOR"}},
-		{"MySQL routine", "mysql", "CREATE PROCEDURE p() BEGIN SELEC 1; END", []string{"CREATE PROCEDURE"}},
+		{"MySQL routine", "mysql", "CREATE PROCEDURE p() BEGIN SELEC 1; END", []string{ast.UncheckedKindUnknown}},
 		{"MySQL view is not procedural", "mysql", "CREATE ALGORITHM = MERGE VIEW v AS SELECT 1", nil},
 		{"PL/SQL anonymous block", "oracle", "BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", []string{"BEGIN"}},
 		{"PL/SQL DECLARE block", "oracle", "DECLARE x NUMBER; BEGIN x := 1; END;", []string{"DECLARE"}},
@@ -52,7 +52,7 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		// A typed trigger (#1047) reports its verbatim body with the body's
 		// own kind; a fully typed body is checked and not reported.
 		{"Oracle trigger body", "oracle", "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN :NEW.id := 1; END;", []string{"BEGIN"}},
-		{"MySQL trigger SET body", "mysql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1", []string{"SET"}},
+		{"MySQL trigger SET body", "mysql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1", nil},
 		{"PostgreSQL trigger is typed", "postgresql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()", nil},
 		{"SQLite trigger is typed", "sqlite", "CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; END", nil},
 		{"Oracle ALTER ... COMPILE is typed", "oracle", "ALTER PROCEDURE p COMPILE", nil},

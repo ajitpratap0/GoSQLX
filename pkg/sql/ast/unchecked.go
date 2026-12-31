@@ -39,8 +39,8 @@ type UncheckedStatement struct {
 }
 
 // uncheckedProceduralKinds lists the kinds of top-level verbatim statements
-// that are procedural code: their bodies hold statements the parser does not
-// look into. Other top-level verbatim statements (GRANT, SHOW, COMMENT, ...)
+// that may contain procedural code. A decoded body is traversed instead.
+// Other top-level verbatim statements (GRANT, SHOW, COMMENT, ...)
 // are complete statements whose grammar is simply not modelled, so they are
 // not reported.
 var uncheckedProceduralKinds = map[string]bool{
@@ -99,7 +99,8 @@ func stableUncheckedKind(kind string) string {
 // verbatim and not parsed, in source order. It generalises HasOpaqueTSQL and
 // covers
 //
-//   - every UtilityStatement below a typed T-SQL statement (the
+//   - every verbatim leaf of a RoutineBody, at its own position,
+//   - every UtilityStatement leaf below a typed T-SQL statement (the
 //     HasOpaqueTSQL rule), a typed CREATE TRIGGER or a typed Snowflake
 //     CREATE TASK (a verbatim trigger or task body, such as a PL/SQL or
 //     Snowflake Scripting block or a CALL, is reported with its own kind and
@@ -148,7 +149,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			// have its address reused by a later node, which would be skipped.
 			seen[key] = current.node
 		}
-		if u, ok := current.node.(*UtilityStatement); ok {
+		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
 			if (current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])) && !reported[u] {
 				if reported == nil {
@@ -163,7 +164,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos})
 		}
 		switch current.node.(type) {
-		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
+		case *RoutineBody, *ProcedureStatement, *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,

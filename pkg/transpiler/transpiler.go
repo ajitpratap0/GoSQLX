@@ -151,6 +151,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// The tree is pooled on return: rewrite rules must not retain node
 	// references beyond this call.
 	defer ast.ReleaseAST(tree)
+	// Analysis-only bodies must be opaque to both rewrite and refusal passes.
+	// The tree belongs to this call, so release detached statements here.
+	if from == keywords.DialectMySQL || from == keywords.DialectMariaDB {
+		dropRoutineBodies(tree.Statements)
+	}
 	if from != to {
 		// Runs before the release above (defers run last in, first out).
 		defer opaqueTSQLControlFlow(tree.Statements)()
@@ -739,4 +744,18 @@ func isEngineFormWord(w string) bool {
 			strings.EqualFold(w, "JSON_TRANSFORM")
 	}
 	return false
+}
+
+func dropRoutineBodies(stmts []ast.Statement) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.UtilityStatement:
+			if s.Body != nil {
+				ast.ReleaseStatements(s.Body.Statements)
+				s.Body = nil
+			}
+		case *ast.CreateTriggerStatement:
+			dropRoutineBodies(s.Body)
+		}
+	}
 }

@@ -438,7 +438,7 @@ func (p *Parser) decodeOracleTriggerTail(s *ast.CreateTriggerStatement) bool {
 
 // decodeMySQLTriggerTail reads FOR EACH ROW [FOLLOWS | PRECEDES t] and the
 // body: one statement, or a BEGIN ... END compound statement kept as a
-// verbatim leaf.
+// verbatim statement with an optional analysis tree.
 func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 	if !p.isType(models.TokenTypeFor) || !p.decodeTriggerForEach(s, false) || !p.decodeTriggerOrder(s, false) {
 		return false
@@ -455,7 +455,10 @@ func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 			return true
 		}
 	}
-	s.Body = []ast.Statement{p.verbatimLeaf(p.currentPos, end)}
+	start := p.currentPos
+	leaf := p.verbatimLeaf(start, end)
+	p.decodeRoutineBody(leaf, start, end, (*routineParser).mysqlBody)
+	s.Body = []ast.Statement{leaf}
 	return true
 }
 

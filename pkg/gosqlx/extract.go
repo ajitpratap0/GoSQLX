@@ -444,7 +444,8 @@ type scopeStacks struct {
 	// is a reference to the CTE, not to a table.
 	cte nameList
 	// bound lists names that are not columns where they are used without a
-	// qualifier: lambda parameters and ClickHouse scalar WITH names.
+	// qualifier: lambda and routine parameters, block locals and ClickHouse
+	// scalar WITH names.
 	bound nameList
 	// aliasBuf is the stack the SELECT-list aliases of the enclosing query
 	// blocks are kept on; each block uses the part it pushed.
@@ -488,6 +489,16 @@ func (c *metadataCollector) mark() scopeMark {
 		return scopeMark{}
 	}
 	return scopeMark{len(c.sc.cte), len(c.sc.bound)}
+}
+
+func (c *metadataCollector) bindRoutineNames(names []string) (scopeMark, bool) {
+	if len(names) == 0 {
+		return scopeMark{}, false
+	}
+	mark := c.mark()
+	sc := c.stacks()
+	sc.bound = append(sc.bound, names...)
+	return mark, true
 }
 
 func (c *metadataCollector) release(m scopeMark) {
@@ -1132,6 +1143,10 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
+	case *ast.RoutineBody:
+		scope, scoped = c.bindRoutineNames(n.Names)
+	case *ast.ProcedureStatement:
+		scope, scoped = c.bindRoutineNames(n.Names)
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
 			c.collectObjectNameFunction(tf, aliases)

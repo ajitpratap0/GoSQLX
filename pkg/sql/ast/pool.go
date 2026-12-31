@@ -608,11 +608,15 @@ func ReleaseAST(ast *AST) {
 //	defer ast.ReleaseStatements(stmts)
 //	// ... process stmts and errs ...
 func ReleaseStatements(stmts []Statement) {
+	releaseStatements(stmts, releaseDrawn)
+}
+
+func releaseStatements(stmts []Statement, mode releaseMode) {
 	for i := range stmts {
 		if stmts[i] == nil {
 			continue
 		}
-		releaseStatement(stmts[i], releaseDrawn)
+		releaseStatement(stmts[i], mode)
 		stmts[i] = nil
 	}
 }
@@ -627,6 +631,28 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *UtilityStatement:
+		if s != nil && s.Body != nil {
+			body := s.Body
+			s.Body = nil
+			releaseStatements(body.Statements, mode)
+			*body = RoutineBody{}
+		}
+	case *ProcedureStatement:
+		if s != nil {
+			old := *s
+			*s = ProcedureStatement{}
+			for _, e := range old.Exprs {
+				releaseExpression(e, mode)
+			}
+			releaseStatement(old.Query, mode)
+			for i := range old.Parts {
+				part := old.Parts[i]
+				old.Parts[i] = ProcedurePart{}
+				releaseExpression(part.Condition, mode)
+				releaseStatements(part.Statements, mode)
+			}
+		}
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
 	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,

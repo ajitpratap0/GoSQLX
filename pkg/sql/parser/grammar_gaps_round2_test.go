@@ -76,8 +76,8 @@ func TestGrammarGapsRound2Kinds(t *testing.T) {
 		{keywords.DialectBigQuery, `REPEAT SELECT 1; UNTIL TRUE END REPEAT`, "REPEAT", true},
 		{keywords.DialectBigQuery, `RAISE USING MESSAGE = 'x'`, "RAISE", false},
 		{keywords.DialectBigQuery, `RETURN`, "RETURN", false},
-		{keywords.DialectMariaDB, `LOOP SELECT 1; END LOOP`, "LOOP", true},
-		{keywords.DialectMariaDB, `CASE WHEN 1 THEN SELECT 1; END CASE`, "CASE", true},
+		{keywords.DialectMariaDB, `LOOP SELECT 1; END LOOP`, "LOOP", false},
+		{keywords.DialectMariaDB, `CASE WHEN 1 THEN SELECT 1; END CASE`, "CASE", false},
 		{keywords.DialectMariaDB, `CREATE PACKAGE BODY pkg AS FUNCTION f RETURN INT AS BEGIN RETURN 1; END; END`, "CREATE PACKAGE BODY", true},
 		{keywords.DialectOracle, `<<a>> DECLARE x NUMBER; BEGIN NULL; END a`, "DECLARE", true},
 	}
@@ -98,8 +98,12 @@ func TestGrammarGapsRound2Kinds(t *testing.T) {
 			if u.Kind != tc.kind {
 				t.Errorf("kind %q, want %q", u.Kind, tc.kind)
 			}
-			if got := len(tree.UncheckedStatements()) == 1; got != tc.unchecked {
-				t.Errorf("unchecked %v, want %v", got, tc.unchecked)
+			want := 0
+			if tc.unchecked {
+				want = 1
+			}
+			if got := len(tree.UncheckedStatements()); got != want {
+				t.Errorf("unchecked %d, want %d", got, want)
 			}
 		})
 	}

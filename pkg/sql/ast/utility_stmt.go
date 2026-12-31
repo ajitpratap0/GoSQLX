@@ -41,11 +41,13 @@ type UtilityStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Body exposes executable SQL for analysis. Text remains authoritative for rendering.
+	Body *RoutineBody
 }
 
 func (u *UtilityStatement) statementNode()      {}
 func (u UtilityStatement) TokenLiteral() string { return u.Kind }
-func (u UtilityStatement) Children() []Node     { return nil }
+func (u UtilityStatement) Children() []Node     { return appendTSQLChild(nil, u.Body) }
 
 // SQL returns the statement text as written.
 func (u *UtilityStatement) SQL() string {

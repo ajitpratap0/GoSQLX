@@ -4,9 +4,6 @@
 package parser
 
 import (
-	"strings"
-
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -119,22 +116,7 @@ func (p *Parser) tsqlNestBegin(start, end int) {
 	n := p.tsqlNest
 	n.active = true
 	n.base = start
-	n.offs = n.offs[:0]
-	var sb strings.Builder
-	sb.Grow(p.tokenSourceLenHint(start, end))
-	for i := start; i < end && i < len(p.tokens); i++ {
-		tok := &p.tokens[i]
-		if tok.Token.Type == models.TokenTypeEOF {
-			break
-		}
-		if i > start && p.needsSpaceBefore(&p.tokens[i-1], tok) {
-			sb.WriteByte(' ')
-		}
-		from := sb.Len()
-		p.writeTokenSource(&sb, tok)
-		n.offs = append(n.offs, from, sb.Len())
-	}
-	n.text = sb.String()
+	n.text, n.offs = p.renderIndexed(start, end, n.offs[:0])
 	if size := end - start; cap(n.closes) >= size {
 		n.closes = n.closes[:size]
 		clear(n.closes)

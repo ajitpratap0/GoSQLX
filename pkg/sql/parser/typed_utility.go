@@ -27,6 +27,10 @@ import (
 // cancellation observed while decoding is returned: the fallbacks inside
 // the decoders (a body kept as a verbatim leaf) must not hide it.
 func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Statement, error) {
+	if p.isMySQLFamily() && mysqlBodyKind(u.Kind) {
+		p.decodeRoutineBody(u, start, end, (*routineParser).mysqlRoutine)
+		return nil, p.contextErr()
+	}
 	decode := p.typedVerbatimDecoder(u.Kind)
 	if decode == nil || end <= start {
 		return nil, nil

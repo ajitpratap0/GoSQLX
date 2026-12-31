@@ -32,6 +32,9 @@ jobs:
     - name: Build
       run: go build -v ./...
 
+    - name: Build for 32-bit
+      run: GOOS=linux GOARCH=386 go build ./...
+
     - name: Build WASM
       run: GOOS=js GOARCH=wasm go build -o /dev/null ./wasm/
 

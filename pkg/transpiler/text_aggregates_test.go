@@ -174,3 +174,12 @@ func TestTextAggregateRefusals(t *testing.T) {
 		t.Errorf("expected both calls in source order, got %v", err)
 	}
 }
+
+// groupConcat is ClickHouse's own spelling, with the separator in the first
+// of two argument lists.
+func TestTranspileClickHouseGroupConcat(t *testing.T) {
+	wantTranspiled(t, "SELECT groupConcat(name) FROM t", dClickHouse, dPostgres, "SELECT STRING_AGG(CAST(name AS TEXT), '') FROM t")
+	wantTranspiled(t, "SELECT groupConcat(', ')(name) FROM t", dClickHouse, dMySQL, "SELECT GROUP_CONCAT(name SEPARATOR ', ') FROM t")
+	wantTranspiled(t, "SELECT groupConcat(name) FROM t", dPostgres, dMySQL, "SELECT groupConcat(name) FROM t")
+	wantRefusal(t, "SELECT groupConcat(', ', 3)(name) FROM t", dClickHouse, dPostgres, "GROUPCONCAT()")
+}

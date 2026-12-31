@@ -62,6 +62,8 @@ func translateTextAggregates(stmt ast.Statement, from, to keywords.SQLDialect) e
 // https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/groupconcat
 func builtInTextAggregate(name string, from keywords.SQLDialect) bool {
 	switch strings.ToUpper(name) {
+	case "GROUPCONCAT":
+		return from == dClickHouse
 	case "GROUP_CONCAT":
 		return mysqlFamily(from) || from == dSQLite || from == dClickHouse
 	case "STRING_AGG":
@@ -86,10 +88,16 @@ func readTextAggregate(f *ast.FunctionCall, from, to keywords.SQLDialect) (textA
 	if x.Limit != nil {
 		return a, "apply the aggregate LIMIT in a subquery first"
 	}
-	if x.Keep != nil || x.Having != nil || x.NullsInside != "" || f.NullTreatment != "" || len(f.Parameters) > 0 {
+	args := f.Arguments
+	// ClickHouse also writes groupConcat(separator, limit)(x).
+	if from == dClickHouse && len(f.Parameters) == 1 && len(args) == 1 {
+		args = []ast.Expression{args[0], f.Parameters[0]}
+	} else if len(f.Parameters) > 0 {
+		return a, "limit the values in a subquery first"
+	}
+	if x.Keep != nil || x.Having != nil || x.NullsInside != "" || f.NullTreatment != "" {
 		return a, "apply the aggregate modifiers in a subquery first"
 	}
-	args := f.Arguments
 	// Oracle defaults to an error on overflow. A filler or count belongs
 	// to TRUNCATE and must never become part of the value or delimiter.
 	// https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/LISTAGG.html

@@ -69,3 +69,5 @@ INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
 SELECT id, substring(name, 2, id - 3) FROM users ORDER BY id
+SELECT groupConcat(name) FROM users WHERE id = 1
+SELECT groupConcat('; ')(name) FROM users WHERE id = 2

@@ -347,7 +347,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
-		if from != to && words.has(wordStringAgg|wordGroupConcat|wordListagg) {
+		if from != to && words.has(wordStringAgg|wordGroupConcat|wordGroupConcatCH|wordListagg) {
 			if err := translateTextAggregates(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue

@@ -566,8 +566,8 @@ func (t *textScan) findStacked(ranges []stmtRange) {
 			continue
 		}
 		end := r.lo + 2
-		if end > r.hi {
-			end = r.hi
+		if end > r.hi || l.toks[end-1].kind == tkStr {
+			end = r.lo + 1 // not ATTACH 'host=h password=x'
 		}
 		snippet := "; " + s[l.toks[r.lo].start:l.toks[end-1].end]
 		off := l.toks[r.lo].start
@@ -575,7 +575,7 @@ func (t *textScan) findStacked(ranges []stmtRange) {
 			off = l.toks[semi].start
 		}
 		t.sink.add(off, SeverityCritical, PatternStackedQuery, "stacked"+string(SeverityCritical),
-			"Stacked statement detected: "+clip(snippet, 60),
+			"Stacked statement detected: "+excerpt(snippet),
 			"Stacked query injection: an additional statement follows the first",
 			"Block semicolons in user input or use parameterized queries")
 		return
@@ -710,7 +710,7 @@ func (t *textScan) findUnions(lo, hi int) {
 		}
 		key := "union" + string(pat)
 		t.sink.add(l.toks[i].start, sev, pat, key,
-			"UNION SELECT with injection fingerprint ("+why+"): "+clip(s[l.toks[i].start:l.toks[min(end, hi)-1].end], 60),
+			"UNION SELECT with injection fingerprint ("+why+"): "+excerpt(s[l.toks[i].start:l.toks[min(end, hi)-1].end]),
 			unionRisk(pat),
 			"Use parameterized queries and block system table access")
 	}

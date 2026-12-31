@@ -94,7 +94,7 @@ Clean hierarchy with minimal coupling (verified against production imports):
 ```
 # Core parsing chain
 models     → (no deps)
-errors     → models
+errors     → models, internal/credmask
 metrics    → (no deps)
 keywords   → (no deps)
 token      → (no deps)
@@ -106,8 +106,8 @@ parser     → models, errors, keywords, token, tokenizer, ast
 formatter  → models, sql/ast, sql/parser, sql/tokenizer
 transform  → formatter, sql/ast, sql/keywords, sql/parser, sql/tokenizer
 fingerprint→ formatter, sql/ast, sql/parser, sql/tokenizer
-security   → sql/ast            (scanner; tests also pull parser, tokenizer)
-linter     → sql/parser, sql/tokenizer
+security   → internal/credmask, sql/ast (scanner; tests also pull parser, tokenizer)
+linter     → internal/credmask, sql/parser, sql/tokenizer
            # rule sub-packages additionally import: linter, models, sql/ast
 highlight  → models, errors, sql/keywords, sql/tokenizer
 lsp        → errors, models, gosqlx, sql/keywords, sql/parser, sql/tokenizer

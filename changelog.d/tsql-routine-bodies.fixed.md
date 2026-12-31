@@ -2,3 +2,4 @@
 - `transpile` refuses SQL Server `CREATE PROC` where it refuses `CREATE PROCEDURE`. The short spelling was copied unchanged into the target dialect.
 - A SQL Server procedure body may start with `;` (`AS ;WITH c AS (...) SELECT ...`).
 - In SQL Server, `BEGIN;` opens a block when an `END` closes it, so `CREATE PROC p AS BEGIN; SELECT 1; END` and `WHILE 1 = 1 BEGIN; BREAK; END` parse, and `SplitStatements` keeps them whole. `BEGIN;` was read as the start of a transaction, which T-SQL writes `BEGIN TRAN`.
+- Formatting a SQL Server procedure or trigger keeps the `;` right after `AS` where the body starts with a `BEGIN ... END` block and goes on after it. Without it the text would split after the `END`, so `format` refused such a definition.

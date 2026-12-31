@@ -13,9 +13,8 @@ written by hand to imitate what ORMs, migration tools and applications send,
 not SQL collected from production systems or captured from a real database.
 The same project authors wrote the corpus and the parser, so a 100% row says
 that the statements the project thought of pass; SQL outside the corpus can and
-does fail. A statement that the parser keeps as verbatim text (stored routines,
-triggers, events and procedural blocks) passes the round-trip check although its
-body was not parsed; see [Verbatim procedural code](#verbatim-procedural-code). Every statement passes
+does fail. A statement that the parser keeps as verbatim text (some procedural code)
+passes the round-trip check although it was not parsed; see [Verbatim procedural code](#verbatim-procedural-code). Every statement passes
 split → dialect-aware parse → format → reparse → format idempotency, plus a
 check for dropped SQL words. `testdata/realworld/known_failures.txt` lists no
 failures.
@@ -407,7 +406,7 @@ level over a parenthesized query that already has one, such as
 
 ## Dialect-Specific Features
 
-**Note**: This section documents dialect-specific features where "Support Level" refers to the native database's support, while "GoSQLX Parser" and "Test Coverage" indicate GoSQLX implementation status. Rows marked 🔧 Syntax are recognised but not analysed semantically. Stored routines, triggers, events and procedural blocks are accepted as verbatim text; see [Verbatim procedural code](#verbatim-procedural-code).
+**Note**: This section documents dialect-specific features where "Support Level" refers to the native database's support, while "GoSQLX Parser" and "Test Coverage" indicate GoSQLX implementation status. Rows marked 🔧 Syntax are recognised but not analysed semantically. The statements of stored routines, triggers, events and procedural blocks are parsed where the parser models them and kept as verbatim text otherwise; see [Verbatim procedural code](#verbatim-procedural-code).
 
 ### PostgreSQL-Specific Features
 
@@ -549,8 +548,8 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **PRIOR operator** | ✅ Full | ✅ Full | — | Prefix operator (`CONNECT BY PRIOR id = parent_id + 1`); a column named `prior` stays an identifier |
 | **DECODE function** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
 | **NVL/NVL2** | ✅ Full | ⚠️ Partial | 40% | Recognized as function, no special handling |
-| **PL/SQL blocks** (anonymous `BEGIN ... END;`, `DECLARE ... BEGIN ... END;`) | ✅ Full | 🔧 Syntax | — | Accepted as verbatim text; statements inside are not parsed or checked, and formatting leaves the block as written |
-| **Procedures, functions, packages, package bodies, triggers, types** | ✅ Full | 🔧 Syntax | — | `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TYPE [BODY]` is accepted as verbatim text (`UtilityStatement`). `CREATE TRIGGER` parses to `CreateTriggerStatement` (header typed, PL/SQL body kept as text), and `ALTER PACKAGE/PROCEDURE/FUNCTION/TRIGGER/TYPE ... COMPILE` to `AlterCompileStatement`. See [Verbatim procedural code](#verbatim-procedural-code) |
+| **PL/SQL blocks** (anonymous `BEGIN ... END;`, `DECLARE ... BEGIN ... END;`) | ✅ Full | ✅ Full | — | A `UtilityStatement` whose `Body` holds the declarations, statements and exception handlers since v1.21.0; formatting leaves the block as written |
+| **Procedures, functions, packages, package bodies, triggers, types** | ✅ Full | 🔧 Syntax | — | `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE BODY` is a `UtilityStatement` whose `Body` holds the parsed declarations and statements since v1.21.0; `PACKAGE` and `TYPE [BODY]` are accepted as verbatim text. `CREATE TRIGGER` parses to `CreateTriggerStatement` with its PL/SQL body parsed, and `ALTER PACKAGE/PROCEDURE/FUNCTION/TRIGGER/TYPE ... COMPILE` to `AlterCompileStatement`. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dual table** | ✅ Full | ✅ Full | 100% | Standard table reference |
 | **Bind variables** (`:1`, `:name`) | ✅ Full | ✅ Full | 90% | Positional and named binds tokenized as placeholders (dialect-gated). In Oracle mode `:` followed by a digit or identifier is always a bind, so array slices such as `arr[1:2]` and `arr[1:n]` do not parse (`expected ], got PLACEHOLDER`); Oracle has no array slices, and `arr[:2]` still parses |
 | **Analytic functions** | ✅ Full | ⚠️ Partial | 60% | Subset via window functions |
@@ -639,17 +638,19 @@ procedural leaf) instead of being parsed into an AST:
 
 | Dialect | Statements kept as verbatim text |
 |---------|----------------------------------|
-| MySQL, MariaDB | `CREATE PROCEDURE/FUNCTION/EVENT`, `ALTER/DROP EVENT`, `HANDLER`, `XA`, a `BEGIN ... END` trigger body; MariaDB also blocks, `CREATE PACKAGE [BODY]` and top-level `IF`, `WHILE`, `LOOP`, `REPEAT`, `FOR`, `CASE` |
+| MySQL, MariaDB | `ALTER/DROP EVENT`, `HANDLER`, `XA`, JavaScript routines, MariaDB `CREATE PACKAGE [BODY]`, and body statements the parser does not model |
 | BigQuery | `BEGIN ... END` blocks, `IF`, `LOOP`, `WHILE`, `REPEAT`, `FOR`, `CASE` statements, `DECLARE`, `RAISE`, `RETURN` |
 | SQL Server | `ALTER TRIGGER`, cursor operations, `GOTO`, labels, and statements of a procedure, function, trigger or block that the parser does not model |
-| Oracle | anonymous and `DECLARE` PL/SQL blocks, `CREATE PROCEDURE/FUNCTION/PACKAGE [BODY]/TYPE [BODY]`, a trigger's PL/SQL body, `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
+| Oracle | `CREATE PACKAGE` (specification), `CREATE TYPE [BODY]`, `AS LANGUAGE` call specifications, body statements and declarations the parser does not model (`GOTO`, `PIPE ROW`, `SUBTYPE`, ...), `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
 | SQLite | `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
-| PostgreSQL | `CREATE FUNCTION/PROCEDURE`, `CREATE EVENT TRIGGER` and `DO` blocks (including PL/pgSQL) |
+| PostgreSQL | `CREATE EVENT TRIGGER`, functions and `DO` blocks in languages other than `sql` and `plpgsql`, and body statements the parser does not model |
 
 What this means in practice:
 
 - The statement is delimited correctly and survives `format` and `SQL()` unchanged,
-  but nothing inside it is parsed. By design, `format` keeps such a body's source
+  but nothing inside it is parsed. The parsed bodies of PL/SQL, PL/pgSQL, MySQL and
+  MariaDB routines (`UtilityStatement.Body`) are for analysis: the text is still what is
+  written back. By design, `format` keeps such a body's source
   layout: typed statements get the canonical layout, opaque text is never re-flowed.
 - `gosqlx validate` exits 0 and reports how many statements were accepted but not
   fully checked, with their line numbers, instead of a plain "Valid SQL".
@@ -856,14 +857,14 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | Dialect | Dialect String | Keyword Set | Dialect-Specific Parsing | Status |
 |---------|---------------|-------------|--------------------------|--------|
 | **PostgreSQL** | `"postgresql"` | Full PG keywords | `::`, `ON CONFLICT`, `$$`, JSONB ops, LATERAL, DISTINCT ON | ✅ Default dialect |
-| **MySQL** | `"mysql"` | MySQL keywords | SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE KEY, LIMIT n,m, GROUP_CONCAT, MATCH AGAINST, REGEXP, `\|\|` as logical OR; routines, triggers, events, HANDLER and XA are verbatim text | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text |
+| **MySQL** | `"mysql"` | MySQL keywords | SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE KEY, LIMIT n,m, GROUP_CONCAT, MATCH AGAINST, REGEXP, `\|\|` as logical OR; HANDLER and XA are verbatim text | ✅ Queries, DML and DDL; routine, trigger and event bodies are parsed (since v1.21.0) |
 | **SQL Server** | `"sqlserver"` | T-SQL keywords | MERGE, bracket identifiers `[col]`, PIVOT/UNPIVOT | ✅ PIVOT/UNPIVOT (since v1.14.0); CROSS/OUTER APPLY and TRY/CATCH parse; `BEGIN ... END` and TRY/CATCH blocks and `CREATE TRIGGER` are typed, and so are `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT` and `EXEC` (since v1.20.0) and procedures and functions (since v1.21.0) |
-| **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Queries and DDL parse; PL/SQL is verbatim text |
+| **Oracle** | `"oracle"` | Oracle keywords | DUAL table, basic PL/SQL keywords, MINUS as EXCEPT, `:1`/`:name` binds, CONNECT BY / START WITH / PRIOR | ⚠️ Queries and DDL parse; PL/SQL bodies are parsed (since v1.21.0) |
 | **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; triggers are typed (`CreateTriggerStatement`); ATTACH, VACUUM and virtual tables are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
 | **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, typed `COPY INTO` and `CREATE TASK`, CREATE STAGE/STREAM/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage) |
 | **DuckDB** | `"duckdb"` | DuckDB keywords and reserved words | FROM-first queries, `SELECT * EXCLUDE/REPLACE/RENAME`, `COLUMNS()`, `GROUP BY ALL`, `QUALIFY`, lists, structs, maps, lambdas and list comprehensions, `PIVOT`/`UNPIVOT`, `ASOF`/`SEMI`/`ANTI`/`POSITIONAL` joins, `USING SAMPLE`, `UNION BY NAME`, `INSERT BY NAME`, `MERGE`, macros | ✅ Queries, DML and tables; ⚠️ `COPY`, `ATTACH`, `INSTALL`, macros and similar statements are verbatim text; no translation yet; see [DuckDB](#duckdb) |
-| **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
+| **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; routine, trigger, event and block bodies are parsed (since v1.21.0); see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT, pipe syntax (`\|>`), MATCH_RECOGNIZE | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
 | **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, `QUALIFY`, `GROUP BY ALL`, `CONNECT BY`, `SELECT * EXCLUDE`, `APPROXIMATE COUNT(DISTINCT x)`, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY`, materialized view `AUTO REFRESH` / `BACKUP` / `DISTKEY` / `SORTKEY` | ⚠️ Keywords + basic parsing |
 | **Generic** | `"generic"` | Standard SQL keywords | No dialect-specific syntax; table functions in FROM/JOIN (accepted by every dialect) and composite field access allowed | ✅ |
@@ -883,14 +884,14 @@ gosqlx format --dialect mysql query.sql
 ### Known Gaps by Dialect
 
 #### PostgreSQL (default, best supported)
-- PL/pgSQL procedural blocks not parsed
+- PL/pgSQL and `LANGUAGE sql` bodies are parsed since v1.21.0 (`UtilityStatement.Body`); a body statement the parser does not model, such as `COPY` or `COMMIT`, stays verbatim text
 - Some advanced array operations limited
 - Full-text search `tsvector`/`tsquery` syntax-only recognition
 - `CREATE TABLE t (LIKE src [INCLUDING ...], col type, ...)`: `LIKE` items mix with column definitions in any order and keep their place (also Redshift)
 - `xmlelement(name n, xmlattributes(...), ...)` and `xmlforest(...)`
 
 #### MySQL
-- Stored procedures, functions and `CREATE/ALTER/DROP EVENT` are accepted as verbatim text (`UtilityStatement`): they parse and round-trip, but their bodies are not parsed or checked. `CREATE TRIGGER` parses to `CreateTriggerStatement`; a single-statement body is parsed and a `BEGIN ... END` body is kept as text. `validate` reports them as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
+- Stored procedures, functions and `CREATE EVENT` are a `UtilityStatement` whose `Body` holds the parsed statements (since v1.21.0), and `CREATE TRIGGER` parses to `CreateTriggerStatement` with its body parsed. A body statement that cannot be parsed stays verbatim; `validate` reports it as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
 - `HANDLER` and `XA` statements are accepted as verbatim text as well
 - `ALTER [ALGORITHM = ..] [DEFINER = ..] [SQL SECURITY ..] VIEW` and `ALTER DEFINER = .. EVENT` (MySQL and MariaDB) are kept as verbatim text; `TIME_FORMAT(...)` parses as a plain call and transpiling it to another dialect is refused
 - `DESCRIBE t col` and `EXPLAIN FOR CONNECTION n` are not parsed
@@ -909,7 +910,7 @@ gosqlx format --dialect mysql query.sql
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL is accepted as verbatim text: anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, also labelled (`<<outer>> BEGIN ... END outer;`), `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE [BODY]/TRIGGER/TYPE [BODY]`. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: parsing or validating anything inside a block (statements, declarations, exception handlers), and keeping the `/` terminator line when formatting
+- PL/SQL is written back as it was, and its declarations, statements and exception handlers are parsed into `UtilityStatement.Body` (since v1.21.0): anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, also labelled (`<<outer>> BEGIN ... END outer;`), `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE BODY/TRIGGER`. `CREATE PACKAGE` and `CREATE TYPE [BODY]` stay verbatim text. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: keeping the `/` terminator line when formatting
 - DECODE and NVL are recognized as generic functions only
 - The MODEL clause parses after WHERE / GROUP BY / HAVING / CONNECT BY and is kept as text (`ast.ModelClause`); transpiling it to another dialect is refused
 - Column options: `ENCRYPT [USING '..'] [IDENTIFIED BY ..] ['..'] [[NO] SALT]`, `DEFAULT ON NULL [FOR INSERT ONLY | FOR INSERT AND UPDATE]`, `VISIBLE` / `INVISIBLE`, and a virtual column without a data type (`b AS (a * 2) [VIRTUAL]`)
@@ -936,7 +937,7 @@ gosqlx format --dialect mysql query.sql
 - COPY INTO / PUT / GET / LIST / REMOVE stubs
 
 #### MariaDB
-- Inherits the MySQL gaps: stored procedures, functions, triggers, `CREATE EVENT`, `HANDLER` and `XA` are accepted as verbatim text and reported by `validate` as not fully checked
+- Inherits the MySQL gaps: `HANDLER` and `XA` are accepted as verbatim text and reported by `validate` as not fully checked, and so are packages
 - Sequences: common options parse; `ENGINE=`/`COMMENT` table options, `AS <type>`, `TEMPORARY` and `PREVIOUS VALUE FOR` do not (see [MariaDB-Specific Features](#mariadb-specific-features))
 - `FOR SYSTEM_TIME` with an arithmetic expression or `TRANSACTION n`, and `FOR PORTION OF`, do not parse
 - Blocks: `BEGIN NOT ATOMIC ... END`, and the `sql_mode=ORACLE` forms `BEGIN stmt; ... END`, `DECLARE ...; BEGIN ... END` and `CREATE TRIGGER ... FOR EACH ROW DECLARE ...; BEGIN ... END`, with `<<label>>` labels inside, are kept as one verbatim statement by the parser and the splitter. `BEGIN [WORK]` stays a transaction; `BEGIN TRANSACTION`, `BEGIN TRY` and a `DECLARE` without a block are errors, as on the server
@@ -1035,8 +1036,8 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 |----------|---------------|------------|----------------|-------|
 | **PostgreSQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Default dialect, best supported |
 | **MySQL** | 95% | 85% | ⭐⭐⭐⭐⭐ Excellent | Full dialect parsing (since v1.8.0) |
-| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Queries, MERGE, APPLY, PIVOT, typed blocks, TRY/CATCH and procedural statements; procedure and function bodies are verbatim text |
-| **Oracle** | 80% | 60% | ⭐⭐⭐⭐ Good | Queries, CONNECT BY, MERGE; PL/SQL is verbatim text |
+| **SQL Server** | 85% | 65% | ⭐⭐⭐⭐ Very Good | Queries, MERGE, APPLY, PIVOT, typed blocks, TRY/CATCH, procedural statements, procedures and functions |
+| **Oracle** | 80% | 60% | ⭐⭐⭐⭐ Good | Queries, CONNECT BY, MERGE, PL/SQL bodies |
 | **SQLite** | 85% | 50% | ⭐⭐⭐⭐ Good | Core syntax; utility statements are verbatim text |
 | **MariaDB** | 95% | n/a | ⭐⭐⭐⭐ Very Good | The extension share is not measured; MySQL superset + SEQUENCE DDL and temporal tables (partial); CONNECT BY is accepted but not a MariaDB feature |
 | **Snowflake** | n/a | n/a | ⭐⭐⭐⭐ Good | 87/87 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
@@ -1105,7 +1106,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 
 ### Suitable with Considerations
 
-- **Advanced dialect-specific features** (verbatim text only: stored routines, events, PL/SQL blocks, T-SQL procedure and function bodies, ATTACH/DETACH, virtual tables)
+- **Advanced dialect-specific features** (verbatim text only: PL/SQL package specifications and type bodies, ATTACH/DETACH, virtual tables)
 - **Complex XML operations** (syntax recognition only)
 - **Dialect-specific functions** (DECODE, NVL, recognized as generic functions)
 - **Newest SQL standard features (SQL-2011+)**

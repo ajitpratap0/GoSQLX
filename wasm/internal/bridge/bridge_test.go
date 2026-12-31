@@ -387,7 +387,7 @@ func TestValidateResultJSONReportsUncheckedStatements(t *testing.T) {
 	if err := json.Unmarshal([]byte(ValidateResultJSON(nil, unchecked)), &got); err != nil {
 		t.Fatal(err)
 	}
-	if !got.Valid || got.Unchecked.Count != 1 || got.Unchecked.Statements[0].Kind != "CREATE PROCEDURE" {
+	if !got.Valid || got.Unchecked.Count != 1 || got.Unchecked.Statements[0].Kind != "unknown" {
 		t.Errorf("unexpected %+v", got)
 	}
 	if n := len(UncheckedStatements("SELECT 1", "")); n != 0 {

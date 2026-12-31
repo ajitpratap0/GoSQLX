@@ -101,6 +101,10 @@ func writeSelectPrologue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 // selectIntoSQL renders "INTO ..." (without a leading separator).
 func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 	var sb strings.Builder
+	if in.BulkCollect {
+		sb.WriteString(f.kw("BULK COLLECT"))
+		sb.WriteByte(' ')
+	}
 	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
 	switch in.Kind {

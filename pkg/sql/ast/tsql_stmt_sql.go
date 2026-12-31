@@ -349,6 +349,25 @@ func writeTSQLBodyIn(buf *bytes.Buffer, body []Statement, open *StatementMarks, 
 	}
 }
 
+// tsqlBodyRunsPastBlock reports whether a procedure or trigger body starts
+// with a BEGIN ... END block and has a ';' between its statements. The parser
+// ends a body written AS BEGIN ... END at that ';', so such a body is written
+// AS; BEGIN ... END; ..., which it reads to the end of the batch.
+func tsqlBodyRunsPastBlock(body []Statement, open *StatementMarks) bool {
+	if len(body) < 2 {
+		return false
+	}
+	if _, ok := body[0].(*BlockStatement); !ok {
+		return false
+	}
+	for i := range len(body) - 1 {
+		if !open.Has(i) {
+			return true
+		}
+	}
+	return false
+}
+
 // tsqlEndsInOpenIf reports whether stmt ends in an IF without a final ELSE,
 // looking through WHILE bodies and ELSE arms, so that an ELSE written after
 // it would bind to that inner IF. It iterates, so deep nesting is safe.

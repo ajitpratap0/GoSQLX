@@ -20,11 +20,11 @@ func (p *Parser) parseWithSource(tokens []models.TokenWithSpan, in sqlText) (*as
 	}
 	clear(p.tokenBuf)
 	p.tokenBuf = preprocessTokensInto(p.tokenBuf, tokens)
-	p.oracleExecuteLines(in.source())
+	markOracleExecuteLines(p.tokenBuf, in.source())
 	return p.parseTokens(p.tokenBuf)
 }
 
-// oracleExecuteLines normalizes SQL*Plus execute commands to terminators before
+// markOracleExecuteLines normalizes SQL*Plus execute commands to terminators before
 // expression parsing can consume them as division. SQL*Plus requires '/' alone
 // on its line: '/ -- comment', '/ /* c */' and '/* c */ /' are SQL, not execute
 // commands. ParseWithDialect checks the original line, matching SplitStatements.
@@ -32,18 +32,17 @@ func (p *Parser) parseWithSource(tokens []models.TokenWithSpan, in sqlText) (*as
 // comment-only neighbours; positionless streams cannot represent commands at all.
 // A slash after ';' remains a marked terminator, not an extra statement (also
 // in strict mode). Its spelling lets the parser retain execute-line metadata.
-// Only the parser-owned buffer changes, and source lines are scanned once.
-func (p *Parser) oracleExecuteLines(source string) {
-	if p.DialectTyped() != dialect.Oracle {
-		return
-	}
-	line, offset, n := 1, 0, 0
-	for i := range p.tokenBuf {
-		t := p.tokenBuf[i]
-		alone := t.Token.Type == models.TokenTypeDiv && t.Start.Line > 0 && t.Start.Line == t.End.Line &&
-			(i == 0 || p.tokenBuf[i-1].End.Line < t.Start.Line) &&
-			(i+1 == len(p.tokenBuf) || p.tokenBuf[i+1].Token.Type == models.TokenTypeEOF || p.tokenBuf[i+1].Start.Line > t.End.Line)
-		if alone && source != "" {
+// The tokens are changed in place, and source lines are scanned once.
+func markOracleExecuteLines(tokens []models.TokenWithSpan, source string) {
+	line, offset := 1, 0
+	for i := range tokens {
+		t := &tokens[i]
+		if t.Token.Type != models.TokenTypeDiv || t.Start.Line <= 0 || t.Start.Line != t.End.Line ||
+			i > 0 && tokens[i-1].End.Line >= t.Start.Line ||
+			i+1 < len(tokens) && tokens[i+1].Token.Type != models.TokenTypeEOF && tokens[i+1].Start.Line <= t.End.Line {
+			continue
+		}
+		if source != "" {
 			for line < t.Start.Line && offset < len(source) {
 				end := strings.IndexByte(source[offset:], '\n')
 				if end < 0 {
@@ -61,17 +60,13 @@ func (p *Parser) oracleExecuteLines(source string) {
 			if line == 1 {
 				text = strings.TrimPrefix(text, "\xef\xbb\xbf")
 			}
-			alone = strings.Trim(text, " \t\r") == "/"
+			if strings.Trim(text, " \t\r") != "/" {
+				continue
+			}
 		}
-		if alone {
-			t.Token.Type = models.TokenTypeSemicolon
-			t.Token.Value = "/"
-		}
-		p.tokenBuf[n] = t
-		n++
+		t.Token.Type = models.TokenTypeSemicolon
+		t.Token.Value = "/"
 	}
-	clear(p.tokenBuf[n:])
-	p.tokenBuf = p.tokenBuf[:n]
 }
 
 // markExecuteSlash records a normalized execute command without changing the

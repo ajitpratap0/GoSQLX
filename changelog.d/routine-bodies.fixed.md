@@ -1,0 +1,1 @@
+- A MySQL or MariaDB procedure, function, trigger or event whose body is a single `IF`, `CASE`, `LOOP`, `WHILE`, `REPEAT` or `FOR` statement without `BEGIN ... END` parses, and `SplitStatements` keeps it whole. It was a syntax error.

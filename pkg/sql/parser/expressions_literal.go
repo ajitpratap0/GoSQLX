@@ -302,6 +302,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return &ast.LiteralValue{Value: value, Type: "bool"}, nil
 	}
 
+	if width := p.oracleTriggerFieldWidth(); width != 0 {
+		return p.oracleTriggerField(width), nil
+	}
 	if p.isType(models.TokenTypePlaceholder) {
 		// Handle SQL placeholders (e.g., $1, $2 for PostgreSQL; @param for
 		// SQL Server; ? for MySQL/MariaDB/SQLite; :1, :name for Oracle)

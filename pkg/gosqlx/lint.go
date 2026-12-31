@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintrules "github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -139,7 +140,7 @@ func LintWithDialect(sql string, dialect sqlkeywords.SQLDialect) (*LintResult, e
 	return lintResult(linterFor(linterKey{dialect: d}).LintString(sql, "<input>"))
 }
 
-// LintWithOptions is Lint with the options WithDialect and WithParameters;
+// LintWithOptions is Lint with the options WithDialect, WithParameters and WithJinja;
 // other options do not affect linting. An unknown dialect returns an error
 // wrapping ErrUnsupportedDialect.
 //
@@ -151,7 +152,7 @@ func LintWithDialect(sql string, dialect sqlkeywords.SQLDialect) (*LintResult, e
 //	    gosqlx.WithDialect("mysql"), gosqlx.WithParameters())
 func LintWithOptions(sql string, opts ...Option) (*LintResult, error) {
 	cfg := applyOptions(opts)
-	if cfg.host == 0 {
+	if cfg.host == 0 && !cfg.jinja {
 		return LintWithDialect(sql, sqlkeywords.SQLDialect(cfg.dialect))
 	}
 	key := linterKey{host: cfg.host}
@@ -162,7 +163,11 @@ func LintWithOptions(sql string, opts ...Option) (*LintResult, error) {
 		}
 		key.dialect = d
 	}
-	return lintResult(linterFor(key).LintString(sql, "<input>"))
+	l := linterFor(key)
+	if cfg.jinja {
+		return lintResult(jinja.Lint(l, sql, "<input>"))
+	}
+	return lintResult(l.LintString(sql, "<input>"))
 }
 
 // allRules keeps the SDK's 120-column L005 limit.

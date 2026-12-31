@@ -22,6 +22,7 @@ The GoSQLX Command Line Interface (CLI) provides high-performance SQL parsing, v
   - [completion](#gosqlx-completion---shell-autocompletion)
 - [Global Flags](#global-flags)
 - [Application Parameters](#application-parameters)
+- [Jinja and dbt Templates](#jinja-and-dbt-templates)
 - [Dialect Names and Aliases](#dialect-names-and-aliases)
 - [Configuration](#configuration)
 - [Input Methods](#input-methods)
@@ -136,6 +137,7 @@ gosqlx validate [file...] [flags]
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse) |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
@@ -273,6 +275,7 @@ gosqlx format [file...] [flags]
 | `-i, --in-place` | bool | false | Edit files in place (not supported with stdin) |
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--indent` | int | 2 | Indentation size in spaces (0-8) |
 | `--uppercase` | bool | true | Uppercase SQL keywords |
 | `--no-uppercase` | bool | false | Write all keywords, including keyword operators and built-in function keywords, in lower case (cannot be combined with `--uppercase`) |
@@ -702,6 +705,7 @@ gosqlx lint [file...] [flags]
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
 | `--max-length` | int | 100 | Maximum line length for L005 rule; wins over `rules.L005.params.max_length` |
@@ -1838,6 +1842,7 @@ gosqlx watch [file|dir...] [flags]
 | `--mode` | string | validate | `validate` or `format`; any other value is an error |
 | `--dialect` | string | `validate.dialect`, else postgresql | SQL dialect used to parse (and format) files |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--debounce` | int | 300 | Delay in milliseconds before a change event is handled |
 | `--clear` | bool | false | Clear the screen when a change is handled |
 | `--watch-verbose` | bool | false | List the watched files and print watcher errors |
@@ -2036,6 +2041,39 @@ Set `validate.params: true` in `.gosqlx.yml` to make it the default.
 
 In Go, use `gosqlx.WithParameters()` with `ParseTree` and `LintWithOptions`, and
 `FormatOptions.Parameters` with `Format` and `FormatWithDialect`.
+
+## Jinja and dbt Templates
+
+`--jinja` makes `validate`, `format`, `lint` and `watch` read SQL files that hold
+Jinja, such as dbt models. Every `{{ }}`, `{% %}` and `{# #}` is written back as it
+was.
+
+```bash
+gosqlx format --jinja --dialect snowflake -i models/orders.sql
+gosqlx lint --jinja --dialect bigquery -r models/
+```
+
+Set `validate.jinja: true` in `.gosqlx.yml` to make it the default. It works
+together with `--params`.
+
+GoSQLX does not run the template. It reads the SQL around the constructs and takes
+each `{{ }}` for what fits its place: a name or value, a whole query, or nothing.
+
+- Formatting changes only the case and the spacing of the SQL. It adds no `AS` or
+  `INNER` next to a construct, because what the construct stands for is unknown.
+- Some parts are kept as written and are neither formatted nor linted: macros,
+  `{% set x %}…{% endset %}`, `{% raw %}`, every `{% elif %}` and `{% else %}`
+  branch, and an `{% if loop.… %}`. A file that holds only macros stays unchanged.
+- A construct inside an SQL comment is part of the comment.
+- When GoSQLX cannot put every construct back in its place, it reports an error and
+  writes nothing.
+- A block tag without its partner, such as an `{% if %}` with no `{% endif %}`, is a
+  syntax error.
+- A `{{ }}` in the place of an operator (`WHERE a {{ op }} 1`) or of a whole assignment
+  (`SET {{ assignments }}`) is a syntax error.
+
+In Go, use `gosqlx.WithJinja()` with `ParseTree` and `LintWithOptions`, and
+`FormatOptions.Jinja` with `Format` and `FormatWithDialect`.
 
 ## Dialect Names and Aliases
 

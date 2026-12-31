@@ -17,7 +17,6 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -134,6 +133,7 @@ func formatRun(cmd *cobra.Command, args []string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -208,6 +208,7 @@ func formatFromStdin(cmd *cobra.Command) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -227,9 +228,7 @@ func formatFromStdin(cmd *cobra.Command) error {
 
 	// Write formatted output with a trailing newline; blank input formats to
 	// nothing, as in gosqlx.Format, MCP, WASM and the bindings.
-	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
-		formattedSQL += "\n"
-	}
+	formattedSQL = formatter.finishOutput(string(content), formattedSQL)
 	if err := WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout()); err != nil {
 		return err
 	}
@@ -276,6 +275,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -291,9 +291,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	}
 
 	// Ensure trailing newline
-	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
-		formattedSQL += "\n"
-	}
+	formattedSQL = formatter.finishOutput(sql, formattedSQL)
 
 	return WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout())
 }
@@ -309,6 +307,7 @@ func init() {
 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 0, "break longer lines after a comma or before AND/OR (0-500, 0 = no limit; config: format.max_line_length)")
 	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 	addHostSyntaxFlags(formatCmd)
+	addJinjaFlag(formatCmd)
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.

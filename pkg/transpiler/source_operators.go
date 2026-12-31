@@ -6,8 +6,10 @@ package transpiler
 import (
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
@@ -18,7 +20,7 @@ func sourceOperatorsNeeded(sql string, from keywords.SQLDialect) bool {
 	case dMySQL, dMariaDB:
 		return strings.Contains(sql, "<=>")
 	case dSQLite:
-		return operatorWord(sql, "is")
+		return strings.Contains(sql, "==") || operatorWord(sql, "notnull") || operatorWord(sql, "is") || sqliteInNeeded(sql)
 	}
 	return false
 }
@@ -63,11 +65,22 @@ func nullSafeJoins(stmt ast.Statement, needed bool) map[*ast.BinaryExpression]bo
 }
 
 func sourceOperator(e ast.Expression, from, to keywords.SQLDialect, joins map[*ast.BinaryExpression]bool) (ast.Expression, error) {
+	if from == dSQLite {
+		if in, ok := e.(*ast.InExpression); ok {
+			return sqliteIn(in, to)
+		}
+	}
 	b, ok := e.(*ast.BinaryExpression)
 	if !ok || b.CustomOp != nil {
 		return nil, nil
 	}
 	switch {
+	case from == dSQLite && b.PostfixNull:
+		b.PostfixNull = false
+		return b, nil
+	case from == dSQLite && b.Operator == "==":
+		b.Operator = "="
+		return b, nil
 	case mysqlFamily(from) && b.Operator == "<=>" && !mysqlFamily(to):
 		// MySQL TRUE and FALSE are integers. In particular, 2 <=> TRUE
 		// is false, whereas SQLite would read 2 IS TRUE as a truth test.
@@ -192,4 +205,112 @@ func repeatOperands(b *ast.BinaryExpression, to keywords.SQLDialect) (ast.Expres
 		}
 	}
 	return nil, nil, &UnsupportedConstructError{Construct: b.Operator + " with an operand that cannot be repeated", Pos: b.Pos, Target: to, Hint: "compute each operand once in a subquery"}
+}
+
+// SQLite also spells the postfix NOTNULL operator as two words. Retry
+// only after a parse failure. Tokens exclude strings and comments, and
+// the preceding operand distinguishes the postfix test from NOT NULL
+// at the start of an expression.
+// https://www.sqlite.org/lang_expr.html#operators_and_parse_affecting_attributes
+func sqlitePostfixNull(sql string) string {
+	if !containsFold(sql, "not") || !containsFold(sql, "null") {
+		return ""
+	}
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(dSQLite)
+	tokens, err := tkz.Tokenize([]byte(sql))
+	if err != nil {
+		return ""
+	}
+	lines := lineOffsets(sql)
+	var out strings.Builder
+	start := 0
+	for i := 1; i+1 < len(tokens); i++ {
+		if tokens[i].Token.Type != models.TokenTypeNot || tokens[i+1].Token.Type != models.TokenTypeNull {
+			continue
+		}
+		prev := tokens[i-1].Token.Type
+		if prev != models.TokenTypeIdentifier && prev != models.TokenTypeRParen && prev != models.TokenTypeEnd && prev != models.TokenTypePlaceholder && !prev.IsLiteral() {
+			continue
+		}
+		pos := tokens[i].Start
+		if pos.Line < 1 || pos.Line > len(lines) {
+			return ""
+		}
+		off := lines[pos.Line-1] + pos.Column - 1
+		if off < start || off+3 > len(sql) || !strings.EqualFold(sql[off:off+3], "not") {
+			return ""
+		}
+		out.WriteString(sql[start:off])
+		out.WriteString("IS ")
+		start = off
+	}
+	if start == 0 {
+		return ""
+	}
+	out.WriteString(sql[start:])
+	return out.String()
+}
+
+// A populated parenthesized list needs no rewrite.
+func sqliteInNeeded(sql string) bool {
+	for {
+		i := indexFold(sql, "in")
+		if i < 0 {
+			return false
+		}
+		rest := sql[i+2:]
+		if (i == 0 || !isWordByte(sql[i-1])) && (len(rest) == 0 || !isWordByte(rest[0])) {
+			tail := strings.TrimSpace(rest)
+			if !strings.HasPrefix(tail, "(") {
+				return true
+			}
+			tail = strings.TrimSpace(tail[1:])
+			if strings.HasPrefix(tail, ")") || strings.HasPrefix(tail, "/*") || strings.HasPrefix(tail, "--") {
+				return true
+			}
+		}
+		sql = rest
+	}
+}
+
+// SQLite defines an empty IN even for a NULL operand. A table name
+// denotes a SELECT * subquery.
+// https://www.sqlite.org/lang_expr.html#the_in_and_not_in_operators
+func sqliteIn(in *ast.InExpression, to keywords.SQLDialect) (ast.Expression, error) {
+	if in.Subquery != nil {
+		return in, nil
+	}
+	if len(in.List) == 0 {
+		n := "0"
+		if in.Not {
+			n = "1"
+		}
+		return opExpr(intLiteral("1"), "=", intLiteral(n)), nil
+	}
+	if !in.Bare {
+		return in, nil
+	}
+	id, ok := in.List[0].(*ast.Identifier)
+	if !ok {
+		return nil, &UnsupportedConstructError{Construct: "IN table function", Pos: in.Pos, Target: to, Hint: "write an explicit subquery for the target"}
+	}
+	table := ast.TableReference{Name: id.Name, NameQuote: id.Quotes}
+	if id.Table != "" {
+		table.Name = id.Table + "." + id.Name
+	}
+	dots := id.NameDots()
+	if count := strings.Count(id.Name, "."); count > 0 && dots == 0 {
+		var ok bool
+		dots, ok = dots.AppendPart(count, true)
+		if !ok {
+			return nil, &UnsupportedConstructError{Construct: "IN " + id.Name, Pos: in.Pos, Target: to, Hint: "use a table name with fewer embedded dots"}
+		}
+		table.NameQuote = table.NameQuote.WithPart(0)
+	}
+	table.SetNameDots(dots)
+	in.List, in.Bare = nil, false
+	in.Subquery = &ast.SelectStatement{Columns: []ast.Expression{&ast.Identifier{Name: "*"}}, From: []ast.TableReference{table}}
+	return in, nil
 }

@@ -46,3 +46,18 @@ func TestSourceOpNullSafe(t *testing.T) {
 		wantRefusal(t, "SELECT RAND() <=> 1", dMySQL, to, "<=>")
 	}
 }
+
+func TestSourceOpSQLite(t *testing.T) {
+	wantTranspiled(t, `SELECT x FROM t WHERE x IN "foo.bar"`, dSQLite, dPostgres, `SELECT x FROM t WHERE x IN (SELECT * FROM "foo.bar")`)
+	for _, to := range []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dBigQuery, dSnowflake, dRedshift, dClickHouse, dOracle, dSQLServer} {
+		for _, tc := range []struct{ in, out string }{
+			{"x == y", "x = y"},
+			{"NULL IN ()", "1 = 0"}, {"NULL NOT IN ()", "1 = 1"}, {"x NOTNULL", "x IS NOT NULL"},
+			{"x NOT NULL", "x IS NOT NULL"}, {"x IN u", "x IN (SELECT * FROM u)"}, {"x NOT IN main.u", "x NOT IN (SELECT * FROM main.u)"},
+		} {
+			wantTranspiled(t, "SELECT * FROM t WHERE "+tc.in, dSQLite, to, "SELECT * FROM t WHERE "+tc.out)
+		}
+	}
+	wantTranspiled(t, "SELECT 'a NOT NULL', x NOT NULL, y IS NOT NULL FROM t", dSQLite, dPostgres, "SELECT 'a NOT NULL', x IS NOT NULL, y IS NOT NULL FROM t")
+	wantRefusal(t, "SELECT x IN f(1) FROM t", dSQLite, dPostgres, "IN table function")
+}

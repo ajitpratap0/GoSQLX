@@ -137,6 +137,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	} else {
 		// The target decides which names are delimited.
 		tree, err = parsehook.ParseForRetarget(sql, from, to)
+		if err != nil && from == dSQLite {
+			if fixed := sqlitePostfixNull(sql); fixed != "" {
+				sql = fixed
+				tree, err = parsehook.ParseForRetarget(sql, from, to)
+			}
+		}
 	}
 	if err != nil {
 		// Input with no statements (empty, whitespace, comments or only ";")

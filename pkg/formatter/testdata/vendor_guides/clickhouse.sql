@@ -181,3 +181,6 @@ SELECT * FROM (EXPLAIN PIPELINE SELECT 1)
 SELECT * FROM (EXPLAIN ESTIMATE SELECT * FROM t)
 SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
 SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1, read_write_timeout = 5)
+SELECT json.a.b[].c, json.^a, json.@a FROM t
+SELECT json.items[][].name, json.^a.b, json.@a.b, json.@`a b` FROM t
+SELECT t.json.items[].price.:Int64 FROM t

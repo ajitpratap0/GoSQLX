@@ -1147,7 +1147,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
 	if p.isType(models.TokenTypePeriod) {
 		if p.clickHouseJSONAccess() {
-			return p.parseClickHouseJSONAccess(ident)
+			return p.parseClickHouseJSONPath(ident)
 		}
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
@@ -1192,12 +1192,12 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 				if err := p.parseMultiPartColumnRef(ident); err != nil {
 					return nil, err
 				}
-				if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
-					return p.parseClickHouseJSONAccess(ident)
-				}
 			}
 			if ident.Quotes != 0 && (strings.IndexByte(ident.Table, '.') >= 0 || strings.IndexByte(ident.Name, '.') >= 0) {
 				p.identifierNameDots(ident, identStart) // "a.b".c
+			}
+			if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
+				return p.parseClickHouseJSONPath(ident)
 			}
 			if p.isType(models.TokenTypePlaceholder) {
 				link = p.parseOracleCallLink() // pkg.f@remote_db(1)

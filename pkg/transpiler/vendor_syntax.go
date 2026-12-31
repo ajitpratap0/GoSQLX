@@ -45,7 +45,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
-		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte|vendorTupleByte
+		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte|vendorEmptyListByte
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -53,7 +53,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			continue
 		}
 		if k&special != 0 {
-			if k&vendorTupleByte == 0 || clickHouseTupleSuffix(sql[i+1:]) {
+			if k&vendorEmptyListByte == 0 || clickHouseEmptyListSuffix(sql[i+1:]) {
 				return true
 			}
 			continue
@@ -80,7 +80,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
-	vendorTupleByte             // may precede the closing parenthesis of a ClickHouse tuple
+	vendorEmptyListByte         // may precede the close of a tuple or JSON path step
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -98,8 +98,8 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcdsae", vendorFirstClickHouse)
-	mark("(,", vendorTupleByte)
-	t[':'], t['^'] = vendorPathByte, vendorPathByte
+	mark("(,[", vendorEmptyListByte)
+	mark(":^@", vendorPathByte)
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
 	}
@@ -271,6 +271,9 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 		if s.Subobject {
 			return "ClickHouse JSON .^ subobject access"
+		}
+		if s.AtPath {
+			return "ClickHouse JSON .@ path access"
 		}
 	case *ast.DescribeStatement:
 		if s.Source != nil {

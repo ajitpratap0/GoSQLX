@@ -270,6 +270,9 @@ func appendChildren(dst []Node, n Node) []Node {
 	case *FunctionSettingsArgument:
 		return appendSettingValues(dst, t.Settings)
 
+	case *JSONArrayPathExpression:
+		return appendExprChild(dst, t.Expr)
+
 	case *KeywordArgument:
 		if t.Value == nil {
 			return dst

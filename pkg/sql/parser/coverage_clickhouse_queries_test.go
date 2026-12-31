@@ -150,3 +150,20 @@ func TestClickHouseQueryExplainAndTableFunctionDialectGates(t *testing.T) {
 		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric)
 	}
 }
+
+func TestClickHouseQueryJSONPaths(t *testing.T) {
+	query := clickHouseQueryTree(t, "SELECT json.a.b[].c, json.^a, json.@a FROM t").(*ast.SelectStatement)
+	field := query.Columns[0].(*ast.FieldAccessExpression)
+	step := field.Expr.(*ast.JSONArrayPathExpression)
+	name := step.Expr.(*ast.Identifier)
+	if field.Field != "c" || name.Table != "json.a" || name.Name != "b" || len(step.Children()) != 1 {
+		t.Fatalf("unexpected JSON [] path: %s", field.SQL())
+	}
+	subobject, at := query.Columns[1].(*ast.FieldAccessExpression), query.Columns[2].(*ast.FieldAccessExpression)
+	if !subobject.Subobject || !at.AtPath || at.Field != "a" || at.TokenLiteral() != ".@" {
+		t.Fatalf("unexpected JSON field steps: %#v, %#v", subobject, at)
+	}
+	for _, sql := range []string{"SELECT json.a.b[].c FROM t", "SELECT json.@a FROM t"} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric)
+	}
+}

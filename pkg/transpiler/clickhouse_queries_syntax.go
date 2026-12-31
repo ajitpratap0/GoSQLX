@@ -34,14 +34,14 @@ func clickHouseMapSettingsSyntax(settings []ast.QuerySetting) string {
 	return ""
 }
 
-// A comma or opening parenthesis followed by a close can end a one-member
-// or empty tuple. Let the syntax walk decide when a comment intervenes.
-func clickHouseTupleSuffix(sql string) bool {
+// A close after an opener or comma can end a JSON [] step or a tuple.
+// Let the syntax walk decide when a comment intervenes.
+func clickHouseEmptyListSuffix(sql string) bool {
 	for i := 0; i < len(sql); i++ {
 		switch sql[i] {
 		case ' ', '\t', '\r', '\n', '\f', '\v':
 			continue
-		case ')', '/', '-', '#':
+		case ')', ']', '/', '-', '#':
 			return true
 		default:
 			return false

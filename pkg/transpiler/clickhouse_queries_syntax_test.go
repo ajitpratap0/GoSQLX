@@ -46,3 +46,8 @@ func TestClickHouseQueryExplainAndTableFunctionRefusals(t *testing.T) {
 	wantRefusal(t, "SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)",
 		dClickHouse, dPostgres, "table function SETTINGS argument")
 }
+
+func TestClickHouseQueryJSONPathRefusals(t *testing.T) {
+	wantRefusal(t, "SELECT json.a.b[].c FROM t", dClickHouse, dPostgres, "JSON [] path access")
+	wantRefusal(t, "SELECT json.@a FROM t", dClickHouse, dPostgres, "JSON .@ path access")
+}

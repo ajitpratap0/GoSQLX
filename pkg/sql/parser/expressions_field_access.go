@@ -58,6 +58,9 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			}
 			expr = property
 		case p.isType(models.TokenTypePeriod):
+			if p.clickHouseJSONAccess() {
+				return p.parseClickHouseJSONPath(expr)
+			}
 			if !p.compositeFieldAccessAllowed(expr) && !(p.IsRedshift() && isSuperPath(expr)) {
 				return nil, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("composite field access (expr).field is not supported in %s", p.dialect),

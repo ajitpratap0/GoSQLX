@@ -25,6 +25,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -598,8 +599,13 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 	for p.isType(models.TokenTypeLBracket) {
 		p.advance() // Consume [
 
-		// Check for empty brackets [] - this is an error
+		// Empty brackets are only used as part of a ClickHouse JSON path.
 		if p.isType(models.TokenTypeRBracket) {
+			if p.dialectTyped == dialect.ClickHouse {
+				if _, ok := result.(*ast.Identifier); ok {
+					return p.parseClickHouseJSONArrayPath(result)
+				}
+			}
 			return nil, goerrors.InvalidSyntaxError(
 				"empty array subscript [] is not allowed",
 				p.currentLocation(),

@@ -270,8 +270,10 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
+	case *ast.JSONArrayPathExpression:
+		return f.exprSQL(v.Expr) + "[]"
 	case *ast.FieldAccessExpression:
-		if v.DynamicType || v.Subobject {
+		if v.DynamicType || v.Subobject || v.AtPath {
 			return v.SQL()
 		}
 		copy := *v

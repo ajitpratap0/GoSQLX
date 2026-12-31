@@ -482,12 +482,14 @@ func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string 
 		}
 	case *ast.FunctionSettingsArgument:
 		return "ClickHouse table function SETTINGS argument"
+	case *ast.JSONArrayPathExpression:
+		return "ClickHouse JSON [] path access"
 	case *ast.AliasedExpression:
 		if e.Nested {
 			return "ClickHouse AS alias inside an expression"
 		}
 	case *ast.TupleExpression:
-		if len(e.Expressions) == 0 {
+		if e.EmptyLiteral {
 			return "ClickHouse empty tuple literal"
 		}
 		if e.Single && to != keywords.DialectDuckDB {

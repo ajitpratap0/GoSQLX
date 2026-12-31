@@ -851,6 +851,11 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				}
 			}
 			e.Settings = nil
+		case *JSONArrayPathExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
+				e.Expr = nil
+			}
 		case *KeywordArgument:
 			if e.Value != nil {
 				workQueue = append(workQueue, e.Value)

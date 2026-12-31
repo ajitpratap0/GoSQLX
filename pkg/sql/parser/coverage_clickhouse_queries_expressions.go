@@ -38,6 +38,7 @@ func (p *Parser) parseClickHouseExpressionAlias(expr ast.Expression) (ast.Expres
 func (p *Parser) parseClickHouseEmptyTuple() (ast.Expression, error) {
 	tuple := ast.GetTupleExpression()
 	p.noteExprDraw(tuple)
+	tuple.EmptyLiteral = true
 	p.advance() // )
 	return p.parseCompositeIndirection(tuple)
 }

@@ -4,8 +4,11 @@
 package schema_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -73,6 +76,23 @@ func TestTraceColumnLineageDuckDB(t *testing.T) {
 		r := traceColumns(t, cat, keywords.DialectDuckDB, tc.sql)
 		if got := describe(r); got != tc.want {
 			t.Errorf("%s\n got %s\nwant %s\n%v", tc.sql, got, tc.want, r.Diagnostics)
+		}
+	}
+}
+
+// A file is not a table, so no diagnostic quotes its name like one.
+func TestTraceColumnLineageDuckDBFileNameIsNotQuoted(t *testing.T) {
+	tree, err := gosqlx.ParseWithDialect("SELECT a FROM 'https://host.invalid/data.parquet'", keywords.DialectDuckDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := schema.TraceColumnLineage(tree, columnLineageCatalog(t))
+	if report.Complete || len(report.Diagnostics) == 0 {
+		t.Fatalf("a file has no known columns, got %+v", report)
+	}
+	for _, d := range report.Diagnostics {
+		if strings.Contains(d.Message, "host.invalid") {
+			t.Errorf("diagnostic quotes the file name: %s", d.Message)
 		}
 	}
 }

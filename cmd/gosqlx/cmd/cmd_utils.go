@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -73,6 +74,28 @@ const noDialectDefault = "default: none, no dialect is applied"
 // command-specific default note, e.g. noDialectDefault or "config: validate.dialect".
 func dialectFlagUsage(suffix string) string {
 	return fmt.Sprintf("SQL dialect: %s (%s); case-insensitive, aliases: %s", validDialectsText(), suffix, dialectAliasText())
+}
+
+// addHostSyntaxFlags adds the flags that hostSyntax reads.
+func addHostSyntaxFlags(cmd *cobra.Command) {
+	cmd.Flags().Bool("params", false, "read application parameters in every dialect: ?, :name, %s, %(name)s (config: validate.params)")
+}
+
+// hostSyntax returns the notations to read besides the dialect: the flags of
+// addHostSyntaxFlags when given, the configuration file otherwise.
+func hostSyntax(cmd *cobra.Command, cfg *config.Config) (models.HostSyntax, error) {
+	params := cfg.Validation.Params
+	if flagSet(cmd, "params") {
+		var err error
+		if params, err = cmd.Flags().GetBool("params"); err != nil {
+			return 0, err
+		}
+	}
+	var host models.HostSyntax
+	if params {
+		host |= models.HostParameters
+	}
+	return host, nil
 }
 
 // tokenizerForDialect returns a tokenizer configured for the given dialect

@@ -24,6 +24,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -39,6 +40,8 @@ type CLIAnalyzerOptions struct {
 	Format      string // Output format: json, yaml, table
 	Verbose     bool
 	Dialect     string
+	// HostSyntax is read besides Dialect (--params).
+	HostSyntax models.HostSyntax
 	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
 	MaxFileSize int64
 }
@@ -95,6 +98,7 @@ func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
 		return result, result.Error
 	}
 	defer releaseTkz()
+	tkz.SetHostSyntax(a.Opts.HostSyntax)
 
 	// Tokenize
 	tokens, err := tkz.Tokenize(content)

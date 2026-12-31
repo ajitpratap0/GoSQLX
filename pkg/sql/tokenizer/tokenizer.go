@@ -342,7 +342,11 @@ type Tokenizer struct {
 	inExec bool
 	// bqBytes is set while the body of a BigQuery bytes literal (b'..') is
 	// read: its \x and octal escapes then name bytes, not characters.
-	bqBytes    bool
+	bqBytes bool
+	// host, set by SetHostSyntax, is the notation of the surrounding program
+	// that is read in addition to the dialect. It is configuration like the
+	// dialect: Reset keeps it and PutTokenizer clears it.
+	host       models.HostSyntax
 	execStart  int
 	traceToken func(*models.TokenWithSpan) // Set by SetLogger; nil keeps log/slog out of the link
 	Comments   []models.Comment            // Comments captured during tokenization
@@ -2795,6 +2799,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeExclamationMark, Value: "!"})
 	case ':':
+		if t.host != 0 && t.readHostParam(out) {
+			return nil
+		}
 		bindStart := t.pos.Index
 		t.pos.AdvanceRune(r, size)
 		if t.pos.Index < len(t.input) {
@@ -2850,6 +2857,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		}
 		return setToken(out, models.Token{Type: models.TokenTypeColon, Value: ":"})
 	case '%':
+		if t.host != 0 && t.readHostParam(out) {
+			return nil
+		}
 		t.pos.AdvanceRune(r, size)
 		return setToken(out, models.Token{Type: models.TokenTypeMod, Value: "%"})
 	case '|':
@@ -3032,6 +3042,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		// Just a standalone # symbol
 		return setToken(out, models.Token{Type: models.TokenTypeSharp, Value: "#"})
 	case '?':
+		if t.host != 0 && t.readHostParam(out) {
+			return nil
+		}
 		qStart := t.pos.Index
 		t.pos.AdvanceRune(r, size)
 		// MySQL, MariaDB, and SQLite use a bare ? as a positional parameter

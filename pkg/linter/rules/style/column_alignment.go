@@ -62,6 +62,7 @@ import (
 type ColumnAlignmentRule struct {
 	linter.BaseRule
 	dialect keywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewColumnAlignmentRule creates a new L006 rule instance.
@@ -411,7 +412,14 @@ func (r *ColumnAlignmentRule) WithDialect(d keywords.SQLDialect) linter.Rule {
 	return &c
 }
 
+// WithHostSyntax implements linter.HostSyntaxAware, so Fix reads what Check does.
+func (r *ColumnAlignmentRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
+}
+
 // Fix copies the indentation of the first matching continuation column.
 func (r *ColumnAlignmentRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return fix.Apply(r, r.dialect, content, violations, r.checkTokens)
+	return fix.Apply(r, r.dialect, r.host, content, violations, r.checkTokens)
 }

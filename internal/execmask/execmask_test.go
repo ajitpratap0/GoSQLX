@@ -12,7 +12,7 @@ import (
 
 func TestMask(t *testing.T) {
 	const sql = "select 1;\nINSERT INTO t /*!VALUES (1)*/ ;\n/*!40101 SET x = 1 */;\nselect 2 /* c */;"
-	m, ok := Mask(sql, keywords.DialectMySQL)
+	m, ok := Mask(sql, keywords.DialectMySQL, 0)
 	if !ok {
 		t.Fatal("Mask refused a script the server runs")
 	}
@@ -35,7 +35,7 @@ func TestMask(t *testing.T) {
 
 func TestMaskPlaceholderNotInSource(t *testing.T) {
 	const sql = "SELECT '/*!GOSQLX_EXEC_' AS a;\nINSERT INTO t /*!VALUES (1)*/;"
-	m, ok := Mask(sql, keywords.DialectMariaDB)
+	m, ok := Mask(sql, keywords.DialectMariaDB, 0)
 	if !ok || !strings.Contains(m.SQL, "/*!GOSQLX_EXEC_X0*/") {
 		t.Fatalf("Mask = %+v, %v", m, ok)
 	}
@@ -54,7 +54,7 @@ func TestMaskRefuses(t *testing.T) {
 		{"INSERT INTO t /*!VALUES (1*/;", keywords.DialectMySQL},     // does not parse when run
 		{"INSERT INTO t /*!VALUES (1)*/ 'x;", keywords.DialectMySQL}, // does not tokenize
 	} {
-		if m, ok := Mask(tc.sql, tc.dialect); ok {
+		if m, ok := Mask(tc.sql, tc.dialect, 0); ok {
 			t.Errorf("Mask(%q, %q) = %q, want refused", tc.sql, tc.dialect, m.SQL)
 		}
 	}

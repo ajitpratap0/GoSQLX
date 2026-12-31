@@ -55,7 +55,9 @@ type Token struct {
 	// It is nil for all other token types.
 	Word *Word
 	// Long is true for TokenTypeNumber tokens whose value exceeds the range of
-	// a 32-bit integer and must be interpreted as int64.
+	// a 32-bit integer and must be interpreted as int64. For a
+	// TokenTypePlaceholder it marks an application parameter, read because of
+	// HostParameters, which can stand for more than one value (IN %s).
 	Long bool
 	// Quote is the quote character used to delimit the token, for quoted string
 	// literals (') and quoted identifiers (", `, [). Zero for unquoted tokens.

@@ -211,6 +211,9 @@ type TypedLiteral struct {
 	// backslash is an ordinary character (see LiteralExtras.RawBackslash);
 	// the value is then written without backslash escapes.
 	RawBackslash bool
+	// Parameter is set when an application parameter stands for the string
+	// (DATE %s); Value is then the parameter as written.
+	Parameter bool
 }
 
 func (t *TypedLiteral) expressionNode()     {}
@@ -234,6 +237,10 @@ func (t *TypedLiteral) writeSQL(buf *bytes.Buffer) {
 	}
 	writeDataType(buf, t.TypeName)
 	buf.WriteByte(' ')
+	if t.Parameter {
+		buf.WriteString(t.Value)
+		return
+	}
 	if t.RawBackslash {
 		buf.WriteByte('\'')
 		writeRawStringLiteral(buf, t.Value)

@@ -158,10 +158,10 @@ func TestVerifyFormattedSQL_StatementsWithoutSQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ast.ReleaseAST(orig)
-	if err := verifyFormattedSQL(orig, tokens, "ALTER TABLE t ADD COLUMN c INT", ""); err != nil {
+	if err := verifyFormattedSQL(orig, tokens, "ALTER TABLE t ADD COLUMN c INT", "", 0); err != nil {
 		t.Fatalf("identical output rejected: %v", err)
 	}
-	if err := verifyFormattedSQL(orig, tokens, "ALTER TABLE t ADD COLUMN d BIGINT", ""); err == nil {
+	if err := verifyFormattedSQL(orig, tokens, "ALTER TABLE t ADD COLUMN d BIGINT", "", 0); err == nil {
 		t.Fatal("output with a different ALTER statement was accepted")
 	}
 }

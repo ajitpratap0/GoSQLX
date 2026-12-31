@@ -143,6 +143,7 @@ func PutTokenizer(t *Tokenizer) {
 		t.traceToken = nil
 		t.keepExecComments = false
 		t.legacyLexing = false
+		t.host = 0
 
 		tokenizerPool.Put(t)
 

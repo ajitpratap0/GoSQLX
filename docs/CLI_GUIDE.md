@@ -1767,7 +1767,8 @@ a SQL file in the source dialect with the `CREATE TABLE` statements, for example
 a schema dump. `ALTER TABLE`, `DROP TABLE`, renames, `CREATE VIEW` and
 `CREATE UNIQUE INDEX` in the file are read too. The output of `pg_dump`, with or
 without its data, works as it is. `public.nums` and `nums` are the same table, as
-are `dbo.nums` in SQL Server and `main.nums` in SQLite. A file without a
+are `dbo.nums` in SQL Server and `main.nums` in SQLite. A table of any other
+schema matches only a query that names the schema, such as `sales.nums`. A file without a
 `CREATE TABLE` or `CREATE VIEW` statement is an error.
 With the flag, so are the tables that the translated script creates itself.
 

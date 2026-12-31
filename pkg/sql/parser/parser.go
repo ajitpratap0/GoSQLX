@@ -402,6 +402,7 @@ const (
 	scopeNone     parseScope = iota
 	scopeFlowStep            // Snowflake ->> step: FROM $n names an earlier result
 	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
+	scopePLSQL               // PL/SQL routine body, read for Body only: PL/SQL operands
 )
 
 // flavor names the dialects that the expression levels and the string
@@ -632,7 +633,9 @@ func (p *Parser) preprocess(tokens []models.TokenWithSpan) []models.TokenWithSpa
 	// previous stream so a shorter one cannot leave stale strings in the tail.
 	clear(p.tokenBuf)
 	p.tokenBuf = preprocessTokensInto(p.tokenBuf, tokens)
-	p.oracleExecuteLines("")
+	if p.DialectTyped() == dialect.Oracle {
+		markOracleExecuteLines(p.tokenBuf, "")
+	}
 	return p.tokenBuf
 }
 

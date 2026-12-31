@@ -865,11 +865,11 @@ func (p *Parser) parseWordPredicate(left ast.Expression) (expr ast.Expression, o
 // parseDMLWhereCondition parses the condition after the WHERE of UPDATE and
 // DELETE: an expression, or the positioned form CURRENT OF [GLOBAL] cursor.
 // The positioned form is PostgreSQL's, SQL Server's and Oracle's (PL/SQL);
-// MySQL, MariaDB, SQLite, ClickHouse, Snowflake, BigQuery and Redshift have no
-// updatable cursors and reject it.
+// MariaDB accepts the positioned form here only inside Oracle-mode body
+// analysis. The top-level dialect gates are unchanged.
 func (p *Parser) parseDMLWhereCondition() (ast.Expression, error) {
 	if !p.isUnquotedWord("CURRENT") || !p.peekValueIs(1, "OF") ||
-		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle) {
+		p.scope != scopePLSQL && !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle) {
 		return p.parseExpression()
 	}
 	node := &ast.CurrentOfExpression{Pos: p.currentLocation()}

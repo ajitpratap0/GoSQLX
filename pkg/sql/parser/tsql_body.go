@@ -31,9 +31,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 	// The statements are collected on the stack shared by the bodies being
 	// parsed (a nested body's statements are pushed above and popped before
 	// this body's next one), then copied out once at their final length.
-	if p.tsqlNest == nil {
-		p.tsqlNest = &tsqlNestState{}
-	}
+	p.nestState()
 	n := p.tsqlNest
 	mark := len(n.bodies)
 	defer n.popBodies(mark)
@@ -204,8 +202,10 @@ func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 		if typ == models.TokenTypeEOF {
 			return i
 		}
-		if _, ok := p.batchSeparatorEnd(i); ok {
-			return i
+		if p.mayBeBatchLine(i) {
+			if _, ok := p.batchSeparatorEnd(i); ok {
+				return i
+			}
 		}
 		if paren == 0 && blk.depth == 0 {
 			word := p.utilityWord(i)

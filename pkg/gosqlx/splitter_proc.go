@@ -56,6 +56,9 @@ const (
 // number of open blocks; declMask marks (for levels 1..64) the Oracle
 // declaration sections that are still waiting for their BEGIN.
 type procState struct {
+	mysql            mysqlHeader
+	pendingIf        bool // distinguish IF ... THEN from IF(...)
+	caseExpr         int  // CASE expressions within a single MySQL compound body
 	on, tsql, oracle bool
 	beginSemi        bool // see dialectProfile.beginSemi
 	// topDeclare is MariaDB: a top-level DECLARE opens the declaration
@@ -133,6 +136,9 @@ func (s *procState) semicolon() {
 		s.routine = routineNone
 	}
 	if s.depth == 0 {
+		s.mysql = mysqlNone
+		s.pendingIf = false
+		s.caseExpr = 0
 		s.createN = 0
 		s.trigHdr = false
 		s.typeBodyHdr = false
@@ -144,7 +150,7 @@ func (s *procState) semicolon() {
 // which was says whether it begins a statement opens a block: inside a
 // block, or at the start of a top-level statement in MariaDB and BigQuery.
 func (s *procState) opensTop(was bool) bool {
-	return was && (s.depth > 0 || s.topCompound) && !s.tsql
+	return was && (s.depth > 0 || s.topCompound || s.mysql == mysqlCompound) && !s.tsql
 }
 
 func (s *procState) push(decl bool) {
@@ -230,6 +236,15 @@ func (s *procState) word(src string, i, j int) int {
 	was := s.stmtStart
 	s.stmtStart = false
 	s.lblCand = was && s.depth == 0
+	if (s.mysql == mysqlCompound || s.pendingIf) && (s.caseExpr > 0 || k == kwCase && !was) {
+		switch k {
+		case kwCase:
+			s.caseExpr++
+		case kwEnd:
+			s.caseExpr--
+		}
+		return j
+	}
 	if s.tsql && s.depth == 0 {
 		s.tsqlRoutineWord(src, i, j, was)
 	}
@@ -295,7 +310,11 @@ func (s *procState) word(src string, i, j int) int {
 
 	case kwIf:
 		if s.opensTop(was) {
-			s.push(false)
+			if s.depth == 0 && (s.mysql == mysqlCompound || s.topDeclare) {
+				s.pendingIf = true
+			} else {
+				s.push(false)
+			}
 		}
 
 	case kwWhile, kwFor:
@@ -321,10 +340,14 @@ func (s *procState) word(src string, i, j int) int {
 		}
 
 	case kwDo:
+		s.stmtStart = s.loopHeader || s.mysql != mysqlCompound
 		s.loopHeader = false
-		s.stmtStart = true
 
 	case kwThen, kwElse:
+		if k == kwThen && s.pendingIf {
+			s.pendingIf = false
+			s.push(false)
+		}
 		s.stmtStart = true
 
 	case kwDeclare:

@@ -293,6 +293,7 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 	// delim is the active MySQL client delimiter ("" means the default ';').
 	var st procState
 	st.init(p)
+	firstInner := 0 // first ';' in a single MySQL compound body
 	delim := ""
 	// qMiss memoises failed Oracle q-quote searches so unterminated literals
 	// cost O(n) in total instead of O(n) each (see oracleQuoteEnd).
@@ -475,10 +476,16 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		case c == ')' && !p.noParens:
 			if parens > 0 {
 				parens--
+				if parens == 0 && st.mysql == mysqlParams {
+					st.mysql = mysqlOptions
+				}
 			}
 			i++
 
 		case c == ';':
+			if st.mysql == mysqlCompound && st.depth > 0 && firstInner <= start {
+				firstInner = i
+			}
 			if delim != "" || parens > 0 || st.depth > 0 || (p.tsql && elseFollows(src, i+1)) {
 				// Inside a custom-delimiter statement or an open block, or
 				// T-SQL IF ... stmt; ELSE stmt.
@@ -542,6 +549,19 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				}
 			}
 			if st.on && delim == "" {
+				if p.delimiter && parens == 0 {
+					if st.depth == 0 {
+						st.mysqlWord(src, i, j)
+					} else if st.mysql == mysqlCompound && firstInner > start && st.stmtStart &&
+						equalFoldASCII(word, "create") && mysqlRoutineFollows(src, j) {
+						// The previous routine never closed. Resume after its
+						// first ';' so the new routine keeps its own boundaries.
+						out = append(out, src[start:firstInner])
+						start, i = firstInner+1, firstInner+1
+						st.reset()
+						continue
+					}
+				}
 				j = st.word(src, i, j)
 			}
 			i = j

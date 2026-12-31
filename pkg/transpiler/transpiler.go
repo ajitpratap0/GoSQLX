@@ -194,6 +194,9 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// The tree is pooled on return: rewrite rules must not retain node
 	// references beyond this call.
 	defer ast.ReleaseAST(tree)
+	// Analysis-only bodies must be opaque to both rewrite and refusal passes.
+	// The tree belongs to this call, so release detached statements here.
+	dropRoutineBodies(tree.Statements)
 	if from != to {
 		// Runs before the release above (defers run last in, first out).
 		defer opaqueTSQLControlFlow(tree.Statements)()
@@ -880,4 +883,17 @@ func isEngineFormWord(w string) bool {
 			strings.EqualFold(w, "JSON_TRANSFORM")
 	}
 	return false
+}
+
+func dropRoutineBodies(stmts []ast.Statement) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.UtilityStatement:
+			if s.Body != nil {
+				ast.ReleaseStatements([]ast.Statement{s})
+			}
+		case *ast.CreateTriggerStatement:
+			dropRoutineBodies(s.Body)
+		}
+	}
 }

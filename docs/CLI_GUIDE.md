@@ -192,11 +192,12 @@ gosqlx validate --output-format json query.sql > results.json
 
 #### Statements that are not fully checked
 
-BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
-PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
-(reported at the `WITH` keyword; the query after them is checked), and the statements GoSQLX cannot parse inside T-SQL
-blocks, procedures, functions and triggers are accepted as verbatim text, so syntax errors inside them are not
-reported. `validate` keeps exit code 0 but says so:
+The statements of procedures, functions, triggers, events and procedural blocks are parsed
+(T-SQL, PL/SQL, PL/pgSQL, MySQL and MariaDB). One that GoSQLX cannot parse is accepted as verbatim
+text and reported at its own line. BigQuery `BEGIN...END` blocks, PL/SQL package specifications and type bodies,
+routines in other languages and Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
+(reported at the `WITH` keyword; the query after them is checked) are accepted as a whole.
+Syntax errors inside such text are not reported. `validate` keeps exit code 0 but says so:
 
 ```
 ✅ proc.sql: Valid SQL (1 statement(s) contain procedural code that was not fully checked: line 1)

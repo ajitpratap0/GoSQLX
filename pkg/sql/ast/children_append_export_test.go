@@ -65,7 +65,7 @@ func UncheckedStatementsReference(a *AST) []UncheckedStatement {
 			}
 			seen[key] = true
 		}
-		if u, ok := current.node.(*UtilityStatement); ok {
+		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
 			procedural := current.typed || (topLevel && uncheckedProceduralKinds[u.Kind]) || isProceduralDo(u)
 			if (procedural || u.Unchecked) && !reported[u] {
@@ -96,7 +96,7 @@ func UncheckedStatementsReference(a *AST) []UncheckedStatement {
 			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
 		switch current.node.(type) {
-		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
+		case *RoutineBody, *ProcedureStatement, *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,

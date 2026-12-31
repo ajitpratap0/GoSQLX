@@ -149,6 +149,7 @@ task coverage           # Generate coverage report
 task quality            # Run fmt, vet, lint
 task check              # Full suite: format, vet, lint, test:race
 task ci                 # Full CI pipeline
+task engines            # Run translated SQL on real databases (needs Docker)
 ```
 
 ### Running a Single Test

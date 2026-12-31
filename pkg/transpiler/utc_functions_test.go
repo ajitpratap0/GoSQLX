@@ -39,6 +39,7 @@ func TestCurrentUTC(t *testing.T) {
 		{"NOW(3)", dSQLServer, "CAST(SYSDATETIME() AS DATETIME2(3))"},
 		{"NOW( 3)", dClickHouse, "now64(3)"},
 		{"NOW(3)", dMariaDB, "NOW(3)"},
+		{"lamp(1)", dClickHouse, "lamp(1)"},
 	} {
 		wantTranspiled(t, "SELECT "+tc.sql+" FROM t", dMySQL, tc.to, "SELECT "+tc.want+" FROM t")
 	}

@@ -54,17 +54,25 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		}
 		return false
 	}
-	first, special := vendorFirstBigQuery, vendorAnyByte
+	first, special := vendorFirstBigQuery, vendorAnyByte|vendorQuoteByte|vendorEscapeByte
 	if from == dClickHouse {
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
 	}
+	quotes := 0
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
 		if k&(first|special) == 0 {
 			continue
 		}
 		if k&special != 0 {
-			return true
+			if k&vendorQuoteByte == 0 {
+				return true
+			}
+			quotes++
+			if quotes >= 4 {
+				return true
+			}
+			continue
 		}
 		if i > 0 && vendorBytes[sql[i-1]]&vendorWordByte != 0 {
 			continue // inside a word
@@ -86,6 +94,8 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorQuoteByte             // quoted BigQuery literal chunks
+	vendorEscapeByte            // backslash escape in a BigQuery identifier
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -101,9 +111,11 @@ var vendorBytes = func() (t [256]uint8) {
 	}
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
-	mark("wvcrimuefp", vendorFirstBigQuery)
+	mark("wvcrimuefpas", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
+	t['\''], t['"'] = vendorQuoteByte, vendorQuoteByte
+	t['\\'] = vendorEscapeByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
 	}
@@ -140,12 +152,18 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		return strings.EqualFold(word, "range") || strings.EqualFold(word, "clone") ||
 			strings.EqualFold(word, "index") || strings.EqualFold(word, "model")
 	case 6:
-		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop")
+		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop") || strings.EqualFold(word, "struct")
 	case 7:
 		return strings.EqualFold(word, "collate")
 	case 8:
 		return strings.EqualFold(word, "interval") || strings.EqualFold(word, "enforced") ||
 			strings.EqualFold(word, "function") || strings.EqualFold(word, "policies")
+	case 9:
+		return strings.EqualFold(word, "array_agg") || strings.EqualFold(word, "any_value")
+	case 10:
+		return strings.EqualFold(word, "string_agg")
+	case 16:
+		return strings.EqualFold(word, "array_concat_agg")
 	}
 	return false
 }
@@ -175,6 +193,9 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 }
 
 func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
+	if name := bigQueryWarehouseSyntax(n); name != "" {
+		return name
+	}
 	switch s := n.(type) {
 	case *ast.ExtractExpression:
 		if s.Weekday != "" {
@@ -203,6 +224,9 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 			return "SELECT WITH " + s.Privacy.String()
 		}
 	case *ast.FunctionCall:
+		if clause := bigQueryAggregateSyntax(s); clause != "" {
+			return clause
+		}
 		if strings.EqualFold(s.Name, "COLLATE") && s.NameQuote == 0 {
 			return "BigQuery COLLATE()"
 		}

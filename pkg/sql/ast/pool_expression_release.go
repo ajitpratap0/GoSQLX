@@ -483,6 +483,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Zone)
 			}
 
+		case *BigQueryColumnType:
+			workQueue = e.releaseChildren(workQueue)
+
 		case *ConflictIndexTerm:
 			workQueue = append(workQueue, e.Expr)
 

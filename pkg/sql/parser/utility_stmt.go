@@ -1905,6 +1905,9 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 	case '[':
 		writeDelimited(sb, '[', ']', t.Value)
 		return
+	case models.QuoteBigQueryBacktick:
+		sb.WriteString(ast.QuoteNameWith(t.Value, ast.QuotedName(t.Quote)))
+		return
 	case '`':
 		writeDelimited(sb, '`', '`', t.Value)
 		return
@@ -2049,7 +2052,7 @@ func (p *Parser) currentIdentQuote() rune {
 		return '"'
 	}
 	switch q := p.currentToken.Token.Quote; q {
-	case '`', '[', '"':
+	case '`', '[', '"', models.QuoteBigQueryBacktick:
 		if p.isType(models.TokenTypeIdentifier) {
 			return q
 		}

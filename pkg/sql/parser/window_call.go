@@ -185,7 +185,7 @@ func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression) 
 	switch {
 	case p.isWord("SEPARATOR"): // MySQL GROUP_CONCAT SEPARATOR clause
 	case p.jsonTailAllowed(funcName) && p.isJSONTailStart(): // JSON_VALUE(doc, path RETURNING type ...)
-	case p.isBigQueryAggregateClause(), p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName):
+	case p.isBigQueryAggregateClause(), p.isType(models.TokenTypeLimit) && (p.bigQueryAggregateLimit(funcName) || p.mariaAggregateLimit(funcName)):
 	case quirky && p.isClauseArgument(funcName):
 		// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
 		// COLUMNS ...): the argument and its clause words are one
@@ -248,7 +248,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
-			item.ExplicitAsc = p.duckDB()
+			item.ExplicitAsc = p.duckDB() || p.dialectTyped == dialect.BigQuery
 			p.advance() // Consume ASC
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false
@@ -268,7 +268,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 			return nil, p.expectedError(", or )")
 		case p.isWord("SEPARATOR"): // parseCallTail reads these clauses
 		case p.jsonTailAllowed(funcName) && p.isJSONTailStart():
-		case p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)):
+		case p.isType(models.TokenTypeLimit) && (p.bigQueryAggregateLimit(funcName) || p.mariaAggregateLimit(funcName)):
 		case p.duckDB() && p.isBigQueryAggregateClause():
 		default:
 			return nil, p.expectedError(", or )")
@@ -281,7 +281,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 // parenthesis into call.
 func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
 	// BigQuery ARRAY_AGG / STRING_AGG(... LIMIT n).
-	if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
+	if p.isType(models.TokenTypeLimit) && p.bigQueryAggregateLimit(funcName) {
 		p.advance() // LIMIT
 		limit, err := p.parseExpression()
 		if err != nil {

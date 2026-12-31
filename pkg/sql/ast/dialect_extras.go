@@ -98,6 +98,9 @@ func (n *LiteralValue) SourcePos() models.Location {
 type StringPieces struct {
 	Texts   []string
 	OnLines bool
+	// BigQueryPrefixes parallels Texts when each chunk has its own introducer.
+	// The entries are "", "r", "b", "rb", or "br".
+	BigQueryPrefixes []string
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -162,6 +165,8 @@ type BinaryExtras struct {
 	// LambdaKeyword records a Lambda written in DuckDB's keyword form,
 	// LAMBDA x, y: x + y, instead of (x, y) -> x + y.
 	LambdaKeyword bool
+	// BigQueryXor identifies the bitwise ^ precedence below & and above |.
+	BigQueryXor bool
 }
 
 // rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are

@@ -113,25 +113,15 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
-	if x := l.extrasRO(); x.Pieces != nil && len(x.Pieces.Texts) > 1 && (x.Prefix == "" || isCharsetIntroducer(x.Prefix)) &&
-		strings.Join(x.Pieces.Texts, "") == text {
-		// A MySQL charset introducer (_binary 'a' 'b') applies to the
-		// whole run and is written once, before the first piece.
-		buf.WriteString(x.Prefix)
-		piece := LiteralValue{Type: l.Type}
-		piece.setFlags(l.escapeFlags())
-		for i, s := range x.Pieces.Texts {
-			if i > 0 {
-				if x.Pieces.OnLines {
-					buf.WriteByte('\n')
-				} else {
-					buf.WriteByte(' ')
-				}
+	if x := l.extrasRO(); x.Pieces != nil && len(x.Pieces.Texts) > 1 {
+		if x.Pieces.BigQueryPrefixes != nil {
+			if writeBigQueryLiteralChunks(buf, text, x.Pieces) {
+				return
 			}
-			piece.Value = s
-			piece.writeStringSQL(buf)
+		} else if (x.Prefix == "" || isCharsetIntroducer(x.Prefix)) && strings.Join(x.Pieces.Texts, "") == text {
+			writeJoinedStringPieces(buf, l, x)
+			return
 		}
-		return
 	}
 	switch l.extrasRO().Prefix {
 	case "E", "e":
@@ -185,6 +175,25 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 		writeEscapedStringLiteral(buf, text)
 	}
 	buf.WriteByte('\'')
+}
+
+func writeJoinedStringPieces(buf *bytes.Buffer, l *LiteralValue, x *LiteralExtras) {
+	// A MySQL charset introducer (_binary 'a' 'b') applies to the
+	// whole run and is written once, before the first piece.
+	buf.WriteString(x.Prefix)
+	piece := LiteralValue{Type: l.Type}
+	piece.setFlags(l.escapeFlags())
+	for i, s := range x.Pieces.Texts {
+		if i > 0 {
+			if x.Pieces.OnLines {
+				buf.WriteByte('\n')
+			} else {
+				buf.WriteByte(' ')
+			}
+		}
+		piece.Value = s
+		piece.writeStringSQL(buf)
+	}
 }
 
 // writeBigQueryStringLiteral escapes s for a BigQuery single-quoted literal.

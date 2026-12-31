@@ -103,7 +103,14 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		if p.IsSQLServer() {
 			return "", 0, 0
 		}
+		if p.dialectTyped == dialect.BigQuery {
+			return "&", 3, 1
+		}
 		return "&", 2, 1
+	case models.TokenTypeCaret:
+		if p.dialectTyped == dialect.BigQuery {
+			return "^", 2, 1
+		}
 	case models.TokenTypeAtAt:
 		return "@@", 2, 1
 	case models.TokenTypeOverlap:
@@ -138,7 +145,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		switch p.peekTypeAt(1) {
 		case models.TokenTypeLt:
 			if p.nextAdjacent(1) {
-				return "<<", shiftPrec, 2
+				return "<<", p.warehouseShiftPrecedence(shiftPrec), 2
 			}
 		case models.TokenTypeArrow:
 			// a <-> b: the distance operator of pg_trgm and pgvector.
@@ -148,13 +155,13 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 	case models.TokenTypeGt:
 		if p.peekTypeAt(1) == models.TokenTypeGt && p.nextAdjacent(1) {
-			return ">>", shiftPrec, 2
+			return ">>", p.warehouseShiftPrecedence(shiftPrec), 2
 		}
 	// Single-token forms produced by the tokenizer.
 	case models.TokenTypeShiftLeft:
-		return "<<", shiftPrec, 1
+		return "<<", p.warehouseShiftPrecedence(shiftPrec), 1
 	case models.TokenTypeShiftRight:
-		return ">>", shiftPrec, 1
+		return ">>", p.warehouseShiftPrecedence(shiftPrec), 1
 	case models.TokenTypeSpaceship:
 		if p.pgOperators() {
 			return "<=>", 2, 1
@@ -372,10 +379,14 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 			return nil, err
 		}
 		binary := &ast.BinaryExpression{
-			Left:     left,
-			Operator: op,
-			Right:    right,
-			Pos:      opPos,
+			Left:       left,
+			Operator:   op,
+			Right:      right,
+			Pos:        opPos,
+			BitwiseXor: op == "^",
+		}
+		if binary.BitwiseXor {
+			binary.Extras = &ast.BinaryExtras{BigQueryXor: true}
 		}
 		left = binary
 		if cast, ok := right.(*ast.CastExpression); legacyJSONCast && ok {

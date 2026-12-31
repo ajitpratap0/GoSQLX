@@ -17,6 +17,12 @@ func TestWarehouseSyntaxRefusals(t *testing.T) {
 	}{
 		{keywords.DialectDuckDB, dPostgres, "CREATE VIEW v WITH (a = 1) AS SELECT 1", "DuckDB CREATE VIEW WITH"},
 		{keywords.DialectDuckDB, dBigQuery, "SELECT ARRAY_AGG(x ORDER BY ALL) FROM t", "ORDER BY ALL"},
+		{dBigQuery, dPostgres, "SELECT r'a' \"b\"", "adjacent STRING or BYTES literals"},
+		{dBigQuery, dMySQL, "SELECT `a\\`b` FROM t", "backtick-quoted identifier"},
+		{dBigQuery, dRedshift, "CREATE TABLE t (a STRUCT<b INT64 OPTIONS (description = 'x')>)", "STRUCT field OPTIONS"},
+		{dBigQuery, dRedshift, "SELECT STRING_AGG(x, ',' LIMIT 2) FROM t", "aggregate LIMIT"},
+		{dBigQuery, dPostgres, "SELECT ANY_VALUE(x HAVING MIN y) FROM t", "HAVING MIN"},
+		{dBigQuery, dSQLite, "SELECT a ^ b FROM t", "bitwise XOR operator ^"},
 		{dSQLite, dPostgres, "INSERT INTO t VALUES (1) ON CONFLICT (lower(a) COLLATE NOCASE ASC) DO NOTHING", "ON CONFLICT target ASC"},
 		{dSQLite, dBigQuery, "INSERT INTO t VALUES (1) ON CONFLICT (a DESC) DO NOTHING", "ON CONFLICT target DESC"},
 	} {

@@ -1967,6 +1967,9 @@ func (t *Tokenizer) scanBacktickFast() (string, Position, bool) {
 	start := p.Index
 	for p.Index < len(in) {
 		ch := in[p.Index]
+		if ch == '\\' && t.bigQueryLexing() {
+			return "", p, false
+		}
 		if ch == '`' {
 			if p.Index+1 < len(in) && in[p.Index+1] == '`' {
 				return "", p, false
@@ -1991,6 +1994,9 @@ func (t *Tokenizer) scanBacktickFast() (string, Position, bool) {
 // from t.pos (just past the opening backtick) and builds the value in
 // t.litBuf.
 func (t *Tokenizer) readBacktickIdentifierSlow(startPos Position) (models.Token, error) {
+	if t.bigQueryLexing() {
+		return t.readBigQueryBacktickSlow(startPos)
+	}
 	buf := &t.litBuf
 	buf.Reset()
 	for t.pos.Index < len(t.input) {

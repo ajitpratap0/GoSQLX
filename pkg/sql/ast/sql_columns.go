@@ -106,6 +106,8 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		buf.WriteString(" ")
 	}
 	switch c.Type {
+	case BigQueryColumnTypeClause:
+		writeExpr(buf, c.Expr)
 	case "NOT NULL", "UNIQUE", "PRIMARY KEY":
 		buf.WriteString(c.Type)
 		if c.Keyword == "NULLS NOT DISTINCT" || c.Keyword == "NULLS DISTINCT" {

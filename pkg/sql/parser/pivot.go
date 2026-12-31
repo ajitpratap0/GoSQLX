@@ -41,6 +41,8 @@ func renderQuotedIdent(tok models.Token) string {
 		return "[" + strings.ReplaceAll(tok.Value, "]", "]]") + "]"
 	case '"':
 		return "\"" + strings.ReplaceAll(tok.Value, "\"", "\"\"") + "\""
+	case models.QuoteBigQueryBacktick:
+		return ast.QuoteNameWith(tok.Value, ast.QuotedName(q))
 	case '`':
 		return "`" + strings.ReplaceAll(tok.Value, "`", "``") + "`"
 	}

@@ -158,7 +158,7 @@ func sourceSpelling(n Node, reset bool) bool {
 			set(&x.ColonEquals)
 		}
 	case *LiteralValue:
-		if x != nil && x.extras != nil && (x.extras.Pieces != nil || x.extras.BytesFirst) {
+		if x != nil && x.extras != nil && (x.extras.Pieces != nil && x.extras.Pieces.BigQueryPrefixes == nil || x.extras.BytesFirst) {
 			found = true
 			if reset {
 				// Copy on write: a tree copied for rendering shares the

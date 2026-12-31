@@ -60,10 +60,17 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	// further down takes the rest.
 	if t := p.currentToken.Token.Type; (t == models.TokenTypeSingleQuotedString || t == models.TokenTypeString) &&
 		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
+		if p.bigQueryStrings() && isBigQueryLiteralChunk(p.peekTypeAt(1)) {
+			return p.parseBigQueryLiteralChunks()
+		}
 		return p.parseStringLiteralExpr(), nil
 	}
 	if p.IsBigQuery() {
 		switch p.currentToken.Token.Type {
+		case models.TokenTypeSingleQuotedString, models.TokenTypeString, models.TokenTypeTripleSingleQuotedString, models.TokenTypeTripleDoubleQuotedString:
+			if isBigQueryLiteralChunk(p.peekTypeAt(1)) {
+				return p.parseBigQueryLiteralChunks()
+			}
 		case models.TokenTypeWith:
 			if p.peekTypeAt(1) == models.TokenTypeLParen {
 				return p.parseBigQueryWith()

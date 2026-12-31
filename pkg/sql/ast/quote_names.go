@@ -28,6 +28,7 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"sort"
 	"strings"
 	"unicode"
@@ -1598,6 +1599,9 @@ func writeDottedIdentifierStyle(buf *bytes.Buffer, name string, style rune) {
 func writeDelimitedIdentifier(buf *bytes.Buffer, name string, style rune) {
 	var open, closing byte
 	switch style {
+	case models.QuoteBigQueryBacktick:
+		writeBigQueryBacktick(buf, name)
+		return
 	case '`':
 		open, closing = '`', '`'
 	case '[':

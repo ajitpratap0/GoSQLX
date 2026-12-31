@@ -39,6 +39,8 @@ func OperatorNeedsRetarget(e Expression, target string) bool {
 				source := "mysql"
 				if x.XorAtAdditive {
 					source = "sqlserver"
+				} else if x.Extras != nil && x.Extras.BigQueryXor {
+					source = "bigquery"
 				}
 				if xorFamily(source) != xorFamily(target) {
 					return true

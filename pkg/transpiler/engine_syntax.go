@@ -1093,3 +1093,51 @@ func duckDBWarehouseSyntax(n ast.Node) string {
 	}
 	return ""
 }
+
+func bigQueryAggregateSyntax(f *ast.FunctionCall) string {
+	if x := f.Extras; x != nil {
+		switch {
+		case x.Limit != nil:
+			return "BigQuery " + f.Name + " aggregate LIMIT"
+		case x.Having != nil:
+			return "BigQuery " + f.Name + " aggregate HAVING " + x.HavingKind
+		case x.NullsInside != "":
+			return "BigQuery " + f.Name + " aggregate " + x.NullsInside
+		}
+	}
+	return ""
+}
+
+func bigQueryWarehouseSyntax(n ast.Node) string {
+	var escapedName bool
+	switch x := n.(type) {
+	case *ast.ColumnConstraint:
+		if x.Type == ast.BigQueryColumnTypeClause {
+			return "BigQuery STRUCT field OPTIONS, NOT NULL or COLLATE"
+		}
+	case *ast.LiteralValue:
+		if p := x.DialectExtras().Pieces; p != nil && p.BigQueryPrefixes != nil {
+			return "BigQuery adjacent STRING or BYTES literals"
+		}
+	case *ast.Identifier:
+		escapedName = x.Quotes.Style() == models.QuoteBigQueryBacktick
+	case *ast.AliasedExpression:
+		escapedName = x.AliasQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.TableReference:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick || x.AliasQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.FunctionCall:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.ColumnDef:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.CreateTableStatement:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.CreateViewStatement:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick
+	case *ast.CommonTableExpr:
+		escapedName = x.NameQuote.Style() == models.QuoteBigQueryBacktick
+	}
+	if escapedName {
+		return "BigQuery backslash escape in a backtick-quoted identifier"
+	}
+	return ""
+}

@@ -86,7 +86,11 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 	dataTypeStr := ""
 	if !attribute && !p.columnTypeOmitted() && !p.isDuckDBUntypedColumn() {
 		var err error
-		dataTypeStr, err = p.parseColumnType()
+		if p.dialectTyped == dialect.BigQuery && p.peekTypeAt(1) == models.TokenTypeLt && p.bigQueryAnnotatedColumnTypeAhead() {
+			err = p.parseBigQueryAnnotatedColumnType(colDef)
+		} else {
+			dataTypeStr, err = p.parseColumnType()
+		}
 		if err != nil {
 			return err
 		}

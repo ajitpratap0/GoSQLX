@@ -161,7 +161,7 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 		}
 		return q
 	}
-	keep := p.delimitedNameMustStayQuoted(p.currentToken.Token.Value, quote)
+	keep := quote == models.QuoteBigQueryBacktick || p.delimitedNameMustStayQuoted(p.currentToken.Token.Value, quote)
 	q = q.AppendPart(keep)
 	if keep && !q.HasStyle() {
 		q = q.WithStyle(quote)

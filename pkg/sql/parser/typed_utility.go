@@ -39,6 +39,10 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 		p.decodeRoutineBody(u, start, end, (*routineParser).postgresqlRoutine)
 		return nil, nil
 	}
+	if p.viewEnd != 0 && p.IsSQLServer() && p.tsqlCursorBodyAt(u.Kind, start) {
+		p.decodeRoutineBody(u, start, end, (*routineParser).tsqlCursorBody)
+		return nil, p.contextErr()
+	}
 	decode := p.typedVerbatimDecoder(u.Kind)
 	if decode == nil || end <= start {
 		return nil, nil

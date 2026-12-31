@@ -45,7 +45,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
-		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
+		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte|vendorTupleByte
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -53,7 +53,10 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			continue
 		}
 		if k&special != 0 {
-			return true
+			if k&vendorTupleByte == 0 || clickHouseTupleSuffix(sql[i+1:]) {
+				return true
+			}
+			continue
 		}
 		if i > 0 && vendorBytes[sql[i-1]]&vendorWordByte != 0 {
 			continue // inside a word
@@ -62,8 +65,10 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		for end < len(sql) && vendorBytes[sql[end]]&vendorWordByte != 0 {
 			end++
 		}
-		if vendorWord(sql[i:end], from) {
-			return true
+		if word := sql[i:end]; vendorWord(word, from) {
+			if from != dClickHouse || len(word) != 2 || word[0]|0x20 != 'a' || clickHouseAliasInList(sql[:i]) {
+				return true
+			}
 		}
 	}
 	return false
@@ -75,6 +80,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorTupleByte             // may precede the closing parenthesis of a ClickHouse tuple
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -91,7 +97,8 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcds", vendorFirstClickHouse)
+	mark("0123456789nivpcdsa", vendorFirstClickHouse)
+	mark("(,", vendorTupleByte)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -104,9 +111,11 @@ var vendorBytes = func() (t [256]uint8) {
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dClickHouse {
 		if word[0] <= '9' {
-			return strings.IndexByte(word, '_') > 0 // 1_000
+			return strings.IndexByte(word, '_') > 0 || len(word) >= 2 && word[0] == '0' && word[1]|0x20 == 'x'
 		}
 		switch len(word) {
+		case 2:
+			return strings.EqualFold(word, "as")
 		case 3:
 			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
@@ -309,6 +318,9 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 	case *ast.LiteralValue:
 		if v, ok := s.Value.(string); ok && (s.Type == "float" || s.Type == "int") {
+			if len(v) > 2 && v[0] == '0' && v[1]|0x20 == 'x' && s.Type == "float" {
+				return "hexadecimal floating-point literal"
+			}
 			if strings.EqualFold(v, "nan") || strings.EqualFold(v, "inf") {
 				return "ClickHouse " + v + " literal"
 			}
@@ -316,6 +328,8 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 				return "numeric literal with underscore separators"
 			}
 		}
+	default:
+		return clickHouseQueryExpressionSyntax(n, to)
 	}
 	return ""
 }

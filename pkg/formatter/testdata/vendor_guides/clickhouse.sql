@@ -161,3 +161,13 @@ WITH c AS (SELECT 1 SETTINGS max_threads = 1) SELECT * FROM c
 INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c SETTINGS max_threads = 1
 SELECT * FROM (SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1)
 INSERT INTO FUNCTION file('p_{_partition_id}.csv', 'CSV') PARTITION BY (a, b) VALUES (1, 2)
+SELECT (1 AS x) + x
+SELECT [1 AS a, a + 1]
+SELECT count() FROM t WHERE (a AS b) IN (1, 2)
+SELECT x LIKE ('a' AS y) FROM t
+SELECT ()
+SELECT ((1,), 2)
+SELECT tuple(1 AS a, a + 1 AS b)
+SELECT (1 AS a, a + 1 AS b), (3 AS `x y`,)
+SELECT 0x1.8p1, 0b101, 1_000.
+SELECT 0X1.P+2, 0x.8p-1, 0x1p0, 0x1_F.8p1, 0b1010_0101, 1_000.25e-2

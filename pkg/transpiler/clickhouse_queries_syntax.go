@@ -33,3 +33,53 @@ func clickHouseMapSettingsSyntax(settings []ast.QuerySetting) string {
 	}
 	return ""
 }
+
+// A comma or opening parenthesis followed by a close can end a one-member
+// or empty tuple. Let the syntax walk decide when a comment intervenes.
+func clickHouseTupleSuffix(sql string) bool {
+	for i := 0; i < len(sql); i++ {
+		switch sql[i] {
+		case ' ', '\t', '\r', '\n', '\f', '\v':
+			continue
+		case ')', '/', '-', '#':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// clickHouseAliasInList screens out ordinary SELECT aliases. Quotes with
+// escapes and comments are left for the syntax walk.
+func clickHouseAliasInList(prefix string) bool {
+	depth := 0
+	for i := len(prefix) - 1; i >= 0; i-- {
+		switch c := prefix[i]; c {
+		case ')', ']':
+			depth++
+		case '(', '[':
+			if depth == 0 {
+				return true
+			}
+			depth--
+		case '\'', '"', '`':
+			for i--; i >= 0 && prefix[i] != c; i-- {
+				if prefix[i] == '\\' {
+					return true
+				}
+			}
+			if i > 0 && prefix[i-1] == '\\' {
+				return true
+			}
+		case '#':
+			return true
+		case '-', '*', '/':
+			if i > 0 && (prefix[i-1] == '/' && c == '*' || prefix[i-1] == '*' && c == '/' ||
+				prefix[i-1] == '-' && c == '-') {
+				return true
+			}
+		}
+	}
+	return false
+}

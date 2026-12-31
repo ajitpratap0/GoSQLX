@@ -2398,6 +2398,13 @@ func (t *Tokenizer) readNumber(out *models.Token, buf []byte) error {
 				t.pos.Column++
 			}
 			t.readNumericDigits(base, separators)
+			if base == 16 && t.pos.Index < len(t.input) && t.dialect == keywords.DialectClickHouse {
+				if c := t.input[t.pos.Index]; c == '.' || c|0x20 == 'p' {
+					if ok, err := t.readClickHouseHexFloat(out, start, digits); ok {
+						return err
+					}
+				}
+			}
 			if digits == t.pos.Index {
 				if mysql {
 					t.scanIdentifierTail()

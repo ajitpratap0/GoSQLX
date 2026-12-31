@@ -140,9 +140,16 @@ func (p *Parser) pushNamedArgument() error {
 	return nil
 }
 
+func (p *Parser) mayFinishSpecialArg(quirky bool) bool {
+	return quirky || p.IsSnowflake() || p.duckDB() || p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse
+}
+
 // finishSpecialArg reads what may follow an argument of a Snowflake or DuckDB
 // call or of a function with quirky arguments, and returns the finished argument.
 func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.Expression) (ast.Expression, error) {
+	if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseExpressionAlias(arg)
+	}
 	if p.duckDB() && isStarArg(arg) && p.isStarModifierStart() {
 		// COLUMNS(* EXCLUDE (a)), struct_pack(t.* EXCLUDE (a))
 		var err error

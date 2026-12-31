@@ -78,3 +78,47 @@ func TestClickHouseQuerySettingsAndInsertTargetDialectGates(t *testing.T) {
 	rejectClickHouseQueryIn(t, "INSERT INTO t (c0.c1, n.a) VALUES (1, 2)",
 		keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric)
 }
+
+func TestClickHouseQueryExpressionForms(t *testing.T) {
+	tree := clickHouseQueryTree(t, "SELECT (1 AS x) + x, [1 AS a, a + 1], (), ((1,), 2), 0x1.8p1, 0b101, 1_000.").(*ast.SelectStatement)
+	left := tree.Columns[0].(*ast.BinaryExpression).Left.(*ast.ParenthesizedExpression)
+	alias := left.Expr.(*ast.AliasedExpression)
+	if !alias.Nested || alias.Alias != "x" || alias.Expr.(*ast.LiteralValue).SQL() != "1" {
+		t.Fatalf("unexpected parenthesized alias: %#v", alias)
+	}
+	array := tree.Columns[1].(*ast.ArrayConstructorExpression)
+	if len(array.Elements) != 2 || array.Elements[0].(*ast.AliasedExpression).Alias != "a" {
+		t.Fatalf("unexpected array elements: %#v", array.Elements)
+	}
+	if empty := tree.Columns[2].(*ast.TupleExpression); len(empty.Expressions) != 0 || empty.Single {
+		t.Fatalf("unexpected empty tuple: %#v", empty)
+	}
+	pair := tree.Columns[3].(*ast.TupleExpression)
+	elem := pair.Expressions[0].(*ast.TupleExpression)
+	if !elem.Single || len(elem.Expressions) != 1 || elem.Expressions[0].(*ast.LiteralValue).SQL() != "1" {
+		t.Fatalf("unexpected one-element tuple: %#v", elem)
+	}
+	for i, want := range []struct{ spelling, typ string }{{"0x1.8p1", "float"}, {"0b101", "int"}, {"1_000.", "float"}} {
+		lit := tree.Columns[i+4].(*ast.LiteralValue)
+		if lit.SQL() != want.spelling || lit.Type != want.typ {
+			t.Errorf("unexpected numeric literal: %#v", lit)
+		}
+	}
+}
+
+func TestClickHouseQueryExpressionDialectGates(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT (1 AS x) + x",
+		"SELECT [1 AS a, a + 1]",
+		"SELECT count() FROM t WHERE (a AS b) IN (1, 2)",
+		"SELECT x LIKE ('a' AS y) FROM t",
+		"SELECT ()",
+		"SELECT 0x1.8p1",
+	} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSnowflake, keywords.DialectGeneric)
+	}
+	rejectClickHouseQueryIn(t, "SELECT ((1,), 2)", keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectGeneric)
+	for _, sql := range []string{"SELECT 0x1p", "SELECT 0x.p1", "SELECT 0x.8p-", "SELECT (1 AS)"} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectClickHouse)
+	}
+}

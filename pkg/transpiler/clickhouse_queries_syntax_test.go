@@ -27,3 +27,16 @@ func TestClickHouseQuerySettingsAndInsertTargetRefusals(t *testing.T) {
 		wantRefusal(t, tt.sql, dClickHouse, dPostgres, tt.form)
 	}
 }
+
+func TestClickHouseQueryExpressionRefusals(t *testing.T) {
+	for _, tt := range []struct{ sql, form string }{
+		{"SELECT (1 AS x) + x", "AS alias inside an expression"},
+		{"SELECT (abs(1) AS x)", "AS alias inside an expression"},
+		{"SELECT [')' AS a, a + 'x']", "AS alias inside an expression"},
+		{"SELECT ()", "empty tuple literal"},
+		{"SELECT ((1,), 2)", "single-element tuple literal"},
+		{"SELECT 0x1.8p1, 0b101, 1_000.", "hexadecimal floating-point literal"},
+	} {
+		wantRefusal(t, tt.sql, dClickHouse, dPostgres, tt.form)
+	}
+}

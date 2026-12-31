@@ -634,7 +634,7 @@ func (l ListExpression) Children() []Node     { return nodifyExpressions(l.Value
 // Used in: WHERE (user_id, status) IN ((1, 'active'), (2, 'pending'))
 type TupleExpression struct {
 	Expressions []Expression
-	// Single records the comma of a DuckDB tuple of one value, (1,), without
+	// Single records the comma of a DuckDB or ClickHouse tuple of one value, (1,), without
 	// which (1) is the value itself.
 	Single bool
 }
@@ -830,6 +830,7 @@ type AliasedExpression struct {
 	AliasBare bool `astjson:"after=AliasLiteral"`
 	// AliasFirst reports DuckDB's prefix form, total: a + b.
 	AliasFirst bool `astjson:"after=AliasBare"`
+	Nested     bool // ClickHouse AS inside a parenthesized expression or expression list
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.

@@ -1,0 +1,69 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package parser
+
+import (
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+)
+
+// parseClickHouseExpressionAlias finishes an expression in a delimited list
+// (parentheses, an array literal or function arguments). A clause that
+// already owns its AS, such as SELECT or WITH, keeps parsing it itself.
+func (p *Parser) parseClickHouseExpressionAlias(expr ast.Expression) (ast.Expression, error) {
+	p.advance() // AS
+	if !p.isAliasAfterAS() {
+		return nil, p.expectedError("alias after AS")
+	}
+	alias := &ast.AliasedExpression{
+		Expr: expr, Alias: p.currentToken.Token.Value,
+		AliasQuote: p.aliasNameQuoteOf(p.currentIdentQuote()), Nested: true,
+	}
+	p.advance()
+	return alias, nil
+}
+
+func (p *Parser) parseClickHouseEmptyTuple() (ast.Expression, error) {
+	tuple := ast.GetTupleExpression()
+	p.noteExprDraw(tuple)
+	p.advance() // )
+	return p.parseCompositeIndirection(tuple)
+}
+
+// parseClickHouseTuple reads the remainder after the first member. The comma
+// of a one-member tuple distinguishes it from a parenthesized scalar.
+func (p *Parser) parseClickHouseTuple(first ast.Expression) (ast.Expression, error) {
+	tuple := ast.GetTupleExpression()
+	p.noteExprDraw(tuple)
+	tuple.Expressions = append(tuple.Expressions, first)
+	for p.matchType(models.TokenTypeComma) {
+		if len(tuple.Expressions) == 1 && p.isType(models.TokenTypeRParen) {
+			tuple.Single = true
+			break
+		}
+		elem, err := p.parseExpression()
+		if err == nil && p.isType(models.TokenTypeAs) {
+			elem, err = p.parseClickHouseExpressionAlias(elem)
+		}
+		if err != nil {
+			return nil, err
+		}
+		tuple.Expressions = append(tuple.Expressions, elem)
+	}
+	if !p.matchType(models.TokenTypeRParen) {
+		return nil, p.expectedError(")")
+	}
+	return p.parseCompositeIndirection(tuple)
+}

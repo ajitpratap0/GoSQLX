@@ -18,9 +18,12 @@ import "strings"
 
 // numericLiteralType returns the ast.LiteralValue Type of a number token:
 // "float" when it has a decimal point or an exponent, otherwise "int". A hex
-// literal (0x1E) is always "int": its E is a digit, not an exponent.
+// literal (0x1E) uses P for its exponent; E is a hex digit.
 func numericLiteralType(value string) string {
 	if len(value) > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X') {
+		if strings.ContainsAny(value, "pP") {
+			return "float"
+		}
 		return "int"
 	}
 	if strings.ContainsAny(value, ".eEdDfF") { // dD/fF: Oracle 1d, 1.5f

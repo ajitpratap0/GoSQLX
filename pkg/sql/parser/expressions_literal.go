@@ -372,14 +372,23 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			return p.parseCompositeIndirection(&ast.SubqueryExpression{Subquery: subquery, Pos: parenPos})
 		}
 
+		if p.isType(models.TokenTypeRParen) && p.dialectTyped == dialect.ClickHouse {
+			return p.parseClickHouseEmptyTuple()
+		}
 		// Regular parenthesized expression - could be tuple (a, b, c) or single (expr)
 		expr, err := p.parseExpression()
+		if err == nil && p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+			expr, err = p.parseClickHouseExpressionAlias(expr)
+		}
 		if err != nil {
 			return nil, err
 		}
 
 		// Check if this is a tuple (has comma after first expression)
 		if p.isType(models.TokenTypeComma) {
+			if p.dialectTyped == dialect.ClickHouse {
+				return p.parseClickHouseTuple(expr)
+			}
 			// This is a tuple expression (col1, col2, ...)
 			tuple := ast.GetTupleExpression()
 			p.noteExprDraw(tuple)

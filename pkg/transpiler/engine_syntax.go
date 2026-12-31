@@ -472,6 +472,25 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 	}
 }
 
+// clickHouseQueryExpressionSyntax checks forms that look like ordinary aliases
+// or rows once the source dialect is taken away.
+func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch e := n.(type) {
+	case *ast.AliasedExpression:
+		if e.Nested {
+			return "ClickHouse AS alias inside an expression"
+		}
+	case *ast.TupleExpression:
+		if len(e.Expressions) == 0 {
+			return "ClickHouse empty tuple literal"
+		}
+		if e.Single && to != keywords.DialectDuckDB {
+			return "ClickHouse single-element tuple literal"
+		}
+	}
+	return ""
+}
+
 // A comma before the first explicit JOIN adds a table. A later comma is
 // recorded on the join itself. Explicit joins can stay parenthesized.
 func commaJoinGroup(g *ast.JoinGroup) bool {

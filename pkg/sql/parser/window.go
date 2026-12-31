@@ -90,7 +90,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			if form == argPlain && err == nil {
 				arg, err = p.parseExpression()
 			}
-			if err == nil && (quirky || p.IsSnowflake() || p.duckDB()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
+			if err == nil && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) && p.mayFinishSpecialArg(quirky) {
 				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)
 			}
 			if err != nil {

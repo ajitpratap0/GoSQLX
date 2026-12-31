@@ -547,6 +547,12 @@ func (p *Parser) parseBracketArrayLiteral() (*ast.ArrayConstructorExpression, er
 			if err != nil {
 				return nil, err
 			}
+			if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+				elem, err = p.parseClickHouseExpressionAlias(elem)
+				if err != nil {
+					return nil, err
+				}
+			}
 			arrayExpr.Elements = append(arrayExpr.Elements, elem)
 
 			if p.isType(models.TokenTypeComma) {

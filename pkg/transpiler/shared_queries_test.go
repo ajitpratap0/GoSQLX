@@ -14,6 +14,8 @@ func TestSharedQueryRefusals(t *testing.T) {
 		from, to  keywords.SQLDialect
 		sql, name string
 	}{
+		{dBigQuery, dOracle, "SELECT * FROM p PIVOT (SUM(a) FOR p.b IN (1))", "PIVOT FOR qualified"},
+		{dOracle, dSnowflake, "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1,2)))", "PIVOT FOR (column list)"},
 		{dPostgres, dMySQL, "SELECT * FROM (a JOIN b USING (id)) j", "alias after a parenthesized join"},
 		{dPostgres, dBigQuery, "SELECT * FROM t JOIN (a JOIN b USING (id)) AS j ON j.id=t.id", "alias after a parenthesized join"},
 		{dSQLServer, dPostgres, "SELECT {fn NOW()}", "ODBC"},

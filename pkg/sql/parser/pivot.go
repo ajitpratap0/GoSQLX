@@ -224,6 +224,9 @@ func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 		return clause, p.parseDuckDBPivotColumns(clause)
 	}
 
+	if p.dialectTyped == dialect.Oracle && p.isType(models.TokenTypeLParen) || p.dialectTyped.QualifiedPivot() && p.peekToken().Token.Type == models.TokenTypePeriod {
+		return clause, p.sharedPivotColumns(clause)
+	}
 	// Parse pivot column name
 	if !p.isIdentifier() {
 		return nil, p.expectedError("column name after FOR in PIVOT")

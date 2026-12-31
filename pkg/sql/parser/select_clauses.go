@@ -114,7 +114,10 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 	if err != nil {
 		return "", nil, nil, err
 	}
-	return tableName, tables, joins, nil
+	if len(joins) > 0 && p.dialectTyped == dialect.Oracle && (p.isPivotKeyword() || p.isUnpivotKeyword()) {
+		tables, joins, err = p.pivotJoinedTable(tables, joins)
+	}
+	return tableName, tables, joins, err
 }
 
 // parseTableListAndJoins parses what follows the first table reference of a

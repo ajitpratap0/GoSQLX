@@ -577,3 +577,6 @@ func (d Dialect) NestedJoinConditions() bool {
 func (d Dialect) ODBCEscapes() bool {
 	return d == MySQL || d == MariaDB || d == SQLServer
 }
+
+// QualifiedPivot permits a dotted column after PIVOT ... FOR.
+func (d Dialect) QualifiedPivot() bool { return d == Snowflake || d == BigQuery }

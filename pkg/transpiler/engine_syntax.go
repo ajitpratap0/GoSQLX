@@ -1078,7 +1078,22 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 func sharedQuerySyntax(n ast.Node, to dialect.Dialect) string {
 	switch s := n.(type) {
 	case *ast.TableReference:
+		if s.Pivot != nil && len(s.Pivot.Columns) > 0 {
+			switch s.Pivot.Columns[0].Column.(type) {
+			case *ast.TupleExpression, *ast.ParenthesizedExpression:
+				if to != dialect.Oracle {
+					return "PIVOT FOR (column list)"
+				}
+			case *ast.Identifier:
+				if !to.QualifiedPivot() {
+					return "PIVOT FOR qualified column"
+				}
+			}
+		}
 		if g := ast.TableRefJoinGroup(s); g != nil {
+			if g.Unwrapped && to != dialect.Oracle {
+				return "PIVOT or UNPIVOT after JOIN"
+			}
 			if s.Alias != "" && !to.JoinAlias() {
 				return "alias after a parenthesized join group"
 			}

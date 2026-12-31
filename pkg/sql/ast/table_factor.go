@@ -246,7 +246,8 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
-	ODBC bool // MySQL and MariaDB { OJ ... } escape
+	ODBC      bool // ODBC { OJ ... } escape
+	Unwrapped bool // joined input of an Oracle PIVOT or UNPIVOT
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -308,7 +309,7 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	if g.ODBC {
 		buf.WriteString("{ OJ ")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte('(')
 	}
 	writeOpenParens(buf, g.Joins)
@@ -321,7 +322,7 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	}
 	if g.ODBC {
 		buf.WriteString(" }")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte(')')
 	}
 }

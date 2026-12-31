@@ -188,7 +188,7 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw("FOR"))
-	if len(p.Columns) > 0 {
+	if len(p.Columns) > 0 && !p.InAny && p.InSubquery == nil {
 		for i := range p.Columns {
 			w.WriteByte(' ')
 			p.Columns[i].write(w, kw)
@@ -220,7 +220,11 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 // writePivotIn writes " column IN (values)".
 func writePivotIn(w textWriter, p *PivotClause, kw func(string) string) {
 	w.WriteByte(' ')
-	w.WriteString(QuotePivotColumn(p.PivotColumn))
+	if len(p.Columns) > 0 {
+		w.WriteString(exprSQL(p.Columns[0].Column))
+	} else {
+		w.WriteString(QuotePivotColumn(p.PivotColumn))
+	}
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
 	w.WriteString(" (")

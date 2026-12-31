@@ -50,6 +50,9 @@ func TestSharedQueryRejections(t *testing.T) {
 		d keywords.SQLDialect
 		q string
 	}{
+		{"oracle", "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1)))"},
+		{"sqlserver", "SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (x))"},
+		{"snowflake", "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1,2)))"},
 		{"mysql", "SELECT * FROM (a JOIN b USING (id)) j"},
 		{"sqlserver", "SELECT * FROM (a JOIN b ON a.i=b.i) AS j"},
 		{"postgresql", "SELECT {fn NOW()}"},
@@ -61,5 +64,20 @@ func TestSharedQueryRejections(t *testing.T) {
 			ast.ReleaseAST(tree)
 			t.Errorf("%s accepted %s", tc.d, tc.q)
 		}
+	}
+}
+func TestSharedQueryPivot(t *testing.T) {
+	s := sharedSelect(t, "oracle", "SELECT * FROM t JOIN u ON t.id=u.id PIVOT (SUM(a) FOR (b,c) IN (('x', 1) AS x1))")
+	ref := &s.From[0]
+	if ast.TableRefJoinGroup(ref).Joins[0].Condition == nil || len(ref.Pivot.Children()) != 3 {
+		t.Fatal("missing joined input or pivot children")
+	}
+	col := ref.Pivot.Columns[0]
+	if len(col.Column.(*ast.TupleExpression).Expressions) != 2 || col.InValues[0].(*ast.AliasedExpression).Alias != "x1" {
+		t.Fatal("missing pivot tuple")
+	}
+	s = sharedSelect(t, "bigquery", "SELECT * FROM p PIVOT (SUM(a) FOR p.b IN ('x'))")
+	if s.From[0].Pivot.Columns[0].Column.(*ast.Identifier).Table != "p" {
+		t.Fatal("missing qualifier")
 	}
 }

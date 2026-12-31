@@ -45,6 +45,9 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	src, dst := dialect.Dialect(from), dialect.Dialect(to)
+	if (src == dialect.Oracle || src == dialect.Snowflake) && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot") {
+		return true
+	}
 	if src.JoinAlias() && !dst.JoinAlias() && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "join") {
 		return true
 	}
@@ -138,7 +141,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			strings.EqualFold(word, "view") || strings.EqualFold(word, "copy")
 	case 5:
 		return strings.EqualFold(word, "range") || strings.EqualFold(word, "clone") ||
-			strings.EqualFold(word, "index") || strings.EqualFold(word, "model")
+			strings.EqualFold(word, "index") || strings.EqualFold(word, "model") || strings.EqualFold(word, "pivot")
 	case 6:
 		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop")
 	case 7:

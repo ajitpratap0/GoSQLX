@@ -1587,7 +1587,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	if g := ast.TableRefJoinGroup(t); g != nil {
 		if g.ODBC {
 			sb.WriteString(f.kw("{ OJ "))
-		} else {
+		} else if !g.Unwrapped {
 			sb.WriteString("(")
 		}
 		sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(g.Joins)))
@@ -1605,7 +1605,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		}
 		if g.ODBC {
 			sb.WriteString(" }")
-		} else {
+		} else if !g.Unwrapped {
 			sb.WriteString(")")
 		}
 	} else {

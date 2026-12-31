@@ -30,3 +30,10 @@ func appendRecordCollationChildren(nodes []Node, list *ColumnAliasList) []Node {
 	}
 	return nodes
 }
+
+// MarkPostgreSQLForms records that the parser encountered PostgreSQL syntax
+// that a translator must check before applying target-dialect rewrites.
+func (a *AST) MarkPostgreSQLForms() { a.writableTail().postgresForms = true }
+
+// HasPostgreSQLForms reports the parser's annotation for dialect translation.
+func (a *AST) HasPostgreSQLForms() bool { return a.tail != nil && a.tail.postgresForms }

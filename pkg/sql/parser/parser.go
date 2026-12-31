@@ -182,7 +182,7 @@ func (p *Parser) Reset() {
 	p.strict = false
 	p.pipesAsConcat = false
 	p.legacyShapes = false
-	p.skipFormChecks = false
+	p.formFlags = 0
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
@@ -373,7 +373,7 @@ func WithLegacyExpressionShapes() ParserOption {
 // reports procedural code. Use it where that report is not needed: the check
 // reads each of those statements a second time. The linter uses it.
 func WithoutStatementChecks() ParserOption {
-	return func(p *Parser) { p.skipFormChecks = true }
+	return func(p *Parser) { p.formFlags |= skipStatementChecks }
 }
 
 // Dialect returns the SQL dialect configured for this parser.
@@ -565,9 +565,8 @@ type Parser struct {
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
-	// skipFormChecks is the opt-in set by WithoutStatementChecks. It sits
-	// here to use the padding.
-	skipFormChecks bool
+	// formFlags holds the statement-check option and parse annotations.
+	formFlags parseFormFlags
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See enterTokenView.
@@ -655,6 +654,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.formFlags &= ^postgresExtendedForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -708,8 +708,8 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.formFlags&postgresExtendedForms != 0 {
+		p.writeParseAnnotations(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
@@ -930,6 +930,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.formFlags &= ^postgresExtendedForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -986,8 +987,8 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.formFlags&postgresExtendedForms != 0 {
+		p.writeParseAnnotations(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil

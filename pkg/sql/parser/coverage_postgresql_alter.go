@@ -6,6 +6,7 @@ package parser
 import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 
 func (p *Parser) postgresAlterOf(op *ast.AlterTableOperation, not bool) (*ast.AlterTableOperation, error) {
+	p.markPostgreSQLForm()
 	p.advance() // OF or NOT
 	if not {
 		p.advance() // OF

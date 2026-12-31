@@ -251,3 +251,5 @@ MERGE INTO ONLY (app.t) USING (a LEFT JOIN b USING (id)) AS j ON t.id = j.id WHE
 MERGE INTO t* USING f() AS x(a int) ON t.a = x.a WHEN NOT MATCHED THEN INSERT OVERRIDING SYSTEM VALUE VALUES (x.a)
 ALTER TABLE IF EXISTS app.t OF app."MyType", ADD COLUMN e int4
 ALTER TABLE t NOT OF, ADD COLUMN f int4
+SELECT OPERATOR(pg_catalog.@) -5, OPERATOR("My.Schema".@@) b FROM t ORDER BY b USING OPERATOR("My.Schema".~<~)
+SELECT a ~~* ANY (ARRAY['x%', 'y%']), b <<% ALL (SELECT c FROM u), a ^@ SOME (ARRAY['z']) FROM t

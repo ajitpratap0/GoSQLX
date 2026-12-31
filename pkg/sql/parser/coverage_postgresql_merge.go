@@ -14,6 +14,7 @@ func (p *Parser) postgresMergeTarget() (*ast.TableReference, error) {
 	only := p.isWord("ONLY")
 	parenthesized := false
 	if only {
+		p.markPostgreSQLForm()
 		p.advance()
 		parenthesized = p.matchType(models.TokenTypeLParen)
 	}
@@ -28,6 +29,7 @@ func (p *Parser) postgresMergeTarget() (*ast.TableReference, error) {
 		}
 		tableModifiers(ref).OnlyParenthesized = true
 	} else if !only && p.matchType(models.TokenTypeMul) {
+		p.markPostgreSQLForm()
 		tableModifiers(ref).InheritStar = true
 	}
 	return ref, nil
@@ -49,6 +51,7 @@ func (p *Parser) postgresMergeSource() (ast.TableReference, error) {
 	if len(joins) == 0 {
 		return first, nil
 	}
+	p.markPostgreSQLForm()
 	return ast.TableReference{Modifiers: &ast.TableModifiers{Group: &ast.JoinGroup{
 		Tables: []ast.TableReference{first}, Joins: joins, Unparenthesized: true,
 	}}}, nil

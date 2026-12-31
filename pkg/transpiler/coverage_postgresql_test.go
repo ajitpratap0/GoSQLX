@@ -100,3 +100,16 @@ func TestCoveragePostgreSQLMergeAndAlterRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestCoveragePostgreSQLQualifiedAndQuantifiedOperatorRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		`SELECT OPERATOR("My.Schema".@@) b FROM t`:                   `OPERATOR("My.Schema".@@) prefix operator`,
+		`SELECT a FROM t ORDER BY a USING OPERATOR("My.Schema".~<~)`: `ORDER BY USING OPERATOR("My.Schema".~<~)`,
+		`SELECT a <+> ANY (ARRAY[1, 2]) FROM t`:                      "<+> ANY operator",
+	} {
+		_, err := Transpile(sql, dPostgres, dMySQL)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want refusal naming %s", sql, err, want)
+		}
+	}
+}

@@ -311,6 +311,9 @@ type ColumnAliasList struct {
 	UsingAlias      string
 	UsingAliasQuote NameQuote
 
+	// AnonymousRecord marks AS (typed columns) with no table alias.
+	AnonymousRecord bool
+
 	Names []string
 	// Types holds a column type per name for PostgreSQL record-returning
 	// functions (jsonb_to_recordset(j) AS t(a int, b text)); nil otherwise.
@@ -332,73 +335,7 @@ func (t TableReference) TokenLiteral() string {
 	}
 	return "subquery"
 }
-func (t TableReference) Children() []Node {
-	var nodes []Node
-	if t.Subquery != nil {
-		nodes = append(nodes, t.Subquery)
-	}
-	if t.SetSubquery != nil {
-		nodes = append(nodes, t.SetSubquery)
-	}
-	if t.TableFunc != nil {
-		nodes = append(nodes, t.TableFunc)
-	}
-	if t.TimeTravel != nil {
-		nodes = append(nodes, t.TimeTravel)
-	}
-	if t.Pivot != nil {
-		nodes = append(nodes, t.Pivot)
-	}
-	if t.Unpivot != nil {
-		nodes = append(nodes, t.Unpivot)
-	}
-	if t.MatchRecognize != nil {
-		nodes = append(nodes, t.MatchRecognize)
-	}
-	if t.ForSystemTime != nil {
-		nodes = append(nodes, t.ForSystemTime)
-	}
-	if m := t.Modifiers; m != nil {
-		for i := range m.RowsFrom {
-			if m.RowsFrom[i].Function != nil {
-				nodes = append(nodes, m.RowsFrom[i].Function)
-			}
-		}
-		if m.TableSample != nil {
-			nodes = append(nodes, m.TableSample)
-		}
-		if m.Sample != nil {
-			nodes = append(nodes, m.Sample)
-		}
-		if m.Flashback != nil {
-			nodes = append(nodes, m.Flashback)
-		}
-		if m.PartitionFor != nil {
-			nodes = append(nodes, m.PartitionFor)
-		}
-		for _, e := range m.QueryPartition {
-			nodes = append(nodes, e)
-		}
-	}
-	if t.modifiersRO().Values != nil {
-		nodes = append(nodes, t.modifiersRO().Values)
-	}
-	if d := t.modifiersRO().dialectTable(); d.Pipe != nil {
-		nodes = append(nodes, d.Pipe)
-	} else if d.Query != nil {
-		nodes = append(nodes, d.Query)
-	}
-	if g := t.Modifiers; g != nil && g.Group != nil {
-		nodes = append(nodes, g.Group)
-	}
-	if t.Modifiers != nil {
-		for _, item := range t.Modifiers.RowsFrom {
-			nodes = appendRecordCollationChildren(nodes, item.Columns)
-		}
-	}
-	nodes = appendRecordCollationChildren(nodes, t.ColumnAliases)
-	return nodes
-}
+func (t TableReference) Children() []Node { return t.appendChildren(nil) }
 
 // OrderByExpression represents an ORDER BY clause element with direction and NULL ordering
 type OrderByExpression struct {

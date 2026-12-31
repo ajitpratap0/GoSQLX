@@ -19,7 +19,11 @@ var postgresEmptyProjectionFollowers = newTokenTypeSet(
 // postgresEmptyProjection is used only before reading the first SELECT
 // target. DISTINCT requires a target list, and a comma cannot start one.
 func (p *Parser) postgresEmptyProjection(distinct bool) bool {
-	return !distinct && (postgresEmptyProjectionFollowers.has(p.currentToken.Token.Type) || p.isWindowClauseKeyword())
+	if distinct || !postgresEmptyProjectionFollowers.has(p.currentToken.Token.Type) && !p.isWindowClauseKeyword() {
+		return false
+	}
+	p.markPostgreSQLForm()
+	return true
 }
 
 func (p *Parser) postgresWithValues(with *ast.WithClause) (ast.Statement, error) {
@@ -27,6 +31,7 @@ func (p *Parser) postgresWithValues(with *ast.WithClause) (ast.Statement, error)
 	if err != nil {
 		return nil, err
 	}
+	p.markPostgreSQLForm()
 	v.With = with
 	stmt, err := p.parseSetOperationChain(v, false)
 	if err != nil {
@@ -46,6 +51,7 @@ func (p *Parser) postgresJoinGroupAlias(tables []ast.TableReference, joins []ast
 	if !p.isTableAliasToken() || p.isJoinKeyword() || p.isWindowClauseKeyword() {
 		return ref, p.expectedError("alias after joined table")
 	}
+	p.markPostgreSQLForm()
 	ref.Alias, ref.AliasQuote = p.currentToken.Token.Value, p.currentNameQuote()
 	p.advance()
 	err := p.parseTableColumnAliases(&ref)
@@ -100,6 +106,7 @@ func (p *Parser) postgresRecordColumns() (*ast.ColumnAliasList, error) {
 	if !p.matchType(models.TokenTypeRParen) {
 		return nil, p.expectedError(") after record definition")
 	}
+	p.markPostgreSQLForm()
 	return list, nil
 }
 
@@ -107,7 +114,9 @@ func (p *Parser) postgresAnonymousRecord(ref *ast.TableReference) error {
 	p.advance() // AS
 	var err error
 	ref.ColumnAliases, err = p.postgresRecordColumns()
-	ref.AliasAS = true
+	if ref.ColumnAliases != nil {
+		ref.ColumnAliases.AnonymousRecord = true
+	}
 	return err
 }
 

@@ -63,6 +63,10 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			sql = strings.ReplaceAll(sql, lowerSyntax(op), cased)
 		}
 		return sql
+	case *ast.QualifiedSortExpression:
+		copy := *v
+		copy.Expr = c.expr(v.Expr)
+		return c.result(&copy)
 	case *ast.PrefixOperatorExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)

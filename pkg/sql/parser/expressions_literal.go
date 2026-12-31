@@ -99,15 +99,12 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		}, nil
 	}
 
-	if postgresPrefixTypes.has(p.currentToken.Token.Type) && p.dialectTyped == dialect.PostgreSQL {
-		if expr, ok, err := p.postgresPrefixExpression(); ok {
-			return expr, err
-		}
-	}
-
 	// Bitwise NOT (~a: MySQL, PostgreSQL, SQL Server, SQLite) and MySQL's !a,
 	// a synonym of NOT with a higher precedence.
 	if p.isType(models.TokenTypeTilde) || (p.isType(models.TokenTypeExclamationMark) && p.isMySQLFamily()) {
+		if p.dialectTyped == dialect.PostgreSQL {
+			return p.postgresPrefixExpression()
+		}
 		unaryPos := p.currentLocation()
 		op := ast.PGBitwiseNot
 		if p.isType(models.TokenTypeExclamationMark) {
@@ -121,22 +118,8 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return &ast.UnaryExpression{Operator: op, Expr: expr, Pos: unaryPos}, nil
 	}
 
-	// PostgreSQL prefix operators |/ (square root), ||/ (cube root), !! (factorial)
-	// and @ (absolute value).
-	if pgPrefixOperatorTypes.has(p.currentToken.Token.Type) {
-		if op, n := p.pgPrefixOperator(); n > 0 {
-			unaryPos := p.currentLocation()
-			for range n {
-				p.advance() // Consume the operator token(s)
-			}
-			// These are "any other operator" in PostgreSQL, which binds looser
-			// than + and -: |/ a + 1 is |/ (a + 1).
-			expr, err := p.parseOtherOperatorOperand()
-			if err != nil {
-				return nil, err
-			}
-			return &ast.UnaryExpression{Operator: op, Expr: expr, Pos: unaryPos}, nil
-		}
+	if postgresPrefixTypes.has(p.currentToken.Token.Type) && p.dialectTyped == dialect.PostgreSQL {
+		return p.postgresPrefixExpression()
 	}
 
 	// MySQL / MariaDB BINARY expr: casts the operand to a binary string.
@@ -824,45 +807,6 @@ func (p *Parser) isQualifiedNamePart() bool {
 		p.isSnowflakePositionalColumn()
 }
 
-// pgPrefixOperator reports the PostgreSQL prefix operator that starts at the
-// current token and how many tokens it spans (0 when there is none): |/ and
-// ||/ are tokenized as two tokens and !! as two.
-func (p *Parser) pgPrefixOperator() (ast.UnaryOperator, int) {
-	switch p.currentToken.Token.Type {
-	case models.TokenTypePipe:
-		if p.peekTypeAt(1) == models.TokenTypeDiv && p.nextAdjacent(1) && p.IsPostgreSQL() {
-			return ast.PGSquareRoot, 2
-		}
-	case models.TokenTypeStringConcat:
-		if p.peekTypeAt(1) == models.TokenTypeDiv && p.nextAdjacent(1) && p.IsPostgreSQL() {
-			return ast.PGCubeRoot, 2
-		}
-	case models.TokenTypeExclamationMark:
-		if p.peekTypeAt(1) == models.TokenTypeExclamationMark && p.nextAdjacent(1) && p.IsPostgreSQL() {
-			return ast.PGPrefixFactorial, 2
-		}
-	case models.TokenTypeAtSign:
-		// PostgreSQL lexes "@" followed directly by operator characters as
-		// one longer operator ("@-@", "@-"), not as abs of a signed operand.
-		if p.IsPostgreSQL() && !(p.nextAdjacent(1) && startsWithOperatorChar(p.peekAt(1).Token.Value)) {
-			return ast.PGAbs, 1
-		}
-	}
-	return 0, 0
-}
-
-// pgPrefixOperatorTypes holds the token types that can start a PostgreSQL
-// prefix operator; parsePrimaryExpression screens on it before calling
-// pgPrefixOperator.
-var pgPrefixOperatorTypes = newTokenTypeSet(models.TokenTypePipe, models.TokenTypeStringConcat,
-	models.TokenTypeExclamationMark, models.TokenTypeAtSign)
-
-// startsWithOperatorChar reports whether v begins with a character that
-// PostgreSQL accepts inside an operator name.
-func startsWithOperatorChar(v string) bool {
-	return v != "" && strings.IndexByte("+-*/<>=~!@#%^&|?`", v[0]) >= 0
-}
-
 // mysqlDollarQuoteRefusal rejects $$..$$ as a value in MySQL and MariaDB. It
 // delimits only a routine body there (MySQL JavaScript programs); elsewhere
 // $$x$$ is at most a column name (MariaDB, MySQL 8.0), never the string x.
@@ -1259,6 +1203,12 @@ func (p *Parser) parseIdentifierLedForm() (expr ast.Expression, ok bool, err err
 		if p.peekTypeAt(1) == models.TokenTypeFor && p.IsPostgreSQL() && p.isWord("COLLATION") {
 			expr, err = p.parsePostgresCollationFor()
 			return expr, true, err
+		}
+	case len("OPERATOR"):
+		if p.peekTypeAt(1) == models.TokenTypeLParen && p.IsPostgreSQL() {
+			if expr, ok, err = p.postgresQualifiedPrefix(); ok {
+				return expr, true, err
+			}
 		}
 	case len("NAN"):
 		if p.IsClickHouse() && p.isClickHouseFloatWord() {

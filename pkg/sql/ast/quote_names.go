@@ -990,7 +990,10 @@ func customOperatorIsSafe(op *CustomBinaryOperator) bool {
 	}
 	for i, p := range op.Parts {
 		if i == len(op.Parts)-1 {
-			return IsOperatorText(p) && !strings.ContainsAny(p, " ()")
+			return dialect.IsPostgreSQLOperatorName(p)
+		}
+		if i < len(op.Quotes) && op.Quotes[i].Part(0) {
+			continue
 		}
 		if p == "" || !isBareNameChars(p, false) {
 			return false

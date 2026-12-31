@@ -1084,7 +1084,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			p.advance()
 		} else if p.isType(models.TokenTypeUsing) && p.IsPostgreSQL() {
 			var err error
-			if entry.UsingOperator, err = p.readPostgresSortOperator(); err != nil {
+			if err = p.readPostgresSortOperator(&entry); err != nil {
 				p.orderDrop(base)
 				return nil, err
 			}

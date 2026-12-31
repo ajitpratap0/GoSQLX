@@ -1209,6 +1209,7 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 			stmt.SetSourceDots(p.recoverNameDots(from))
 		}
 		if p.isType(models.TokenTypeLParen) && p.IsPostgreSQL() {
+			p.markPostgreSQLForm()
 			if err := p.parseCreateTableElements(stmt); err != nil {
 				return true, err
 			}

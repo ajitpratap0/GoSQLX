@@ -394,6 +394,7 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error {
 	p.advance() // Consume (
 	if p.isType(models.TokenTypeRParen) && p.IsPostgreSQL() {
+		p.markPostgreSQLForm()
 		stmt.EmptyColumns = true
 		p.advance()
 		return nil

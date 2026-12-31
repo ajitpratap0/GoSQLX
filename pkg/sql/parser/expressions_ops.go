@@ -119,6 +119,9 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		return "#", 2, 1
 	case models.TokenTypeCaretAt:
 		if p.pgOperators() {
+			if p.dialectTyped == dialect.PostgreSQL {
+				p.markPostgreSQLForm()
+			}
 			return "^@", 2, 1
 		}
 	case models.TokenTypeTilde, models.TokenTypeTildeAsterisk,
@@ -169,10 +172,12 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 	case models.TokenTypeAtSign, models.TokenTypeExclamationMark, models.TokenTypeDoubleEq:
 		if p.dialectTyped == dialect.PostgreSQL {
+			p.markPostgreSQLForm()
 			return p.currentToken.Token.Value, 2, 1
 		}
 	case models.TokenTypeCustomBinaryOperator:
 		if p.dialectTyped == dialect.PostgreSQL {
+			p.markPostgreSQLForm()
 			return p.currentToken.Token.Value, 2, 1
 		}
 		switch v := p.currentToken.Token.Value; v {
@@ -369,6 +374,17 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		op, prec, n := p.bitwiseOperator()
 		if n == 0 || prec < minPrec {
 			return left, nil
+		}
+		if p.dialectTyped == dialect.PostgreSQL && p.postgresOperatorQuantifier(n) {
+			p.markPostgreSQLForm()
+			for range n {
+				p.advance()
+			}
+			left, err = p.parseQuantifiedComparison(left, op)
+			if err != nil {
+				return nil, err
+			}
+			continue
 		}
 		legacyJSONCast := p.legacyShapes && p.IsPostgreSQL() && p.isJSONOperator()
 		opPos := p.currentLocation()

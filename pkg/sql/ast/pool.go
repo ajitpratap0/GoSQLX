@@ -1071,6 +1071,7 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	op.OfType = nil
 	if op.Type == SetDefaultCollate {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
@@ -1097,6 +1098,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Operation = nil
 	stmt.IfExists = false
 	stmt.Only = false
+	stmt.InheritStar = false
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
 	stmt.Wait = ""

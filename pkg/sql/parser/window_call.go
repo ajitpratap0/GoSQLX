@@ -251,7 +251,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 			item.Ascending = false
 			p.advance() // Consume DESC
 		} else if p.isType(models.TokenTypeUsing) && p.IsPostgreSQL() {
-			if item.UsingOperator, err = p.readPostgresSortOperator(); err != nil {
+			if err = p.readPostgresSortOperator(&item); err != nil {
 				return nil, err
 			}
 		}

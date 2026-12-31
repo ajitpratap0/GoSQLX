@@ -179,7 +179,7 @@ func (f *utilityForm) isKind(kind string) bool {
 // unchecked is the value of the Unchecked field of a statement of that kind
 // kept as written from tokens [start, end).
 func (p *Parser) unchecked(kind string, start, end int) bool {
-	return !p.skipFormChecks && !p.utilityChecked(kind, start, end)
+	return p.formFlags&skipStatementChecks == 0 && !p.utilityChecked(kind, start, end)
 }
 
 // utilityChecked reports whether tokens [start, end) are, as a whole, one of

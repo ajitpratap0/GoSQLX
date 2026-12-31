@@ -806,7 +806,10 @@ func (c CastExpression) Children() []Node {
 		return nil
 	}
 	if c.Interval != nil {
-		return []Node{c.Expr, c.Interval}
+		nodes := []Node{c.Expr}
+		nodes = appendExprChild(nodes, c.ConversionDefault)
+		nodes = appendExprChild(nodes, c.Format)
+		return append(nodes, c.Interval)
 	}
 	if c.ConversionDefault != nil {
 		if c.Format != nil {

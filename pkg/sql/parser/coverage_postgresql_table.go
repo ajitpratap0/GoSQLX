@@ -14,6 +14,7 @@ func (p *Parser) postgresColumnStorage(c *ast.ColumnConstraint) (bool, error) {
 	if mode == "" {
 		return false, p.expectedError("PLAIN, EXTERNAL, EXTENDED, MAIN, or DEFAULT after STORAGE")
 	}
+	p.markPostgreSQLForm()
 	c.Type, c.Value = "STORAGE", mode
 	p.advance()
 	return true, nil
@@ -30,6 +31,7 @@ func (p *Parser) postgresOptionNumber(opt *ast.TableOption) error {
 	if !p.isType(models.TokenTypeNumber) {
 		return p.expectedError("numeric option value")
 	}
+	p.markPostgreSQLForm()
 	opt.ValueKind = ast.TableOptionNumeric
 	opt.Value = text + p.currentToken.Token.Value
 	p.advance()

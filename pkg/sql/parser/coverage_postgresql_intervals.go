@@ -52,6 +52,7 @@ func (p *Parser) postgresIntervalTypeModifier() (ast.IntervalTypeModifier, error
 		if !p.isType(models.TokenTypeNumber) || err != nil || value > 6 {
 			return m, p.expectedError("interval precision from 0 to 6")
 		}
+		p.markPostgreSQLForm()
 		m.Precision = precision
 		p.advance()
 		if !p.matchType(models.TokenTypeRParen) {
@@ -74,6 +75,7 @@ func (p *Parser) postgresIntervalCast() (*ast.IntervalTypeModifier, error) {
 	if err != nil || m.From == ast.IntervalNoField {
 		return nil, err
 	}
+	p.markPostgreSQLForm()
 	return &m, nil
 }
 
@@ -91,5 +93,6 @@ func (p *Parser) parsePostgresCollationFor() (ast.Expression, error) {
 	if !p.matchType(models.TokenTypeRParen) {
 		return nil, p.expectedError(") after COLLATION FOR expression")
 	}
+	p.markPostgreSQLForm()
 	return &ast.CollationForExpression{Expr: expr, Pos: pos}, nil
 }

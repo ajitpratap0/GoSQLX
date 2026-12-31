@@ -259,6 +259,9 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t.Format != nil {
 			dst = append(dst, t.Format)
 		}
+		if t.Interval != nil {
+			dst = append(dst, t.Interval)
+		}
 		return dst
 
 	case *IntervalExpression:
@@ -620,6 +623,14 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)
+	}
+	if t.Modifiers != nil {
+		for _, item := range t.Modifiers.RowsFrom {
+			dst = appendRecordCollationChildren(dst, item.Columns)
+		}
+	}
+	if t.ColumnAliases != nil {
+		dst = appendRecordCollationChildren(dst, t.ColumnAliases)
 	}
 	return dst
 }

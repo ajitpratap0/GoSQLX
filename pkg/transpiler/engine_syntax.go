@@ -1085,7 +1085,23 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 			return s.Operator + " operator"
 		}
 	case *ast.PrefixOperatorExpression:
-		return s.Operator + " prefix operator"
+		return s.TokenLiteral() + " prefix operator"
+	case *ast.QualifiedSortExpression:
+		if s.Operator != nil {
+			return "ORDER BY USING " + s.Operator.String()
+		}
+	case *ast.AnyExpression:
+		if postgresNewOperator(s.Operator) {
+			return s.Operator + " ANY operator"
+		}
+	case *ast.AllExpression:
+		if postgresNewOperator(s.Operator) {
+			return s.Operator + " ALL operator"
+		}
+	case *ast.AnyAllExpression:
+		if postgresNewOperator(s.Operator) {
+			return s.Operator + " " + s.Quantifier + " operator"
+		}
 	case *ast.SelectStatement:
 		if len(s.Columns) == 0 {
 			return "SELECT with an empty target list"
@@ -1144,6 +1160,9 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 	case *ast.CreateMaterializedViewStatement:
 		if s.AccessMethod != nil {
 			return "CREATE MATERIALIZED VIEW USING"
+		}
+		if len(s.Options) != 0 && s.Options[0].Name == "WITH" {
+			return "CREATE MATERIALIZED VIEW WITH storage parameters"
 		}
 	case *ast.CreateTableStatement:
 		if _, ok := s.AsQuery.(*ast.PreparedExecuteStatement); ok {

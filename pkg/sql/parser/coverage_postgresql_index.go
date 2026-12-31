@@ -18,6 +18,7 @@ func (p *Parser) parsePostgresIndexClass(allowParameters bool) (*ast.IndexOperat
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "operator class name")
 	}
+	p.markPostgreSQLForm()
 	class := &ast.IndexOperatorClass{Name: name, Quote: quote}
 	if p.hasLostDelimiter != noted {
 		class.Dots = p.recoverNameDots(start)

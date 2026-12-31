@@ -419,7 +419,7 @@ func quotedReaderKind(tkz *Tokenizer) string {
 		return ""
 	case r == '"' || isUnicodeQuote(r):
 		return "ident"
-	case r == '`':
+	case r == '`' && (!tkz.postgresOperators || tkz.legacyLexing):
 		return "backtick"
 	case r == '\'' || r == '‘' || r == '’' || r == '«' || r == '»':
 		return "string"

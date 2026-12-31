@@ -54,6 +54,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		stmt.SetNameDots(p.recoverNameDots(from))
 	}
 	if p.isType(models.TokenTypeMul) && p.IsPostgreSQL() && !stmt.Only {
+		p.markPostgreSQLForm()
 		stmt.InheritStar = true
 		p.advance()
 	}

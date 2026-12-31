@@ -36,6 +36,7 @@ func (p *Parser) parsePostgresPreparedExecute() (*ast.PreparedExecuteStatement, 
 	if !p.isIdentifier() && !p.isNonReservedKeyword() {
 		return nil, p.expectedError("prepared statement name")
 	}
+	p.markPostgreSQLForm()
 	execute := &ast.PreparedExecuteStatement{
 		Name: &ast.Ident{Name: p.currentToken.Token.Value, Quote: p.currentNameQuote()},
 	}
@@ -64,6 +65,7 @@ func (p *Parser) postgresMaterializedViewOptions(s *ast.CreateMaterializedViewSt
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
 			return p.expectedError("table access method after USING")
 		}
+		p.markPostgreSQLForm()
 		s.AccessMethod = &ast.Ident{Name: p.currentToken.Token.Value, Quote: p.currentNameQuote()}
 		p.advance()
 	}
@@ -74,6 +76,7 @@ func (p *Parser) postgresMaterializedViewOptions(s *ast.CreateMaterializedViewSt
 		if err != nil {
 			return err
 		}
+		p.markPostgreSQLForm()
 		s.Options = append(s.Options, ast.TableOption{Name: "WITH", Form: ast.TableOptionList, Sub: opts, Pos: pos})
 	}
 	return nil
@@ -131,6 +134,7 @@ func (p *Parser) parsePostgresExtendedExplain() (ast.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.markPostgreSQLForm()
 	return &ast.ExplainStatement{Keyword: "EXPLAIN", Statement: subject, StructuredOptions: opts}, nil
 }
 

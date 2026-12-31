@@ -351,6 +351,7 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 
 		if v := p.currentToken.Token.Value; len(v) == len("OVERRIDING") && p.IsPostgreSQL() && p.isTokenMatch("OVERRIDING") {
+			p.markPostgreSQLForm()
 			var err error
 			if action.Overriding, err = p.parseOverridingValue(); err != nil {
 				return nil, err

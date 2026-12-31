@@ -49,3 +49,20 @@ func TestCoveragePostgreSQLCustomOperatorDialect(t *testing.T) {
 		}
 	}
 }
+
+func TestCoveragePostgreSQLQualifiedAndQuantifiedOperators(t *testing.T) {
+	tree := parseCoveragePostgres(t, `SELECT OPERATOR("My.Schema".@@) box '((0,0),(1,1))', a ~~* ANY (ARRAY['x%']) FROM t ORDER BY a USING OPERATOR("My.Schema".~<~)`)
+	stmt := tree.Statements[0].(*ast.SelectStatement)
+	prefix := stmt.Columns[0].(*ast.PrefixOperatorExpression)
+	if prefix.Qualified == nil || prefix.Qualified.String() != `OPERATOR("My.Schema".@@)` {
+		t.Fatalf("qualified prefix = %#v", prefix.Qualified)
+	}
+	quantified := stmt.Columns[1].(*ast.AnyAllExpression)
+	if quantified.Operator != "~~*" || quantified.Quantifier != "ANY" {
+		t.Fatalf("quantified comparison = %#v", quantified)
+	}
+	sort := stmt.OrderBy[0].Expression.(*ast.QualifiedSortExpression)
+	if sort.Operator == nil || sort.Operator.String() != `OPERATOR("My.Schema".~<~)` {
+		t.Fatalf("qualified sort operator = %#v", sort.Operator)
+	}
+}

@@ -298,7 +298,10 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
-	vendorForms := vendorSyntaxNeeded(sql, from, to) || !prefilter && from != to && (from == dBigQuery || from == dClickHouse || from == dPostgres)
+	vendorForms := !prefilter && from != to && (from == dBigQuery || from == dClickHouse || from == dPostgres)
+	if !vendorForms && (from != dPostgres || tree.HasPostgreSQLForms()) {
+		vendorForms = vendorSyntaxNeeded(sql, from, to)
+	}
 	for i, stmt := range tree.Statements {
 		_, describe := stmt.(*ast.DescribeStatement)
 		if vendorForms || describe && from == dClickHouse && to != from {

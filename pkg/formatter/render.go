@@ -1706,7 +1706,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
 		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
-	} else if t.Alias == "" && t.ColumnAliases != nil && t.HasRecordDefinition() {
+	} else if t.ColumnAliases != nil && t.ColumnAliases.AnonymousRecord {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("AS"))
 		sb.WriteString(" ")

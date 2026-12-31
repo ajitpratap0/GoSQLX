@@ -2738,7 +2738,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
 		writeTableColumnAliases(buf, t)
-	} else if t.Alias == "" && t.ColumnAliases != nil && t.HasRecordDefinition() {
+	} else if t.ColumnAliases != nil && t.ColumnAliases.AnonymousRecord {
 		buf.WriteString(" AS ")
 		writeTableColumnAliases(buf, t)
 	} else if alias, q := tableRefSourceAlias(t); alias != "" {

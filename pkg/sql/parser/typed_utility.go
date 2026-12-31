@@ -31,6 +31,10 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 		p.decodeRoutineBody(u, start, end, (*routineParser).mysqlRoutine)
 		return nil, p.contextErr()
 	}
+	if (p.IsPostgreSQL() || p.IsRedshift()) && postgresqlBodyKind(u.Kind) {
+		p.decodeRoutineBody(u, start, end, (*routineParser).postgresqlRoutine)
+		return nil, nil
+	}
 	decode := p.typedVerbatimDecoder(u.Kind)
 	if decode == nil || end <= start {
 		return nil, nil

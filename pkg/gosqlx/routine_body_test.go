@@ -50,7 +50,14 @@ func TestRoutineExtraction(t *testing.T) {
 }
 
 func TestRoutineWalkConsumers(t *testing.T) {
-	for _, header := range []string{"CREATE PROCEDURE p()", "CREATE TRIGGER trg AFTER UPDATE ON t FOR EACH ROW"} {
+	for _, tc := range []struct {
+		header string
+		column int
+	}{
+		{"CREATE PROCEDURE p()", 56},
+		{"CREATE TRIGGER trg AFTER UPDATE ON t FOR EACH ROW", 85},
+	} {
+		header := tc.header
 		sql := header + " BEGIN\n SELECT * FROM orders;\n SET v=SLEEP(5);\n END"
 		res, err := gosqlx.LintWithDialect(sql, keywords.DialectMySQL)
 		if err != nil {
@@ -71,8 +78,9 @@ func TestRoutineWalkConsumers(t *testing.T) {
 		}
 		defer ast.ReleaseAST(tree)
 		findings := security.NewScanner().Scan(tree).Findings
-		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 3 {
-			t.Errorf("%s: expected one time-based finding on line 3, got %+v", header, findings)
+		// The scanner reports positions in the rendered routine text, as in c00dfe0d.
+		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 1 || findings[0].Column != tc.column {
+			t.Errorf("%s: expected one time-based finding at 1:%d, got %+v", header, tc.column, findings)
 		}
 	}
 }

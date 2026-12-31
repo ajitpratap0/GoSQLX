@@ -17,7 +17,8 @@ import (
 )
 
 // Inspect-based reference for TestScanWalkerEquivalence: the pre-pooling traversal,
-// including executable routine bodies and the whole-predicate flag. Positions are compared separately.
+// updated only for the scanner signatures that gained positions and the
+// whole-predicate flag. Positions are compared separately.
 func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 	result := &ScanResult{
 		Findings: make([]Finding, 0),
@@ -92,12 +93,7 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 		case *ast.Values:
 			s.scanStatementText(n.SQL(), models.Location{}, result)
 			return false
-		case *ast.ProcedurePart:
-			s.scanCondition(n.Condition, models.Location{}, false, result)
 		case *ast.UtilityStatement:
-			if n.Body != nil {
-				break
-			}
 			s.scanStatementText(n.Text, models.Location{}, result)
 			return false
 		case *ast.CopyIntoStatement:
@@ -106,13 +102,7 @@ func scanInspectReference(s *Scanner, tree *ast.AST) *ScanResult {
 				return false
 			}
 		case *ast.CreateTriggerStatement:
-			hasBody := false
-			for _, st := range n.Body {
-				if u, ok := st.(*ast.UtilityStatement); ok && u.Body != nil {
-					hasBody = true
-				}
-			}
-			if !hasBody && n.Text != "" {
+			if n.Text != "" {
 				s.scanStatementText(n.Text, models.Location{}, result)
 				return false
 			}

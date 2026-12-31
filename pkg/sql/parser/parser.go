@@ -1107,6 +1107,11 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			}
 		}
 		return stmt, nil
+	case models.TokenTypeFrom:
+		if !p.isFromQueryStart() {
+			return nil, p.expectedError("statement")
+		}
+		return p.parseFromQuery()
 	case models.TokenTypeLParen:
 		// Parenthesized query expression: (SELECT 1) UNION (SELECT 2),
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
@@ -1117,6 +1122,10 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// (with ROW(...) rows) run a parenthesized table value
 			// constructor as a statement; SQLite and SQL Server reject it.
 			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+				return nil, p.expectedError("statement")
+			}
+		case models.TokenTypeFrom:
+			if !p.fromQueryAllowed() {
 				return nil, p.expectedError("statement")
 			}
 		default:

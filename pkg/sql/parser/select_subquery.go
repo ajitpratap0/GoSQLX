@@ -280,6 +280,8 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 		ref.SetSubquery = s
 	case *ast.Values:
 		ref.EnsureModifiers().Values = s
+	case *ast.PipeQuery:
+		ref.EnsureModifiers().Pipe = s
 	default:
 		return p.expectedError("SELECT statement in derived table")
 	}

@@ -225,7 +225,7 @@ func alterObjectKind(w string) (m alterDialects, ok bool) {
 	case "VIEW":
 		return dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery, true
 	case "MATERIALIZED":
-		return dialectPostgres | dialectOracle | dialectBigQuery, true
+		return dialectPostgres | dialectOracle | dialectBigQuery | dialectRedshift | dialectSnowflake, true
 	case "SEQUENCE":
 		return dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake, true
 	case "TABLESPACE":

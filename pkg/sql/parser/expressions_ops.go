@@ -884,7 +884,7 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) ||
+	isQuery := p.isSubqueryStart() ||
 		(p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInQuantified))
 	if isQuery {
 		lparenPos := quantPos

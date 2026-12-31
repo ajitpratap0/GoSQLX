@@ -304,6 +304,9 @@ const (
 	// TokenTypeCustomBinaryOperator represents a user-defined or dialect-specific binary operator
 	// not covered by any other constant (e.g., custom PostgreSQL operators).
 	TokenTypeCustomBinaryOperator TokenType = 125
+	// TokenTypePipeInput represents the |> operator that starts a step of a BigQuery pipe query.
+	// Example: FROM orders |> WHERE total > 10 |> LIMIT 5.
+	TokenTypePipeInput TokenType = 126
 
 	// SQL Keywords (200-399)
 	// These token types represent reserved and non-reserved SQL keywords.
@@ -970,6 +973,8 @@ func (t TokenType) String() string {
 		return "QUESTION_PIPE"
 	case TokenTypeCustomBinaryOperator:
 		return "CUSTOM_BINARY_OPERATOR"
+	case TokenTypePipeInput:
+		return "PIPE_INPUT"
 
 	// SQL Keywords (200-399)
 	case TokenTypeKeyword:

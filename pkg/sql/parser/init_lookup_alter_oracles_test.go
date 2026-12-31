@@ -187,7 +187,7 @@ func oldAlterObjectKinds() map[string]alterDialects {
 		"DATABASE":     dialectPostgres | dialectMySQLFamily | dialectSQLServer | dialectOracle | dialectSnowflake | dialectClickHouse | dialectRedshift,
 		"SCHEMA":       dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift | dialectBigQuery,
 		"VIEW":         dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery,
-		"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery,
+		"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery | dialectSnowflake | dialectRedshift,
 		"SEQUENCE":     dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake,
 		"TABLESPACE":   dialectPostgres | dialectOracle | dialectMySQLFamily,
 		"FUNCTION":     dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,

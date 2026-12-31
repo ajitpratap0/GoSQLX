@@ -57,6 +57,7 @@ func sourceSpelling(n Node, reset bool) bool {
 		if x == nil {
 			return false
 		}
+		set(&x.FromFirst)
 		if e := x.Extras; e != nil {
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
@@ -88,6 +89,13 @@ func sourceSpelling(n Node, reset bool) bool {
 			found = true
 			if reset {
 				x.Parens, x.OuterParens, x.WithBeforeParens = 0, 0, false
+			}
+		}
+	case *PipeQuery:
+		if x != nil && x.Parens != 0 && len(x.Operators) == 0 && x.Query != nil {
+			found = true
+			if reset {
+				x.Parens = 0
 			}
 		}
 	case *QueryTail:

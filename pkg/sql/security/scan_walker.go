@@ -15,6 +15,7 @@
 package security
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -94,7 +95,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		}
 		w.stmtIdx++
 		switch node.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
+		case *ast.SelectStatement, *ast.SetOperation, *ast.PipeQuery:
 			w.readOnly = true
 		default:
 			w.readOnly = false
@@ -144,6 +145,17 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		}
 		if n.StartWith != nil {
 			w.s.scanCondition(n.StartWith, at, false, w.result)
+		}
+	case *ast.PipeOperator:
+		// The queries of |> UNION are checked like the right operand of UNION.
+		at = posOr(n.Pos, at)
+		if n.Condition != nil {
+			w.s.scanSelectWhere(n.Condition, at, w.readOnly, w.result)
+		}
+		if set := n.SetOperation; set != nil && strings.EqualFold(set.Operator, "UNION") {
+			for _, q := range n.Queries {
+				w.s.checkUnionOperand(q, true, false, at, w.result)
+			}
 		}
 	case *ast.ConnectByClause:
 		w.s.scanCondition(n.Condition, at, false, w.result)

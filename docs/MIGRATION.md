@@ -43,6 +43,8 @@
   - A parameter value the rule cannot use, such as `max_length: wide`, is an error.
   - In `pkg/linter/config`, `params` take effect, and an unknown key is in `Config.Warnings` instead of an error from `Load`.
   - The `RULES` setting of `gosqlx action` accepts L011-L030.
+- [ ] **`validate --strict`** (and `validate.strict_mode`) now also fails on statements GoSQLX keeps as written in a form it does not know, such as `LOAD DATA nonsense`. Until now only procedural code was reported, and not that of a PostgreSQL `DO $$ ... $$` block. A correct but rare option can be reported too; without `--strict` it is only a note. The same statements appear in `AST.UncheckedStatements()`, JSON `unchecked_statements` and SARIF (rule `sql-unchecked-statement`); the new `UncheckedStatement.Procedural` field tells the two apart.
+- [ ] **`SHOW`** in a form the dialect does not have, such as `SHOW TABLES nonsense`, parses to `*ast.UtilityStatement` instead of `*ast.ShowStatement`.
 - [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
 
 ### Optional new features

@@ -119,7 +119,7 @@ fmt.Println(gosqlx.ExtractTables(a))
 // [orders]
 ```
 
-If an access check depends on statements whose text is kept, reject them by kind (`*ast.UtilityStatement`, or `ast.UncheckedStatements` for verbatim procedural code) instead of trusting an empty table list.
+If an access check depends on statements whose text is kept, reject them by kind (`*ast.UtilityStatement`, or `ast.UncheckedStatements` for verbatim procedural code and statements in a form the parser does not know) instead of trusting an empty table list.
 
 ## Use it as a guard
 

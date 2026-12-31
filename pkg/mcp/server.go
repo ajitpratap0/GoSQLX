@@ -60,7 +60,7 @@ var serverInstructions = `GoSQLX parses, validates, formats, lints, and security
 
 Pick the narrowest tool for the request:
 - analyze_sql: one-shot review of a query (validity, statement types, tables/columns/functions, security findings, lint verdict and violations, formatted SQL). Prefer it when the user asks to "review", "check", or "analyze" SQL; hosts that support MCP Apps render it as an interactive report.
-- validate_sql: is the SQL syntactically valid; unchecked_statements lists procedural code accepted as text without a full syntax check.
+- validate_sql: is the SQL syntactically valid; unchecked_statements lists statements accepted as text without a full syntax check, mostly procedural code.
 - format_sql: pretty-print SQL, one clause per line. Options: uppercase_keywords=true upper-cases all keywords, but not data type names (default false: clause keywords upper-case, other keywords such as like may keep their input case); indent_size=0 puts each statement on one line, larger values only indent nested blocks such as CREATE TABLE columns; add_semicolon appends ";".
 - parse_sql: statement count and AST statement types.
 - extract_metadata: tables, columns, and functions referenced.
@@ -343,7 +343,7 @@ func (s *Server) registerTools() {
 			"Use this when the user wants to know whether a SQL statement is syntactically valid, "+
 				"optionally for a specific dialect. Returns {valid: bool, error?: string, dialect?: string, "+
 				"statement_count?: number, unchecked_statements?: {count, statements}}; unchecked_statements lists "+
-				"procedural code kept as verbatim text, whose syntax was not fully checked.",
+				"statements kept as verbatim text whose syntax was not fully checked: procedural code, and statements in a form GoSQLX does not know.",
 			toolMeta(cfg, "Validating SQL…", "Validated SQL", false),
 			mcp.WithString("sql",
 				mcp.Required(),

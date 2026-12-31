@@ -70,6 +70,10 @@ func TestStackReserve_LandsAt16KiB(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows reserves 32 KiB because of stackSystem")
 	}
+	// A GC cycle shrinks under-used goroutine stacks, which moves the stack and
+	// would be mistaken for a growth copy.
+	runtime.GC()
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
 	for range 3 {
 		if stackReserveDescentMoves(32) {
 			t.Fatal("about 10 KiB of descent moved the reserved stack; want at least 16 KiB")

@@ -730,6 +730,12 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		PutShowStatement(s)
 	case *DescribeStatement:
 		PutDescribeStatement(s)
+	case *ExplainStatement:
+		releaseStatement(s.Statement, mode)
+		s.Statement, s.StructuredOptions = nil, nil
+	case *PreparedExecuteStatement:
+		putExpressions(s.Args, mode)
+		s.Name, s.Args = nil, nil
 	case *UnsupportedStatement:
 		PutUnsupportedStatement(s)
 	case *ReplaceStatement:
@@ -902,6 +908,7 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.Query = nil
 	stmt.WithData = nil
 	stmt.Tablespace = ""
+	stmt.AccessMethod = nil
 	stmt.OrReplace = false
 	releaseExpression(stmt.PartitionExpr, releaseAll)
 	stmt.PartitionExpr = nil

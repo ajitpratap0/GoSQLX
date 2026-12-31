@@ -158,6 +158,9 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 // "QUERY PLAN" or "PLAN FOR") it returns an ExplainStatement wrapping it;
 // otherwise it parses DESCRIBE [object kind] table_name.
 func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
+	if keyword == "EXPLAIN" && p.IsPostgreSQL() && p.postgresExtendedExplainAhead() {
+		return p.parsePostgresExtendedExplain()
+	}
 	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
 		return p.snowflakeResult(keyword)
 	}

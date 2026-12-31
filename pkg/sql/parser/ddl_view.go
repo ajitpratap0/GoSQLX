@@ -380,6 +380,12 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		p.advance() // Consume )
 	}
 
+	if (p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeWith)) && p.IsPostgreSQL() {
+		if err := p.postgresMaterializedViewOptions(stmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// Parse optional TABLESPACE
 	if p.isTokenMatch("TABLESPACE") {
 		p.advance() // Consume TABLESPACE

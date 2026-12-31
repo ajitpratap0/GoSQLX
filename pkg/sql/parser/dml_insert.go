@@ -901,6 +901,11 @@ func (p *Parser) parseOnConflictClause() (*ast.OnConflict, error) {
 						"",
 					).WithCause(err)
 				}
+				if p.isIdentifier() && p.IsPostgreSQL() {
+					if expr, err = p.postgresIndexKey(expr); err != nil {
+						return nil, err
+					}
+				}
 				target = expr
 			}
 			targets = append(targets, target)

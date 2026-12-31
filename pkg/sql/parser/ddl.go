@@ -327,7 +327,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
-	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword &&
+	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword && !stmt.EmptyColumns &&
 		len(stmt.Columns)+len(stmt.Constraints)+len(stmt.PeriodDefinitions) == 0 {
 		return nil, p.expectedError("( or AS")
 	}
@@ -377,14 +377,14 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 		}
 		p.advance()
 		if !p.isType(models.TokenTypeAs) {
-			return false
+			return p.IsPostgreSQL() && p.postgresCTASOptionAhead()
 		}
 		switch p.tokenAt(1).Token.Type {
 		case models.TokenTypeTable, models.TokenTypeSelect, models.TokenTypeWith,
 			models.TokenTypeValues, models.TokenTypeLParen:
 			return true
 		}
-		return p.duckDB() && p.isQueryWordAt(1)
+		return p.duckDB() && p.isQueryWordAt(1) || p.IsPostgreSQL() && p.peekValueIs(1, "EXECUTE")
 	}
 	return false
 }
@@ -563,6 +563,11 @@ func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
 			e, err := p.parseExpression()
 			if err != nil {
 				return nil, err
+			}
+			if p.isIdentifier() && p.IsPostgreSQL() {
+				if e, err = p.postgresIndexKey(e); err != nil {
+					return nil, err
+				}
 			}
 			plain = false
 			exprs = append(exprs, e)

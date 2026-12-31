@@ -102,7 +102,12 @@ func renderExplain(s *ast.ExplainStatement, opts ast.FormatOptions) string {
 	sb := f.sb
 
 	sb.WriteString(f.kw(s.Keyword))
-	if s.Options != "" {
+	if s.StructuredOptions != nil {
+		if options := s.StructuredOptions.SQL(f.kw); options != "" {
+			sb.WriteByte(' ')
+			sb.WriteString(options)
+		}
+	} else if s.Options != "" {
 		sb.WriteString(" ")
 		sb.WriteString(s.Options)
 	}

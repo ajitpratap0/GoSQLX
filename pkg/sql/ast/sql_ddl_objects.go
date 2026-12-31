@@ -504,30 +504,7 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 		buf.WriteByte(')')
 	case TableOptionList:
 		buf.WriteString(" (")
-		n := 0
-		for i := range o.Sub {
-			sub := &o.Sub[i]
-			if !sub.StringName && !isOptionWords(sub.Name) {
-				continue
-			}
-			if n > 0 {
-				buf.WriteString(", ")
-			}
-			n++
-			if sub.StringName {
-				writeStringLiteral(buf, sub.Name)
-			} else {
-				buf.WriteString(sub.Name)
-			}
-			if sub.HasValue {
-				buf.WriteString(" = ")
-				writeOptionValueKind(buf, sub.Value, sub.ValueKind)
-			}
-			if sub.Group != "" {
-				buf.WriteByte(' ')
-				buf.WriteString(sub.Group)
-			}
-		}
+		writeOptionParams(buf, o.Sub)
 		buf.WriteByte(')')
 	case TableOptionSpaced:
 		buf.WriteByte(' ')
@@ -535,6 +512,33 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 	default:
 		buf.WriteByte('=')
 		writeTableOptionValue(buf, o)
+	}
+}
+
+func writeOptionParams(buf *bytes.Buffer, params []OptionParam) {
+	n := 0
+	for i := range params {
+		sub := &params[i]
+		if !sub.StringName && !isOptionWords(sub.Name) {
+			continue
+		}
+		if n > 0 {
+			buf.WriteString(", ")
+		}
+		n++
+		if sub.StringName {
+			writeStringLiteral(buf, sub.Name)
+		} else {
+			buf.WriteString(sub.Name)
+		}
+		if sub.HasValue {
+			buf.WriteString(" = ")
+			writeOptionValueKind(buf, sub.Value, sub.ValueKind)
+		}
+		if sub.Group != "" {
+			buf.WriteByte(' ')
+			buf.WriteString(sub.Group)
+		}
 	}
 }
 
@@ -988,7 +992,10 @@ func writeIndexColumn(buf *bytes.Buffer, col *IndexColumn, st DDLStyle) {
 		st.writeKw(buf, "COLLATE ")
 		writeCollationName(buf, col.Collate, col.CollateQuoted)
 	}
-	if col.OpClass != "" {
+	if col.OpClassDetails != nil {
+		buf.WriteByte(' ')
+		col.OpClassDetails.writeSQL(buf, st)
+	} else if col.OpClass != "" {
 		buf.WriteByte(' ')
 		writeColumnName(buf, col.OpClass)
 	}
@@ -1175,6 +1182,13 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
 		buf.WriteByte(')')
 	}
+	if c.AccessMethod != nil {
+		writePostgresViewAccessMethod(buf, c.AccessMethod, st)
+	}
+	storage := len(c.Options) > 0 && c.Options[0].Name == "WITH"
+	if storage {
+		writeTableOptions(buf, c.Options, st)
+	}
 	if c.Tablespace != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
@@ -1188,7 +1202,9 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, " CLUSTER BY ")
 		st.writeExprList(buf, c.ClusterBy)
 	}
-	writeTableOptions(buf, c.Options, st)
+	if !storage {
+		writeTableOptions(buf, c.Options, st)
+	}
 	writeTableOptions(buf, c.EngineOptions, st)
 	writeEngineClauses(buf, c.Engine, st)
 	if c.Populate {

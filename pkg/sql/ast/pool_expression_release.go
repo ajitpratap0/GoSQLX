@@ -670,6 +670,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			*e = ArrayConstructorExpression{Elements: elems[:0]}
 			arrayConstructorPool.Put(e)
 
+		case *IndexKeyExpression:
+			workQueue = append(workQueue, e.Expr)
+
 		case *PrefixOperatorExpression:
 			workQueue = append(workQueue, e.Expr)
 

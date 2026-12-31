@@ -314,6 +314,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderDescribe(v, opts)
 	case *ast.ExplainStatement:
 		return renderExplain(v, opts)
+	case *ast.PreparedExecuteStatement:
+		return renderStyled(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
 	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement,

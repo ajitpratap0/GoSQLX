@@ -973,14 +973,14 @@ func (t TableOption) Children() []Node {
 
 // IndexColumn represents a column in an index definition
 type IndexColumn struct {
-	Language Expression // SQL Server full-text language identifier
-	Column   string
-	Collate  string
+	Language  Expression // SQL Server full-text language identifier
+	Column    string
+	Collate   string
+	Direction string // ASC, DESC
 	// CollateQuoted records that the collation name was written as a
 	// double-quoted identifier (COLLATE "C"); it is re-quoted on output
 	// because PostgreSQL folds a bare C to c.
-	CollateQuoted bool
-	Direction     string // ASC, DESC
+	CollateQuoted bool `astjson:"after=Collate"`
 	NullsLast     bool
 	// NullsFirst is NULLS FIRST.
 	NullsFirst bool
@@ -992,11 +992,24 @@ type IndexColumn struct {
 	// ColumnQuote records the delimiters of Column when they must be kept
 	// (see NameQuote).
 	ColumnQuote NameQuote
+	// OpClassDetails is set for a qualified, quoted, or parameterized class.
+	OpClassDetails *IndexOperatorClass
 }
 
 func (i *IndexColumn) expressionNode()     {}
 func (i IndexColumn) TokenLiteral() string { return i.Column }
 func (i IndexColumn) Children() []Node {
+	if i.OpClassDetails != nil {
+		nodes := make([]Node, 0, 3)
+		if i.Expr != nil {
+			nodes = append(nodes, i.Expr)
+		}
+		nodes = append(nodes, i.OpClassDetails)
+		if i.Language != nil {
+			nodes = append(nodes, i.Language)
+		}
+		return nodes
+	}
 	if i.Language != nil {
 		if i.Expr != nil {
 			return []Node{i.Expr, i.Language}

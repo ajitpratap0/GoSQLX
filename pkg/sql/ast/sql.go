@@ -3279,7 +3279,11 @@ func (e *ExplainStatement) SQL() string {
 		return ""
 	}
 	out := e.Keyword
-	if e.Options != "" {
+	if e.StructuredOptions != nil {
+		if opts := e.StructuredOptions.SQL(nil); opts != "" {
+			out += " " + opts
+		}
+	} else if e.Options != "" {
 		out += " " + e.Options
 	}
 	if e.Statement != nil {

@@ -1026,6 +1026,7 @@ type CreateMaterializedViewStatement struct {
 	Query         Statement // The SELECT statement
 	WithData      *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
 	Tablespace    string    // Optional tablespace (PostgreSQL)
+	AccessMethod  *Ident    // PostgreSQL USING table_access_method
 
 	// ViewExtras holds OR REPLACE, the ClickHouse TO target, column
 	// definitions, ENGINE clauses and POPULATE, and the Oracle BUILD /
@@ -1052,6 +1053,9 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 	children = appendExprChildren(children, c.ClusterBy)
 	for i := range c.ColumnDefs {
 		children = append(children, &c.ColumnDefs[i])
+	}
+	if c.AccessMethod != nil {
+		children = append(children, c.AccessMethod)
 	}
 	children = appendTableOptionChildren(children, c.EngineOptions)
 	children = appendTableOptionChildren(children, c.Options)
@@ -1194,11 +1198,24 @@ type ExplainStatement struct {
 	Keyword   string    // EXPLAIN, DESCRIBE or DESC, upper-cased
 	Options   string    // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
 	Statement Statement // the explained statement
+	// StructuredOptions holds the options of a PostgreSQL EXPLAIN of a
+	// prepared statement, CREATE TABLE AS, or CREATE MATERIALIZED VIEW.
+	StructuredOptions *ExplainOptions
 }
 
 func (e *ExplainStatement) statementNode()      {}
 func (e ExplainStatement) TokenLiteral() string { return e.Keyword }
 func (e ExplainStatement) Children() []Node {
+	if e.StructuredOptions != nil {
+		nodes := make([]Node, 0, len(e.StructuredOptions.Items)+1)
+		for i := range e.StructuredOptions.Items {
+			nodes = append(nodes, &e.StructuredOptions.Items[i])
+		}
+		if e.Statement != nil {
+			nodes = append(nodes, e.Statement)
+		}
+		return nodes
+	}
 	if e.Statement == nil {
 		return nil
 	}

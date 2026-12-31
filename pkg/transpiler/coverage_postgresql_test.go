@@ -68,3 +68,19 @@ func TestCoveragePostgreSQLTableRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestCoveragePostgreSQLDDLQueryAndIndexRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		"CREATE TABLE t AS EXECUTE q(1)":                                         "CREATE TABLE AS EXECUTE",
+		"CREATE MATERIALIZED VIEW v USING heap AS SELECT 1":                      "CREATE MATERIALIZED VIEW USING",
+		"EXPLAIN (COSTS OFF) CREATE MATERIALIZED VIEW v AS SELECT 1":             "EXPLAIN CREATE MATERIALIZED VIEW",
+		"EXPLAIN (ANALYZE, BUFFERS) EXECUTE q(2)":                                "EXPLAIN EXECUTE",
+		"CREATE INDEX i ON t USING gist (a gist_trgm_ops(siglen=32))":            "operator class gist_trgm_ops",
+		"INSERT INTO t VALUES ('a') ON CONFLICT (a text_pattern_ops) DO NOTHING": "operator class text_pattern_ops",
+	} {
+		_, err := Transpile(sql, dPostgres, dMySQL)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want refusal naming %s", sql, err, want)
+		}
+	}
+}

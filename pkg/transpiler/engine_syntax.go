@@ -1097,7 +1097,33 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.Alias != "" && ast.TableRefJoinGroup(s) != nil {
 			return "alias on a parenthesized join"
 		}
+	case *ast.IndexColumn:
+		if s.OpClassDetails != nil {
+			return "CREATE INDEX operator class " + s.OpClassDetails.Name
+		}
+	case *ast.IndexKeyExpression:
+		if s.OperatorClass != nil {
+			return "operator class " + s.OperatorClass.Name
+		}
+	case *ast.ExplainStatement:
+		if s.StructuredOptions != nil {
+			switch s.Statement.(type) {
+			case *ast.PreparedExecuteStatement:
+				return "EXPLAIN EXECUTE"
+			case *ast.CreateTableStatement:
+				return "EXPLAIN CREATE TABLE AS"
+			case *ast.CreateMaterializedViewStatement:
+				return "EXPLAIN CREATE MATERIALIZED VIEW"
+			}
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if s.AccessMethod != nil {
+			return "CREATE MATERIALIZED VIEW USING"
+		}
 	case *ast.CreateTableStatement:
+		if _, ok := s.AsQuery.(*ast.PreparedExecuteStatement); ok {
+			return "CREATE TABLE AS EXECUTE"
+		}
 		if s.EmptyColumns {
 			return "CREATE TABLE with an empty column list"
 		}

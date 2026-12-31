@@ -221,6 +221,10 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Start = c.expr(v.Start)
 		copy.Length = c.expr(v.Length)
 		return c.result(&copy)
+	case *ast.IndexKeyExpression:
+		copy := *v
+		copy.Expr = c.expr(v.Expr)
+		return c.result(&copy)
 	case *ast.CollationForExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)

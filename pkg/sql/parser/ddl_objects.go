@@ -1688,6 +1688,8 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 		case stmt.AsConflict == "" && stmt.AsQuery == nil && p.mysqlCTASConflict():
 			stmt.AsConflict = p.wordAt(0)
 			p.advance()
+		case stmt.AsQuery == nil && p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.peekValueIs(1, "EXECUTE"):
+			return p.postgresExecuteAsQuery(stmt)
 		case stmt.AsQuery == nil && (p.isType(models.TokenTypeAs) || p.mysqlBareQuery()):
 			stmt.OmitQueryAS = !p.isType(models.TokenTypeAs)
 			if !stmt.OmitQueryAS {

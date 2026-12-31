@@ -289,7 +289,12 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 	}
 
 	// PostgreSQL operator class: (attrs jsonb_path_ops)
-	if p.isIdentifier() && !p.isQuotedIdentifierToken() && p.isIndexElementEnd(1) {
+	if p.isIdentifier() && p.IsPostgreSQL() && p.postgresIndexClassDetailsAhead() {
+		var err error
+		if col.OpClassDetails, err = p.parsePostgresIndexClass(true); err != nil {
+			return col, err
+		}
+	} else if p.isIdentifier() && !p.isQuotedIdentifierToken() && p.isIndexElementEnd(1) {
 		col.OpClass = p.currentToken.Token.Value
 		p.advance()
 	}

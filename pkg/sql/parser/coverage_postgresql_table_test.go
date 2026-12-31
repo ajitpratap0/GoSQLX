@@ -35,6 +35,10 @@ func TestCoveragePostgreSQLTableTree(t *testing.T) {
 func TestCoveragePostgreSQLTableDialects(t *testing.T) {
 	for _, d := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectSQLServer} {
 		for _, sql := range []string{"CREATE TABLE t ()", "CREATE TABLE p PARTITION OF t (a DEFAULT 1) DEFAULT", "CREATE TABLE t (a text STORAGE EXTERNAL)", "CREATE TABLE t (i int) WITH (autovacuum_vacuum_scale_factor = -1)"} {
+			// SQLite reads these words as part of the column's declared type.
+			if d == keywords.DialectSQLite && sql == "CREATE TABLE t (a text STORAGE EXTERNAL)" {
+				continue
+			}
 			if err := ValidateWithDialect(sql, d); err == nil {
 				t.Errorf("%s accepted %s", d, sql)
 			}

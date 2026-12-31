@@ -50,7 +50,14 @@ func (p *Parser) redshiftAdministrativeKind(verb, word string, i int) string {
 		if verb == "ALTER" && p.wordAt(i+1) == "SCHEMA" {
 			return "ALTER EXTERNAL SCHEMA"
 		}
-	case "SYSTEM", "PROCEDURE", "FUNCTION":
+	case "SYSTEM":
+		if verb == "ALTER" && p.dialectTyped == dialect.Redshift && p.wordAt(i+1) == "SET" {
+			switch p.wordAt(i + 2) {
+			case "DATA_CATALOG_AUTO_MOUNT", "METADATA_SECURITY", "AUTO_MV":
+				return "ALTER SYSTEM"
+			}
+		}
+	case "PROCEDURE", "FUNCTION":
 		if verb == "ALTER" && p.dialectTyped == dialect.Redshift {
 			return "ALTER " + word
 		}

@@ -194,7 +194,6 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"CREATE DATASHARE ds SET PUBLICACCESSIBLE TRUE",
 		"ALTER DATASHARE ds ADD TABLE public.t",
 		"DROP DATASHARE ds",
-		"CREATE GROUP g WITH USER u",
 		"CANCEL 123",
 		"USE db",
 		"GRANT USAGE ON DATASHARE ds TO NAMESPACE 'abc'",
@@ -220,6 +219,12 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 				t.Errorf("%s accepted %s", d, sql)
 			}
 		}
+	}
+	const group = "CREATE GROUP g WITH USER u"
+	warehouseTree[*ast.UtilityStatement](t, keywords.DialectPostgreSQL, group)
+	if tree, err := parser.ParseWithDialect(group, keywords.DialectSQLite); err == nil {
+		ast.ReleaseAST(tree)
+		t.Errorf("SQLite accepted %s", group)
 	}
 	for _, tc := range []struct {
 		d   keywords.SQLDialect

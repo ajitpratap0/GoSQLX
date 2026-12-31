@@ -522,6 +522,10 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			// ParenthesizedExpression has no dedicated pool; children are freed above
 			// and the node itself is left to the garbage collector.
 
+		case *SQLServerGraphMatch:
+			e.visitExpressions(func(child Expression) { workQueue = append(workQueue, child) })
+			*e = SQLServerGraphMatch{}
+
 		case *SQLServerSelectAssignment:
 			if e.Variable != nil {
 				workQueue = append(workQueue, e.Variable)

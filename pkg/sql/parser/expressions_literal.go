@@ -1100,6 +1100,9 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		if p.isOuterJoinMarker() {
 			return p.parseOuterJoinMarker(&ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}), nil
 		}
+		if len(identName) == 5 && identQuote == 0 && p.dialectTyped == dialect.SQLServer && equalsUpper(identName, "MATCH") && p.sqlServerGraphPathAhead() {
+			return p.parseSQLServerGraphMatch(identPos)
+		}
 		// This is a function call
 		funcCall, err := p.parseFunctionCall(identName)
 		if err != nil {

@@ -257,6 +257,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
+	case *ast.SQLServerGraphMatch:
+		return v.GraphMatchSQL(f.ddlStyle())
 	case *ast.SQLServerSelectAssignment:
 		copy := *v
 		copy.Variable = c.expr(v.Variable)

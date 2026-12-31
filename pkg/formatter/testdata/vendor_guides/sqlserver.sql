@@ -215,3 +215,7 @@ SELECT T.c.query('.') FROM @x.nodes('/Root/row') AS T(c)
 SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r
 SELECT n.c.value('.', 'int') FROM dbo.t CROSS APPLY @x.nodes(N'/a') AS n(c)
 SELECT * FROM OPENROWSET(BULK 'example.csv', FORMAT = 'CSV') WITH ([name] varchar(100) COLLATE Latin1_General_100_BIN2_UTF8 1, [city] varchar(80) '$.city') AS b
+SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))
+SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(<-(e1)-n3){1,3}))
+SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH((n3-(e1)->)+n1))
+SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+) AND LAST_NODE(n3) = LAST_NODE(n3))

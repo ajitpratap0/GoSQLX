@@ -72,6 +72,7 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"SELECT a INTO b ON [PRIMARY] FROM c",
 		"SELECT @a += 1",
 		"SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r",
+		"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -221,5 +222,26 @@ func TestCoverageSQLServerRowsetSchemas(t *testing.T) {
 		if again := sqlOf(t, parseOne(t, d, first)); first != again {
 			t.Fatalf("SQL round trip: %q became %q", first, again)
 		}
+	}
+}
+
+func TestCoverageSQLServerShortestPath(t *testing.T) {
+	const sql = "SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(<-(e1)-n3){1,3}) AND LAST_NODE(n3) = LAST_NODE(n3))"
+	const d = keywords.DialectSQLServer
+	s := parseOne(t, d, sql).(*ast.SelectStatement)
+	m := s.Where.(*ast.SQLServerGraphMatch)
+	if len(m.Patterns) != 2 || !s.From[1].Modifiers.ForPath || !s.From[1].AliasAS {
+		t.Fatalf("unexpected graph pattern or table modifier: %+v", m)
+	}
+	p := m.Patterns[0].Shortest
+	h := p.Repeat.Hops[0]
+	if p.Anchor.Alias.Name != "n1" || p.LowerBound != "1" || p.MaxHops.TokenLiteral() != "3" ||
+		!h.Reverse || h.Edge.Name != "e1" || h.To.Alias.Name != "n3" || !m.Patterns[1].EqualLast.Last ||
+		len(m.Children()) != 6 {
+		t.Fatalf("unexpected shortest path: %+v", p)
+	}
+	first := sqlOf(t, s)
+	if again := sqlOf(t, parseOne(t, d, first)); first != again {
+		t.Fatalf("SQL round trip: %q became %q", first, again)
 	}
 }

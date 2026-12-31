@@ -83,6 +83,7 @@ const (
 	engineDMLTarget
 	engineSelectInto
 	engineSQLServerSelectAssignment
+	engineSQLServerGraphMatch
 )
 
 var engineNodes = map[reflect.Type]engineNode{
@@ -94,6 +95,7 @@ var engineNodes = map[reflect.Type]engineNode{
 	reflect.TypeFor[ast.DMLTargetFields]():           engineDMLTarget,
 	reflect.TypeFor[ast.SelectInto]():                engineSelectInto,
 	reflect.TypeFor[ast.SQLServerSelectAssignment](): engineSQLServerSelectAssignment,
+	reflect.TypeFor[ast.SQLServerGraphMatch]():       engineSQLServerGraphMatch,
 
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
@@ -1176,6 +1178,15 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 	case engineSelectInto:
 		if i := addr[ast.SelectInto](v); i != nil && i.Filegroup != nil {
 			return "SQL Server SELECT INTO ON filegroup"
+		}
+	case engineSQLServerGraphMatch:
+		if m := addr[ast.SQLServerGraphMatch](v); m != nil {
+			for _, p := range m.Patterns {
+				if p.Shortest != nil {
+					return "SQL Server MATCH(SHORTEST_PATH)"
+				}
+			}
+			return "SQL Server MATCH(LAST_NODE)"
 		}
 	case engineSQLServerSelectAssignment:
 		if a := addr[ast.SQLServerSelectAssignment](v); a != nil {

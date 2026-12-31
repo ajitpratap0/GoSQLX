@@ -353,8 +353,15 @@ func writeDateTrunc(f *ast.FunctionCall, to keywords.SQLDialect) (ast.Expression
 		return refuse()
 	}
 	switch to {
+	case dSQLite:
+		if out := sqliteTrunc(strings.ToLower(unit), x); out != nil {
+			return out, nil
+		}
 	case dBigQuery:
 		// https://cloud.google.com/bigquery/docs/reference/standard-sql/datetime_functions#datetime_trunc
+		if oracle == "IW" {
+			unit = "ISOWEEK"
+		}
 		return call("DATETIME_TRUNC", call("DATETIME", x), &ast.Identifier{Name: strings.ToUpper(unit)}), nil
 	case dPostgres, dSnowflake, dRedshift, dClickHouse:
 		return f, nil
@@ -364,6 +371,11 @@ func writeDateTrunc(f *ast.FunctionCall, to keywords.SQLDialect) (ast.Expression
 		// WEEKDAY numbers Monday as zero.
 		// https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html#function_weekday
 		// https://mariadb.com/kb/en/weekday/
+		if oracle == "Q" {
+			if out := mysqlQuarter(x); out != nil {
+				return out, nil
+			}
+		}
 		if oracle == "IW" && repeatable(x) {
 			if copyX, ok := cloneExpression(x); ok {
 				base := &ast.CastExpression{Expr: call("DATE", x), Type: "DATETIME"}
@@ -377,6 +389,10 @@ func writeDateTrunc(f *ast.FunctionCall, to keywords.SQLDialect) (ast.Expression
 		// DATEFROMPARTS returns NULL if an argument is NULL.
 		// https://learn.microsoft.com/en-us/sql/t-sql/functions/datefromparts-transact-sql
 		switch oracle {
+		case "Q", "IW", "HH24", "MI":
+			if out := sqlServerTrunc(strings.ToLower(unit), x); out != nil {
+				return out, nil
+			}
 		case "DD":
 			return &ast.CastExpression{Expr: x, Type: "DATE"}, nil
 		case "YYYY":

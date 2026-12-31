@@ -129,7 +129,7 @@ func TestClickHouseAliasReferences(t *testing.T) {
 		{"a subquery resolves its own names", `SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`, pg,
 			`SELECT x % 2 AS x, (SELECT count(*) FROM u WHERE u.v > x) AS n FROM t`},
 		{"a GROUP BY key is the expression even when no column shows", `SELECT toDate(ts) AS d, count() FROM t GROUP BY d`, pg,
-			`SELECT toDate(ts) AS d, COUNT(*) FROM t GROUP BY toDate(ts)`},
+			`SELECT CAST(ts AS DATE) AS d, COUNT(*) FROM t GROUP BY CAST(ts AS DATE)`},
 		{"ClickHouse to ClickHouse is unchanged", `SELECT x % 2 AS x, a FROM t WHERE x = 1`, ch,
 			`SELECT x % 2 AS x, a FROM t WHERE x = 1`},
 	}

@@ -62,7 +62,8 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			return e, nil
 		}
 		name := strings.ToUpper(f.Name)
-		if dateFunction(name) && quotedDateCall(f, sql, &lines) {
+		clickDateCall := from == dClickHouse && clickDateFunction(name)
+		if (dateFunction(name) || clickDateCall) && quotedDateCall(f, sql, &lines) {
 			return f, nil
 		}
 		if name == "STDDEV" || name == "VARIANCE" {
@@ -71,6 +72,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		if f.Over != nil || f.Filter != nil || f.Distinct ||
 			len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || len(f.Parameters) > 0 {
 			return e, nil
+		}
+		if clickDateCall && to != dGeneric {
+			return clickDate(f, name, to)
 		}
 		switch name {
 		case "GREATEST", "LEAST":

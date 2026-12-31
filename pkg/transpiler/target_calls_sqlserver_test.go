@@ -48,11 +48,12 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 		{tgPg, "variance(a) OVER (PARTITION BY b)", "VAR(a) OVER (PARTITION BY b)"},
 		{tgOr, "STDDEV_SAMP(a), VAR_POP(DISTINCT a)", "STDEV(a), VARP(DISTINCT a)"},
 		{tgMy, "CURDATE()", "CAST(GETDATE() AS DATE)"},
+		{tgCh, "toStartOfMonth(a)", "DATEFROMPARTS(YEAR(a), MONTH(a), 1)"},
 		{tgCh, "today()", "CAST(GETDATE() AS DATE)"},
 		{tgMy, "LAST_DAY(a)", "EOMONTH(a)"},
 		{tgMy, "UCASE(a), LCASE(a)", "UPPER(a), LOWER(a)"},
 		{tgMy, "DAYOFMONTH(a), HOUR(a), QUARTER(a), DAYOFYEAR(a)", "DAY(a), DATEPART(hour, a), DATEPART(quarter, a), DATEPART(dayofyear, a)"},
-		{tgCh, "toYear(a), toHour(a), toDate(a)", "YEAR(a), DATEPART(hour, a), CAST(a AS DATE)"},
+		{tgCh, "toYear(a), toHour(a), toDate(a)", "DATEPART(year, a), DATEPART(hour, a), CAST(a AS DATE)"},
 		{tgCh, "uniqExact(a)", "COUNT(DISTINCT a)"},
 		{tgPg, "strpos(a, 'x')", "CHARINDEX('x', a)"},
 		{tgMy, "INSTR(a, 'x'), LOCATE('x', a), LOCATE('x', a, 3)", "CHARINDEX('x', a), CHARINDEX('x', a), CHARINDEX('x', a, 3)"},
@@ -90,7 +91,6 @@ func TestTranspileFunctionsToSQLServer(t *testing.T) {
 		{tgMy, "JSON_EXTRACT(a, '$.b')", "JSON_VALUE()"},
 		{tgOr, "TO_CHAR(a, 'YYYY')", "TO_CHAR()"},
 		{tgSf, "MEDIAN(a)", "PERCENTILE_CONT(0.5)"},
-		{tgCh, "toStartOfMonth(a)", "DATETRUNC()"},
 		{tgPg, "nth_value(a, 2) OVER (ORDER BY b)", "ROW_NUMBER()"},
 	} {
 		runGapCases(t, []gapCase{{name: string(tc.from) + " " + tc.call, from: tc.from, to: tgMs, sql: from + tc.call + tail, refusal: tc.want}})

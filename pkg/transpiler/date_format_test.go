@@ -49,12 +49,14 @@ func TestDateTruncation(t *testing.T) {
 		sql := "SELECT DATE_TRUNC('" + tc.unit + "', x) FROM t"
 		wantTranspiled(t, sql, dPostgres, dClickHouse, sql)
 		wantTranspiled(t, sql, dRedshift, dOracle, "SELECT TRUNC(x, '"+tc.oracle+"') FROM t")
-		wantRefusal(t, sql, dPostgres, dSQLite, "DATE_TRUNC")
+		wantTranspiled(t, sql, dPostgres, dSQLite, "SELECT "+sqliteTruncWant(tc.unit)+" FROM t")
 		if tc.mysql != "" {
 			wantTranspiled(t, sql, dSnowflake, dMariaDB, "SELECT CAST(DATE_FORMAT(x, '"+tc.mysql+"') AS DATETIME) FROM t")
 		}
 	}
 	for _, tc := range []dateCase{
+		{dPostgres, dMySQL, "quarter", "DATE_ADD(CAST(MAKEDATE(YEAR(x), 1) AS DATETIME), INTERVAL (QUARTER(x) - 1) QUARTER)"},
+		{dPostgres, dSQLServer, "week", "DATEADD(day, -(DATEDIFF(day, CAST('00010101' AS DATE), x) % 7), CAST(x AS DATE))"},
 		{dPostgres, dMySQL, "week", "DATE_SUB(CAST(DATE(x) AS DATETIME), INTERVAL WEEKDAY(x) DAY)"},
 		{dPostgres, dSQLServer, "month", "DATEFROMPARTS(YEAR(x), MONTH(x), 1)"},
 		{dSnowflake, dSQLServer, "year", "DATEFROMPARTS(YEAR(x), 1, 1)"},
@@ -84,8 +86,6 @@ func TestDateFormatRefusals(t *testing.T) {
 		{dOracle, dPostgres, "TO_CHAR(x, fmt)", "TO_CHAR"},
 		{dPostgres, dMySQL, "TO_CHAR(x, 'YYYYTMM')", "TO_CHAR"},
 		{dPostgres, dMySQL, `TO_CHAR(x, 'YYYY"oops')`, "TO_CHAR"},
-		{dPostgres, dMySQL, "DATE_TRUNC('quarter', x)", "DATE_TRUNC"},
-		{dPostgres, dSQLServer, "DATE_TRUNC('week', x)", "DATE_TRUNC"},
 		{dRedshift, dSQLServer, "DATE_TRUNC('month', random())", "DATE_TRUNC"},
 		{dPostgres, dMySQL, "DATE_TRUNC('week', nextval('seq'))", "DATE_TRUNC"},
 		{dPostgres, dOracle, "DATE_TRUNC(unit, x)", "DATE_TRUNC"},

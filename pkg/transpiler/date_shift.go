@@ -17,6 +17,9 @@ import (
 // Screen the common substrings in UPDATE, updated_at and TIMESTAMP
 // before paying for an expression walk.
 func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bool {
+	if from == dClickHouse && clickDateNeeded(sql) {
+		return true
+	}
 	if from == dSQLite && (containsFold(sql, "julianday") || containsFold(sql, "unixepoch") ||
 		words.has(wordDate|wordTime) && sqliteDateNeeded(sql)) {
 		return true
@@ -62,6 +65,7 @@ type dateShift struct {
 	unit         string
 	subtract     bool
 	firstOfMonth bool
+	typedBase    bool
 	construct    string
 	pos          models.Location
 }
@@ -276,13 +280,13 @@ func translateDateCall(f *ast.FunctionCall, name string, from, to keywords.SQLDi
 }
 
 func translateDateBinary(b *ast.BinaryExpression, from, to keywords.SQLDialect) (ast.Expression, error) {
-	if b == nil || b.CustomOp != nil || (b.Operator != "+" && b.Operator != "-") || to == dBigQuery || to == dGeneric {
+	if b == nil || b.CustomOp != nil || (b.Operator != "+" && b.Operator != "-") || to == dBigQuery && from != dClickHouse || to == dGeneric {
 		return b, nil
 	}
-	if !mysqlFamily(from) && from != dPostgres && from != dGeneric && from != dOracle {
+	if !mysqlFamily(from) && from != dPostgres && from != dGeneric && from != dOracle && from != dClickHouse {
 		return b, nil
 	}
-	s := dateShift{base: b.Left, subtract: b.Operator == "-", pos: b.Pos, construct: "INTERVAL"}
+	s := dateShift{base: b.Left, typedBase: from == dClickHouse, subtract: b.Operator == "-", pos: b.Pos, construct: "INTERVAL"}
 	iv, ok := withoutParens(b.Right).(*ast.IntervalExpression)
 	if !ok && !s.subtract {
 		if iv, ok = withoutParens(b.Left).(*ast.IntervalExpression); ok {
@@ -575,7 +579,10 @@ func (s dateShift) sqlite(num string) (ast.Expression, error) {
 		name = "time"
 	case "CURRENT_TIMESTAMP", "NOW":
 	default:
-		return s.refuse(dSQLite, "use the current date or timestamp because the column's date encoding is unknown")
+		if !s.typedBase {
+			return s.refuse(dSQLite, "use the current date or timestamp because the column's date encoding is unknown")
+		}
+		args[0] = s.base
 	}
 	suffix := " " + strings.ToLower(s.unit) + "s"
 	var mod ast.Expression

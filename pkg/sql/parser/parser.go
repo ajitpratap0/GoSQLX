@@ -1222,11 +1222,22 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			return nil, p.expectedError("statement")
 		}
 		return p.parseFromQuery()
+	case models.TokenTypeTable:
+		if p.dialectTyped.SupportsTableQuery(true) {
+			return p.parseMySQLMariaDBTableQuery(true)
+		}
+		if p.mysqlMariaDBTableFileTailAhead() {
+			return nil, p.expectedError("TABLE query without INTO OUTFILE or INTO DUMPFILE")
+		}
 	case models.TokenTypeLParen:
 		// Parenthesized query expression: (SELECT 1) UNION (SELECT 2),
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
 		switch p.peekToken().Token.Type {
 		case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
+		case models.TokenTypeTable:
+			if !p.dialectTyped.SupportsTableQuery(false) && !(p.duckDB() && p.isQueryWordAt(1)) {
+				return nil, p.expectedError("statement")
+			}
 		case models.TokenTypeValues:
 			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
 			// (with ROW(...) rows) run a parenthesized table value

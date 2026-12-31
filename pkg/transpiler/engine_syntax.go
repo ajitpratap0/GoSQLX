@@ -1077,6 +1077,22 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // target unchanged. It runs before the transpiler rewrites the source tree.
 func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.TableQuery:
+		if to != dMySQL && !((to == dMariaDB || to == dPostgres || to == dGeneric) && s.Standalone) {
+			return "TABLE query"
+		}
+	case *ast.ParenthesizedQuery:
+		if !mysqlFamily(to) {
+			return "parenthesized query with an outer query tail"
+		}
+	case *ast.Values:
+		if to != dMySQL && s.RowConstructor {
+			return "VALUES ROW"
+		}
+	case *ast.QueryTail:
+		if !mysqlFamily(to) && s.Into != nil {
+			return "query INTO " + s.Into.Kind
+		}
 	case *ast.CharacterSetType:
 		if !mysqlFamily(to) {
 			return "CHAR " + s.Keyword
@@ -1088,8 +1104,11 @@ func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.Distinct && s.Extras != nil && s.Extras.All {
 			return s.Name + "(DISTINCT ALL)"
 		}
-		if s.Distinct && len(s.Arguments) > 1 && strings.EqualFold(s.Name, "COUNT") && to != dSnowflake {
-			return "COUNT(DISTINCT multiple expressions)"
+		if s.Distinct && len(s.Arguments) > 1 && strings.EqualFold(s.Name, "COUNT") {
+			switch to {
+			case dPostgres, dSQLite, dOracle, dBigQuery, dRedshift:
+				return "COUNT(DISTINCT multiple expressions)"
+			}
 		}
 		if s.Extras != nil && len(s.Extras.Tail) > 0 && strings.EqualFold(s.Name, "CHAR") {
 			return "CHAR(... USING charset)"
@@ -1193,8 +1212,13 @@ func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 			return "PARTITION " + s.Options[0].Name
 		}
 	case *ast.CreateIndexStatement:
-		if !mysqlFamily(to) && s.UsingBeforeOn {
-			return "CREATE INDEX USING before ON"
+		if s.UsingBeforeOn {
+			if !mysqlFamily(to) {
+				return "CREATE INDEX USING before ON"
+			}
+			if to == dMySQL && strings.EqualFold(s.Using, "RTREE") {
+				return "CREATE INDEX USING RTREE"
+			}
 		}
 	case *ast.DropStatement:
 		if len(s.IndexOptions) > 0 && to != dMySQL {

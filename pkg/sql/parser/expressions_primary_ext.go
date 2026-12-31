@@ -281,13 +281,20 @@ func (p *Parser) parseStringLiteralExpr() ast.Expression {
 	value := p.currentToken.Token.Value
 	first := p.currentPos
 	p.advance()
-	if p.mysqlMariaDBStringPieceAt(0) && p.dialectTyped.IsMySQLFamily() {
-		return p.mysqlMariaDBStringPieces(value, first, "")
-	}
 	var pieces []string
 	onLines := false
-	if (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) &&
-		p.concatsAdjacentStrings() {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeDoubleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() {
+			return p.mysqlMariaDBStringPieces(value, first, "")
+		}
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBStringPieceAt(0) {
+			return p.mysqlMariaDBStringPieces(value, first, "")
+		}
+		if !p.concatsAdjacentStrings() {
+			break
+		}
 		var sb strings.Builder
 		sb.WriteString(value)
 		pieces = append(pieces, value)

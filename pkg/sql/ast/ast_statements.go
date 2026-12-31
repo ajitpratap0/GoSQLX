@@ -21,7 +21,7 @@ import (
 )
 
 // QueryExpression is a Statement that can appear as the source of INSERT ... SELECT.
-// Only *SelectStatement and *SetOperation satisfy this interface.
+// SELECT, TABLE, set operations and parenthesized queries implement it.
 type QueryExpression interface {
 	Statement
 	queryExpressionNode()

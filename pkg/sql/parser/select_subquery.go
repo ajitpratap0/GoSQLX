@@ -299,6 +299,8 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 		ref.EnsureModifiers().Values = s
 	case *ast.PipeQuery:
 		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
+	case *ast.TableQuery, *ast.ParenthesizedQuery:
+		ref.EnsureModifiers().Dialect = &ast.DialectTable{Query: s}
 	default:
 		if !p.duckDB() {
 			return p.expectedError("SELECT statement in derived table")

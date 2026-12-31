@@ -78,6 +78,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorFirstMySQL            // starts a word of mysqlMariaDBSyntaxNeeded
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -95,6 +96,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("acdefiklnorstuv", vendorFirstMySQL)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -140,32 +142,6 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			strings.EqualFold(word, "function") || strings.EqualFold(word, "policies")
 	}
 	return false
-}
-
-func mysqlMariaDBSyntaxNeeded(sql string, to keywords.SQLDialect) bool {
-	if mysqlFamily(to) {
-		return containsFold(sql, "column_format") || containsFold(sql, "engine_attribute") ||
-			containsFold(sql, "row") && containsFold(sql, "values") ||
-			containsFold(sql, "drop") && (containsFold(sql, "algorithm") || containsFold(sql, "lock")) ||
-			containsFold(sql, "visible") && containsFold(sql, "alter")
-	}
-	if containsFold(sql, "distinct") || containsFold(sql, "convert") ||
-		containsFold(sql, "char") && containsFold(sql, "using") ||
-		strings.Count(sql, "'") >= 2 && (strings.ContainsRune(sql, '"') || containsFold(sql, "n'")) ||
-		containsFold(sql, "alter") || containsFold(sql, "replace") ||
-		containsFold(sql, "insert") && (containsFold(sql, "value") || strings.ContainsAny(sql, ".:")) ||
-		containsFold(sql, "update") && (containsFold(sql, "index") || containsFold(sql, "key")) ||
-		containsFold(sql, "delete") && strings.ContainsRune(sql, '.') && strings.ContainsRune(sql, '*') {
-		return true
-	}
-	if !containsFold(sql, "create") && !containsFold(sql, "drop") {
-		return false
-	}
-	return containsFold(sql, "column_format") || containsFold(sql, "storage") ||
-		containsFold(sql, "ascii") || containsFold(sql, "unicode") || containsFold(sql, "binary") ||
-		containsFold(sql, "key") || containsFold(sql, "unique") || containsFold(sql, "constraint") ||
-		containsFold(sql, "index") || containsFold(sql, "char") || containsFold(sql, "connection") ||
-		containsFold(sql, "secondary_engine") || containsFold(sql, "partition") || containsFold(sql, "tables")
 }
 
 func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {

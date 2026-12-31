@@ -121,7 +121,7 @@ func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 				sb.WriteString(" ")
 				sb.WriteString(ast.QuoteName(in.CharacterSet))
 			}
-			writeIntoFileOptions(&sb, "FIELDS", in.FieldsOptions, f)
+			writeIntoFileOptions(&sb, in.OutfileFieldsKeyword(), in.FieldsOptions, f)
 			writeIntoFileOptions(&sb, "LINES", in.LinesOptions, f)
 			if in.AndStdout {
 				sb.WriteString(" ")

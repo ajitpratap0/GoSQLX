@@ -576,6 +576,7 @@ func (p *Parser) parseOutfileOptions(in *ast.SelectInto) error {
 		p.advance()
 	}
 	if p.isUnquotedWord("FIELDS") || p.isUnquotedWord("COLUMNS") {
+		in.ColumnsKeyword = p.isUnquotedWord("COLUMNS")
 		p.advance()
 		opts, err := p.parseIntoFileOptionList()
 		if err != nil {

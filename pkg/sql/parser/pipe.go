@@ -43,13 +43,15 @@ func (p *Parser) fromQueryAllowed() bool {
 // a parenthesized one or VALUES: SELECT, WITH, or a FROM that may start one.
 func (p *Parser) isSubqueryStart() bool {
 	t := p.currentToken.Token.Type
-	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart()
+	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart() ||
+		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
 }
 
 // isSubqueryStartType is isSubqueryStart for the type of a token further ahead.
 func (p *Parser) isSubqueryStartType(t models.TokenType) bool {
 	return t == models.TokenTypeSelect || t == models.TokenTypeWith ||
-		t == models.TokenTypeFrom && p.fromQueryAllowed()
+		t == models.TokenTypeFrom && p.fromQueryAllowed() ||
+		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
 }
 
 // parseFromQuery parses a query that starts with FROM; isFromQueryStart holds.

@@ -386,6 +386,8 @@ type SelectInto struct {
 	// FieldsOptions / LinesOptions are the OUTFILE export options.
 	FieldsOptions []IntoFileOption
 	LinesOptions  []IntoFileOption
+	// ColumnsKeyword preserves COLUMNS as the introducer for FieldsOptions.
+	ColumnsKeyword bool
 	// Trailing records that the clause was written after the FROM ...
 	// clauses (MySQL), rather than right after the select list.
 	Trailing bool
@@ -398,6 +400,30 @@ type SelectInto struct {
 	// COMPRESSION 'type' [LEVEL n] options; nil when absent.
 	Compression      Expression
 	CompressionLevel Expression
+}
+
+// OutfileFieldsKeyword is the spelling of the field section of INTO OUTFILE.
+func (s *SelectInto) OutfileFieldsKeyword() string {
+	if s.ColumnsKeyword {
+		return "COLUMNS"
+	}
+	return "FIELDS"
+}
+
+func releaseSelectInto(in *SelectInto, mode releaseMode) {
+	if in == nil {
+		return
+	}
+	for _, t := range in.Targets {
+		releaseExpression(t, mode)
+	}
+	releaseExpression(in.File, mode)
+	for _, o := range in.FieldsOptions {
+		releaseExpression(o.Value, mode)
+	}
+	for _, o := range in.LinesOptions {
+		releaseExpression(o.Value, mode)
+	}
 }
 
 // IntoFileOption is one OUTFILE export option such as TERMINATED BY ','.
@@ -658,18 +684,7 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 	if x.DuckDB != nil {
 		releaseTableSample(x.DuckDB.Sample, mode)
 	}
-	if x.Into != nil {
-		for _, t := range x.Into.Targets {
-			releaseExpression(t, mode)
-		}
-		releaseExpression(x.Into.File, mode)
-		for _, o := range x.Into.FieldsOptions {
-			releaseExpression(o.Value, mode)
-		}
-		for _, o := range x.Into.LinesOptions {
-			releaseExpression(o.Value, mode)
-		}
-	}
+	releaseSelectInto(x.Into, mode)
 	if x.Interpolate != nil {
 		for _, it := range x.Interpolate.Items {
 			releaseExpression(it.Expr, mode)
@@ -778,7 +793,7 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 				buf.WriteString(" CHARACTER SET ")
 				writeName(buf, in.CharacterSet)
 			}
-			writeIntoFileOptions(buf, "FIELDS", in.FieldsOptions)
+			writeIntoFileOptions(buf, in.OutfileFieldsKeyword(), in.FieldsOptions)
 			writeIntoFileOptions(buf, "LINES", in.LinesOptions)
 			if in.AndStdout {
 				buf.WriteString(" AND STDOUT")

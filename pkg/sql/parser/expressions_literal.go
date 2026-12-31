@@ -594,6 +594,9 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 	if p.isFromQueryStart() {
 		return p.parseFromQuery()
 	}
+	if p.isType(models.TokenTypeTable) && p.dialectTyped.SupportsTableQuery(false) {
+		return p.parseMySQLMariaDBTableQuery(false)
+	}
 
 	// A table value constructor is a query too: EXISTS (VALUES (1)),
 	// x IN (VALUES (1), (2)), x = ANY (VALUES ROW(1)).

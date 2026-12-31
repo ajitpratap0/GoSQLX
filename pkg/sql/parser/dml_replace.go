@@ -79,7 +79,7 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 		singular = !p.isType(models.TokenTypeValues)
 		p.advance() // VALUES or VALUE
 		values, rowForm, err = p.parseInsertValueRowsForm(p.IsMySQL())
-	case p.isType(models.TokenTypeSelect), p.isType(models.TokenTypeWith), p.isInsertQueryParenStart():
+	case p.isSubqueryStart(), p.isInsertQueryParenStart():
 		query, err = p.parseInsertQuery()
 	case p.isType(models.TokenTypeSet) && len(columns) == 0:
 		p.advance() // Consume SET

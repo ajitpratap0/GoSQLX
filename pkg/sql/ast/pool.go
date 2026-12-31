@@ -639,6 +639,11 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *TableQuery:
+		s.Tail.release(mode)
+	case *ParenthesizedQuery:
+		releaseStatement(s.Body, mode)
+		s.Tail.release(mode)
 	case *SignalStatement:
 		for _, item := range s.Items {
 			releaseExpression(item.Value, mode)

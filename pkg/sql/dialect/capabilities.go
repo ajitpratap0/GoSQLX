@@ -360,6 +360,12 @@ func (d Dialect) IsMySQLFamily() bool {
 	return d == MySQL || d == MariaDB
 }
 
+// SupportsTableQuery reports whether TABLE name is available in this query
+// position. MariaDB accepts the standalone statement.
+func (d Dialect) SupportsTableQuery(standalone bool) bool {
+	return d == MySQL || standalone && d == MariaDB
+}
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

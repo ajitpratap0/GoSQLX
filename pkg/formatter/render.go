@@ -262,6 +262,10 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderCreateTable(v, opts)
 	case *ast.SetOperation:
 		return renderSetOperation(v, opts)
+	case *ast.TableQuery:
+		return renderTableQuery(v, opts)
+	case *ast.ParenthesizedQuery:
+		return renderQueryWithOuterTail(v, opts)
 	case *ast.RedshiftPolicyStatement:
 		return renderStyled(v, opts)
 	case *ast.DatashareStatement:
@@ -1089,6 +1093,44 @@ func writeSetOperationTail(f *nodeFormatter, t *ast.QueryTail, opts ast.FormatOp
 	if view.Fetch != nil {
 		sb.WriteString(fetchSQL(view.Fetch, f))
 	}
+	if t.Into != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(selectIntoSQL(t.Into, f))
+	}
+}
+
+func renderTableQuery(q *ast.TableQuery, opts ast.FormatOptions) string {
+	f := newNodeFormatter(opts)
+	for i := int32(0); i < q.Parens; i++ {
+		f.sb.WriteByte('(')
+	}
+	f.sb.WriteString(f.kw("TABLE "))
+	f.sb.WriteString(ast.QuoteQualifiedNameDots(q.Table.Name, f.nq(q.Table.Quote), q.Table.NameDots()))
+	writeSetOperationTail(f, q.Tail, opts)
+	for i := int32(0); i < q.Parens; i++ {
+		f.sb.WriteByte(')')
+	}
+	if opts.AddSemicolon {
+		f.sb.WriteByte(';')
+	}
+	return f.result()
+}
+
+func renderQueryWithOuterTail(q *ast.ParenthesizedQuery, opts ast.FormatOptions) string {
+	f := newNodeFormatter(opts)
+	for i := int32(0); i <= q.OuterParens; i++ {
+		f.sb.WriteByte('(')
+	}
+	f.sb.WriteString(formatStatement(q.Body, nestedOpts(opts)))
+	f.sb.WriteByte(')')
+	writeSetOperationTail(f, q.Tail, opts)
+	for i := int32(0); i < q.OuterParens; i++ {
+		f.sb.WriteByte(')')
+	}
+	if opts.AddSemicolon {
+		f.sb.WriteByte(';')
+	}
+	return f.result()
 }
 
 func renderAlterTable(a *ast.AlterTableStatement, opts ast.FormatOptions) string { //nolint:staticcheck // AlterTableStatement kept for backward compatibility

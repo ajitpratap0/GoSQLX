@@ -37,6 +37,8 @@ type QueryTail struct {
 	LimitComma    bool
 	OffsetFirst   bool
 	Fetch         *FetchClause
+	// Into is a trailing file destination on a MySQL-family query term.
+	Into *SelectInto
 }
 
 // Select returns a SelectStatement that holds only the clauses of t, so the
@@ -46,8 +48,8 @@ func (t *QueryTail) Select() *SelectStatement {
 		return nil
 	}
 	s := &SelectStatement{OrderBy: t.OrderBy, Limit: t.Limit, Offset: t.Offset, Fetch: t.Fetch}
-	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil || t.OffsetRows || t.LimitComma || t.OffsetFirst {
-		s.Extras = &SelectExtras{LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies, OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma, OffsetFirst: t.OffsetFirst}
+	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil || t.OffsetRows || t.LimitComma || t.OffsetFirst || t.Into != nil {
+		s.Extras = &SelectExtras{LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies, OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma, OffsetFirst: t.OffsetFirst, Into: t.Into}
 	}
 	return s
 }
@@ -67,6 +69,7 @@ func QueryTailFrom(s *SelectStatement) *QueryTail {
 		LimitComma:    s.extrasRO().LimitComma,
 		OffsetFirst:   s.extrasRO().OffsetFirst,
 		Fetch:         s.Fetch,
+		Into:          s.extrasRO().Into,
 	}
 }
 
@@ -92,6 +95,9 @@ func (t *QueryTail) Children() []Node {
 	if t.Fetch != nil {
 		nodes = append(nodes, t.Fetch)
 	}
+	if t.Into != nil {
+		nodes = append(nodes, t.Into)
+	}
 	return nodes
 }
 
@@ -108,6 +114,9 @@ func writeQueryTail(buf *bytes.Buffer, t *QueryTail) {
 	if t.Fetch != nil {
 		writeFetch(buf, t.Fetch)
 	}
+	if t.Into != nil {
+		writeSelectInto(buf, t.Into)
+	}
 }
 
 // release returns the pooled expressions of t.
@@ -123,4 +132,5 @@ func (t *QueryTail) release(mode releaseMode) {
 	if t.Fetch != nil {
 		releaseExpression(t.Fetch.FetchExpr, mode)
 	}
+	releaseSelectInto(t.Into, mode)
 }

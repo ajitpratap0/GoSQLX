@@ -78,6 +78,9 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 			return nil, err
 		}
 	} else if leftParens {
+		if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBNeedsParenthesizedTail(left) {
+			return p.parseMySQLMariaDBParenthesizedTail(left)
+		}
 		// The parentheses enclose the whole query, as in "(A UNION B) ORDER
 		// BY x" or "(SELECT a FROM t) ORDER BY a".
 		p.recordQueryParens(left, 1)
@@ -89,6 +92,9 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 	}
 	if p.isType(models.TokenTypePipeInput) {
 		return p.parsePipes(stmt)
+	}
+	if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBQueryTailStart() {
+		return stmt, p.attachMySQLMariaDBQueryTail(stmt)
 	}
 	return stmt, nil
 }
@@ -114,6 +120,10 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 		}
 	case *ast.PipeQuery:
 		q.Parens += n
+	case *ast.TableQuery:
+		q.Parens += m
+	case *ast.ParenthesizedQuery:
+		q.OuterParens += m
 	case *ast.SelectStatement:
 		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
 			addParens(&q.EnsureExtras().OuterParens, n)
@@ -241,6 +251,10 @@ func (p *Parser) parseSetOperand(operationLiteral string) (ast.Statement, bool, 
 		}
 		return stmt, true, nil
 	}
+	if p.isType(models.TokenTypeTable) && p.dialectTyped.SupportsTableQuery(false) {
+		stmt, err := p.parseMySQLMariaDBTableTerm()
+		return stmt, false, err
+	}
 	if p.isType(models.TokenTypeValues) {
 		// VALUES table constructor operand: SELECT 1 UNION VALUES (2)
 		v, err := p.parseValuesQuery()
@@ -292,7 +306,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 			return stmt, nil
 		}
 		switch stmt.(type) {
-		case *ast.PipeQuery, *ast.PivotStatement:
+		case *ast.PipeQuery, *ast.PivotStatement, *ast.TableQuery, *ast.ParenthesizedQuery:
 			return stmt, nil
 		}
 		return nil, p.expectedError("SELECT statement in derived table")
@@ -315,6 +329,10 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 			return nil, err
 		}
 		return stmt, p.attachValuesTail(v, stmt)
+	case models.TokenTypeTable:
+		if p.dialectTyped.SupportsTableQuery(false) {
+			return p.parseMySQLMariaDBTableQuery(false)
+		}
 	case models.TokenTypeFrom:
 		if p.fromQueryAllowed() {
 			return p.parseFromQuery()
@@ -328,7 +346,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 // nested "(".
 func (p *Parser) isDerivedTableQueryStart() bool {
 	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues) ||
-		p.isFromQueryStart()
+		p.isFromQueryStart() || p.isType(models.TokenTypeTable) && p.dialectTyped.SupportsTableQuery(false)
 }
 
 // parseParenthesizedQuery parses "( query_expression )" with the current

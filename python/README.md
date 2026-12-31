@@ -174,9 +174,10 @@ The accepted aliases are `postgres` and `pg` (PostgreSQL), `mssql`, `tsql`,
 
 ### Linting
 
-`lint()` runs the same rule set as the `gosqlx lint` CLI command (L001-L010:
-whitespace, indentation, line length, column alignment, keyword case, comma
-placement, aliasing). SQL that does not parse is still linted by the text and
+`lint()` runs the same rules as the `gosqlx lint` CLI command. The default core
+profile has ten style rules (L001-L010: whitespace, indentation, line length,
+column alignment, keyword case, comma placement, aliasing). `profile="full"`
+runs all 30 (L001-L030), adding safety, performance and naming checks. SQL that does not parse is still linted by the text and
 token rules, and `parse_error` is set. `result.passed` is the CLI's exit code as
 a boolean: false for a parse error or an error-severity violation; warnings and
 info do not fail.
@@ -193,6 +194,10 @@ print(result.is_clean, result.violation_count)
 # False 4
 print(result.passed, result.warning_count, result.info_count)
 # True 3 1
+
+result = pygosqlx.lint("DELETE FROM users", profile="full")
+print(result.violations[0].rule, result.passed)
+# L011 False
 ```
 
 ### Security scanning
@@ -283,7 +288,7 @@ except GoSQLXError as e:
 | `extract_columns(sql, *, dialect=None)` | `list[str]` | Extract all column names |
 | `extract_functions(sql, *, dialect=None)` | `list[str]` | Extract all function calls |
 | `extract_metadata(sql, *, dialect=None)` | `Metadata` | Extract tables, columns, functions, and qualified names |
-| `lint(sql, *, dialect=None, max_line_length=None)` | `LintResult` | Lint with the `gosqlx lint` rule set (L001-L010); `max_line_length` defaults to 100 |
+| `lint(sql, *, dialect=None, max_line_length=None, profile=None)` | `LintResult` | Lint with the `gosqlx lint` rules: L001-L010, or all 30 with `profile="full"`; `max_line_length` defaults to 100 |
 | `security_scan(sql)` | `SecurityScanResult` | Scan for SQL injection patterns |
 | `transpile(sql, from_dialect, to_dialect)` | `str` | Convert SQL between dialects (`""` for input with no statements); raises `TranspileError` on failure |
 | `dialects()` | `list[str]` | Names accepted by every `dialect` argument |

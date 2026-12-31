@@ -751,6 +751,12 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	case *DatashareStatement:
 		releaseExpression(s.Recipient, mode)
 		s.Recipient = nil
+	case *CallStatement:
+		putExpressions(s.Arguments, mode)
+		if s.ModelMethod != nil {
+			releaseExpression(s.ModelMethod, mode)
+		}
+		*s = CallStatement{}
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)
@@ -769,7 +775,7 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseExpression(s.Body, mode)
 		s.Body = nil
 		if s.Call != nil {
-			putExpressions(s.Call.Arguments, mode)
+			releaseStatement(s.Call, mode)
 			s.Call = nil
 		}
 	case *PipeQuery:

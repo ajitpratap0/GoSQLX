@@ -1712,6 +1712,9 @@ func (p *Parser) parseCallStatementStructured() (*ast.CallStatement, error) {
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
 	}
+	if p.isType(models.TokenTypeExclamationMark) && p.IsSnowflake() {
+		return p.parseCoverageCallMethod(stmt)
+	}
 	if !p.isType(models.TokenTypeLParen) {
 		stmt.NoParens = true
 	} else {

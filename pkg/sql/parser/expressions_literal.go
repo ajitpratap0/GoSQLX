@@ -963,6 +963,9 @@ func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.coverageQualifiedObjectStar(key) {
+			return p.parseCoverageObjectWildcard(obj, key)
+		}
 		if !p.isType(models.TokenTypeColon) {
 			return nil, p.expectedError(": after object key")
 		}
@@ -1116,6 +1119,10 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 			funcCall.Pos = identPos
 		}
 
+		if p.isType(models.TokenTypeLParen) && p.IsSnowflake() && len(identName) == len("IDENTIFIER") {
+			return p.parseCoverageIdentifierInvocation(funcCall)
+		}
+
 		// MySQL MATCH(...) AGAINST(...) full-text search
 		if strings.EqualFold(identName, "MATCH") && strings.EqualFold(p.currentToken.Token.Value, "AGAINST") {
 			return p.parseMatchAgainst(funcCall)
@@ -1211,6 +1218,10 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		if ident.Table != "" && ident.Name != "*" {
 			return p.parseQualifiedFunctionCall(ident, link)
 		}
+	}
+
+	if p.isType(models.TokenTypeExclamationMark) && p.IsSnowflake() {
+		return p.parseCoverageModelReceiver(ident)
 	}
 
 	// Check for array subscript or slice syntax: identifier[...]

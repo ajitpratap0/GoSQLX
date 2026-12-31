@@ -270,6 +270,12 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderStyled(v, opts)
 	case *ast.CancelStatement:
 		return renderStyled(v, opts)
+	case *ast.CallStatement:
+		if v.ModelMethod != nil {
+			f := newNodeFormatter(opts)
+			return f.kw("CALL") + " " + f.exprSQL(v.ModelMethod)
+		}
+		return v.SQL()
 	case *ast.FlowStatement:
 		return renderStyled(v, opts)
 	case *ast.CommentStatement:

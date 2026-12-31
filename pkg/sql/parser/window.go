@@ -34,6 +34,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		return nil, p.expectedError("(")
 	}
 	p.advance() // Consume (
+	if p.isType(models.TokenTypeColon) && p.IsSnowflake() && equalsUpper(funcName, "IDENTIFIER") {
+		return p.parseCoverageNamedBinding(funcName)
+	}
 
 	if p.IsSQLServer() && p.isChangeTableCall(funcName) {
 		return p.parseChangeTable(funcName)

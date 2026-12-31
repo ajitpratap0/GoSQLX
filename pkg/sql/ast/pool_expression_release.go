@@ -797,6 +797,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Name)
 				e.Name = nil
 			}
+		case *ModelMethodCall:
+			if e.Method != nil {
+				workQueue = append(workQueue, e.Method)
+			}
+			*e = ModelMethodCall{}
+
 		case *ObjectLiteral:
 			if e.Wildcard != nil {
 				workQueue = append(workQueue, e.Wildcard)

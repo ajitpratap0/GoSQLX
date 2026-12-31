@@ -26,6 +26,12 @@ func TestSnowflakeCoverageRefusals(t *testing.T) {
 		{"SELECT CAST(a AS OBJECT(x INT) RENAME FIELDS) FROM t", "CAST ... RENAME FIELDS"},
 		{"CREATE TABLE t (a INT FOREIGN KEY REFERENCES u (a))", "inline FOREIGN KEY REFERENCES"},
 		{"CREATE TABLE a LIKE b COPY TAGS", "CREATE TABLE LIKE ... COPY TAGS"},
+		{"SELECT IDENTIFIER('f')(1)", "IDENTIFIER(...)(...)"},
+		{"SELECT model!PREDICT(INPUT_DATA => {*}) FROM t", "Snowflake model method (!)"},
+		{"CALL model!FORECAST(FORECASTING_PERIODS => 3)", "Snowflake model method (!)"},
+		{"SELECT {t.*} FROM t", "Snowflake qualified object wildcard"},
+		{"SELECT {* ILIKE 'a%'} FROM t", "Snowflake object wildcard filter"},
+		{"SELECT * FROM TABLE(:b)", "TABLE(:name)"},
 	} {
 		t.Run(tc.clause, func(t *testing.T) {
 			for _, target := range keywords.AllDialects() {

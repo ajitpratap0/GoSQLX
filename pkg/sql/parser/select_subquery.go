@@ -476,6 +476,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
 	}
+	if p.peekTypeAt(1) == models.TokenTypeColon && ref.NameQuote == 0 && p.IsSnowflake() && equalsUpper(ref.Name, "TABLE") {
+		return p.parseCoverageTableBinding(ref)
+	}
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}

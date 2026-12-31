@@ -1095,7 +1095,27 @@ func snowflakeCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 				return "CREATE TABLE LIKE ... COPY TAGS"
 			}
 		}
+	case *ast.ModelMethodCall:
+		return "Snowflake model method (!)"
+	case *ast.ObjectLiteral:
+		switch star := s.Wildcard.(type) {
+		case *ast.Identifier:
+			if star.Table != "" {
+				return "Snowflake qualified object wildcard"
+			}
+		case *ast.StarExpression:
+			id, _ := star.Star.(*ast.Identifier)
+			if star.Ilike != nil || id != nil && id.Table != "" {
+				return "Snowflake object wildcard filter"
+			}
+		}
 	case *ast.FunctionCall:
+		if s.Extras != nil && s.Extras.DynamicIdentifier {
+			return "IDENTIFIER(...)(...)"
+		}
+		if s.Extras != nil && s.Extras.NamedObjectBinding {
+			return strings.ToUpper(s.Name) + "(:name)"
+		}
 		if s.Extras != nil && s.Extras.NthValueFrom != 0 && !dialect.Dialect(to).SupportsNthValueFrom() {
 			return "NTH_VALUE FROM FIRST/LAST"
 		}

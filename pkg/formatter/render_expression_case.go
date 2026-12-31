@@ -361,6 +361,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			copy.Root = &ast.ParenthesizedExpression{Expr: copy.Root}
 		}
 		return copy.SQL()
+	case *ast.ModelMethodCall:
+		return ast.QuoteQualifiedNameDots(v.Model.Name, v.Model.Quote, v.Model.NameDots()) + "!" + exprSQL(c.expr(v.Method))
 	case *ast.ObjectLiteral:
 		copy := *v
 		copy.Wildcard = c.expr(v.Wildcard)

@@ -55,7 +55,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	case dClickHouse:
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
 	case dSnowflake:
-		first = vendorFirstSnowflake
+		first, special = vendorFirstSnowflake, vendorAnyByte|vendorSnowflakePunct
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -86,6 +86,7 @@ const (
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
 	vendorFirstSnowflake
+	vendorSnowflakePunct
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -103,7 +104,8 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("acefinr", vendorFirstSnowflake)
+	mark("acefint", vendorFirstSnowflake)
+	t['!'], t['{'] = vendorSnowflakePunct, vendorSnowflakePunct
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -115,10 +117,27 @@ var vendorBytes = func() (t [256]uint8) {
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dSnowflake {
-		return strings.EqualFold(word, "changes") || strings.EqualFold(word, "escape") || strings.EqualFold(word, "nth_value") ||
-			strings.EqualFold(word, "identity") || strings.EqualFold(word, "autoincrement") ||
-			strings.EqualFold(word, "if") || strings.EqualFold(word, "copy") ||
-			strings.EqualFold(word, "fields") || strings.EqualFold(word, "foreign")
+		switch len(word) {
+		case 2:
+			return strings.EqualFold(word, "if")
+		case 4:
+			return strings.EqualFold(word, "copy")
+		case 5:
+			return strings.EqualFold(word, "table")
+		case 6:
+			return strings.EqualFold(word, "escape") || strings.EqualFold(word, "fields")
+		case 7:
+			return strings.EqualFold(word, "changes") || strings.EqualFold(word, "foreign")
+		case 8:
+			return strings.EqualFold(word, "identity")
+		case 9:
+			return strings.EqualFold(word, "nth_value")
+		case 10:
+			return strings.EqualFold(word, "identifier")
+		case 13:
+			return strings.EqualFold(word, "autoincrement")
+		}
+		return false
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {

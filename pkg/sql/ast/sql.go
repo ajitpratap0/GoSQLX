@@ -2717,7 +2717,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	}
 	writeTableRefPostAlias(buf, t, identityKeyword)
 	// Parser order: table hints, then PIVOT/UNPIVOT, then its AS alias (#604).
-	writeTableHints(buf, t.TableHints, t.modifiersRO().HintsNoWith)
+	if len(t.TableHints) > 0 && !t.SQLServerHintsBeforeAlias() {
+		writeTableHints(buf, t.TableHints, t.modifiersRO().HintsNoWith)
+	}
 	writePivotClause(buf, t.Pivot)
 	writeUnpivotClause(buf, t.Unpivot)
 	if t.MatchRecognize != nil {

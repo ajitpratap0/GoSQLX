@@ -416,7 +416,8 @@ func (p *Parser) parseVectorArgument() (ast.Expression, error) {
 }
 
 func (p *Parser) sqlServerRowset(r *ast.TableReference) bool {
-	return r.TableFunc != nil && p.IsSQLServer() && (equalsUpper(r.TableFunc.Name, "CHANGETABLE") || equalsUpper(r.TableFunc.Name, "OPENXML") || equalsUpper(r.TableFunc.Name, "VECTOR_SEARCH"))
+	return r.SQLServerHintsBeforeAlias() ||
+		r.TableFunc != nil && p.IsSQLServer() && (equalsUpper(r.TableFunc.Name, "CHANGETABLE") || equalsUpper(r.TableFunc.Name, "OPENXML") || equalsUpper(r.TableFunc.Name, "VECTOR_SEARCH"))
 }
 
 // Dispatch before the cursor utility parser, which otherwise consumes

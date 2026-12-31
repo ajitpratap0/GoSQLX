@@ -47,7 +47,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == dClickHouse {
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
 	} else if from == dSQLServer {
-		first, special = vendorFirstSQLServer, vendorAnyByte
+		first, special = vendorFirstSQLServer, vendorAnyByte|vendorAssignmentByte
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -55,7 +55,10 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			continue
 		}
 		if k&special != 0 {
-			return true
+			if k&(special&^vendorAssignmentByte) != 0 || i+1 < len(sql) && sql[i+1] == '=' {
+				return true
+			}
+			continue
 		}
 		if i > 0 && vendorBytes[sql[i-1]]&vendorWordByte != 0 {
 			continue // inside a word
@@ -78,6 +81,7 @@ const (
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
 	vendorFirstSQLServer
+	vendorAssignmentByte // a possible SQL Server op= assignment operator
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -95,8 +99,11 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("cfghimnprsuw", vendorFirstSQLServer)
+	mark("cfghimnopqrstuwx", vendorFirstSQLServer)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
+	for _, c := range []byte("+-*/%&^|") {
+		t[c] |= vendorAssignmentByte
+	}
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
 	}
@@ -109,20 +116,39 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dSQLServer {
 		switch len(word) {
 		case 4:
-			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash")
+			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash") ||
+				strings.EqualFold(word, "into")
 		case 5:
-			return strings.EqualFold(word, "index") || strings.EqualFold(word, "check")
+			return strings.EqualFold(word, "index") || strings.EqualFold(word, "check") ||
+				strings.EqualFold(word, "xlock")
 		case 6:
-			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") || strings.EqualFold(word, "masked")
+			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") ||
+				strings.EqualFold(word, "masked") || strings.EqualFold(word, "nolock") ||
+				strings.EqualFold(word, "nowait")
 		case 7:
-			return strings.EqualFold(word, "primary") || strings.EqualFold(word, "nocheck")
+			return strings.EqualFold(word, "primary") || strings.EqualFold(word, "nocheck") ||
+				strings.EqualFold(word, "updlock") || strings.EqualFold(word, "rowlock") ||
+				strings.EqualFold(word, "paglock") || strings.EqualFold(word, "tablock")
+		case 8:
+			return strings.EqualFold(word, "snapshot") || strings.EqualFold(word, "holdlock") ||
+				strings.EqualFold(word, "tablockx") || strings.EqualFold(word, "readpast") ||
+				strings.EqualFold(word, "noexpand")
 		case 9:
-			return strings.EqualFold(word, "clustered") || strings.EqualFold(word, "generated")
+			return strings.EqualFold(word, "clustered") || strings.EqualFold(word, "generated") ||
+				strings.EqualFold(word, "forceseek") || strings.EqualFold(word, "forcescan")
 		case 10:
 			return strings.EqualFold(word, "rowguidcol") || strings.EqualFold(word, "filestream") ||
 				strings.EqualFold(word, "column_set") || strings.EqualFold(word, "connection")
 		case 12:
-			return strings.EqualFold(word, "nonclustered")
+			return strings.EqualFold(word, "nonclustered") || strings.EqualFold(word, "serializable")
+		case 13:
+			return strings.EqualFold(word, "readcommitted")
+		case 14:
+			return strings.EqualFold(word, "repeatableread")
+		case 15:
+			return strings.EqualFold(word, "readuncommitted")
+		case 17:
+			return strings.EqualFold(word, "readcommittedlock")
 		}
 		return false
 	}

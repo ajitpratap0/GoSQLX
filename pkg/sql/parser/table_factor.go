@@ -362,6 +362,9 @@ func (p *Parser) atTableRefEnd() bool {
 // SYSTEM_TIME, Snowflake time travel, SAMPLE / TABLESAMPLE and Oracle
 // flashback.
 func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
+	if p.isType(models.TokenTypeLParen) && len(ref.TableHints) == 0 && p.isBareTableHintListStart() {
+		return p.parseSQLServerBareHints(ref, true)
+	}
 	// PostgreSQL descendant marker: FROM parent * (the table and its
 	// inheritance children).
 	if p.isType(models.TokenTypeMul) && ref.Name != "" && ref.TableFunc == nil && p.dialectAllows(dialect.PostgreSQL) {
@@ -533,23 +536,7 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isBareTableHintListStart() && len(ref.TableHints) == 0 {
-		tableModifiers(ref).HintsNoWith = true
-		p.advance() // Consume (
-		for {
-			ref.TableHints = append(ref.TableHints, strings.ToUpper(p.currentToken.Token.Value))
-			p.advance()
-			if !p.isType(models.TokenTypeComma) {
-				break
-			}
-			p.advance() // Consume ,
-			if !p.isBareTableHintToken() {
-				return p.expectedError("table hint")
-			}
-		}
-		if !p.isType(models.TokenTypeRParen) {
-			return p.expectedError(") after table hints")
-		}
-		p.advance() // Consume )
+		return p.parseSQLServerBareHints(ref, false)
 	}
 	return nil
 }

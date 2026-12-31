@@ -81,15 +81,19 @@ const (
 	engineInsert
 	engineKeywordArgument
 	engineDMLTarget
+	engineSelectInto
+	engineSQLServerSelectAssignment
 )
 
 var engineNodes = map[reflect.Type]engineNode{
-	reflect.TypeFor[ast.ColumnConstraint]():    engineColumnConstraint,
-	reflect.TypeFor[ast.TableConstraint]():     engineTableConstraint,
-	reflect.TypeFor[ast.PartitionDefinition](): enginePartitionDefinition,
-	reflect.TypeFor[ast.InsertStatement]():     engineInsert,
-	reflect.TypeFor[ast.KeywordArgument]():     engineKeywordArgument,
-	reflect.TypeFor[ast.DMLTargetFields]():     engineDMLTarget,
+	reflect.TypeFor[ast.ColumnConstraint]():          engineColumnConstraint,
+	reflect.TypeFor[ast.TableConstraint]():           engineTableConstraint,
+	reflect.TypeFor[ast.PartitionDefinition]():       enginePartitionDefinition,
+	reflect.TypeFor[ast.InsertStatement]():           engineInsert,
+	reflect.TypeFor[ast.KeywordArgument]():           engineKeywordArgument,
+	reflect.TypeFor[ast.DMLTargetFields]():           engineDMLTarget,
+	reflect.TypeFor[ast.SelectInto]():                engineSelectInto,
+	reflect.TypeFor[ast.SQLServerSelectAssignment](): engineSQLServerSelectAssignment,
 
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
@@ -1155,6 +1159,18 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 	case engineDMLTarget:
 		if d := addr[ast.DMLTargetFields](v); d != nil && len(d.TableHints) > 0 {
 			return "SQL Server table hint " + d.TableHints[0]
+		}
+	case engineTableRef:
+		if r := addr[ast.TableReference](v); r != nil && len(r.TableHints) > 0 && r.SQLServerHintsBeforeAlias() {
+			return "SQL Server table hint " + r.TableHints[0] + " before table alias"
+		}
+	case engineSelectInto:
+		if i := addr[ast.SelectInto](v); i != nil && i.Filegroup != nil {
+			return "SQL Server SELECT INTO ON filegroup"
+		}
+	case engineSQLServerSelectAssignment:
+		if a := addr[ast.SQLServerSelectAssignment](v); a != nil {
+			return "SQL Server SELECT variable assignment " + a.Operator + "="
 		}
 	}
 	return ""

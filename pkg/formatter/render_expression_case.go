@@ -257,6 +257,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
+	case *ast.SQLServerSelectAssignment:
+		copy := *v
+		copy.Variable = c.expr(v.Variable)
+		copy.Value = c.expr(v.Value)
+		return c.result(&copy)
 	case *ast.FieldAccessExpression:
 		if v.DynamicType || v.Subobject {
 			return v.SQL()

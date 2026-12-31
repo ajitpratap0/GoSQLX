@@ -157,7 +157,11 @@ func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 			sb.WriteString(f.kw("TABLE"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedName(in.Table))
+		if in.Filegroup == nil {
+			sb.WriteString(ast.QuoteQualifiedName(in.Table))
+		} else {
+			sb.WriteString(in.SQLServerIntoTableSQL(f.ddlStyle()))
+		}
 	}
 	return sb.String()
 }

@@ -293,3 +293,77 @@ func writeSQLServerDropIndexTargets(buf *bytes.Buffer, d *DropStatement, st DDLS
 		}
 	}
 }
+
+// SQLServerIntoTableSQL writes the table and filegroup of SELECT INTO.
+func (s *SelectInto) SQLServerIntoTableSQL(st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	s.writeSQLServerIntoTable(buf, st)
+	return buf.String()
+}
+
+func (s *SelectInto) writeSQLServerIntoTable(buf *bytes.Buffer, st DDLStyle) {
+	writeQualifiedNameDots(buf, s.Table, st.nq(s.TableQuote), s.TableDots)
+	s.Filegroup.writeSQL(buf, st)
+}
+
+// SQLServerTableSource contains SQL Server extensions of a FROM entry.
+type SQLServerTableSource struct {
+	HintsBeforeAlias bool
+}
+
+// SQLServerSource returns the SQL Server extensions of a FROM entry, if any.
+func (t *TableReference) SQLServerSource() *SQLServerTableSource {
+	if t.Modifiers == nil || t.Modifiers.Dialect == nil {
+		return nil
+	}
+	return t.Modifiers.Dialect.SQLServer
+}
+
+// SQLServerHintsBeforeAlias reports whether the hints precede the alias.
+func (t *TableReference) SQLServerHintsBeforeAlias() bool {
+	x := t.SQLServerSource()
+	return x != nil && x.HintsBeforeAlias
+}
+
+func writeLegacyTableHints(w textWriter, hints []string, kw func(string) string) {
+	w.WriteString(" (")
+	for i, hint := range hints {
+		if i > 0 {
+			w.WriteString(", ")
+		}
+		w.WriteString(TableHintSQL(hint, kw))
+	}
+	w.WriteByte(')')
+}
+
+// SQLServerSelectAssignment is SELECT @variable op= value. Operator is the
+// arithmetic or bitwise operator before "=".
+type SQLServerSelectAssignment struct {
+	Variable Expression
+	Operator string
+	Value    Expression
+}
+
+func (a *SQLServerSelectAssignment) expressionNode()     {}
+func (a SQLServerSelectAssignment) TokenLiteral() string { return a.Operator + "=" }
+func (a SQLServerSelectAssignment) Children() []Node {
+	return nodifyExpressions([]Expression{a.Variable, a.Value})
+}
+
+func (a *SQLServerSelectAssignment) SQL() string {
+	buf := getBuf()
+	defer putBuf(buf)
+	a.writeSQL(buf)
+	return buf.String()
+}
+
+func (a *SQLServerSelectAssignment) writeSQL(buf *bytes.Buffer) {
+	writeExpr(buf, a.Variable)
+	buf.WriteByte(' ')
+	if IsCompoundAssignmentOperator(a.Operator) {
+		buf.WriteString(a.Operator)
+	}
+	buf.WriteString("= ")
+	writeExpr(buf, a.Value)
+}

@@ -371,6 +371,10 @@ type SelectInto struct {
 	Kind string
 	// Table is the target table name (Kind TABLE), possibly qualified.
 	Table string
+	// SQL Server filegroup placement and the target delimiters.
+	Filegroup  *SQLServerPlacement
+	TableQuote NameQuote
+	TableDots  NameDots
 	// Temporary is the PostgreSQL TEMP / TEMPORARY / UNLOGGED modifier.
 	Temporary string
 	// TableKeyword records the optional PostgreSQL TABLE keyword.
@@ -806,7 +810,11 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 		if in.TableKeyword {
 			buf.WriteString("TABLE ")
 		}
-		writeQualifiedName(buf, in.Table)
+		if in.Filegroup == nil {
+			writeQualifiedName(buf, in.Table)
+		} else {
+			in.writeSQLServerIntoTable(buf, DDLStyle{})
+		}
 	}
 }
 

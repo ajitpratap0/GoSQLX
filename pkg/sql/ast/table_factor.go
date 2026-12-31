@@ -130,7 +130,8 @@ type DialectTable struct {
 	Query Statement
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
-	File bool
+	File      bool
+	SQLServer *SQLServerTableSource
 }
 
 var noDialectTable DialectTable
@@ -398,6 +399,9 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 	if m := t.Modifiers; m != nil && len(m.WithSchema) > 0 {
 		writeOpenJSONSchema(w, m.WithSchema, kw)
 	}
+	if len(t.TableHints) > 0 && t.SQLServerHintsBeforeAlias() {
+		writeLegacyTableHints(w, t.TableHints, kw)
+	}
 	if m := t.Modifiers; m != nil && len(m.Partitions) > 0 {
 		w.WriteByte(' ')
 		w.WriteString(kw("PARTITION"))
@@ -517,7 +521,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || ((t.ForSystemTime == nil || t.ForSystemTime.AfterAlias) && t.TimeTravel == nil && t.flashback() == nil &&
 		(t.tableSample() == nil || t.tableSample().AfterAlias) &&
 		(t.Modifiers == nil || (len(t.Modifiers.Partitions) == 0 && t.Modifiers.PartitionFor == nil && len(t.Modifiers.WithSchema) == 0 &&
-			!t.Modifiers.InheritStar && !t.Modifiers.ForPath))) {
+			!t.Modifiers.InheritStar && !t.Modifiers.ForPath && !t.SQLServerHintsBeforeAlias()))) {
 		return ""
 	}
 	if kw == nil {

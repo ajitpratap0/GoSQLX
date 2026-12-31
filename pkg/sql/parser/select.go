@@ -794,6 +794,12 @@ func (p *Parser) pushSelectColumns() error {
 			if expr, err = p.parseStarModifiers(expr); err != nil {
 				return err
 			}
+		} else if p.isType(models.TokenTypePlaceholder) && p.dialectTyped == dialect.SQLServer && p.sqlServerSelectAssignmentAhead() {
+			var err error
+			expr, err = p.parseSQLServerSelectAssignment()
+			if err != nil {
+				return err
+			}
 		} else {
 			var err error
 			expr, err = p.parseExpression()

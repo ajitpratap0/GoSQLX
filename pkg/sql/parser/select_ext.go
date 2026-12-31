@@ -501,16 +501,17 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 
 	// New table (SQL Server, PostgreSQL): [TEMP|TEMPORARY|UNLOGGED] [TABLE] name
 	in.Kind = ast.SelectIntoTable
-	if p.dialect != string(keywords.DialectSQLServer) {
-		if t := ast.SelectIntoTemporaryText(p.currentToken.Token.Value); t != "" && !p.isQuotedIdentifierToken() &&
-			p.peekToken().Token.Type != models.TokenTypeFrom && p.peekToken().Token.Type != models.TokenTypeEOF {
-			in.Temporary = strings.ToUpper(t)
-			p.advance()
-		}
-		if p.isType(models.TokenTypeTable) {
-			in.TableKeyword = true
-			p.advance()
-		}
+	if p.dialectTyped == dialect.SQLServer {
+		return in, p.parseSQLServerSelectInto(in)
+	}
+	if t := ast.SelectIntoTemporaryText(p.currentToken.Token.Value); t != "" && !p.isQuotedIdentifierToken() &&
+		p.peekToken().Token.Type != models.TokenTypeFrom && p.peekToken().Token.Type != models.TokenTypeEOF {
+		in.Temporary = strings.ToUpper(t)
+		p.advance()
+	}
+	if p.isType(models.TokenTypeTable) {
+		in.TableKeyword = true
+		p.advance()
 	}
 	name, err := p.parseQualifiedName()
 	if err != nil {

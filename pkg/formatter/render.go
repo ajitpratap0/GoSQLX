@@ -1683,7 +1683,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	}
 	sb.WriteString(ast.TableRefPostAliasSQL(t, f.kw))
 	// SQL Server table hints follow the alias and precede PIVOT/UNPIVOT (#604).
-	if len(t.TableHints) > 0 {
+	if len(t.TableHints) > 0 && !t.SQLServerHintsBeforeAlias() {
 		sb.WriteString(" ")
 		if !t.DialectModifiers().HintsNoWith {
 			sb.WriteString(f.kw("WITH"))

@@ -33,6 +33,9 @@ func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
 		{"ALTER TABLE t ALTER COLUMN c ADD SPARSE", "SPARSE"},
 		{"ALTER TABLE t ADD c int DEFAULT 0 WITH VALUES", "WITH VALUES"},
 		{"DROP INDEX i ON t WITH (ONLINE = ON)", "ONLINE"},
+		{"SELECT a INTO b ON [PRIMARY] FROM c", "ON filegroup"},
+		{"SELECT * FROM t (NOLOCK) AS a", "NOLOCK"},
+		{"SELECT @a += 1", "+="},
 		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
 		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},
 	} {

@@ -69,6 +69,8 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"ALTER TABLE t ALTER COLUMN c ADD SPARSE",
 		"ALTER TABLE t ADD c int NOT NULL CONSTRAINT df DEFAULT 0 WITH VALUES",
 		"DROP INDEX i ON t WITH (ONLINE = ON)",
+		"SELECT a INTO b ON [PRIMARY] FROM c",
+		"SELECT @a += 1",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -164,5 +166,34 @@ func TestCoverageSQLServerAlterAndDropOptions(t *testing.T) {
 	}
 	if first := sqlOf(t, drop); sqlOf(t, parseOne(t, d, first)) != first {
 		t.Fatalf("DROP INDEX did not survive SQL round trip: %s", first)
+	}
+}
+
+func TestCoverageSQLServerSelectExtensions(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	s := parseOne(t, d, "SELECT a INTO dbo.[new table] ON [my filegroup] FROM t (NOLOCK) AS a").(*ast.SelectStatement)
+	if s.Extras.Into.Table != "dbo.new table" || s.Extras.Into.Filegroup.Name != "my filegroup" ||
+		s.From[0].Alias != "a" || !s.From[0].AliasAS || !s.From[0].SQLServerHintsBeforeAlias() ||
+		!slices.Equal(s.From[0].TableHints, []string{"NOLOCK"}) {
+		t.Fatalf("unexpected SELECT INTO or FROM: %+v %+v", s.Extras.Into, s.From[0])
+	}
+	q := parseOne(t, d, "SELECT @a += 1, @b ^= 2 FROM t").(*ast.SelectStatement)
+	for i, op := range []string{"+", "^"} {
+		a, ok := q.Columns[i].(*ast.SQLServerSelectAssignment)
+		if !ok || a.Operator != op || len(a.Children()) != 2 {
+			t.Fatalf("unexpected assignment: %+v", q.Columns[i])
+		}
+	}
+	// A parenthesized argument without SQL Server's hint grammar retains
+	// its own meaning in an engine that reads this as a table function.
+	pg := parseOne(t, keywords.DialectPostgreSQL, "SELECT * FROM t (NOLOCK) AS a").(*ast.SelectStatement)
+	if r := &pg.From[0]; r.TableFunc == nil || len(r.TableHints) != 0 || r.SQLServerHintsBeforeAlias() {
+		t.Fatalf("SQL Server table hint leaked into PostgreSQL: %+v", r)
+	}
+	for _, stmt := range []ast.Statement{s, q} {
+		first := sqlOf(t, stmt)
+		if again := sqlOf(t, parseOne(t, d, first)); first != again {
+			t.Fatalf("SQL round trip: %q became %q", first, again)
+		}
 	}
 }

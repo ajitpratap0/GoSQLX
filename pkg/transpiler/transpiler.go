@@ -218,7 +218,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	gaps := findGaps(sql, src, from, to, prefilter)
 	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
 	// is spelled with the word ORDER.
-	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
+	limitBy := from == dClickHouse && from != to && words.has(wordLimit) && hasLimitBy(sql)
+	orderBy := nullOrderingNeeded(from, to) && (words.has(wordOrder) || limitBy)
 	// Every set operation is spelled with one of these words.
 	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
@@ -340,6 +341,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		if from != to && rowSourcesNeeded(words, from) {
 			translateRowSources(stmt, from, to, i, &refused)
+		}
+		if limitBy {
+			translateLimitBy(stmt, to, i, &refused)
 		}
 		if words.has(wordQualify) && lowerQualify(from, to) {
 			translateQualify(stmt, from, to, i, &refused)

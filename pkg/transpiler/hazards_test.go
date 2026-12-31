@@ -46,6 +46,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 	}{
 		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, `SELECT LISTAGG(a, ',') FROM t`},
 		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, `SELECT STRING_AGG(a, ',') FROM t`},
+		{"clickhouse LIMIT BY", `SELECT a FROM t ORDER BY a LIMIT 1 BY a`, ch, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (PARTITION BY a ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 <= 1 ORDER BY a`},
 		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 = 1`},
 		{"mysql double quotes are a string", `SELECT * FROM users WHERE name = "Bob"`, my, pg, `SELECT * FROM users WHERE name = 'Bob'`},
 		{"mariadb double quotes are a string", `SELECT * FROM users WHERE name = "bob"`, mar, pg, `SELECT * FROM users WHERE name = 'bob'`},
@@ -109,7 +110,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"clickhouse FINAL", `SELECT user_id FROM events FINAL LIMIT 3`, ch, pg, "FINAL"},
 		{"clickhouse PREWHERE", `SELECT a FROM t PREWHERE b = 1`, ch, my, "PREWHERE"},
 		{"clickhouse SAMPLE", `SELECT a FROM t SAMPLE 0.1`, ch, pg, "SAMPLE"},
-		{"clickhouse LIMIT BY", `SELECT a FROM t ORDER BY a LIMIT 1 BY a`, ch, pg, "LIMIT"},
 		{"clickhouse ARRAY JOIN", `SELECT a FROM t ARRAY JOIN arr AS a`, ch, pg, "ARRAY JOIN"},
 		{"clickhouse SETTINGS", `SELECT a FROM t SETTINGS max_threads = 1`, ch, pg, "SETTINGS"},
 		{"on duplicate key", `INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2`, my, pg, "ON DUPLICATE KEY"},

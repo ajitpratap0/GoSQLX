@@ -79,6 +79,7 @@ const (
 	wordGenerate
 	wordNumbers
 	wordValue
+	wordLimit
 	// The functions, not the joins.
 	wordLeftCall
 	wordLeftSpaceCall
@@ -92,7 +93,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"decode", "equal", "window", "materialized",
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat", "listagg", "date", "time", "interval", "to_char", "now", "qualify", "locate", "signed", "mid(",
-	"generat", "numbers", "value", "left(", "left (", "right(", "right ("}
+	"generat", "numbers", "value", "limit", "left(", "left (", "right(", "right ("}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.

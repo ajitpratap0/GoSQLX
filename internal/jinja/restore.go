@@ -207,7 +207,16 @@ func (t *Template) keptPlace(out string, before, after []span) func(i int) bool 
 	}
 }
 
-var quoteMarks = strings.NewReplacer("`", "", `"`, "", "'", "", `\`, "", "[", "", "]", "")
+// unquoted returns a token without its quotes, brackets and escapes.
+func unquoted(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch r {
+		case '`', '"', '\'', '\\', '[', ']':
+			return -1
+		}
+		return r
+	}, s)
+}
 
 // sameToken reports whether a formatter can have written b for a. It can drop
 // the quotes of a name, or write a string in other quotes. It never turns a
@@ -222,7 +231,7 @@ func sameToken(a, b string) bool {
 	if a[0] == '\'' && b[0] != '"' && b[0] != '\'' || b[0] == '\'' && a[0] != '"' && a[0] != '\'' {
 		return false
 	}
-	return strings.EqualFold(quoteMarks.Replace(a), quoteMarks.Replace(b))
+	return strings.EqualFold(unquoted(a), unquoted(b))
 }
 
 // quotable reports whether c can start a name or a quoted token.

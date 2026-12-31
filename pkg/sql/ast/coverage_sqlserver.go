@@ -20,8 +20,25 @@ import "bytes"
 type SQLServerConstraintOptions struct {
 	With []SQLServerOption
 	On   *SQLServerPlacement
+	// Inline index properties share the key's storage-clause representation.
+	InlineIndex, Columnstore, Unique, Hash bool
+	OrderColumns                           []string
+	OrderQuotes                            []NameQuote
+	Filter                                 Expression
+	Connection                             *SQLServerConnection
 	// LegacyFillfactor marks WITH FILLFACTOR = n without parentheses.
 	LegacyFillfactor bool
+}
+
+// SQLServerConnection is the set of valid node-table pairs for a graph edge.
+type SQLServerConnection struct {
+	Pairs    []SQLServerEdgePair
+	OnDelete string
+}
+
+// SQLServerEdgePair names the source and destination node tables.
+type SQLServerEdgePair struct {
+	From, To ObjectName
 }
 
 // SQLServerPlacement is ON filegroup or ON partition_scheme (column).
@@ -138,4 +155,61 @@ func writeSQLServerTargetHints(buf *bytes.Buffer, hints []string) {
 		}
 	}
 	buf.WriteByte(')')
+}
+
+func sqlServerHash(t *ConstraintTail) bool {
+	return t != nil && t.SQLServer != nil && t.SQLServer.Hash
+}
+
+func writeSQLServerInlineIndex(buf *bytes.Buffer, tc *TableConstraint) {
+	t, x := tc.Tail, tc.Tail.SQLServer
+	buf.WriteString("INDEX ")
+	writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
+	if x.Unique {
+		buf.WriteString(" UNIQUE")
+	}
+	if kw := keywordOneOf(tc.Cluster, clusterKeywords); kw != "" {
+		buf.WriteString(" " + kw)
+	}
+	if x.Columnstore {
+		buf.WriteString(" COLUMNSTORE")
+	}
+	if x.Hash {
+		buf.WriteString(" HASH")
+	}
+	if len(tc.Columns) > 0 {
+		buf.WriteByte(' ')
+		writeKeyParts(buf, tc)
+	}
+	if len(x.OrderColumns) > 0 {
+		buf.WriteString(" ORDER (")
+		writeColumnNameListQ(buf, x.OrderColumns, x.OrderQuotes)
+		buf.WriteByte(')')
+	}
+	if len(t.Include) > 0 {
+		buf.WriteString(" INCLUDE (")
+		writeColumnNameListQ(buf, t.Include, t.IncludeQuotes)
+		buf.WriteByte(')')
+	}
+	if x.Filter != nil {
+		buf.WriteString(" WHERE ")
+		writeExpr(buf, x.Filter)
+	}
+	x.writeSQL(buf)
+}
+
+func writeSQLServerConnection(buf *bytes.Buffer, c *SQLServerConnection) {
+	buf.WriteString("CONNECTION (")
+	for i, pair := range c.Pairs {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		writeQualifiedNameDots(buf, pair.From.Name, pair.From.Quote, pair.From.NameDots())
+		buf.WriteString(" TO ")
+		writeQualifiedNameDots(buf, pair.To.Name, pair.To.Quote, pair.To.NameDots())
+	}
+	buf.WriteByte(')')
+	if c.OnDelete == "CASCADE" || c.OnDelete == "NO ACTION" {
+		buf.WriteString(" ON DELETE " + c.OnDelete)
+	}
 }

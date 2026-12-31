@@ -1078,8 +1078,17 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 	switch n {
 	case engineColumnConstraint:
 		if c := addr[ast.ColumnConstraint](v); c != nil {
-			if c.Type == "ROWGUIDCOL" {
+			switch c.Type {
+			case "ROWGUIDCOL", "FILESTREAM", "SPARSE", "COLUMN_SET", "MASKED":
 				return c.Type
+			case "GENERATED ALWAYS AS TRANSACTION_ID START", "GENERATED ALWAYS AS TRANSACTION_ID END",
+				"GENERATED ALWAYS AS SEQUENCE_NUMBER START", "GENERATED ALWAYS AS SEQUENCE_NUMBER END",
+				"GENERATED ALWAYS AS SUSER_SID START", "GENERATED ALWAYS AS SUSER_SID END",
+				"GENERATED ALWAYS AS SUSER_SNAME START", "GENERATED ALWAYS AS SUSER_SNAME END":
+				return c.Type
+			}
+			if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.Hash {
+				return "SQL Server HASH index"
 			}
 			if c.Keyword == "CLUSTERED" || c.Keyword == "NONCLUSTERED" {
 				return "SQL Server " + c.Keyword + " constraint"
@@ -1088,6 +1097,18 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 		}
 	case engineTableConstraint:
 		if c := addr[ast.TableConstraint](v); c != nil {
+			if c.Type == "CONNECTION" {
+				return "SQL Server CONNECTION constraint"
+			}
+			if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.InlineIndex {
+				if c.Tail.SQLServer.Columnstore {
+					return "SQL Server inline COLUMNSTORE index"
+				}
+				return "SQL Server inline INDEX"
+			}
+			if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.Hash {
+				return "SQL Server HASH index"
+			}
 			if c.Cluster != "" {
 				return "SQL Server " + c.Cluster + " constraint"
 			}
@@ -1095,7 +1116,20 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 		}
 	case engineAlterTableOp:
 		if op := addr[ast.AlterTableOperation](v); op != nil && op.Clustering != "" {
+			if op.Constraint != nil && op.Constraint.Tail != nil && op.Constraint.Tail.SQLServer != nil && op.Constraint.Tail.SQLServer.Hash {
+				return "SQL Server HASH index"
+			}
 			return "SQL Server " + op.Clustering + " constraint"
+		}
+	case engineCreateTable:
+		if s := addr[ast.CreateTableStatement](v); s != nil {
+			for i := range s.Options {
+				for _, opt := range s.Options[i].Sub {
+					if strings.EqualFold(opt.Name, "MEMORY_OPTIMIZED") || strings.EqualFold(opt.Name, "DURABILITY") {
+						return "SQL Server " + opt.Name + " table option"
+					}
+				}
+			}
 		}
 	case engineDMLTarget:
 		if d := addr[ast.DMLTargetFields](v); d != nil && len(d.TableHints) > 0 {
@@ -1108,6 +1142,9 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 func sqlServerKeyOptions(t *ast.ConstraintTail) string {
 	if t == nil || t.SQLServer == nil {
 		return ""
+	}
+	if t.SQLServer.Hash {
+		return "SQL Server HASH index"
 	}
 	if len(t.SQLServer.With) > 0 {
 		return "SQL Server key option " + t.SQLServer.With[0].Name

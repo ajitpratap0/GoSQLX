@@ -153,8 +153,11 @@ func (t *ConstraintTail) release(mode releaseMode) {
 	if t == nil {
 		return
 	}
-	if t.SQLServer != nil && t.SQLServer.On != nil && t.SQLServer.On.PartitionColumn != nil {
-		releaseExpression(t.SQLServer.On.PartitionColumn, mode)
+	if x := t.SQLServer; x != nil {
+		if x.On != nil && x.On.PartitionColumn != nil {
+			releaseExpression(x.On.PartitionColumn, mode)
+		}
+		releaseExpression(x.Filter, mode)
 	}
 	for i := range t.Options {
 		releaseExpression(t.Options[i].Expr, mode)
@@ -166,8 +169,19 @@ func (t *ConstraintTail) children() []Node {
 		return nil
 	}
 	var out []Node
-	if t.SQLServer != nil && t.SQLServer.On != nil && t.SQLServer.On.PartitionColumn != nil {
-		out = append(out, t.SQLServer.On.PartitionColumn)
+	if x := t.SQLServer; x != nil {
+		if x.On != nil && x.On.PartitionColumn != nil {
+			out = append(out, x.On.PartitionColumn)
+		}
+		if x.Filter != nil {
+			out = append(out, x.Filter)
+		}
+		if x.Connection != nil {
+			for i := range x.Connection.Pairs {
+				pair := &x.Connection.Pairs[i]
+				out = append(out, &pair.From, &pair.To)
+			}
+		}
 	}
 	for _, o := range t.Options {
 		if o.Expr != nil {

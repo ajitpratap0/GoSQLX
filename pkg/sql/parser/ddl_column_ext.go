@@ -277,7 +277,8 @@ func (p *Parser) sqliteTypeWord() bool {
 	switch strings.ToUpper(p.currentToken.Token.Value) {
 	case "GENERATED", "DEFERRABLE", "INITIALLY", "AUTOINCREMENT", "VISIBLE", "INVISIBLE",
 		"SRID", "COMMENT", "CHARSET", "CODEC", "TTL", "MATERIALIZED", "ALIAS", "EPHEMERAL",
-		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL", "ROWGUIDCOL":
+		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL", "ROWGUIDCOL",
+		"FILESTREAM", "MASKED", "COLUMN_SET", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE":
 		return false
 	}
 	return true
@@ -562,6 +563,12 @@ func (p *Parser) parseGeneratedConstraint(c *ast.ColumnConstraint) error {
 	case p.isType(models.TokenTypeLParen) && (always || byDefault):
 		c.Type = "GENERATED ALWAYS AS"
 		return p.parseGeneratedExpression(c, true)
+	}
+	if always && p.dialectTyped == dialect.SQLServer {
+		switch p.wordAt(0) {
+		case "TRANSACTION_ID", "SEQUENCE_NUMBER", "SUSER_SID", "SUSER_SNAME":
+			return p.parseSQLServerGeneratedColumn(c)
+		}
 	}
 	return p.expectedError("IDENTITY, ROW or ( after GENERATED [ALWAYS] AS")
 }

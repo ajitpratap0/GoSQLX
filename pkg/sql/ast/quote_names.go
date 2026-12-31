@@ -1257,7 +1257,7 @@ var (
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and
 	// GENERATED ALWAYS AS ROW START / END; the others in any case).
 	columnConstraintKeywords = []string{
-		"ROWGUIDCOL",
+		"ROWGUIDCOL", "FILESTREAM",
 		"NOT NULL", "NULL", "UNIQUE", "PRIMARY KEY", "AUTO_INCREMENT",
 		"GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END",
 		"INVISIBLE", "VISIBLE", "DEFERRABLE", "NOT DEFERRABLE",

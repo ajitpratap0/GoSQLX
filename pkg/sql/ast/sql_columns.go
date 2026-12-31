@@ -115,6 +115,19 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
+		if sqlServerHash(c.Tail) {
+			buf.WriteString(" HASH")
+		}
+	case "MASKED":
+		buf.WriteString("MASKED WITH (FUNCTION = ")
+		writeExpr(buf, c.Expr)
+		buf.WriteByte(')')
+	case "COLUMN_SET":
+		buf.WriteString("COLUMN_SET FOR ALL_SPARSE_COLUMNS")
+	case "INDEX":
+		if index, ok := c.Expr.(*TableConstraint); ok && index.Tail != nil && index.Tail.SQLServer != nil {
+			writeSQLServerInlineIndex(buf, index)
+		}
 	case "DEFAULT":
 		buf.WriteString("DEFAULT ")
 		if kw := keywordOneOf(c.Keyword, defaultOnNullKeywords); kw != "" {
@@ -130,7 +143,11 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		if isShowWord(c.Value) {
 			buf.WriteString(c.Value)
 		}
-	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END":
+	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END",
+		"GENERATED ALWAYS AS TRANSACTION_ID START", "GENERATED ALWAYS AS TRANSACTION_ID END",
+		"GENERATED ALWAYS AS SEQUENCE_NUMBER START", "GENERATED ALWAYS AS SEQUENCE_NUMBER END",
+		"GENERATED ALWAYS AS SUSER_SID START", "GENERATED ALWAYS AS SUSER_SID END",
+		"GENERATED ALWAYS AS SUSER_SNAME START", "GENERATED ALWAYS AS SUSER_SNAME END":
 		buf.WriteString(c.Type)
 		if strings.EqualFold(c.Keyword, "HIDDEN") {
 			buf.WriteString(" HIDDEN")
@@ -363,6 +380,9 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" USING ")
 			buf.WriteString(m)
 		}
+		if sqlServerHash(tc.Tail) {
+			buf.WriteString(" HASH")
+		}
 		writeKeyPartsOrIndex(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
@@ -375,6 +395,9 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		if kw := keywordOneOf(tc.Cluster, clusterKeywords); kw != "" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
+		}
+		if sqlServerHash(tc.Tail) {
+			buf.WriteString(" HASH")
 		}
 		writeKeyPartsOrIndex(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
@@ -425,7 +448,15 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 	case "ASSUME":
 		buf.WriteString("ASSUME ")
 		writeExpr(buf, tc.Check)
+	case "CONNECTION":
+		if tc.Tail != nil && tc.Tail.SQLServer != nil && tc.Tail.SQLServer.Connection != nil {
+			writeSQLServerConnection(buf, tc.Tail.SQLServer.Connection)
+		}
 	case "KEY", "INDEX":
+		if tc.Tail != nil && tc.Tail.SQLServer != nil && tc.Tail.SQLServer.InlineIndex {
+			writeSQLServerInlineIndex(buf, tc)
+			return
+		}
 		if tc.Text != "" {
 			writeClickHouseIndex(buf, tc)
 			return

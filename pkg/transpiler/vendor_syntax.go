@@ -95,7 +95,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("cnpruw", vendorFirstSQLServer)
+	mark("cfghimnprsuw", vendorFirstSQLServer)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -109,15 +109,18 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dSQLServer {
 		switch len(word) {
 		case 4:
-			return strings.EqualFold(word, "with")
+			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash")
+		case 5:
+			return strings.EqualFold(word, "index")
 		case 6:
-			return strings.EqualFold(word, "unique")
+			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") || strings.EqualFold(word, "masked")
 		case 7:
 			return strings.EqualFold(word, "primary")
 		case 9:
-			return strings.EqualFold(word, "clustered")
+			return strings.EqualFold(word, "clustered") || strings.EqualFold(word, "generated")
 		case 10:
-			return strings.EqualFold(word, "rowguidcol")
+			return strings.EqualFold(word, "rowguidcol") || strings.EqualFold(word, "filestream") ||
+				strings.EqualFold(word, "column_set") || strings.EqualFold(word, "connection")
 		case 12:
 			return strings.EqualFold(word, "nonclustered")
 		}

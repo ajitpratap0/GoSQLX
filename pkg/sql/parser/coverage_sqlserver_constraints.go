@@ -21,7 +21,12 @@ import (
 )
 
 func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.ConstraintTail, error) {
-	if !p.isAnyType(models.TokenTypeWith, models.TokenTypeOn) {
+	hash := t != nil && t.SQLServer != nil && t.SQLServer.Hash
+	with := p.isType(models.TokenTypeWith) && (p.peekTypeAt(1) == models.TokenTypeLParen || p.peekValueIs(1, "FILLFACTOR"))
+	if !with && !p.isType(models.TokenTypeOn) {
+		if hash {
+			return nil, p.expectedError("WITH (BUCKET_COUNT = n) after HASH index")
+		}
 		return t, nil
 	}
 	if t == nil {
@@ -31,7 +36,7 @@ func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.Const
 		t.SQLServer = &ast.SQLServerConstraintOptions{}
 	}
 	x := t.SQLServer
-	if p.isType(models.TokenTypeWith) && (p.peekTypeAt(1) == models.TokenTypeLParen || p.peekValueIs(1, "FILLFACTOR")) {
+	if with {
 		p.advance() // WITH
 		var err error
 		if p.isType(models.TokenTypeLParen) {
@@ -44,6 +49,12 @@ func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.Const
 		if err != nil {
 			return nil, err
 		}
+	}
+	if hash {
+		if len(x.With) != 1 || x.With[0].Name != "BUCKET_COUNT" || x.With[0].ValueKind != ast.TableOptionNumber {
+			return nil, p.expectedError("WITH (BUCKET_COUNT = n) after HASH index")
+		}
+		return t, nil
 	}
 	if p.isType(models.TokenTypeOn) {
 		n, err := p.parseSQLServerPlacement()
@@ -181,15 +192,6 @@ func (p *Parser) parseSQLServerOptionPartitions() ([]ast.SQLServerPartitionRange
 		return nil, p.expectedError(") after partition list")
 	}
 	return parts, nil
-}
-
-func (p *Parser) parseSQLServerColumnConstraint(c *ast.ColumnConstraint) (bool, error) {
-	if p.isUnquotedWord("ROWGUIDCOL") {
-		c.Type = "ROWGUIDCOL"
-		p.advance()
-		return true, nil
-	}
-	return false, nil
 }
 
 // Use the same key-part and storage-clause grammar in CREATE and ALTER.

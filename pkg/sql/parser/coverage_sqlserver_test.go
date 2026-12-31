@@ -51,6 +51,16 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"ALTER TABLE t ADD CONSTRAINT pk PRIMARY KEY CLUSTERED (id ASC)",
 		"ALTER TABLE t ADD CONSTRAINT uq UNIQUE NONCLUSTERED (a ASC, b DESC)",
 		"CREATE TABLE t (g uniqueidentifier ROWGUIDCOL NOT NULL)",
+		"CREATE TABLE t (s xml COLUMN_SET FOR ALL_SPARSE_COLUMNS)",
+		"CREATE TABLE t (email varchar(50) MASKED WITH (FUNCTION = 'email()') NOT NULL)",
+		"CREATE TABLE t (id int NOT NULL, INDEX ix NONCLUSTERED (id))",
+		"CREATE TABLE t (id int NOT NULL, INDEX cci CLUSTERED COLUMNSTORE)",
+		"CREATE TABLE t (c int INDEX ix NONCLUSTERED, d int)",
+		"CREATE TABLE t (c int, INDEX ix NONCLUSTERED COLUMNSTORE (c))",
+		"CREATE TABLE t (id int NOT NULL PRIMARY KEY NONCLUSTERED HASH WITH (BUCKET_COUNT = 1000))",
+		"CREATE TABLE t (f varbinary(max) FILESTREAM NULL)",
+		"CREATE TABLE t (a int, b varbinary(85) GENERATED ALWAYS AS SUSER_SID START HIDDEN NOT NULL)",
+		"CREATE TABLE e (CONSTRAINT ec CONNECTION (n1 TO n2)) AS EDGE",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -91,5 +101,33 @@ func TestCoverageSQLServerOptions(t *testing.T) {
 	}
 	if got := sqlOf(t, s); !strings.Contains(got, "PAGE ON PARTITIONS (2, 5 TO 7)") {
 		t.Errorf("partition range missing: %s", got)
+	}
+}
+
+func TestCoverageSQLServerCreateTableExtensions(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	table := parseOne(t, d, "CREATE TABLE t (c int INDEX ix NONCLUSTERED, email varchar(20) MASKED WITH (FUNCTION = 'email()'), INDEX ci CLUSTERED COLUMNSTORE ORDER (c))").(*ast.CreateTableStatement)
+	ix := table.Columns[0].Constraints[0].Expr.(*ast.TableConstraint)
+	mask := table.Columns[1].Constraints[0]
+	maskFn, ok := mask.Expr.(*ast.LiteralValue)
+	ci := &table.Constraints[0]
+	if ix.IndexName != "ix" || ix.Cluster != "NONCLUSTERED" || len(ix.Columns) != 0 ||
+		mask.Type != "MASKED" || !ok || maskFn.Value != "email()" ||
+		!ci.Tail.SQLServer.Columnstore || !slices.Equal(ci.Tail.SQLServer.OrderColumns, []string{"c"}) {
+		t.Fatalf("unexpected column mask or inline indexes: %+v %+v %+v", ix, mask, ci)
+	}
+	edge := parseOne(t, d, "CREATE TABLE e (CONSTRAINT ec CONNECTION (dbo.n1 TO [n2], n3 TO n4) ON DELETE NO ACTION) AS EDGE").(*ast.CreateTableStatement)
+	c := &edge.Constraints[0]
+	x := c.Tail.SQLServer.Connection
+	if edge.GraphKind != "EDGE" || c.Name != "ec" || x.OnDelete != "NO ACTION" ||
+		len(x.Pairs) != 2 || x.Pairs[0].From.Name != "dbo.n1" || x.Pairs[0].To.Name != "n2" || len(c.Children()) != 4 {
+		t.Fatalf("unexpected edge constraint: %+v", x)
+	}
+	// EDGEs and inline indexes use the same clauses in the AST SQL writer.
+	for _, s := range []ast.Statement{table, edge} {
+		first := sqlOf(t, s)
+		if second := sqlOf(t, parseOne(t, d, first)); second != first {
+			t.Fatalf("SQL round trip: %q became %q", first, second)
+		}
 	}
 }

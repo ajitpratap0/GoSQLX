@@ -200,6 +200,9 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 	}
 	switch c.Type {
 	case "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "REFERENCES":
+		if p.dialectTyped == dialect.SQLServer && c.Keyword == "NONCLUSTERED" && p.isUnquotedWord("HASH") {
+			p.parseSQLServerHashColumnKey(c)
+		}
 		c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
 		if err != nil {
 			return false, err

@@ -574,7 +574,14 @@ func (p *Parser) parseReturningClause(aliases *[]ast.ReturningAlias) ([]ast.Expr
 			return nil, nil, err
 		}
 	}
-	items, err := p.parseSelectColumnList()
+	plsql := p.scope == scopePLSQL && p.IsOracle()
+	var items []ast.Expression
+	var err error
+	if plsql {
+		items, err = p.plsqlReturningItems()
+	} else {
+		items, err = p.parseSelectColumnList()
+	}
 	if err != nil {
 		return nil, nil, goerrors.InvalidSyntaxError(
 			fmt.Sprintf("failed to parse RETURNING column: %v", err),
@@ -582,12 +589,23 @@ func (p *Parser) parseReturningClause(aliases *[]ast.ReturningAlias) ([]ast.Expr
 			"",
 		).WithCause(err)
 	}
+	bulk := plsql && p.oracleBulkCollect()
+	if bulk {
+		p.advance() // BULK
+		p.advance() // COLLECT
+	}
 	if !p.isType(models.TokenTypeInto) {
+		if plsql {
+			return nil, nil, p.expectedError("INTO or BULK COLLECT INTO")
+		}
 		return items, nil, nil
 	}
 	p.advance() // Consume INTO
 	var into []ast.Expression
 	for {
+		if bulk && !p.isIdentifier() && !p.isType(models.TokenTypePlaceholder) {
+			return nil, nil, p.expectedError("collection target")
+		}
 		target, err := p.parsePrimaryExpression()
 		if err != nil {
 			return nil, nil, err

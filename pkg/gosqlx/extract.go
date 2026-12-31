@@ -60,6 +60,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -366,6 +367,7 @@ type metadataCollector struct {
 	visits           int
 	want             extractKind
 	plsql            bool
+	tsqlRoutine      bool
 	tables           smallSet[string]
 	tablesQualified  smallSet[QualifiedName]
 	columns          smallSet[string]
@@ -375,7 +377,8 @@ type metadataCollector struct {
 	// sc holds the scope stacks. It is allocated on first use and kept behind
 	// a pointer so that appending to a stack does not make the result maps,
 	// which would otherwise be stack-allocated, escape to the heap.
-	sc *scopeStacks
+	sc      *scopeStacks
+	routine *routineScope
 	// noColumns is positive while bare identifiers name objects (the
 	// arguments of a table engine) instead of columns.
 	noColumns int
@@ -446,8 +449,7 @@ type scopeStacks struct {
 	// is a reference to the CTE, not to a table.
 	cte nameList
 	// bound lists names that are not columns where they are used without a
-	// qualifier: lambda and routine parameters, block locals and ClickHouse
-	// scalar WITH names.
+	// qualifier: lambda parameters and ClickHouse scalar WITH names.
 	bound nameList
 	// aliasBuf is the stack the SELECT-list aliases of the enclosing query
 	// blocks are kept on; each block uses the part it pushed.
@@ -503,29 +505,175 @@ func (c *metadataCollector) bindRoutineNames(names []string) (scopeMark, bool) {
 	return mark, true
 }
 
-// Variables that the procedural languages declare themselves. A field of a
-// trigger row (NEW.price) is a column of its table; the bare row is not.
-var (
-	plpgsqlNames = nameList{
-		"NEW", "OLD", "FOUND", "SQLSTATE", "SQLERRM", "TG_OP", "TG_NAME", "TG_WHEN", "TG_LEVEL", "TG_ARGV", "TG_NARGS",
-		"TG_RELID", "TG_RELNAME", "TG_TABLE_NAME", "TG_TABLE_SCHEMA", "TG_EVENT", "TG_TAG",
+type routineName struct {
+	qualifier, name string
+}
+
+type routineBinding struct {
+	key      routineName
+	previous int
+	record   bool
+}
+
+type routineScope struct {
+	bindings []routineBinding
+	inline   [8]routineBinding
+	// index points to the innermost binding. Entries are one-based so
+	// that zero represents an absent name.
+	index    map[routineName]int
+	postgres bool
+	plpgsql  bool
+}
+
+// pgRoutineName returns the name PostgreSQL resolves in UTF-8 input.
+func pgRoutineName(name string, quoted bool) string {
+	if quoted {
+		return name
 	}
-	plsqlNames = nameList{"SQLCODE", "SQLERRM"}
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, name)
+}
+
+func (s *routineScope) bind(names []string, flags ast.RoutineNameFlags, qualifier string) {
+	for i, name := range names {
+		flag := flags.At(i)
+		if flag&ast.RoutineNameNonValue != 0 {
+			continue
+		}
+		if s.postgres {
+			name = pgRoutineName(name, flag&ast.RoutineNameQuoted != 0)
+		}
+		b := routineBinding{key: routineName{name: name}, record: flag&ast.RoutineNameRecord != 0}
+		s.push(b)
+		if qualifier != "" {
+			b.key.qualifier = qualifier
+			s.push(b)
+		}
+	}
+}
+
+// foldRoutineRune chooses a representative for strings.EqualFold's Unicode
+// equivalence classes. Use the lower-case representative for ASCII so the
+// common case can look up the original string.
+func foldRoutineRune(r rune) rune {
+	if r > unicode.MaxASCII {
+		next := unicode.SimpleFold(r)
+		for next > r {
+			next = unicode.SimpleFold(next)
+		}
+		r = next
+	}
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A')
+	}
+	return r
+}
+
+func (s *routineScope) indexKey(key routineName) routineName {
+	if !s.postgres {
+		key.name = strings.Map(foldRoutineRune, key.name)
+	}
+	return key
+}
+
+func (s *routineScope) indexBinding(b *routineBinding, position int) {
+	b.key = s.indexKey(b.key)
+	b.previous = s.index[b.key]
+	s.index[b.key] = position
+}
+
+func (s *routineScope) push(b routineBinding) {
+	if s.index == nil && len(s.bindings) == len(s.inline) {
+		s.index = make(map[routineName]int, 2*len(s.inline))
+		for i := range s.bindings {
+			s.indexBinding(&s.bindings[i], i+1)
+		}
+	}
+	if s.index != nil {
+		s.indexBinding(&b, len(s.bindings)+1)
+	}
+	s.bindings = append(s.bindings, b)
+}
+
+func (s *routineScope) restore(mark int) {
+	if s.index != nil {
+		for i := len(s.bindings) - 1; i >= mark; i-- {
+			b := s.bindings[i]
+			if b.previous == 0 {
+				delete(s.index, b.key)
+			} else {
+				s.index[b.key] = b.previous
+			}
+		}
+	}
+	s.bindings = s.bindings[:mark]
+}
+
+func (s *routineScope) lookup(key routineName) int {
+	if s.index != nil {
+		return s.index[s.indexKey(key)] - 1
+	}
+	for i := len(s.bindings) - 1; i >= 0; i-- {
+		k := s.bindings[i].key
+		if s.postgres && k == key || !s.postgres && strings.EqualFold(k.name, key.name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *routineScope) isRecord(key routineName) bool {
+	i := s.lookup(key)
+	return i >= 0 && s.bindings[i].record
+}
+
+func (s *routineScope) hasIdentifier(id *ast.Identifier) bool {
+	if id.Table == "" {
+		name := id.Name
+		if s.postgres {
+			name = pgRoutineName(name, id.Quoted || id.Quotes.Part(0))
+		}
+		return s.lookup(routineName{name: name}) >= 0
+	}
+	if !s.postgres {
+		return false
+	}
+
+	first, second, n := id.Table, id.Name, 2
+	if strings.IndexByte(first, '.') >= 0 {
+		parts, count := id.NameDots().Parts(first+"."+second, id.Quotes)
+		first, second, n = parts[0], parts[1], count
+	}
+	first = pgRoutineName(first, id.Quotes.Part(n-1))
+	second = pgRoutineName(second, id.Quotes.Part(n-2) || n == 2 && id.Quoted)
+	if s.plpgsql && s.isRecord(routineName{name: first}) {
+		return true
+	}
+	key := routineName{qualifier: first, name: second}
+	if n == 2 {
+		return s.lookup(key) >= 0
+	}
+	return s.plpgsql && s.isRecord(key)
+}
+
+// A field of a PostgreSQL trigger row (NEW.price) is a column of its table.
+var (
+	plpgsqlNames        = []string{"found", "sqlstate", "sqlerrm"}
+	plpgsqlTriggerNames = []string{
+		"new", "old", "tg_op", "tg_name", "tg_when", "tg_level", "tg_argv", "tg_nargs",
+		"tg_relid", "tg_relname", "tg_table_name", "tg_table_schema",
+	}
+	plpgsqlEventTriggerNames = []string{"tg_event", "tg_tag"}
+	plsqlNames               = []string{"SQLCODE", "SQLERRM"}
 	// Attributes of a PL/SQL cursor: c%FOUND, SQL%ROWCOUNT.
 	plsqlCursorAttributes = nameList{"FOUND", "NOTFOUND", "ROWCOUNT", "ISOPEN", "BULK_ROWCOUNT", "BULK_EXCEPTIONS"}
 	// Methods of a PL/SQL collection variable that take no argument.
 	plsqlCollectionMethods = nameList{"COUNT", "FIRST", "LAST", "LIMIT"}
 )
-
-func implicitRoutineNames(language string) nameList {
-	switch {
-	case strings.EqualFold(language, "plpgsql"):
-		return plpgsqlNames
-	case language == "PL/SQL":
-		return plsqlNames
-	}
-	return nil
-}
 
 func (c *metadataCollector) release(m scopeMark) {
 	if c.sc == nil {
@@ -550,6 +698,11 @@ func (c *metadataCollector) addTable(name string) {
 // addTableMarked records a table while retaining dots inside delimited parts.
 func (c *metadataCollector) addTableMarked(name string, q ast.NameQuote, d ast.NameDots) {
 	if name == "" {
+		return
+	}
+	// An unqualified, bare @name in a T-SQL routine denotes a table
+	// variable, including table-valued parameters and return variables.
+	if c.tsqlRoutine && name[0] == '@' && !q.Part(0) && strings.IndexByte(name, '.') < 0 {
 		return
 	}
 	if c.want&extractTables != 0 {
@@ -714,6 +867,12 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 		return
 	}
 	table, name := id.Table, id.Name
+	// @@ROWCOUNT, @@ERROR: a system variable. It can carry the mark for a
+	// name that must stay bare; only a delimited [@@x] is a column.
+	if strings.HasPrefix(name, "@@") && table == "" && !id.Quoted && id.QuoteStyle == 0 &&
+		!id.Quotes.HasParts() {
+		return
+	}
 	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 {
 		switch {
 		case isDigits(name):
@@ -733,9 +892,13 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 		case len(name) == len("NEXTVAL") &&
 			(strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL")):
 			return
-		case c.plsql && c.sc != nil && plsqlCollectionMethods.has(name) && c.sc.bound.has(table):
+		case c.plsql && plsqlCollectionMethods.has(name) &&
+			(c.routine.lookup(routineName{name: table}) >= 0 || c.sc != nil && c.sc.bound.has(table)):
 			return
 		}
+	}
+	if c.routine != nil && c.routine.hasIdentifier(id) {
+		return
 	}
 	c.addColumn(table, name, want, aliases)
 }
@@ -1244,35 +1407,101 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	c.collectFromOtherNode(node, aliases)
 }
 
-// A PL/SQL loop index is visible in the loop body or FORALL DML. The
-// bounds and cursor query are evaluated in the enclosing scope.
-func (c *metadataCollector) collectPLSQLIteration(n *ast.ProcedureStatement, aliases nameList) {
-	for _, expr := range n.Exprs {
+func (c *metadataCollector) collectRoutineBody(n *ast.RoutineBody, aliases nameList) {
+	if c.want&(extractColumns|extractColumnsQualified) == 0 {
+		c.walkChildren(n, aliases, nil)
+		return
+	}
+	s := &routineScope{postgres: n.Language == "plpgsql" || n.Language == "sql", plpgsql: n.Language == "plpgsql"}
+	s.bindings = s.inline[:0]
+	previous, wasPLSQL := c.routine, c.plsql
+	c.routine, c.plsql = s, n.Language == "PL/SQL"
+	switch {
+	case s.plpgsql:
+		s.bind(plpgsqlNames, nil, "")
+		switch n.TriggerType {
+		case "trigger":
+			s.bind(plpgsqlTriggerNames, nil, "")
+		case "event_trigger":
+			s.bind(plpgsqlEventTriggerNames, nil, "")
+		}
+	case c.plsql:
+		s.bind(plsqlNames, nil, "")
+	}
+	names, qualifier := n.Names, ""
+	if s.postgres {
+		qualifier = pgRoutineName(n.Name, n.NameQuoted)
+		if !s.plpgsql && n.TableOutputs > 0 && n.TableOutputs <= len(names) {
+			names = names[:len(names)-n.TableOutputs]
+		}
+	}
+	s.bind(names, n.NameFlags, qualifier)
+	if n.Declarations != nil {
+		c.collectFromNode(n.Declarations, aliases)
+	}
+	for _, stmt := range n.Statements {
+		c.collectFromNode(stmt, aliases)
+	}
+	if n.Initialization != nil {
+		c.collectFromNode(n.Initialization, aliases)
+	}
+	c.routine, c.plsql = previous, wasPLSQL
+}
+
+// The bounds and the cursor arguments of a loop with an implicit local
+// variable are evaluated in the enclosing scope.
+func (c *metadataCollector) collectRoutineIteration(n *ast.ProcedureStatement, aliases nameList) {
+	s := c.routine
+	exprs := n.Exprs
+	if s.plpgsql && len(exprs) != 0 {
+		exprs = exprs[1:] // The first operand declares the loop variable.
+	}
+	for _, expr := range exprs {
 		c.collectFromNode(expr, aliases)
 	}
 	if n.Kind == "FOR" {
 		c.collectFromNode(n.Query, aliases)
 	}
-	scope, scoped := c.bindRoutineNames(n.Names)
+	label := ""
+	if s.plpgsql {
+		label = pgRoutineName(n.Label, n.LabelQuoted)
+	}
+	mark := len(s.bindings)
+	s.bind(n.Names, n.NameFlags, label)
 	if n.Kind == "FORALL" {
 		c.collectFromNode(n.Query, aliases)
 	}
 	for i := range n.Parts {
 		c.collectFromNode(&n.Parts[i], aliases)
 	}
-	if scoped {
-		c.release(scope)
-	}
+	s.restore(mark)
 }
 
-// isPLSQLHandler reports whether a part of a PL/SQL block is an exception
-// handler.
-func isPLSQLHandler(p ast.ProcedurePart) bool { return p.Word == "WHEN" }
+func (c *metadataCollector) collectProcedure(n *ast.ProcedureStatement, aliases nameList) {
+	s := c.routine
+	if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") ||
+		s.plpgsql && n.Kind == "FOR" && len(n.Names) != 0 {
+		c.collectRoutineIteration(n, aliases)
+		return
+	}
+	label := ""
+	if s.plpgsql {
+		label = pgRoutineName(n.Label, n.LabelQuoted)
+	}
+	mark := len(s.bindings)
+	s.bind(n.Names, n.NameFlags, label)
+	if c.plsql && n.Kind != "CASE" {
+		c.collectPLSQLParts(n, aliases)
+	} else {
+		c.walkChildren(n, aliases, nil)
+	}
+	s.restore(mark)
+}
 
-// collectPLSQLBlock collects a block with exception handlers, whose conditions
-// name exceptions (WHEN NO_DATA_FOUND OR TOO_MANY_ROWS), not columns.
-func (c *metadataCollector) collectPLSQLBlock(n *ast.ProcedureStatement, aliases nameList) {
-	scope, scoped := c.bindRoutineNames(n.Names)
+// collectPLSQLParts collects the children of n except the conditions of its
+// exception handlers, which name exceptions (WHEN NO_DATA_FOUND OR
+// TOO_MANY_ROWS), not columns.
+func (c *metadataCollector) collectPLSQLParts(n *ast.ProcedureStatement, aliases nameList) {
 	for _, expr := range n.Exprs {
 		c.collectFromNode(expr, aliases)
 	}
@@ -1280,14 +1509,12 @@ func (c *metadataCollector) collectPLSQLBlock(n *ast.ProcedureStatement, aliases
 		c.collectFromNode(n.Query, aliases)
 	}
 	for i := range n.Parts {
+		part := &n.Parts[i]
 		var condition ast.Node
-		if isPLSQLHandler(n.Parts[i]) && n.Parts[i].Condition != nil {
-			condition = n.Parts[i].Condition
+		if part.Word == "WHEN" && part.Condition != nil {
+			condition = part.Condition
 		}
-		c.walkChildren(&n.Parts[i], aliases, condition)
-	}
-	if scoped {
-		c.release(scope)
+		c.walkChildren(part, aliases, condition)
 	}
 }
 
@@ -1335,32 +1562,23 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
-	case *ast.RoutineBody:
-		scope, scoped = c.bindRoutineNames(n.Names)
-		if implicit := implicitRoutineNames(n.Language); implicit != nil {
-			mark, _ := c.bindRoutineNames(implicit)
-			if !scoped {
-				scope, scoped = mark, true
-			}
-		}
-		wasPLSQL := c.plsql
-		c.plsql = n.Language == "PL/SQL"
+	case *ast.CreateRoutineStatement:
+		wasTSQL := c.tsqlRoutine
+		c.tsqlRoutine = true
 		c.walkChildren(n, aliases, nil)
-		c.plsql = wasPLSQL
-		if scoped {
-			c.release(scope)
-		}
+		c.tsqlRoutine = wasTSQL
+		return
+	case *ast.RoutineBody:
+		c.collectRoutineBody(n, aliases)
 		return
 	case *ast.ProcedureStatement:
-		if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") {
-			c.collectPLSQLIteration(n, aliases)
+		if c.routine != nil {
+			c.collectProcedure(n, aliases)
 			return
 		}
-		if c.plsql && n.Kind != "CASE" && slices.ContainsFunc(n.Parts, isPLSQLHandler) {
-			c.collectPLSQLBlock(n, aliases)
-			return
+		if c.want&(extractColumns|extractColumnsQualified) != 0 {
+			scope, scoped = c.bindRoutineNames(n.Names)
 		}
-		scope, scoped = c.bindRoutineNames(n.Names)
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
 			c.collectObjectNameFunction(tf, aliases)

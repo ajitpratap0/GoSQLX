@@ -14,6 +14,15 @@ type RoutineBody struct {
 	Declarations   *ProcedurePart
 	Statements     []Statement
 	Initialization *ProcedurePart
+
+	// Name is the unqualified name that can qualify a routine parameter.
+	Name       string
+	NameQuoted bool
+	NameFlags  RoutineNameFlags
+	// TableOutputs counts the trailing Names declared by RETURNS TABLE.
+	TableOutputs int
+	// TriggerType is "trigger" or "event_trigger" for a PostgreSQL trigger function.
+	TriggerType string
 }
 
 // ProcedureStatement is a procedural construct within a RoutineBody.
@@ -26,6 +35,40 @@ type ProcedureStatement struct {
 	Exprs             []Expression
 	Query             Statement
 	Parts             []ProcedurePart
+
+	NameFlags   RoutineNameFlags
+	LabelQuoted bool
+}
+
+// RoutineNameFlag describes a declaration in the parallel Names slice.
+type RoutineNameFlag uint16
+
+const (
+	RoutineNameQuoted RoutineNameFlag = 1 << iota
+	RoutineNameRecord
+	RoutineNameNonValue // A declaration in a separate namespace, such as a MySQL cursor.
+)
+
+// RoutineNameFlags stores binding details only up to the last marked name.
+type RoutineNameFlags []RoutineNameFlag
+
+// At returns the flags at i, or zero for an unmarked name.
+func (f RoutineNameFlags) At(i int) RoutineNameFlag {
+	if i >= len(f) {
+		return 0
+	}
+	return f[i]
+}
+
+// Mark records flags for the name at i.
+func (f *RoutineNameFlags) Mark(i int, flag RoutineNameFlag) {
+	if flag == 0 {
+		return
+	}
+	if i >= len(*f) {
+		*f = append(*f, make([]RoutineNameFlag, i+1-len(*f))...)
+	}
+	(*f)[i] |= flag
 }
 
 // ProcedurePart is a branch or section, including its optional condition.

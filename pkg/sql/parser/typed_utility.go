@@ -39,6 +39,10 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 		p.decodeRoutineBody(u, start, end, (*routineParser).postgresqlRoutine)
 		return nil, nil
 	}
+	if p.viewEnd != 0 && p.IsSQLServer() && p.tsqlCursorBodyAt(u.Kind, start) {
+		p.decodeRoutineBody(u, start, end, (*routineParser).tsqlCursorBody)
+		return nil, p.contextErr()
+	}
 	decode := p.typedVerbatimDecoder(u.Kind)
 	if decode == nil || end <= start {
 		return nil, nil
@@ -341,15 +345,25 @@ func (p *Parser) decodeExpression() (ast.Expression, bool) {
 // decodeStatementTo parses one statement that must end exactly at token
 // index end. The parser state is restored when it does not.
 func (p *Parser) decodeStatementTo(end int) (ast.Statement, bool) {
+	return p.statementInView(end, false)
+}
+
+func (p *Parser) statementInView(end int, boundary bool) (ast.Statement, bool) {
 	start := p.currentPos
 	if start >= end {
 		return nil, false
 	}
 	saved := p.snapshotState()
 	view := p.enterTokenView(end)
+	if boundary {
+		p.markImplicitEnd(start)
+	}
 	stmt, err := p.parseStatement()
 	ok := err == nil && stmt != nil && p.currentPos == end
 	p.leaveTokenView(&view)
+	if boundary {
+		p.implicitEnd = saved.implicitEnd
+	}
 	if !ok {
 		if stmt != nil {
 			p.releaseStatements([]ast.Statement{stmt})

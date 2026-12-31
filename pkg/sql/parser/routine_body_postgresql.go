@@ -56,19 +56,36 @@ func (r *pgRoutineParser) pgRoutine(b *ast.RoutineBody) bool {
 	}
 	kind := r.utilityWord(object)
 	r.seek(object + 1)
-	if _, ok := r.decodeObjectName(); !ok || !r.pgParameters(&b.Names, true) {
+	name, ok := r.decodeObjectName()
+	if !ok {
+		return false
+	}
+	b.Name = r.tokens[r.currentPos-1].Token.Value
+	b.NameQuoted = name.Quote.Part(0)
+	if !r.pgParameters(&b.Names, &b.NameFlags, true) {
 		return false
 	}
 	if kind == "FUNCTION" && r.wordAt(1) != "NULL" && r.acceptWords("RETURNS") {
 		switch {
 		case r.acceptWords("TABLE"):
-			if !r.pgParameters(&b.Names, false) {
+			inputs := len(b.Names)
+			if !r.pgParameters(&b.Names, &b.NameFlags, false) {
 				return false
 			}
+			b.TableOutputs = len(b.Names) - inputs
 		default:
-			r.acceptWords("SETOF")
-			if !r.pgType(true) {
+			set := r.acceptWords("SETOF")
+			typ, rowType, ok := r.pgTypeDetails(true)
+			if !ok {
 				return false
+			}
+			if !set && !rowType {
+				switch {
+				case pgBuiltinType(typ, "trigger"):
+					b.TriggerType = "trigger"
+				case pgBuiltinType(typ, "event_trigger"):
+					b.TriggerType = "event_trigger"
+				}
 			}
 		}
 	}
@@ -172,7 +189,7 @@ func (r *pgRoutineParser) pgRoutineSetting() bool {
 
 // The first type parse distinguishes an unnamed multiword type from a
 // parameter name followed by its type. Both attempts stay inside the header.
-func (r *pgRoutineParser) pgParameters(names *[]string, optionalNames bool) bool {
+func (r *pgRoutineParser) pgParameters(names *[]string, flags *ast.RoutineNameFlags, optionalNames bool) bool {
 	if !r.matchType(models.TokenTypeLParen) {
 		return false
 	}
@@ -192,10 +209,19 @@ func (r *pgRoutineParser) pgParameters(names *[]string, optionalNames bool) bool
 		start := r.currentPos
 		if !optionalNames || !r.pgType(true) || !r.pgParameterEnd() {
 			r.seek(start)
+			mark := r.pgNameFlag()
 			name := r.name()
-			if name == "" || !r.pgType(true) {
+			if name == "" {
 				return false
 			}
+			typ, row, ok := r.pgTypeDetails(true)
+			if !ok {
+				return false
+			}
+			if row || pgBuiltinType(typ, "record") {
+				mark |= ast.RoutineNameRecord
+			}
+			flags.Mark(len(*names), mark)
 			*names = append(*names, name)
 		}
 		if optionalNames && (r.acceptWords("DEFAULT") || r.matchType(models.TokenTypeEq)) {
@@ -218,10 +244,44 @@ func (r *pgRoutineParser) pgParameterEnd() bool {
 }
 
 func (r *pgRoutineParser) pgType(rowType bool) bool {
-	if _, err := r.parseDataType(); err != nil {
-		return false
+	_, _, ok := r.pgTypeDetails(rowType)
+	return ok
+}
+
+func (r *pgRoutineParser) pgTypeDetails(rowType bool) (typ string, row, ok bool) {
+	typ, err := r.parseDataType()
+	if err != nil {
+		return "", false, false
 	}
-	return !r.matchType(models.TokenTypeMod) || r.acceptWords("TYPE") || rowType && r.acceptWords("ROWTYPE")
+	if !r.matchType(models.TokenTypeMod) || r.acceptWords("TYPE") {
+		return typ, false, true
+	}
+	row = rowType && r.acceptWords("ROWTYPE")
+	return typ, row, row
+}
+
+func pgBuiltinType(typ, want string) bool {
+	if schema, name, ok := strings.Cut(typ, "."); ok {
+		if !pgTypeNameIs(schema, "pg_catalog") {
+			return false
+		}
+		typ = name
+	}
+	return pgTypeNameIs(typ, want)
+}
+
+func pgTypeNameIs(name, want string) bool {
+	if len(name) >= 2 && name[0] == '"' && name[len(name)-1] == '"' {
+		return name[1:len(name)-1] == want
+	}
+	return strings.EqualFold(name, want)
+}
+
+func (r *pgRoutineParser) pgNameFlag() ast.RoutineNameFlag {
+	if r.currentIdentQuote() != 0 {
+		return ast.RoutineNameQuoted
+	}
+	return 0
 }
 
 func (r *pgRoutineParser) pgInlineBody(b *ast.RoutineBody) bool {
@@ -273,7 +333,7 @@ func (r *pgRoutineParser) pgQuotedBody(b *ast.RoutineBody, body models.TokenWith
 	if err != nil {
 		return false
 	}
-	pgBodyPositions(tokens, body, r.IsRedshift())
+	routineLiteralPositions(tokens, body, r.IsRedshift())
 
 	p := GetParser()
 	defer PutParser(p)
@@ -301,11 +361,11 @@ func (r *pgRoutineParser) pgQuotedBody(b *ast.RoutineBody, body models.TokenWith
 	return inner.atEnd()
 }
 
-// Dollar tags are omitted from tokens. Their widths can be recovered from
-// the outer span and the last line of the literal. Plain PostgreSQL string
-// literals have just one transformation: each decoded quote occupied two
+// routineLiteralPositions maps tokens in a quoted SQL body back to source.
+// The outer span and the last line of the literal give the width of omitted
+// dollar tags. In plain quoted strings each decoded quote occupied two
 // source columns. The Redshift lexer can also consume backslash escapes.
-func pgBodyPositions(tokens []models.TokenWithSpan, body models.TokenWithSpan, redshift bool) {
+func routineLiteralPositions(tokens []models.TokenWithSpan, body models.TokenWithSpan, redshift bool) {
 	value := body.Token.Value
 	lastLine := value[strings.LastIndexByte(value, '\n')+1:]
 	width := body.End.Column - len(lastLine)
@@ -368,7 +428,9 @@ func pgBodyPositions(tokens []models.TokenWithSpan, body models.TokenWithSpan, r
 func (r *pgRoutineParser) pgPLStatement(top bool) ast.Statement {
 	start := r.currentPos
 	label := ""
+	labelQuoted := false
 	if r.matchType(models.TokenTypeShiftLeft) {
+		labelQuoted = r.currentIdentQuote() != 0
 		label = r.name()
 		if label == "" || !r.matchType(models.TokenTypeShiftRight) {
 			return nil
@@ -385,6 +447,9 @@ func (r *pgRoutineParser) pgPLStatement(top bool) ast.Statement {
 		}
 		opener := r.currentPos
 		stmt := r.compound(start, kind, label, r.pgCompound, r.pgDepthLeaf)
+		if s, ok := stmt.(*ast.ProcedureStatement); ok {
+			s.LabelQuoted = labelQuoted
+		}
 		limited := r.depthLimited
 		r.depthLimited = false
 		if stmt == nil && limited {
@@ -567,6 +632,8 @@ func (r *pgRoutineParser) pgBranches(s *ast.ProcedureStatement, part ast.Procedu
 }
 
 func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
+	index := len(block.Names)
+	block.NameFlags.Mark(index, r.pgNameFlag())
 	name := r.name()
 	if name == "" {
 		return false
@@ -579,7 +646,7 @@ func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
 		r.acceptWords("SCROLL")
 	}
 	if r.acceptWords("CURSOR") {
-		if r.isType(models.TokenTypeLParen) && !r.pgParameters(&decl.Names, false) {
+		if r.isType(models.TokenTypeLParen) && !r.pgParameters(&decl.Names, &decl.NameFlags, false) {
 			return false
 		}
 		if (!r.acceptWords("FOR") && !r.acceptWords("IS")) || r.atEnd() {
@@ -589,8 +656,12 @@ func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
 		return true
 	}
 	r.acceptWords("CONSTANT")
-	if !r.pgType(true) {
+	typ, row, ok := r.pgTypeDetails(true)
+	if !ok {
 		return false
+	}
+	if row || pgBuiltinType(typ, "record") {
+		block.NameFlags.Mark(index, ast.RoutineNameRecord)
 	}
 	if r.acceptWords("COLLATE") {
 		if _, ok := r.decodeObjectName(); !ok {
@@ -720,7 +791,7 @@ func (r *pgRoutineParser) pgLoopHeader(s *ast.ProcedureStatement) bool {
 				r.tokens[i+1].Token.Type == models.TokenTypeNumber && strings.HasPrefix(r.tokens[i+1].Token.Value, "."))
 	})
 	if dots >= 0 {
-		if !r.pgLoopVariable(s, targets) {
+		if !r.pgLoopVariable(s, targets, false) {
 			return false
 		}
 		return r.pgIntegerRange(s, dots, loop)
@@ -732,10 +803,10 @@ func (r *pgRoutineParser) pgLoopHeader(s *ast.ProcedureStatement) bool {
 	// no operands. SQL statements are decoded through the common entry point.
 	if after := r.nameEnd(start); after == loop {
 		r.seek(loop)
-		return r.pgLoopVariable(s, targets)
+		return r.pgLoopVariable(s, targets, true)
 	} else if after == start+1 && r.tokens[after].Token.Type == models.TokenTypeLParen && r.groupEnd(after) == loop && r.wordAt(0) != "VALUES" {
 		r.seek(after)
-		return r.pgLoopVariable(s, targets) && r.pgArgumentList(s)
+		return r.pgLoopVariable(s, targets, true) && r.pgArgumentList(s)
 	}
 	if r.isType(models.TokenTypeLParen) && r.groupEnd(start) == loop {
 		r.advance()
@@ -746,7 +817,7 @@ func (r *pgRoutineParser) pgLoopHeader(s *ast.ProcedureStatement) bool {
 	return true
 }
 
-func (r *pgRoutineParser) pgLoopVariable(s *ast.ProcedureStatement, targets []ast.Expression) bool {
+func (r *pgRoutineParser) pgLoopVariable(s *ast.ProcedureStatement, targets []ast.Expression, record bool) bool {
 	if len(targets) != 1 {
 		return false
 	}
@@ -755,6 +826,12 @@ func (r *pgRoutineParser) pgLoopVariable(s *ast.ProcedureStatement, targets []as
 		return false
 	}
 	s.Names = []string{id.Name}
+	if id.Quoted {
+		s.NameFlags.Mark(0, ast.RoutineNameQuoted)
+	}
+	if record {
+		s.NameFlags.Mark(0, ast.RoutineNameRecord)
+	}
 	return true
 }
 
@@ -1086,7 +1163,7 @@ func (r *pgRoutineParser) pgDecodeQuery(tokens []models.TokenWithSpan, end int) 
 	saved, lent := r.tokens, r.lent
 	r.tokens, r.lent = tokens, true
 	r.seek(0)
-	stmt, ok := r.decodeStatementTo(len(tokens) - 1)
+	stmt, ok := r.statementTo(len(tokens) - 1)
 	r.tokens, r.lent = saved, lent
 	r.seek(end)
 	return stmt, ok

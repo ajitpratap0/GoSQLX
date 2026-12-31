@@ -57,6 +57,7 @@ const (
 // declaration sections that are still waiting for their BEGIN.
 type procState struct {
 	on, tsql, oracle bool
+	beginSemi        bool // see dialectProfile.beginSemi
 	// topDeclare is MariaDB: a top-level DECLARE opens the declaration
 	// section of an sql_mode=ORACLE anonymous block (see the parser's
 	// blockScan.topDeclare).
@@ -109,6 +110,7 @@ func (s *procState) init(p dialectProfile) {
 	s.on = !p.noBlocks
 	s.hashComments = p.hashComments
 	s.tsql = p.tsql
+	s.beginSemi = p.beginSemi
 	s.oracle = p.oracle
 	s.baseOracle = p.oracle
 	s.topDeclare = p.topDeclare
@@ -119,7 +121,7 @@ func (s *procState) init(p dialectProfile) {
 
 // reset discards any open block (a batch separator ends them all).
 func (s *procState) reset() {
-	*s = procState{on: s.on, tsql: s.tsql, oracle: s.baseOracle, baseOracle: s.baseOracle, topDeclare: s.topDeclare,
+	*s = procState{on: s.on, tsql: s.tsql, beginSemi: s.beginSemi, oracle: s.baseOracle, baseOracle: s.baseOracle, topDeclare: s.topDeclare,
 		topCompound: s.topCompound, topLabels: s.topLabels, stmtStart: true, hashComments: s.hashComments}
 }
 
@@ -253,7 +255,7 @@ func (s *procState) word(src string, i, j int) int {
 			s.stmtStart = true
 			return j
 		}
-		if beginNamesColumn(src, i) || !beginIsBlock(src, j, s.hashComments) {
+		if beginNamesColumn(src, i) || !s.beginIsBlock(src, j) {
 			return j
 		}
 		s.push(false)
@@ -477,7 +479,7 @@ func (s *procState) tsqlRoutineWord(src string, i, j int, was bool) {
 			case equalFoldASCII(w, "external"):
 				s.routine = routineNone
 			case equalFoldASCII(w, "begin"):
-				if !nextWordIs(src, end, s.hashComments, "try") && beginIsBlock(src, end, s.hashComments) {
+				if !nextWordIs(src, end, s.hashComments, "try") && s.beginIsBlock(src, end) {
 					s.routine = routineNone
 				}
 			}
@@ -591,12 +593,16 @@ func foldWord(buf *[12]byte, w string) []byte {
 // beginIsBlock reports whether the BEGIN ending at j opens a block rather
 // than starting a transaction (BEGIN; BEGIN TRANSACTION; BEGIN IMMEDIATE …)
 // or being a column or alias that happens to be called begin.
-func beginIsBlock(src string, j int, hashComments bool) bool {
+func (s *procState) beginIsBlock(src string, j int) bool {
+	hashComments := s.hashComments
 	w, c, end := peekWordWithHash(src, j, hashComments)
 	if w == "" {
 		// BEGIN :NEW.x := ..., BEGIN <<label>>, BEGIN "x" := ... open a
-		// PL/SQL block; BEGIN; and BEGIN at the end do not.
+		// PL/SQL block; BEGIN at the end does not, and BEGIN; only in T-SQL,
+		// whose transactions need TRAN.
 		switch c {
+		case ';':
+			return s.beginSemi
 		case ':', '"':
 			return true
 		case '<':

@@ -103,6 +103,10 @@ END`
 		{"sqlite trigger with case and two statements",
 			"CREATE TRIGGER tr AFTER INSERT ON t WHEN NEW.a > 0 BEGIN UPDATE u SET n = CASE WHEN NEW.a > 1 THEN 1 ELSE 2 END; DELETE FROM v; END; SELECT 1", "sqlite",
 			[]string{"CREATE TRIGGER tr AFTER INSERT ON t WHEN NEW.a > 0 BEGIN UPDATE u SET n = CASE WHEN NEW.a > 1 THEN 1 ELSE 2 END; DELETE FROM v; END", " SELECT 1"}},
+		{"tsql BEGIN; block", "CREATE PROC p AS BEGIN; SELECT 1; END; WHILE 1=1 BEGIN; BREAK; END; SELECT 2", "sqlserver",
+			[]string{"CREATE PROC p AS BEGIN; SELECT 1; END", " WHILE 1=1 BEGIN; BREAK; END", " SELECT 2"}},
+		{"tsql BEGIN; without END", "CREATE PROC p AS BEGIN SELECT 1; SELECT 2 END; BEGIN; SELECT 1; COMMIT", "sqlserver",
+			[]string{"CREATE PROC p AS BEGIN SELECT 1; SELECT 2 END", " BEGIN", " SELECT 1", " COMMIT"}},
 		{"sqlite transactions", "BEGIN; INSERT INTO t VALUES (1); COMMIT; BEGIN IMMEDIATE; ROLLBACK; BEGIN DEFERRED TRANSACTION; END", "sqlite",
 			[]string{"BEGIN", " INSERT INTO t VALUES (1)", " COMMIT", " BEGIN IMMEDIATE", " ROLLBACK", " BEGIN DEFERRED TRANSACTION", " END"}},
 		{"pg transactions", "BEGIN; SELECT 1; END; BEGIN ISOLATION LEVEL SERIALIZABLE; BEGIN READ ONLY; BEGIN NOT DEFERRABLE; SELECT 2", "postgresql",
@@ -255,6 +259,10 @@ func TestSplitStatements_Procedural(t *testing.T) {
 func TestSplitStatements_ProceduralNoAlloc(t *testing.T) {
 	src := "CREATE TRIGGER tr AFTER INSERT ON t BEGIN UPDATE u SET n = CASE WHEN a THEN 1 END; END; SELECT 1; BEGIN; COMMIT;"
 	for _, d := range []string{"", "sqlite", "sqlserver", "oracle", "mysql"} {
+		src := src
+		if d == "sqlserver" {
+			src = strings.Replace(src, "BEGIN; COMMIT;", "BEGIN TRAN; COMMIT;", 1) // BEGIN; opens a block
+		}
 		n := testing.AllocsPerRun(50, func() { _ = SplitStatements(src, d) })
 		if n > 1 {
 			t.Errorf("dialect %q: %v allocations, want at most 1", d, n)

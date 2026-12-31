@@ -45,6 +45,11 @@ type tsqlNestState struct {
 	// that each body allocates its slice once, at its final length (see
 	// parseTSQLBodyStatements).
 	bodies []ast.Statement
+
+	// strs builds the words above and the qualified names of a SQL Server
+	// parse. reset keeps it: the unused end of its chunk serves the next
+	// parse.
+	strs textArena
 }
 
 // tsqlOpenBlock is a block opened inside the body being scanned.

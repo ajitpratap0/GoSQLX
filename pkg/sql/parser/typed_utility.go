@@ -37,11 +37,11 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 		return nil, nil
 	}
 	saved := p.snapshotState()
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	p.seek(start)
 	stmt, ok := decode()
 	ok = ok && stmt != nil && p.currentPos == end
-	restore()
+	p.leaveTokenView(&view)
 	p.restoreState(saved)
 	p.seek(end)
 	if cerr := p.contextErr(); cerr != nil || !ok {
@@ -334,10 +334,10 @@ func (p *Parser) decodeStatementTo(end int) (ast.Statement, bool) {
 		return nil, false
 	}
 	saved := p.snapshotState()
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	stmt, err := p.parseStatement()
 	ok := err == nil && stmt != nil && p.currentPos == end
-	restore()
+	p.leaveTokenView(&view)
 	if !ok {
 		if stmt != nil {
 			p.releaseStatements([]ast.Statement{stmt})

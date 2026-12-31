@@ -43,7 +43,7 @@ func (p *Parser) batchSeparatorEnd(i int) (int, bool) {
 
 // batchLine is batch.Line over the parser's tokens. Inside a T-SQL body the
 // token view hides the END that closes the body behind an EOF token (see
-// limitTokenView); a GO followed on its line by that END is not alone on its
+// enterTokenView); a GO followed on its line by that END is not alone on its
 // line, so it is not a separator.
 func (p *Parser) batchLine(i int) (end int, valid, ok bool) {
 	end, valid, ok = batch.Line(p.tokens, i)

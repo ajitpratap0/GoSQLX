@@ -15,6 +15,8 @@
 package naming
 
 import (
+	"sync"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -154,14 +156,23 @@ func (v *subqueryJoinVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	return v, nil
 }
 
+// subqueryJoinWalks reuses the walk state: Check runs once per rule and file, and most
+// files are a single short statement.
+var subqueryJoinWalks = sync.Pool{New: func() any { return new(subqueryJoinWalk) }}
+
 // Check walks the AST looking for EXISTS/IN subqueries in WHERE clauses.
 func (r *SubqueryCanBeJoinRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.AST == nil {
 		return nil, nil
 	}
-	w := &subqueryJoinWalk{rule: r}
+	w, _ := subqueryJoinWalks.Get().(*subqueryJoinWalk)
+	*w = subqueryJoinWalk{rule: r}
 	w.where = subqueryJoinVisitor{w: w, inWhere: true}
 	w.nonWhere = subqueryJoinVisitor{w: w}
+	defer func() {
+		*w = subqueryJoinWalk{} // keep neither the rule nor the violations
+		subqueryJoinWalks.Put(w)
+	}()
 	for _, stmt := range ctx.AST.Statements {
 		if err := ast.Walk(&w.nonWhere, stmt); err != nil {
 			return nil, err

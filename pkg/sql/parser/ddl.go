@@ -362,6 +362,7 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 // table constraints and MariaDB PERIOD FOR clauses of CREATE TABLE.
 func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error {
 	p.advance() // Consume (
+	columns := p.columnDefsCap()
 
 	// Parse column definitions and constraints
 	likeSeen := false
@@ -400,6 +401,9 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			if err := p.parseColumnDefInto(&colDef); err != nil {
 				return err
 			}
+			if cap(stmt.Columns) == 0 {
+				stmt.Columns = make([]ast.ColumnDef, 0, columns)
+			}
 			stmt.Columns = append(stmt.Columns, colDef)
 		}
 
@@ -417,6 +421,37 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	}
 	p.advance() // Consume )
 	return nil
+}
+
+// columnDefsCap estimates how many column definitions the CREATE TABLE list
+// that starts at the current token has: its elements up to the closing
+// parenthesis, without those that start with a constraint keyword. It is a
+// capacity hint, so it looks at a bounded number of tokens and elements.
+func (p *Parser) columnDefsCap() int {
+	const window, most = 512, 64
+	end := min(p.currentPos+window, len(p.tokens)-1)
+	n, depth := 1, 0
+	for i := p.currentPos; i < end && n < most; i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth == 0 {
+				return n
+			}
+			depth--
+		case models.TokenTypeComma:
+			if depth == 0 {
+				switch p.tokens[i+1].Token.Type {
+				case models.TokenTypeConstraint, models.TokenTypePrimary, models.TokenTypeForeign,
+					models.TokenTypeUnique, models.TokenTypeCheck:
+				default:
+					n++
+				}
+			}
+		}
+	}
+	return n
 }
 
 // parsePartitionByClause parses the partitioning method and key after

@@ -35,9 +35,13 @@ func translateDumpCalls(stmt ast.Statement, sql string, lines []int, to keywords
 }
 
 // translateCalls rewrites or refuses those calls in stmt.
-func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect) error {
+func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect, joinComparisons bool) error {
 	var lines []int
+	joins := nullSafeJoins(stmt, joinComparisons)
 	return rewriteCalls(stmt, func(e ast.Expression) (ast.Expression, error) {
+		if out, err := sourceOperator(e, from, to, joins); out != nil || err != nil {
+			return out, err
+		}
 		if b, ok := e.(*ast.BinaryExpression); ok {
 			translateLike(b, from, to)
 			return translateDateBinary(b, from, to)

@@ -76,14 +76,13 @@ type SelectExtras struct {
 	OffsetRows    bool       // OFFSET n ROW / ROWS
 	LimitWithTies bool       // ClickHouse LIMIT n WITH TIES
 	LimitComma    bool       // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
-	// AllRows preserves an explicit ALL on PostgreSQL's empty target list.
-	AllRows     bool
-	OffsetFirst bool // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
+	OffsetFirst   bool       // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
 	// WithBeforeParens reports that the WITH clause was written before the
 	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
 	WithBeforeParens bool `astjson:"after=OuterParens"`
-	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
-	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
+	// DistinctWord preserves a SELECT quantifier spelling: DISTINCTROW
+	// (MySQL, MariaDB), UNIQUE (Oracle), or PostgreSQL's explicit ALL on an
+	// empty target list. DistinctPlain is the zero value.
 	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
 	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
 	// shape; JSON writes it after Model.
@@ -203,6 +202,8 @@ const (
 	DistinctRow
 	// DistinctUnique is the Oracle synonym UNIQUE.
 	DistinctUnique
+	// SelectAllRows preserves explicit ALL when a PostgreSQL SELECT has no targets.
+	SelectAllRows
 )
 
 // DistinctSynonymOf returns the DistinctSynonym spelled word
@@ -224,6 +225,8 @@ func (d DistinctSynonym) Keyword() string {
 		return "DISTINCTROW"
 	case DistinctUnique:
 		return "UNIQUE"
+	case SelectAllRows:
+		return "ALL"
 	}
 	return "DISTINCT"
 }

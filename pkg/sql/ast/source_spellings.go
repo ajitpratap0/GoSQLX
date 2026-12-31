@@ -67,7 +67,7 @@ func sourceSpelling(n Node, reset bool) bool {
 			}
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
-			if e.DistinctWord != DistinctPlain {
+			if e.DistinctWord != DistinctPlain && e.DistinctWord != SelectAllRows {
 				found = true
 				if reset {
 					e.DistinctWord = DistinctPlain

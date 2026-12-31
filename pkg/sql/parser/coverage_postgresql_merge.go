@@ -27,7 +27,7 @@ func (p *Parser) postgresMergeTarget() (*ast.TableReference, error) {
 		if !p.matchType(models.TokenTypeRParen) {
 			return nil, p.expectedError(") after MERGE target")
 		}
-		tableModifiers(ref).OnlyParenthesized = true
+		tableModifiers(ref).Dialect = &ast.DialectTable{OnlyParenthesized: true}
 	} else if !only && p.matchType(models.TokenTypeMul) {
 		p.markPostgreSQLForm()
 		tableModifiers(ref).InheritStar = true

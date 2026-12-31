@@ -181,7 +181,7 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}
 	if emptyAll {
-		selectStmt.EnsureExtras().AllRows = true
+		selectStmt.EnsureExtras().DistinctWord = ast.SelectAllRows
 	}
 	selectStmt.FromFirst = fromFirst != nil
 	return p.parseSelectRest(selectStmt)

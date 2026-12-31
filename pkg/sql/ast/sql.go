@@ -1743,7 +1743,7 @@ func (s *SelectStatement) writeWindowClause(buf *bytes.Buffer) {
 func (s *SelectStatement) writeSelectClause(buf *bytes.Buffer, x *SelectExtras) {
 	if len(s.Columns) == 0 && s.Pos.Line != 0 {
 		buf.WriteString("SELECT")
-		if x.AllRows {
+		if x.DistinctWord == SelectAllRows {
 			buf.WriteString(" ALL")
 		}
 		return
@@ -2713,7 +2713,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
-			if m.OnlyParenthesized {
+			if m.dialectTable().OnlyParenthesized {
 				buf.WriteByte('(')
 			}
 		}
@@ -2725,7 +2725,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		} else {
 			writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
 		}
-		if t.Only && m.OnlyParenthesized {
+		if t.Only && m.dialectTable().OnlyParenthesized {
 			buf.WriteByte(')')
 		}
 		writeTableRefNameSuffix(buf, t)

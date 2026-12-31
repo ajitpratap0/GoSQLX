@@ -16,7 +16,7 @@ ALTER TABLE t* OF s."a.b";
 ALTER TABLE t NOT OF`)
 	m := tree.Statements[0].(*ast.MergeStatement)
 	group := ast.TableRefJoinGroup(&m.SourceTable)
-	if !m.TargetTable.Only || !m.TargetTable.Modifiers.OnlyParenthesized ||
+	if !m.TargetTable.Only || !m.TargetTable.Modifiers.Dialect.OnlyParenthesized ||
 		group == nil || !group.Unparenthesized || len(group.Joins) != 1 || group.Joins[0].Condition == nil || m.OnCondition == nil {
 		t.Fatalf("MERGE = %#v, group = %#v", m, group)
 	}

@@ -131,6 +131,8 @@ type DialectTable struct {
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
 	File bool
+	// OnlyParenthesized preserves PostgreSQL ONLY (name) on a MERGE target.
+	OnlyParenthesized bool
 }
 
 var noDialectTable DialectTable
@@ -188,8 +190,6 @@ type TableModifiers struct {
 	// InheritStar is the PostgreSQL descendant marker after a table name
 	// (FROM parent *): the table and all its inheritance children.
 	InheritStar bool `astjson:"after=WithSchema"`
-	// OnlyParenthesized preserves PostgreSQL ONLY (name) on a MERGE target.
-	OnlyParenthesized bool
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
@@ -207,7 +207,7 @@ type TableModifiers struct {
 	WithOffset *WithOffsetClause
 	// Group is set when the reference is a parenthesized joined table used as
 	// a join operand: a JOIN (b JOIN c ON ...) ON ... or t1 LEFT JOIN (t2, t3)
-	// ON .... The reference has no name, alias or other modifier then.
+	// ON .... In PostgreSQL, the group may carry an alias of its own.
 	Group *JoinGroup
 }
 

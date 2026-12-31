@@ -60,7 +60,7 @@ func TestCoveragePostgreSQLQueryTree(t *testing.T) {
 	t.Run("empty select", func(t *testing.T) {
 		tree := parseCoveragePostgres(t, "SELECT ALL FROM t WHERE a = 1")
 		s := tree.Statements[0].(*ast.SelectStatement)
-		if len(s.Columns) != 0 || !s.DialectExtras().AllRows || s.Where == nil || s.From[0].Name != "t" {
+		if len(s.Columns) != 0 || s.DialectExtras().DistinctWord != ast.SelectAllRows || s.Where == nil || s.From[0].Name != "t" {
 			t.Fatalf("empty SELECT = %#v", s)
 		}
 	})

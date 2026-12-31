@@ -574,7 +574,7 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 func writeSelectClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
 	sb.WriteString(f.kw("SELECT"))
 	if len(s.Columns) == 0 && s.Pos.Line != 0 {
-		if selectExtras(s).AllRows {
+		if selectExtras(s).DistinctWord == ast.SelectAllRows {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("ALL"))
 		}
@@ -1675,7 +1675,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))
 			sb.WriteString(" ")
-			if m.OnlyParenthesized {
+			if d.OnlyParenthesized {
 				sb.WriteByte('(')
 			}
 		}
@@ -1687,7 +1687,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		} else {
 			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
 		}
-		if t.Only && m.OnlyParenthesized {
+		if t.Only && d.OnlyParenthesized {
 			sb.WriteByte(')')
 		}
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))

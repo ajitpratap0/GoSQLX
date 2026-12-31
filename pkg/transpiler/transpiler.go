@@ -426,6 +426,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
+		if from != to {
+			parenthesizeDefaults(stmt, to)
+		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
 		// (typeNameTokenSQL) or [ tokens; rules only assign bare type names.

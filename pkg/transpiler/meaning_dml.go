@@ -34,6 +34,7 @@ func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect, i int, re
 			if from != dSQLServer || !directWrite(stmt, s, to) {
 				check(checkRepeatedTarget(s, from, to))
 			}
+			splitUpdateRows(s, from, to, i, refused)
 			check(checkSetOrder(s, from, to))
 		case *ast.DeleteStatement:
 			if from == dSQLServer && !directWrite(stmt, s, to) {

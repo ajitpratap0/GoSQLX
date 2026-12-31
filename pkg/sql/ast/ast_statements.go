@@ -1093,7 +1093,21 @@ type DropStatement struct {
 
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
-func (d DropStatement) Children() []Node     { return nil }
+func (d DropStatement) Children() []Node {
+	var out []Node
+	for i := range d.SQLServerIndexes {
+		x := &d.SQLServerIndexes[i]
+		if x.Table.Name != "" {
+			out = append(out, &x.Table)
+		}
+		for _, opt := range x.Options {
+			if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
+				out = append(out, opt.Placement.PartitionColumn)
+			}
+		}
+	}
+	return out
+}
 
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]

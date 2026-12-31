@@ -24,12 +24,22 @@ const (
 	// SET STATISTICS n, DROP IDENTITY, ...), kept as AlterTableOperation.Keyword
 	// and AlterTableOperation.Text.
 	AlterColumnOther
+	// AlterColumnSQLServerProperty is ADD or DROP MASKED, SPARSE or ROWGUIDCOL.
+	AlterColumnSQLServerProperty
 )
 
 // extChildren returns the expression children contributed by the extended
 // ALTER TABLE fields.
 func (a *AlterTableOperation) extChildren() []Node {
 	var children []Node
+	if a.SQLServer != nil && a.SQLServer.Mask != nil {
+		children = append(children, a.SQLServer.Mask)
+	}
+	if a.Type == SetConstraintChecking {
+		for _, name := range a.ExtraNames {
+			children = append(children, name)
+		}
+	}
 	if a.DefaultValue != nil {
 		children = append(children, a.DefaultValue)
 	}

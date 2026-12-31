@@ -879,6 +879,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		if p.hasLostDelimiter != noted {
 			stmt.SetOnTableDots(p.recoverNameDots(from))
 		}
+		if p.dialectTyped == dialect.SQLServer && (p.isType(models.TokenTypeComma) || p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen) {
+			return stmt, p.parseSQLServerDropIndexes(stmt)
+		}
 	}
 
 	// Parse optional CASCADE [CONSTRAINTS] / RESTRICT

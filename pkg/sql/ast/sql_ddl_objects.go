@@ -1233,6 +1233,10 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}
+	if len(d.SQLServerIndexes) > 0 {
+		writeSQLServerDropIndexTargets(buf, d, st)
+		return
+	}
 	writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
 	writeOnCluster(buf, d.OnCluster, st)
 	if d.OnTable != "" {

@@ -111,11 +111,11 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 4:
 			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash")
 		case 5:
-			return strings.EqualFold(word, "index")
+			return strings.EqualFold(word, "index") || strings.EqualFold(word, "check")
 		case 6:
 			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") || strings.EqualFold(word, "masked")
 		case 7:
-			return strings.EqualFold(word, "primary")
+			return strings.EqualFold(word, "primary") || strings.EqualFold(word, "nocheck")
 		case 9:
 			return strings.EqualFold(word, "clustered") || strings.EqualFold(word, "generated")
 		case 10:

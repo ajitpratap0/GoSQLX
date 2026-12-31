@@ -26,6 +26,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -126,13 +127,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		}
 	}
 
-	// SQL Server: WITH CHECK | WITH NOCHECK ADD CONSTRAINT ...
-	if word == "WITH" && p.dialect == string(keywords.DialectSQLServer) {
-		if w := p.utilityWord(p.currentPos + 1); (w == "CHECK" || w == "NOCHECK") && p.utilityWord(p.currentPos+2) == "ADD" {
-			op.Modifier = "WITH " + w
-			p.advance()
-			p.advance()
-			word = "ADD"
+	if word == "WITH" || p.dialectTyped == dialect.SQLServer && (word == "CHECK" || word == "NOCHECK") {
+		if done, err := p.parseSQLServerAlterHead(op, &word); done || err != nil {
+			return op, err
 		}
 	}
 
@@ -282,6 +279,10 @@ func (p *Parser) parseAlterAdd(op *ast.AlterTableOperation) (*ast.AlterTableOper
 		}
 	case "CONSTRAINT", "PRIMARY", "FOREIGN", "CHECK":
 		return p.parseAlterAddConstraint(op)
+	case "CONNECTION":
+		if p.dialectTyped == dialect.SQLServer {
+			return p.parseAlterAddConstraint(op)
+		}
 	case "DEFAULT":
 		if p.alterDialect(dialectSQLServer) {
 			return p.parseAlterAddConstraint(op)
@@ -333,7 +334,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
 		p.advance()
 		for {
-			def, err := p.parseColumnDef()
+			def, err := p.parseAlterAddColumnDef(op)
 			if err != nil {
 				return err
 			}
@@ -351,7 +352,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		op.ColumnDef = op.ColumnDefs[0]
 		return nil
 	}
-	def, err := p.parseColumnDef()
+	def, err := p.parseAlterAddColumnDef(op)
 	if err != nil {
 		return err
 	}
@@ -370,7 +371,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 			op.Period = pd
 			break
 		}
-		more, err := p.parseColumnDef()
+		more, err := p.parseAlterAddColumnDef(op)
 		if err != nil {
 			return err
 		}
@@ -413,7 +414,8 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 	var nameQuote ast.NameQuote
 	if !op.BareConstraint {
 		p.advance() // CONSTRAINT
-		if p.isIdentifier() && !p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) {
+		if p.isIdentifier() && !p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) &&
+			!(p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("CONNECTION")) {
 			name = p.currentToken.Token.Value
 			nameQuote = p.currentNameQuote()
 			p.advance()
@@ -771,6 +773,9 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 	}
 	op.ColumnDef = def
 	op.ColumnName = &ast.Ident{Name: def.Name, Quote: def.NameQuote}
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeLParen {
+		return op, p.parseSQLServerAlterColumnOptions(op)
+	}
 	op.ColumnPosition = p.parseAlterColumnPosition()
 	return op, nil
 }
@@ -785,6 +790,8 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	w3 := p.utilityWord(p.currentPos + 2)
 	var sub ast.AlterColumnOperation
 	switch {
+	case (w1 == "ADD" || w1 == "DROP") && (w2 == "MASKED" || w2 == "SPARSE" || w2 == "ROWGUIDCOL"):
+		return true, p.parseSQLServerAlterColumnProperty(op, w1, w2)
 	case w1 == "ENCODE":
 		return p.redshiftEncoding(op)
 	case w1 == "SET" && w2 == "DEFAULT", w1 == "DROP" && w2 == "DEFAULT":
@@ -1134,5 +1141,8 @@ func (p *Parser) parseDefaultForConstraint() (*ast.TableConstraint, error) {
 	c := &ast.TableConstraint{Type: "DEFAULT", DefaultFor: &ast.DefaultForConstraint{Default: expr}}
 	c.DefaultFor.Column, c.DefaultFor.ColumnQuote = p.currentToken.Token.Value, p.currentNameQuote()
 	p.advance()
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekValueIs(1, "VALUES") {
+		p.parseSQLServerDefaultForValues(c)
+	}
 	return c, nil
 }

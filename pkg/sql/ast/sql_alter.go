@@ -269,6 +269,10 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.str(" ")
 			w.expr(op.Using)
 		}
+	case AlterColumnSQLServerProperty:
+		if op.SQLServer != nil {
+			w.writeSQLServerColumnProperty(op.SQLServer)
+		}
 	case AlterColumnOther:
 		if op.Keyword == "ENCODE" && isShowWord(op.Encoding) {
 			w.kwStr("ENCODE ")
@@ -446,9 +450,31 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.kwStr("TO")
 		w.str(" ")
 		w.str(w.constraintName(op.NewName))
+	case SetConstraintChecking:
+		if x := op.SQLServer; x != nil {
+			if x.Check {
+				w.kwStr("CHECK CONSTRAINT ")
+			} else {
+				w.kwStr("NOCHECK CONSTRAINT ")
+			}
+			if x.AllConstraints {
+				w.kwStr("ALL")
+			} else {
+				for i, name := range op.ExtraNames {
+					if i > 0 {
+						w.str(", ")
+					}
+					w.str(w.constraintName(name))
+				}
+			}
+		}
 	case AlterColumn:
 		w.str(w.columnKeyword("ALTER", op))
 		w.writeColumnTarget(op)
+		if x := op.SQLServer; x != nil && len(x.With) > 0 {
+			w.kwStr(" WITH ")
+			writeSQLServerOptions(w.buf, x.With, w.st, true)
+		}
 		w.writeColumnPosition(op)
 	case ModifyColumn:
 		w.str(w.columnKeyword("MODIFY", op))

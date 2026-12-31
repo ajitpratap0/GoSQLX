@@ -62,7 +62,7 @@ func (a *AlterColumnOperation) TokenLiteral() string {
 		return "DROP NOT NULL"
 	case AlterColumnSetDataType:
 		return "SET DATA TYPE"
-	case AlterColumnOther:
+	case AlterColumnOther, AlterColumnSQLServerProperty:
 		return "ALTER COLUMN"
 	default:
 		return "UNKNOWN"

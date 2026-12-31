@@ -119,9 +119,7 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 			buf.WriteString(" HASH")
 		}
 	case "MASKED":
-		buf.WriteString("MASKED WITH (FUNCTION = ")
-		writeExpr(buf, c.Expr)
-		buf.WriteByte(')')
+		writeSQLServerMask(buf, c.Expr, DDLStyle{})
 	case "COLUMN_SET":
 		buf.WriteString("COLUMN_SET FOR ALL_SPARSE_COLUMNS")
 	case "INDEX":
@@ -445,6 +443,7 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" FOR ")
 			writeTableAliasQ(buf, d.Column, d.ColumnQuote)
 		}
+		writeConstraintTail(buf, tc.Tail)
 	case "ASSUME":
 		buf.WriteString("ASSUME ")
 		writeExpr(buf, tc.Check)

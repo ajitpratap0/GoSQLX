@@ -1090,9 +1090,6 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.Hash {
 				return "SQL Server HASH index"
 			}
-			if c.Keyword == "CLUSTERED" || c.Keyword == "NONCLUSTERED" {
-				return "SQL Server " + c.Keyword + " constraint"
-			}
 			return sqlServerKeyOptions(c.Tail)
 		}
 	case engineTableConstraint:
@@ -1109,17 +1106,41 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.Hash {
 				return "SQL Server HASH index"
 			}
-			if c.Cluster != "" {
-				return "SQL Server " + c.Cluster + " constraint"
-			}
 			return sqlServerKeyOptions(c.Tail)
 		}
 	case engineAlterTableOp:
-		if op := addr[ast.AlterTableOperation](v); op != nil && op.Clustering != "" {
-			if op.Constraint != nil && op.Constraint.Tail != nil && op.Constraint.Tail.SQLServer != nil && op.Constraint.Tail.SQLServer.Hash {
-				return "SQL Server HASH index"
+		if op := addr[ast.AlterTableOperation](v); op != nil {
+			if x := op.SQLServer; x != nil {
+				switch {
+				case op.Type == ast.SetConstraintChecking && !x.Check:
+					return "SQL Server NOCHECK CONSTRAINT"
+				case op.Type == ast.SetConstraintChecking:
+					return "SQL Server CHECK CONSTRAINT"
+				case x.Property != "" && x.Add:
+					return "SQL Server ALTER COLUMN ADD " + x.Property
+				case x.Property != "":
+					return "SQL Server ALTER COLUMN DROP " + x.Property
+				case len(x.With) > 0:
+					return "SQL Server ALTER COLUMN WITH (ONLINE)"
+				}
 			}
-			return "SQL Server " + op.Clustering + " constraint"
+			if c := op.Constraint; op.Clustering != "" && c != nil {
+				if c.Tail != nil && c.Tail.SQLServer != nil && c.Tail.SQLServer.Hash {
+					return "SQL Server HASH index"
+				}
+				if len(c.ColumnSuffix) > 0 || c.Tail != nil && c.Tail.SQLServer != nil {
+					return "SQL Server " + op.Clustering + " constraint"
+				}
+			}
+		}
+	case engineDrop:
+		if s := addr[ast.DropStatement](v); s != nil && len(s.SQLServerIndexes) > 0 {
+			for _, index := range s.SQLServerIndexes {
+				if len(index.Options) > 0 {
+					return "SQL Server DROP INDEX WITH (" + index.Options[0].Name + ")"
+				}
+			}
+			return "SQL Server DROP INDEX list with ON tables"
 		}
 	case engineCreateTable:
 		if s := addr[ast.CreateTableStatement](v); s != nil {
@@ -1145,6 +1166,9 @@ func sqlServerKeyOptions(t *ast.ConstraintTail) string {
 	}
 	if t.SQLServer.Hash {
 		return "SQL Server HASH index"
+	}
+	if t.SQLServer.WithValues {
+		return "SQL Server DEFAULT WITH VALUES"
 	}
 	if len(t.SQLServer.With) > 0 {
 		return "SQL Server key option " + t.SQLServer.With[0].Name

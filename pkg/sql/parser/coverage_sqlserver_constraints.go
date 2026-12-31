@@ -56,7 +56,7 @@ func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.Const
 		}
 		return t, nil
 	}
-	if p.isType(models.TokenTypeOn) {
+	if p.matchType(models.TokenTypeOn) {
 		n, err := p.parseSQLServerPlacement()
 		if err != nil {
 			return nil, err
@@ -67,7 +67,6 @@ func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.Const
 }
 
 func (p *Parser) parseSQLServerPlacement() (*ast.SQLServerPlacement, error) {
-	p.advance() // ON
 	if !p.isOptionNameToken(0) {
 		return nil, p.expectedError("filegroup or partition scheme name")
 	}
@@ -198,6 +197,11 @@ func (p *Parser) parseSQLServerOptionPartitions() ([]ast.SQLServerPartitionRange
 func (p *Parser) parseAlterConstraintBody(name string, quote ast.NameQuote) (*ast.TableConstraint, error) {
 	var c *ast.TableConstraint
 	var err error
+	if p.dialectTyped != dialect.SQLServer {
+		if i := p.legacyClusteringWordAt(); i > 0 {
+			return p.parseLegacyClusteredConstraint(i, name, quote)
+		}
+	}
 	if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
 		c, err = p.parseDefaultForConstraint()
 	} else {
@@ -206,5 +210,36 @@ func (p *Parser) parseAlterConstraintBody(name string, quote ast.NameQuote) (*as
 	if err == nil && name != "" {
 		c.Name, c.NameQuote = name, quote
 	}
+	return c, err
+}
+
+// Older parser entry points outside SQL Server read the unordered key list.
+// The SQL Server parser alone adds ordered clustered keys and typed options.
+func (p *Parser) legacyClusteringWordAt() int {
+	i := p.currentPos
+	switch p.currentToken.Token.Type {
+	case models.TokenTypePrimary:
+		i += 2
+	case models.TokenTypeUnique:
+		i++
+	default:
+		return 0
+	}
+	if w := p.utilityWord(i); w == "CLUSTERED" || w == "NONCLUSTERED" {
+		return i
+	}
+	return 0
+}
+
+func (p *Parser) parseLegacyClusteredConstraint(i int, name string, quote ast.NameQuote) (*ast.TableConstraint, error) {
+	c := &ast.TableConstraint{Name: name, NameQuote: quote, Cluster: p.utilityWord(i), Type: "UNIQUE"}
+	if p.isType(models.TokenTypePrimary) {
+		c.Type = "PRIMARY KEY"
+		p.advance()
+	}
+	p.advance() // KEY or UNIQUE
+	p.advance() // CLUSTERED / NONCLUSTERED
+	var err error
+	c.Columns, c.ColumnQuotes, err = p.parseConstraintColumnListQuoted()
 	return c, err
 }

@@ -195,6 +195,7 @@ type AlterTableOperation struct {
 	CascadeDrops     bool                  // Used for DropColumn, DropConstraint
 
 	// Extended ALTER TABLE action fields (see alter_ext.go).
+	SQLServer *SQLServerAlterTableOptions
 
 	// Modifier is a phrase written before the action: WITH CHECK or
 	// WITH NOCHECK (SQL Server), upper-cased.
@@ -358,6 +359,8 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	// SetConstraintChecking is SQL Server CHECK or NOCHECK CONSTRAINT.
+	SetConstraintChecking
 )
 
 // RoleOption represents an option in ROLE statement

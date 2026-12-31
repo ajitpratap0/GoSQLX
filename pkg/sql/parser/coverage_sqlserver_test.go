@@ -61,6 +61,14 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"CREATE TABLE t (f varbinary(max) FILESTREAM NULL)",
 		"CREATE TABLE t (a int, b varbinary(85) GENERATED ALWAYS AS SUSER_SID START HIDDEN NOT NULL)",
 		"CREATE TABLE e (CONSTRAINT ec CONNECTION (n1 TO n2)) AS EDGE",
+		"ALTER TABLE t WITH CHECK CHECK CONSTRAINT ALL",
+		"ALTER TABLE t WITH NOCHECK CHECK CONSTRAINT fk",
+		"ALTER TABLE t ALTER COLUMN c int NOT NULL WITH (ONLINE = ON)",
+		"ALTER TABLE t ALTER COLUMN c ADD MASKED WITH (FUNCTION = 'default()')",
+		"ALTER TABLE t ALTER COLUMN c DROP MASKED",
+		"ALTER TABLE t ALTER COLUMN c ADD SPARSE",
+		"ALTER TABLE t ADD c int NOT NULL CONSTRAINT df DEFAULT 0 WITH VALUES",
+		"DROP INDEX i ON t WITH (ONLINE = ON)",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -129,5 +137,32 @@ func TestCoverageSQLServerCreateTableExtensions(t *testing.T) {
 		if second := sqlOf(t, parseOne(t, d, first)); second != first {
 			t.Fatalf("SQL round trip: %q became %q", first, second)
 		}
+	}
+}
+
+func TestCoverageSQLServerAlterAndDropOptions(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	state := parseOne(t, d, "ALTER TABLE t WITH NOCHECK CHECK CONSTRAINT [foreign key], fk2").(*ast.AlterStatement).Operation.(*ast.AlterTableOperation)
+	if state.Type != ast.SetConstraintChecking || state.Modifier != "WITH NOCHECK" || !state.SQLServer.Check ||
+		state.SQLServer.AllConstraints || len(state.ExtraNames) != 2 || state.ExtraNames[0].Name != "foreign key" {
+		t.Fatalf("unexpected constraint state: %+v", state)
+	}
+	col := parseOne(t, d, "ALTER TABLE t ALTER COLUMN c ADD MASKED WITH (FUNCTION = 'default()')").(*ast.AlterStatement).Operation.(*ast.AlterTableOperation)
+	if col.SQLServer.Property != "MASKED" || !col.SQLServer.Add || col.SQLServer.Mask == nil ||
+		*col.AlterColumnOp != ast.AlterColumnSQLServerProperty || col.Unchecked {
+		t.Fatalf("unexpected ALTER COLUMN property: %+v", col)
+	}
+	def := parseOne(t, d, "ALTER TABLE t ADD c int NOT NULL CONSTRAINT df DEFAULT 0 WITH VALUES").(*ast.AlterStatement).Operation.(*ast.AlterTableOperation)
+	if cs := def.ColumnDef.Constraints; len(cs) != 2 || !cs[1].Tail.SQLServer.WithValues {
+		t.Fatalf("unexpected ADD COLUMN definition: %+v", def.ColumnDef)
+	}
+	drop := parseOne(t, d, "DROP INDEX IF EXISTS i ON t WITH (ONLINE = ON, MOVE TO ps(c)), j ON dbo.u").(*ast.DropStatement)
+	if !drop.IfExists || !slices.Equal(drop.Names, []string{"i", "j"}) || len(drop.SQLServerIndexes) != 2 ||
+		len(drop.SQLServerIndexes[0].Options) != 2 || drop.SQLServerIndexes[0].Options[1].Placement.PartitionColumn.Name != "c" ||
+		drop.SQLServerIndexes[1].Table.Name != "dbo.u" {
+		t.Fatalf("unexpected DROP INDEX targets: %+v", drop.SQLServerIndexes)
+	}
+	if first := sqlOf(t, drop); sqlOf(t, parseOne(t, d, first)) != first {
+		t.Fatalf("DROP INDEX did not survive SQL round trip: %s", first)
 	}
 }

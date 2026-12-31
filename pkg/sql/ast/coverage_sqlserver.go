@@ -28,6 +28,8 @@ type SQLServerConstraintOptions struct {
 	Connection                             *SQLServerConnection
 	// LegacyFillfactor marks WITH FILLFACTOR = n without parentheses.
 	LegacyFillfactor bool
+	// WithValues applies an ALTER TABLE ADD default to existing rows.
+	WithValues bool
 }
 
 // SQLServerConnection is the set of valid node-table pairs for a graph edge.
@@ -54,6 +56,8 @@ type SQLServerOption struct {
 	WaitAtLowPriority []SQLServerOption
 	Partitions        []SQLServerPartitionRange
 	Minutes           bool
+	// Placement is a DROP INDEX MOVE TO or FILESTREAM_ON destination.
+	Placement *SQLServerPlacement
 }
 
 // SQLServerPartitionRange is a partition number or a range of partitions.
@@ -74,6 +78,11 @@ func writeSQLServerOptions(buf *bytes.Buffer, opts []SQLServerOption, st DDLStyl
 			buf.WriteString(", ")
 		}
 		buf.WriteString(st.kw(o.Name))
+		if o.Placement != nil && (o.Name == "MOVE TO" || o.Name == "FILESTREAM_ON") {
+			buf.WriteByte(' ')
+			o.Placement.writeName(buf, st)
+			continue
+		}
 		buf.WriteString(" = ")
 		if o.ValueKind == TableOptionWord && isOptionWords(o.Value) {
 			buf.WriteString(st.kw(o.Value))
@@ -112,6 +121,10 @@ func writeSQLServerOptions(buf *bytes.Buffer, opts []SQLServerOption, st DDLStyl
 
 func (x *SQLServerPlacement) writeSQL(buf *bytes.Buffer, st DDLStyle) {
 	buf.WriteString(st.kw(" ON "))
+	x.writeName(buf, st)
+}
+
+func (x *SQLServerPlacement) writeName(buf *bytes.Buffer, st DDLStyle) {
 	writeTableAliasQ(buf, x.Name, st.nq(x.Quote))
 	if x.PartitionColumn != nil {
 		buf.WriteByte('(')
@@ -127,6 +140,9 @@ func (x *SQLServerConstraintOptions) writeSQL(buf *bytes.Buffer) {
 	}
 	if x.On != nil {
 		x.On.writeSQL(buf, DDLStyle{})
+	}
+	if x.WithValues {
+		buf.WriteString(" WITH VALUES")
 	}
 }
 
@@ -211,5 +227,69 @@ func writeSQLServerConnection(buf *bytes.Buffer, c *SQLServerConnection) {
 	buf.WriteByte(')')
 	if c.OnDelete == "CASCADE" || c.OnDelete == "NO ACTION" {
 		buf.WriteString(" ON DELETE " + c.OnDelete)
+	}
+}
+
+// SQLServerAlterTableOptions holds ALTER COLUMN storage properties and options,
+// or the constraint checking state of ALTER TABLE.
+type SQLServerAlterTableOptions struct {
+	With           []SQLServerOption
+	Mask           Expression
+	Property       string
+	Add            bool
+	Check          bool
+	AllConstraints bool
+}
+
+func (w alterWriter) writeSQLServerColumnProperty(x *SQLServerAlterTableOptions) {
+	if x.Add {
+		w.kwStr("ADD ")
+	} else {
+		w.kwStr("DROP ")
+	}
+	switch x.Property {
+	case "MASKED":
+		if x.Mask == nil {
+			w.kwStr("MASKED")
+			return
+		}
+		writeSQLServerMask(w.buf, x.Mask, w.st)
+	case "SPARSE", "ROWGUIDCOL":
+		w.kwStr(x.Property)
+	}
+}
+
+func writeSQLServerMask(buf *bytes.Buffer, expr Expression, st DDLStyle) {
+	buf.WriteString(st.kw("MASKED WITH (FUNCTION"))
+	buf.WriteString(" = ")
+	st.writeExpr(buf, expr)
+	buf.WriteByte(')')
+}
+
+// SQLServerDropIndexTarget supplies the table and options for a DROP INDEX
+// entry. The index names are stored in DropStatement.Names at the same index.
+type SQLServerDropIndexTarget struct {
+	Table   ObjectName
+	Options []SQLServerOption
+}
+
+func writeSQLServerDropIndexTargets(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
+	for i, name := range d.Names {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		writeQualifiedNameDots(buf, name, st.nq(nameQuoteAt(d.NameQuotes, i)), d.NameDots(i))
+		if i >= len(d.SQLServerIndexes) {
+			continue
+		}
+		x := &d.SQLServerIndexes[i]
+		if x.Table.Name != "" {
+			buf.WriteString(st.kw(" ON "))
+			writeQualifiedNameDots(buf, x.Table.Name, st.nq(x.Table.Quote), x.Table.NameDots())
+		}
+		if len(x.Options) > 0 {
+			buf.WriteString(st.kw(" WITH "))
+			writeSQLServerOptions(buf, x.Options, st, true)
+		}
 	}
 }

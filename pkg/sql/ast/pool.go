@@ -723,7 +723,7 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	case *RefreshMaterializedViewStatement:
 		PutRefreshMaterializedViewStatement(s)
 	case *DropStatement:
-		PutDropStatement(s)
+		releaseDropStatement(s, mode)
 	case *TruncateStatement:
 		PutTruncateStatement(s)
 	case *ShowStatement:
@@ -947,8 +947,19 @@ func GetDropStatement() *DropStatement {
 
 // PutDropStatement returns a DropStatement to the pool.
 func PutDropStatement(stmt *DropStatement) {
+	releaseDropStatement(stmt, releaseAll)
+}
+
+func releaseDropStatement(stmt *DropStatement, mode releaseMode) {
 	if stmt == nil {
 		return
+	}
+	for _, target := range stmt.SQLServerIndexes {
+		for _, opt := range target.Options {
+			if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
+				releaseExpression(opt.Placement.PartitionColumn, mode)
+			}
+		}
 	}
 
 	stmt.Pos = models.Location{}
@@ -1064,6 +1075,9 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	if op.SQLServer != nil {
+		releaseExpression(op.SQLServer.Mask, mode)
+	}
 	if op.Constraint != nil && op.Constraint.Tail != nil && op.Constraint.Tail.SQLServer != nil {
 		op.Constraint.Tail.release(mode)
 	}

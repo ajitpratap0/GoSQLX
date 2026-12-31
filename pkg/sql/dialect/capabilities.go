@@ -225,6 +225,9 @@ type Capabilities struct {
 	// SupportsArrayJoin indicates ARRAY JOIN clause support (ClickHouse).
 	SupportsArrayJoin bool
 
+	// SupportsParallelWith allows independent DDL statements joined by PARALLEL WITH.
+	SupportsParallelWith bool
+
 	// SupportsPrewhere indicates PREWHERE clause support (ClickHouse).
 	SupportsPrewhere bool
 
@@ -471,6 +474,7 @@ func (d Dialect) Capabilities() Capabilities {
 			SupportsTop:                   true, // SELECT TOP n
 			SupportsILike:                 true,
 			SupportsArrayJoin:             true,
+			SupportsParallelWith:          true,
 			SupportsPrewhere:              true,
 			SupportsSample:                true,
 			SupportsLimitOffset:           true,

@@ -106,3 +106,55 @@ func (p *Parser) nextStarStage(star *ast.StarExpression) (ast.Expression, error)
 	}
 	return p.parseStarModifiers(star)
 }
+
+// ClickHouse engine arguments are expressions, including equality for
+// named collection overrides. Parse them once and render the same trees.
+func (p *Parser) parseEngineArguments(opt *ast.TableOption) error {
+	if !p.dialectAllows(dialect.ClickHouse) {
+		return p.expectedError("engine name without arguments")
+	}
+	saved := p.names
+	if saved == namesEngine {
+		p.names = namesKeepAll
+	}
+	p.advance() // (
+	args, err := p.parseMemberArgs(false)
+	p.names = saved
+	if err != nil {
+		return err
+	}
+	if !p.matchType(models.TokenTypeRParen) {
+		return p.expectedError(") after engine arguments")
+	}
+	opt.ValueKind, opt.ValueArgs = ast.TableOptionCall, args
+	return nil
+}
+
+func (p *Parser) parallelWithAhead() bool {
+	return p.isUnquotedWord("PARALLEL") && p.peekTypeAt(1) == models.TokenTypeWith && p.Capabilities().SupportsParallelWith
+}
+
+// parseParallelWith runs at script level, so a semicolon always ends the
+// group and additional branches don't recurse through the statement parser.
+func (p *Parser) parseParallelWith(first ast.Statement) (ast.Statement, error) {
+	s := &ast.ParallelWithStatement{Statements: []ast.Statement{first}}
+	for p.parallelWithAhead() {
+		if _, ok := s.Statements[len(s.Statements)-1].(*ast.CreateTableStatement); !ok {
+			p.releaseStatements(s.Statements)
+			return nil, p.expectedError("CREATE TABLE before PARALLEL WITH")
+		}
+		p.advance()
+		p.advance()
+		if !p.isType(models.TokenTypeCreate) || p.peekTypeAt(1) != models.TokenTypeTable {
+			p.releaseStatements(s.Statements)
+			return nil, p.expectedError("CREATE TABLE after PARALLEL WITH")
+		}
+		next, err := p.parseStatement()
+		if err != nil {
+			p.releaseStatements(s.Statements)
+			return nil, err
+		}
+		s.Statements = append(s.Statements, next)
+	}
+	return s, nil
+}

@@ -44,7 +44,7 @@ func (p *Parser) tsqlTypedLeaf(kind, text string, start, end int) (ast.Statement
 	}
 	saved, cursor := p.snapshotState(), p.currentPos
 	names := p.names
-	p.names = namesTSQLLeaf
+	p.names = namesKeepAll
 	unbalanced, work := p.tsqlUnbalanced, p.openBlockWork
 	// A dotted name that cannot retain its delimiters must not make
 	// the formatter reject the original, verbatim statement.

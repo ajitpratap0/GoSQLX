@@ -97,3 +97,41 @@ func TestFaithfulClickHouseExpressions(t *testing.T) {
 		rejectFaithful(t, q, "postgresql", "mysql", "sqlite", "sqlserver", "bigquery", "snowflake")
 	}
 }
+
+func TestFaithfulEngineArguments(t *testing.T) {
+	const sql = "CREATE TABLE t (a UInt8) ENGINE = S3(c, filename = currentDatabase() || 'x')"
+	tree := parseWith(t, sql, "clickhouse")
+	opt := &tree.Statements[0].(*ast.CreateTableStatement).Options[0]
+	if opt.Value != "S3" || opt.ValueKind != ast.TableOptionCall || len(opt.Children()) != 2 {
+		t.Fatalf("%+v", opt)
+	}
+	eq := opt.ValueArgs[1].(*ast.BinaryExpression)
+	concat := eq.Right.(*ast.BinaryExpression)
+	if eq.Operator != "=" || concat.Operator != "||" {
+		t.Error(tree.SQL())
+	}
+	concat.Right = &ast.LiteralValue{Value: "y", Type: "string"}
+	for _, out := range formatterOutputs(tree) {
+		if !strings.Contains(out, "currentDatabase() || 'y'") {
+			t.Errorf("stale engine: %s", out)
+		}
+	}
+	rejectFaithful(t, sql, "mysql", "mariadb", "postgresql", "sqlserver", "sqlite", "generic")
+	rejectFaithful(t, "CREATE TABLE t (x UInt8) ENGINE = S3(x,)", "clickhouse")
+}
+
+func TestFaithfulParallelWith(t *testing.T) {
+	const first = "CREATE TABLE a (x UInt8) ENGINE = Memory"
+	const sql = first + " PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE c (x UInt8) ENGINE = Memory"
+	tree := parseWith(t, sql+"; SELECT 1", "clickhouse")
+	if len(tree.Statements) != 2 {
+		t.Fatalf("statements: %d", len(tree.Statements))
+	}
+	s := tree.Statements[0].(*ast.ParallelWithStatement)
+	if len(s.Children()) != 3 || s.Statements[2].(*ast.CreateTableStatement).Name != "c" || strings.Count(s.SQL(), "PARALLEL WITH") != 2 {
+		t.Error(s.SQL())
+	}
+	rejectFaithful(t, sql, "mysql", "mariadb", "postgresql", "sqlite", "sqlserver", "generic", "oracle")
+	rejectFaithful(t, first+" PARALLEL WITH", "clickhouse")
+	rejectFaithful(t, first+" PARALLEL WITH ; CREATE TABLE b (x UInt8)", "clickhouse")
+}

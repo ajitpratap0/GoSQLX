@@ -167,3 +167,9 @@ SELECT * REPLACE(a + 1 AS a) EXCEPT(b) APPLY(sum) FROM t
 SELECT quantile()(DISTINCT x), count() FROM t WHERE a GLOBAL IN ()
 SELECT * APPLY toString EXCEPT (b) REPLACE STRICT (x AS x) APPLY (length) FROM t
 SELECT * REPLACE (x + 1 AS x) REPLACE (x * 2 AS x) EXCEPT (a) EXCEPT (b) FROM t
+CREATE TABLE t (a UInt8) ENGINE = S3(c, filename = currentDatabase() || 'x')
+CREATE TABLE t (a UInt8) ENGINE = ReplicatedMergeTree('/a/' || currentDatabase(), 'r') ORDER BY a
+CREATE TABLE t (a UInt8) ENGINE = MergeTree() ORDER BY a
+CREATE TABLE t (a UInt8) ENGINE = Distributed('cluster', currentDatabase(), t, rand())
+CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory
+CREATE TABLE a (x UInt8) ENGINE = MergeTree() ORDER BY x PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE c (x UInt8) ENGINE = Memory

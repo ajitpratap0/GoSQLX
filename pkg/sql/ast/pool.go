@@ -751,6 +751,11 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	case *DatashareStatement:
 		releaseExpression(s.Recipient, mode)
 		s.Recipient = nil
+	case *ParallelWithStatement:
+		for _, stmt := range s.Statements {
+			releaseStatement(stmt, mode)
+		}
+		s.Statements = nil
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)

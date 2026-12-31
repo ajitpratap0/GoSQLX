@@ -608,7 +608,7 @@ func (p *Parser) indexSpecs() []optionSpec {
 // matchOptionSpec returns the spec whose words start at the current token.
 func (p *Parser) matchOptionSpec(specs []optionSpec) *optionSpec {
 	first := p.wordAt(0)
-	if first == "" {
+	if first == "" || first == "PARALLEL" && p.peekTypeAt(1) == models.TokenTypeWith {
 		return nil
 	}
 	for i := range specs {
@@ -672,6 +672,9 @@ func (p *Parser) parseOptionValue(opt *ast.TableOption) error {
 		opt.Value = p.currentToken.Token.Value
 		p.advance()
 		if p.isType(models.TokenTypeLParen) {
+			if opt.Name == "ENGINE" {
+				return p.parseEngineArguments(opt)
+			}
 			opt.ValueArgs = p.speculativeCallArgs()
 			args, err := p.parseTypeArgsString()
 			if err != nil {

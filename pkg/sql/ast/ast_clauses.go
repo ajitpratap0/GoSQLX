@@ -941,10 +941,8 @@ type TableOption struct {
 	ValueKind TableOptionValueKind
 	// Args holds the expressions of a TableOptionArgs option.
 	Args []Expression
-	// ValueArgs holds the argument expressions of a parenthesized word
-	// value (ENGINE = Distributed(cluster, db, t, rand())). Value keeps the
-	// text the renderers write; ValueArgs only lets tree walkers reach the
-	// arguments, so editing it does not change the rendered SQL.
+	// ValueArgs holds the argument expressions of a TableOptionCall
+	// (ENGINE = Distributed(cluster, db, t, rand())). Value is the name.
 	ValueArgs []Expression
 	// Sub holds the entries of a TableOptionList option.
 	Sub []OptionParam

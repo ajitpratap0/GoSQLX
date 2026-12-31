@@ -130,11 +130,11 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 5:
 			return strings.EqualFold(word, "apply") || strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
-			return strings.EqualFold(word, "global") || strings.EqualFold(word, "except") || strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "engine") || strings.EqualFold(word, "global") || strings.EqualFold(word, "except") || strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
 		case 7:
 			return strings.EqualFold(word, "replace")
 		case 8:
-			return strings.EqualFold(word, "describe")
+			return strings.EqualFold(word, "parallel") || strings.EqualFold(word, "describe")
 		}
 		return false
 	}

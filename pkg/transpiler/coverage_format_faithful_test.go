@@ -24,3 +24,13 @@ func TestFaithfulClickHouseExpressions(t *testing.T) {
 		wantRefusal(t, query, dClickHouse, dBigQuery, name)
 	}
 }
+
+func TestFaithfulClickHouseDDL(t *testing.T) {
+	for sql, name := range map[string]string{
+		"CREATE TABLE t (a UInt8) ENGINE = S3(c, filename = currentDatabase() || 'x')":                    "ENGINE",
+		"CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory": "PARALLEL WITH",
+	} {
+		wantRefusal(t, sql, dClickHouse, dMySQL, name)
+		wantRefusal(t, sql, dClickHouse, dBigQuery, name)
+	}
+}

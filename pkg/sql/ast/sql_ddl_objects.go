@@ -529,14 +529,21 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 		buf.WriteByte(')')
 	case TableOptionSpaced:
 		buf.WriteByte(' ')
-		writeTableOptionValue(buf, o)
+		writeTableOptionValue(buf, o, st)
 	default:
 		buf.WriteByte('=')
-		writeTableOptionValue(buf, o)
+		writeTableOptionValue(buf, o, st)
 	}
 }
 
-func writeTableOptionValue(buf *bytes.Buffer, o *TableOption) {
+func writeTableOptionValue(buf *bytes.Buffer, o *TableOption, st DDLStyle) {
+	if o.ValueKind == TableOptionCall {
+		writeFunctionName(buf, o.Value)
+		buf.WriteByte('(')
+		st.writeExprList(buf, o.ValueArgs)
+		buf.WriteByte(')')
+		return
+	}
 	writeOptionValueKind(buf, o.Value, o.ValueKind)
 }
 

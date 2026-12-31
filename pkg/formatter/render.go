@@ -271,6 +271,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderStyled(v, opts)
 	case *ast.CancelStatement:
 		return renderStyled(v, opts)
+	case *ast.ParallelWithStatement:
+		return renderStyled(v, opts)
 	case *ast.FlowStatement:
 		return renderStyled(v, opts)
 	case *ast.CommentStatement:

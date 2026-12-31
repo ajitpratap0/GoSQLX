@@ -47,9 +47,9 @@ const (
 	// delimiters of a double-quoted name, and a delimited name that the
 	// target's engine reserves stays delimited.
 	namesRetarget
-	// namesTSQLLeaf retains even optional delimiters when replacing a
-	// verbatim SQL Server statement with a typed one.
-	namesTSQLLeaf
+	// namesKeepAll retains optional delimiters when replacing previously
+	// verbatim SQL Server statements or engine arguments with typed nodes.
+	namesKeepAll
 )
 
 // delimitedNameMustStayQuoted reports whether name, written delimited with
@@ -60,7 +60,7 @@ func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 	if quote == 0 {
 		return false
 	}
-	if p.names == namesTSQLLeaf {
+	if p.names == namesKeepAll {
 		return true
 	}
 	if p.names == namesStable {

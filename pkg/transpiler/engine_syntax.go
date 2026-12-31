@@ -1089,6 +1089,13 @@ func postgresSymbolSyntax(n ast.Node) string {
 // parameter group or the order of column transformations.
 func clickHouseOrderedSyntax(n ast.Node) string {
 	switch x := n.(type) {
+	case *ast.ParallelWithStatement:
+		return "ClickHouse PARALLEL WITH"
+	case *ast.TableOption:
+		if x.ValueKind == ast.TableOptionCall {
+			return "ClickHouse ENGINE " + x.Value + "(...)"
+		}
+
 	case *ast.FunctionCall:
 		if x.Parameters != nil && len(x.Parameters) == 0 {
 			return "ClickHouse parametric function " + x.Name + "()"

@@ -74,6 +74,8 @@ const (
 	TableOptionString
 	// TableOptionNumber is an unsigned decimal number.
 	TableOptionNumber
+	// TableOptionCall is an engine name with a list of arguments, possibly empty.
+	TableOptionCall
 )
 
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
@@ -553,7 +555,7 @@ func appendExprChildren(children []Node, list []Expression) []Node {
 // arguments (ENGINE = Distributed(a, b), CLUSTER BY (a, b)).
 func appendTableOptionChildren(children []Node, opts []TableOption) []Node {
 	for i := range opts {
-		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 {
+		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 || opts[i].ValueKind == TableOptionCall {
 			children = append(children, &opts[i])
 		}
 	}

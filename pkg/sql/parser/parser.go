@@ -734,6 +734,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	if err == nil && p.IsSnowflake() && p.isType(models.TokenTypeLongArrow) {
 		stmt, err = p.snowflakeFlow(stmt)
 	}
+	if err == nil && p.dialectTyped == dialect.ClickHouse && p.isType(models.TokenTypeIdentifier) && p.parallelWithAhead() {
+		stmt, err = p.parseParallelWith(stmt)
+	}
 	if err == nil {
 		result.Statements = append(result.Statements, stmt)
 		result.StatementStarts = append(result.StatementStarts, start)

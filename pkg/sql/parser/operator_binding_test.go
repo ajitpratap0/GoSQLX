@@ -180,3 +180,20 @@ func TestOperatorBindingTuple(t *testing.T) {
 		bindingReject(t, d, "SELECT a[1].1 FROM t")
 	}
 }
+
+func TestOperatorBindingDuckDB(t *testing.T) {
+	const sql = "SELECT * FROM read_csv('f.csv', header = true)"
+	s := bindingSelect(t, "duckdb", sql)
+	arg := s.From[0].TableFunc.Arguments[1].(*ast.NamedArgument)
+	if arg.Name != "header" || !arg.Equals || arg.Value.(*ast.LiteralValue).Value != "true" {
+		t.Fatalf("%+v", arg)
+	}
+	// Nested scalar arguments and parenthesized predicates remain comparisons.
+	s = bindingSelect(t, "duckdb", "SELECT f(header = true) FROM f(g(header = true), (a = b))")
+	bindingBinary(t, s.Columns[0].(*ast.FunctionCall).Arguments[0], "=")
+	args := s.From[0].TableFunc.Arguments
+	bindingBinary(t, args[0].(*ast.FunctionCall).Arguments[0], "=")
+	bindingBinary(t, args[1].(*ast.ParenthesizedExpression).Expr, "=")
+	pg := bindingSelect(t, "postgresql", sql)
+	bindingBinary(t, pg.From[0].TableFunc.Arguments[1], "=")
+}

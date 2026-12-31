@@ -130,6 +130,7 @@ func (p *Parser) pushNamedArgument() error {
 	}
 	p.advance() // name
 	arg.ColonEquals = p.isType(models.TokenTypeAssignment)
+	arg.Equals = p.isType(models.TokenTypeEq)
 	p.advance() // =>
 	value, err := p.parseExpression()
 	if err != nil {

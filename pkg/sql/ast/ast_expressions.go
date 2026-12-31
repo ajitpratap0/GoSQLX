@@ -751,7 +751,7 @@ type NamedArgument struct {
 	Bare bool
 	// ColonEquals reports the PostgreSQL name := value spelling.
 	ColonEquals bool
-	Equals      bool // SQL Server VECTOR_SEARCH parameters
+	Equals      bool // SQL Server VECTOR_SEARCH and DuckDB table function parameters
 }
 
 func (n *NamedArgument) expressionNode()     {}

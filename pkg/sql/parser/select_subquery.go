@@ -479,7 +479,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}
-	call, err := p.parseFunctionCall(ref.Name)
+	call, err := p.parseFunctionCallArgs(ref.Name, p.duckDB())
 	if err != nil {
 		return err
 	}

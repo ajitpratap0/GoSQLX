@@ -28,7 +28,7 @@ import (
 )
 
 // SUM(salary) OVER (PARTITION BY dept ORDER BY date ROWS UNBOUNDED PRECEDING) -> window function with frame
-func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
+func (p *Parser) parseFunctionCallArgs(funcName string, duckTable bool) (*ast.FunctionCall, error) {
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("(")
@@ -84,7 +84,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			var arg ast.Expression
 			var err error
 			form := argPlain
-			if quirky || p.startsSpecialArg() {
+			if duckTable && p.startsTableOption() {
+				form, err = argWhole, p.pushNamedArgument()
+			} else if quirky || p.startsSpecialArg() {
 				arg, form, err = p.parseSpecialArg(funcName, quirky, argBase)
 			}
 			if form == argPlain && err == nil {

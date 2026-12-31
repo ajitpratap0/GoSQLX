@@ -90,3 +90,13 @@ func (p *Parser) parseVariantOperand(root ast.Expression) (ast.Expression, error
 	}
 	return p.parsePostfixCasts(path)
 }
+
+func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
+	return p.parseFunctionCallArgs(funcName, false)
+}
+
+// In a DuckDB table function only, name = expression is an option.
+// The caller passes the context just to this call, never to nested calls.
+func (p *Parser) startsTableOption() bool {
+	return p.peekTypeAt(1) == models.TokenTypeEq && p.isWordToken()
+}

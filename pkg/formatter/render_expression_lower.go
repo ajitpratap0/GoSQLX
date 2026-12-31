@@ -234,6 +234,8 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 				out.WriteByte(')')
 			}
 		}
+	case *ast.OrderByAll:
+		out.WriteString("all")
 	default:
 		f.writeLowerFallback(out, e)
 	}

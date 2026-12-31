@@ -15,6 +15,8 @@ func TestWarehouseSyntaxRefusals(t *testing.T) {
 		from, to  keywords.SQLDialect
 		sql, want string
 	}{
+		{keywords.DialectDuckDB, dPostgres, "CREATE VIEW v WITH (a = 1) AS SELECT 1", "DuckDB CREATE VIEW WITH"},
+		{keywords.DialectDuckDB, dBigQuery, "SELECT ARRAY_AGG(x ORDER BY ALL) FROM t", "ORDER BY ALL"},
 		{dSQLite, dPostgres, "INSERT INTO t VALUES (1) ON CONFLICT (lower(a) COLLATE NOCASE ASC) DO NOTHING", "ON CONFLICT target ASC"},
 		{dSQLite, dBigQuery, "INSERT INTO t VALUES (1) ON CONFLICT (a DESC) DO NOTHING", "ON CONFLICT target DESC"},
 	} {

@@ -22,6 +22,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 // checkVendorSyntax runs on the source tree. Some of these forms would look
@@ -44,8 +45,14 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	if from != dBigQuery && from != dClickHouse {
-		return from == dSQLite && containsFold(sql, "conflict") &&
-			(containsFold(sql, "asc") || containsFold(sql, "desc"))
+		switch from {
+		case dSQLite:
+			return containsFold(sql, "conflict") && (containsFold(sql, "asc") || containsFold(sql, "desc"))
+		case keywords.DialectDuckDB:
+			return containsFold(sql, "with") && containsFold(sql, "view") ||
+				containsFold(sql, "all") && containsFold(sql, "order")
+		}
+		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
@@ -159,6 +166,8 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		name = clickHouseSyntax(n, w.to)
 	case dSQLite:
 		name = sqliteConflictSyntax(n)
+	case keywords.DialectDuckDB:
+		name = duckDBWarehouseSyntax(n)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
@@ -533,4 +542,21 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 		}
 	}
 	return ""
+}
+
+// duckDBVendorRefusal diagnoses known clauses before the general DuckDB
+// translation refusal. The screen in refuseDuckDB keeps other input off this path.
+func duckDBVendorRefusal(sql string, from, to keywords.SQLDialect) error {
+	tree, err := parser.ParseWithDialect(sql, from)
+	if err != nil {
+		return nil
+	}
+	defer ast.ReleaseAST(tree)
+	refused := refusals{to: to}
+	for i, stmt := range tree.Statements {
+		if err := checkVendorSyntax(stmt, from, to); err != nil {
+			refused.add(i, err)
+		}
+	}
+	return refused.err(tree)
 }

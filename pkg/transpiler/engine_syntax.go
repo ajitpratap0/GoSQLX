@@ -1079,3 +1079,17 @@ func sqliteConflictSyntax(n ast.Node) string {
 	}
 	return ""
 }
+
+func duckDBWarehouseSyntax(n ast.Node) string {
+	switch x := n.(type) {
+	case *ast.OrderByAll:
+		return "DuckDB aggregate ORDER BY ALL"
+	case *ast.CreateViewStatement:
+		for _, opt := range x.Options {
+			if opt.Name == "WITH" {
+				return "DuckDB CREATE VIEW WITH (options)"
+			}
+		}
+	}
+	return ""
+}

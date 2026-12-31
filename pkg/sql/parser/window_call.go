@@ -237,6 +237,9 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 	}
 	p.advance() // Consume BY
 
+	if p.isType(models.TokenTypeAll) && !withinGroup && p.dialectTyped == dialect.DuckDB {
+		return p.duckDBAggregateOrderAll()
+	}
 	var list []ast.OrderByExpression
 	for {
 		expr, err := p.parseExpression()

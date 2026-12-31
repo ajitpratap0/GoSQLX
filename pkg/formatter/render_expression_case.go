@@ -39,6 +39,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		scoped := *f
 		scoped.opts.NewlinePerClause = false
 		return c.formatWith(&scoped, e)
+	case *ast.OrderByAll:
+		return f.kw(v.SQL())
 	case *ast.Identifier, *ast.Ident:
 		return exprSQL(e)
 	case *ast.LiteralValue:

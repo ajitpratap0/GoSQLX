@@ -131,6 +131,12 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		}
 	}
 
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.DuckDB {
+		if err := p.duckDBViewOptions(stmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// Expect AS
 	if !p.isType(models.TokenTypeAs) {
 		return nil, p.expectedError("AS")

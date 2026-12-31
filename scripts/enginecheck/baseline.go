@@ -89,7 +89,7 @@ func writeBaseline(path string, results []result) error {
 		}
 		sb.WriteString("\t" + r.sql + "\n")
 	}
-	return os.WriteFile(path, []byte(sb.String()), 0o644) // #nosec G306 -- a file of this repository
+	return os.WriteFile(path, []byte(sb.String()), 0o600) // git keeps only the executable bit
 }
 
 // covers reports the cases without a baseline row and the rows without a case.

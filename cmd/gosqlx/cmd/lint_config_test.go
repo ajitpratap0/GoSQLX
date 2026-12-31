@@ -16,9 +16,9 @@ package cmd
 
 import (
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // lintProject creates files in a new directory and makes it the current one.
@@ -27,14 +27,12 @@ func lintProject(t *testing.T, files map[string]string) {
 	dir := t.TempDir()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GOSQLX_CONFIG", "")
+	project := fstest.MapFS{}
 	for name, content := range files {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		project[name] = &fstest.MapFile{Data: []byte(content)}
+	}
+	if err := os.CopyFS(dir, project); err != nil {
+		t.Fatal(err)
 	}
 	t.Chdir(dir)
 }

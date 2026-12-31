@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 )
@@ -81,18 +82,13 @@ func TestAction_UsesLintSettings(t *testing.T) {
 	for _, env := range []string{"SQL_FILES", "RULES", "SEVERITY", "CONFIG", "TIMEOUT", "GITHUB_STEP_SUMMARY"} {
 		t.Setenv(env, "")
 	}
-	for name, content := range map[string]string{
-		".gosqlx.yml": "rules: {L007: {enabled: false}, L016: {severity: error}}\nignore: ['old/*.sql']\n",
-		"q.sql":       "select * FROM t WHERE id = 1;\n",
-		"old/q.sql":   "select 1; \n",
-	} {
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+	project := fstest.MapFS{
+		".gosqlx.yml": {Data: []byte("rules: {L007: {enabled: false}, L016: {severity: error}}\nignore: ['old/*.sql']\n")},
+		"q.sql":       {Data: []byte("select * FROM t WHERE id = 1;\n")},
+		"old/q.sql":   {Data: []byte("select 1; \n")},
+	}
+	if err := os.CopyFS(dir, project); err != nil {
+		t.Fatal(err)
 	}
 	t.Chdir(dir)
 	for rules, wantErr := range map[string]bool{"": false, "L007": true, "L016": true} {

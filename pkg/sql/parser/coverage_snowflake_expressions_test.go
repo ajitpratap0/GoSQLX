@@ -19,14 +19,19 @@ func snowflakeCoverageStatement(t *testing.T, sql string, alsoAccepted ...keywor
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ast.ReleaseAST(tree) })
+	if unchecked := tree.UncheckedStatements(); len(unchecked) != 0 {
+		t.Fatalf("unchecked: %v", unchecked)
+	}
 	for _, d := range keywords.AllDialects() {
 		if d == keywords.DialectSnowflake || containsDialect(alsoAccepted, d) {
 			continue
 		}
 		other, err := gosqlx.ParseWithDialect(sql, d)
 		if err == nil {
+			if len(other.UncheckedStatements()) == 0 {
+				t.Errorf("%s accepted %s", d, sql)
+			}
 			ast.ReleaseAST(other)
-			t.Errorf("%s accepted %s", d, sql)
 		}
 	}
 	if len(tree.Statements) != 1 {

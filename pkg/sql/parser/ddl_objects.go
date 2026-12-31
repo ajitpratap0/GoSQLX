@@ -1690,6 +1690,7 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			stmt.AsQuery = q
 			p.parseWithData(stmt)
 			return nil
+		case p.parseCoverageCopyTags(stmt):
 		default:
 			n := len(stmt.Options)
 			opts, err := p.parseTableOptions(p.tableSpecs(), stmt.Options)

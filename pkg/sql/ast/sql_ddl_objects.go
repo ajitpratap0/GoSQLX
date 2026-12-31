@@ -1152,6 +1152,9 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, "TO ")
 		writeQualifiedNameDots(buf, c.To, st.nq(c.ToQuote), c.ToDots())
 	}
+	if c.CopyGrantsBeforeColumns {
+		st.writeKw(buf, " COPY GRANTS")
+	}
 	switch {
 	case len(c.ColumnDefs) > 0:
 		buf.WriteString(" (")

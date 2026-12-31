@@ -341,6 +341,8 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		}
 	}
 
+	p.parseCoverageViewCopyGrants(stmt)
+
 	// Parse optional column list: names, or ClickHouse typed columns
 	if p.isType(models.TokenTypeLParen) {
 		if clickhouse && p.wordAt(1) != "" && p.tokenAt(2).Token.Type != models.TokenTypeComma &&

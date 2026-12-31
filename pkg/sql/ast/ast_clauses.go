@@ -718,6 +718,7 @@ type ColumnDef struct {
 	// instead of being quoted as one name.
 	FreeFormType bool
 	WithOptions  bool // PostgreSQL typed table column
+	IfNotExists  bool // Snowflake guard on a subsequent column in ALTER TABLE ADD
 }
 
 func (c *ColumnDef) expressionNode()     {}

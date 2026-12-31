@@ -20,10 +20,17 @@ func TestSnowflakeCoverageRefusals(t *testing.T) {
 		{"SELECT * FROM t WHERE x ILIKE ANY ('a%', 'b%') ESCAPE '!'", "ILIKE ANY ESCAPE"},
 		{"SELECT * FROM t CHANGES (INFORMATION => DEFAULT) AT (OFFSET => -100) END (OFFSET => -60)", "CHANGES ... END"},
 		{"SELECT NTH_VALUE(a, 2) FROM LAST IGNORE NULLS OVER (ORDER BY b) FROM t", "NTH_VALUE FROM FIRST/LAST"},
+		{"CREATE TABLE t (id INT IDENTITY START WITH = 2 INCREMENT BY = 3)", "IDENTITY START WITH / INCREMENT BY"},
+		{"ALTER TABLE t ADD COLUMN IF NOT EXISTS a INT, IF NOT EXISTS b INT", "ADD COLUMN with per-column IF NOT EXISTS"},
+		{"CREATE MATERIALIZED VIEW v COPY GRANTS (a, b) AS SELECT 1, 2", "COPY GRANTS before materialized view columns"},
+		{"SELECT CAST(a AS OBJECT(x INT) RENAME FIELDS) FROM t", "CAST ... RENAME FIELDS"},
+		{"CREATE TABLE t (a INT FOREIGN KEY REFERENCES u (a))", "inline FOREIGN KEY REFERENCES"},
+		{"CREATE TABLE a LIKE b COPY TAGS", "CREATE TABLE LIKE ... COPY TAGS"},
 	} {
 		t.Run(tc.clause, func(t *testing.T) {
 			for _, target := range keywords.AllDialects() {
-				if target == keywords.DialectDuckDB || target == keywords.DialectSnowflake || target == keywords.DialectOracle && strings.HasPrefix(tc.clause, "NTH_VALUE") {
+				if target == keywords.DialectDuckDB || target == keywords.DialectSnowflake || target == keywords.DialectOracle && strings.HasPrefix(tc.clause, "NTH_VALUE") ||
+					target == keywords.DialectSQLServer && tc.clause == "inline FOREIGN KEY REFERENCES" {
 					continue
 				}
 				_, err := transpiler.Transpile(tc.sql, keywords.DialectSnowflake, target)

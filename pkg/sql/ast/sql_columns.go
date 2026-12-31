@@ -150,6 +150,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 			buf.WriteString("=" + c.Value)
 		}
 	case "REFERENCES":
+		if c.Keyword == "FOREIGN KEY" {
+			buf.WriteString("FOREIGN KEY ")
+		}
 		if c.References != nil {
 			buf.WriteString(referenceSQL(c.References))
 		} else {
@@ -185,7 +188,10 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		}
 	case "IDENTITY":
 		buf.WriteString("IDENTITY")
-		if strings.HasPrefix(c.Args, "(") {
+		if c.Expr != nil {
+			buf.WriteByte(' ')
+			writeExpr(buf, c.Expr)
+		} else if strings.HasPrefix(c.Args, "(") {
 			writeRawArgs(buf, c.Args)
 		} else {
 			writeSpacedArgs(buf, c.Args)
@@ -251,7 +257,12 @@ func writeAutoIncrement(buf *bytes.Buffer, c *ColumnConstraint) {
 	} else {
 		buf.WriteString("AUTO_INCREMENT")
 	}
-	writeSpacedArgs(buf, c.Args)
+	if c.Expr != nil {
+		buf.WriteByte(' ')
+		writeExpr(buf, c.Expr)
+	} else {
+		writeSpacedArgs(buf, c.Args)
+	}
 }
 
 func isDigits(s string) bool {

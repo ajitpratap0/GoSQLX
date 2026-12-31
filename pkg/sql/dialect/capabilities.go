@@ -360,6 +360,11 @@ func (d Dialect) SupportsNthValueFrom() bool {
 	return d == Snowflake || d == Oracle
 }
 
+// SupportsInlineForeignKey indicates a column constraint with explicit FOREIGN KEY before REFERENCES.
+func (d Dialect) SupportsInlineForeignKey() bool {
+	return d == Snowflake || d == SQLServer
+}
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

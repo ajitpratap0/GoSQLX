@@ -742,12 +742,8 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 			// Redshift writes IDENTITY(seed, step); the arguments are required.
 			return false, p.expectedError("(seed, step) after IDENTITY")
 		}
-		args, err := p.parseIdentityOptions()
-		if err != nil {
-			return false, err
-		}
-		c.Type, c.Args = "IDENTITY", args
-		return true, nil
+		c.Type = "IDENTITY"
+		return true, p.parseCoverageIdentityOptions(c)
 
 	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 		p.advance()

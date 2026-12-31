@@ -1026,6 +1026,7 @@ type CreateMaterializedViewStatement struct {
 	// definitions, ENGINE clauses and POPULATE, and the Oracle BUILD /
 	// REFRESH clauses (see ddl_objects.go).
 	ViewExtras
+	CopyGrantsBeforeColumns bool // Snowflake COPY GRANTS before the column list
 	// OrReplace is CREATE OR REPLACE MATERIALIZED VIEW.
 	OrReplace bool
 	// NameQuote records the delimiters of Name, and ColumnQuotes those of

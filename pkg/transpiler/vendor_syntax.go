@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -102,7 +103,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("cen", vendorFirstSnowflake)
+	mark("acefinr", vendorFirstSnowflake)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -114,7 +115,10 @@ var vendorBytes = func() (t [256]uint8) {
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dSnowflake {
-		return strings.EqualFold(word, "changes") || strings.EqualFold(word, "escape") || strings.EqualFold(word, "nth_value")
+		return strings.EqualFold(word, "changes") || strings.EqualFold(word, "escape") || strings.EqualFold(word, "nth_value") ||
+			strings.EqualFold(word, "identity") || strings.EqualFold(word, "autoincrement") ||
+			strings.EqualFold(word, "if") || strings.EqualFold(word, "copy") ||
+			strings.EqualFold(word, "fields") || strings.EqualFold(word, "foreign")
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {
@@ -342,7 +346,7 @@ var vendorTypes = map[reflect.Type]vendorSources{
 	reflect.TypeFor[ast.BinaryExpression]():            vendorOracle,
 	reflect.TypeFor[ast.CancelStatement]():             vendorWarehouse,
 	reflect.TypeFor[ast.CastExpression]():              vendorSQLServer | vendorOracle,
-	reflect.TypeFor[ast.ColumnConstraint]():            vendorWarehouse,
+	reflect.TypeFor[ast.ColumnConstraint]():            vendorSQLServer | vendorWarehouse,
 	reflect.TypeFor[ast.CommentStatement]():            vendorWarehouse,
 	reflect.TypeFor[ast.CreateGroupStatement]():        vendorWarehouse,
 	reflect.TypeFor[ast.CreateIndexStatement]():        vendorSQLServer | vendorOracle,
@@ -401,6 +405,10 @@ func (w *hazardWalk) vendorSource() vendorSources {
 // already have turned into a plain LIMIT.
 func (w *hazardWalk) vendorConstruct(node any) string {
 	switch s := node.(type) {
+	case *ast.ColumnConstraint:
+		if s.Type == "REFERENCES" && s.Keyword == "FOREIGN KEY" && !dialect.Dialect(w.to).SupportsInlineForeignKey() {
+			return "inline FOREIGN KEY REFERENCES"
+		}
 	case *ast.MergeStatement:
 		if s.Top != nil {
 			return "MERGE TOP"

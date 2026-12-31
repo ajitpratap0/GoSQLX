@@ -327,6 +327,11 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		return true, nil
 	}
 
+	if p.isType(models.TokenTypeForeign) && p.dialectTyped.SupportsInlineForeignKey() {
+		if err := p.parseCoverageInlineForeignKey(constraint); err != nil {
+			return false, err
+		}
+	}
 	// REFERENCES table(column) - inline foreign key
 	if p.isType(models.TokenTypeReferences) {
 		p.advance() // Consume REFERENCES
@@ -388,11 +393,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		constraint.Type = "AUTO_INCREMENT"
 		constraint.AutoIncrement = true
 		if p.IsSnowflake() {
-			args, err := p.parseIdentityOptions()
-			if err != nil {
-				return false, err
-			}
-			constraint.Args = args
+			return true, p.parseCoverageIdentityOptions(constraint)
 		}
 		return true, nil
 	}

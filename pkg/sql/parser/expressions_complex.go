@@ -213,6 +213,10 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		}
 	}
 
+	if !p.isType(models.TokenTypeRParen) && !try && p.dialectTyped == dialect.Snowflake {
+		return p.parseCoverageObjectCast(expr, dataType)
+	}
+
 	// Expect closing parenthesis of CAST
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")

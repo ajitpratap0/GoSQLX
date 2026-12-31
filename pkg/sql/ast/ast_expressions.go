@@ -763,6 +763,14 @@ func (n NamedArgument) Children() []Node {
 	return []Node{n.Value}
 }
 
+// CastObjectFields specifies how CAST maps fields of a Snowflake OBJECT.
+type CastObjectFields uint8
+
+const (
+	CastRenameFields CastObjectFields = iota + 1
+	CastAddFields
+)
+
 // CastExpression represents CAST(expr AS type) or TRY_CAST(expr AS type).
 // Try is set when the expression originated from TRY_CAST (Snowflake / SQL
 // Server / BigQuery), which returns NULL on conversion failure instead of
@@ -786,7 +794,8 @@ type CastExpression struct {
 	// DoubleColon reports the postfix form expr::type (PostgreSQL and the
 	// dialects that share it), which SQL() writes back as written. Rendering
 	// for another dialect writes CAST(expr AS type) instead.
-	DoubleColon bool
+	DoubleColon  bool
+	ObjectFields CastObjectFields // RENAME FIELDS or ADD FIELDS
 }
 
 func (c *CastExpression) expressionNode() {}

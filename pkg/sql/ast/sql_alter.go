@@ -178,6 +178,9 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 			w.str(", ")
 		}
 		if d != nil {
+			if d.IfNotExists {
+				w.str(w.kw("IF NOT EXISTS "))
+			}
 			w.str(columnDefSQL(d))
 		}
 	}

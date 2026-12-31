@@ -1068,6 +1068,33 @@ func snowflakeCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.Kind == "END" {
 			return "CHANGES ... END"
 		}
+	case *ast.CastExpression:
+		switch s.ObjectFields {
+		case ast.CastRenameFields:
+			return "CAST ... RENAME FIELDS"
+		case ast.CastAddFields:
+			return "CAST ... ADD FIELDS"
+		}
+	case *ast.SnowflakeIdentityOptions:
+		return "IDENTITY START WITH / INCREMENT BY"
+	case *ast.ColumnDef:
+		if s.IfNotExists {
+			return "ADD COLUMN with per-column IF NOT EXISTS"
+		}
+	case *ast.ColumnConstraint:
+		if s.Type == "REFERENCES" && s.Keyword == "FOREIGN KEY" && !dialect.Dialect(to).SupportsInlineForeignKey() {
+			return "inline FOREIGN KEY REFERENCES"
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if s.CopyGrantsBeforeColumns {
+			return "COPY GRANTS before materialized view columns"
+		}
+	case *ast.CreateTableStatement:
+		for _, option := range s.Options {
+			if option.Name == "COPY TAGS" {
+				return "CREATE TABLE LIKE ... COPY TAGS"
+			}
+		}
 	case *ast.FunctionCall:
 		if s.Extras != nil && s.Extras.NthValueFrom != 0 && !dialect.Dialect(to).SupportsNthValueFrom() {
 			return "NTH_VALUE FROM FIRST/LAST"

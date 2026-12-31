@@ -370,7 +370,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 			op.Period = pd
 			break
 		}
-		more, err := p.parseColumnDef()
+		more, err := p.parseCoverageAddColumn(op.Type)
 		if err != nil {
 			return err
 		}

@@ -741,6 +741,12 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 		if c.Array {
 			buf.WriteString(" ARRAY")
 		}
+		switch c.ObjectFields {
+		case CastRenameFields:
+			buf.WriteString(" RENAME FIELDS")
+		case CastAddFields:
+			buf.WriteString(" ADD FIELDS")
+		}
 		if c.ConversionDefault != nil {
 			buf.WriteString(" DEFAULT ")
 			writeExpr(buf, c.ConversionDefault)

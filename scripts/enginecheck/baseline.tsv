@@ -1,0 +1,647 @@
+# Accepted results of scripts/enginecheck. Written by `task engines:update`; explain each change in the PR.
+source	postgresql	mysql	mariadb	sqlite	clickhouse	statement
+bigquery	failed	same	same	same	same	SELECT IF(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+bigquery	same	same	same	same	same	SELECT IFNULL(dept, 'none') FROM users ORDER BY id
+bigquery	same	same	same	same	same	SELECT CONCAT(name, dept) FROM users ORDER BY id
+bigquery	different	same	same	different	same	SELECT a / b FROM nums ORDER BY k
+bigquery	same	failed	failed	failed	failed	SELECT DIV(a, b), MOD(a, b) FROM nums ORDER BY k
+bigquery	refused	refused	refused	refused	refused	SELECT SAFE_CAST('5' AS INT64)
+bigquery	refused	same	same	same	failed	SELECT CAST(id AS STRING), CAST('2.5' AS FLOAT64) FROM users ORDER BY id
+bigquery	different	same	same	refused	same	SELECT DATE_ADD(ordered_on, INTERVAL 7 DAY) FROM orders ORDER BY id
+bigquery	failed	failed	failed	failed	failed	SELECT DATE_DIFF(ordered_on, DATE '2026-01-01', DAY) FROM orders ORDER BY id
+bigquery	failed	failed	failed	failed	failed	SELECT DATE_TRUNC(ordered_on, MONTH) FROM orders ORDER BY id
+bigquery	failed	failed	failed	refused	failed	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(DAYOFWEEK FROM created_at) FROM users ORDER BY id
+bigquery	same	failed	failed	same	refused	SELECT STRING_AGG(name, ',' ORDER BY id) FROM users
+bigquery	failed	failed	failed	failed	failed	SELECT COUNTIF(active) FROM users
+bigquery	same	same	same	same	same	SELECT id FROM users ORDER BY dept, id
+bigquery	same	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+bigquery	same	same	same	same	same	SELECT SUBSTR(name, -2) FROM users ORDER BY id
+bigquery	refused	refused	refused	refused	same	SELECT id FROM users QUALIFY ROW_NUMBER() OVER (PARTITION BY dept ORDER BY id) = 1 ORDER BY id
+bigquery	refused	refused	refused	refused	same	SELECT * EXCEPT (email, created_at, active) FROM users ORDER BY id
+bigquery	refused	refused	refused	refused	refused	SELECT x FROM UNNEST([1, 2, 3]) AS x ORDER BY x
+bigquery	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+bigquery	same	same	same	same	same	SELECT LOG(100), LOG(100, 10), LN(1)
+bigquery	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
+bigquery	failed	failed	failed	failed	failed	SELECT REGEXP_CONTAINS(name, '^[A-Z]') FROM users ORDER BY id
+bigquery	same	same	same	same	same	SELECT id FROM users WHERE name = "Ada"
+bigquery	same	same	same	same	same	SELECT `name` FROM `users` WHERE id = 1
+clickhouse	same	same	same	same	-	SELECT id FROM users ORDER BY salary DESC, id
+clickhouse	same	same	same	same	-	SELECT id FROM users ORDER BY dept NULLS FIRST, id
+clickhouse	same	same	same	same	-	SELECT concat(name, '-', dept) FROM users ORDER BY id
+clickhouse	failed	same	same	same	-	SELECT ifNull(dept, 'none'), if(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT a / b, intDiv(a, b), a % b FROM nums ORDER BY k
+clickhouse	same	same	same	same	-	SELECT 7 / 2, 1 / 2
+clickhouse	refused	refused	refused	refused	-	SELECT count(), countIf(status = 'paid'), sumIf(amount, status = 'paid') FROM orders
+clickhouse	failed	failed	failed	failed	-	SELECT uniqExact(dept), count(DISTINCT dept) FROM users
+clickhouse	failed	failed	failed	failed	-	SELECT toYear(created_at), toMonth(created_at), toDayOfWeek(created_at) FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT toStartOfMonth(created_at), toDate(created_at) FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT toString(id), toInt32('5'), toFloat64('2.5') FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT formatDateTime(created_at, '%Y-%m-%d') FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT addDays(ordered_on, 7), addMonths(ordered_on, 1) FROM orders ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT dateDiff('day', ordered_on, toDate('2026-04-01')) FROM orders ORDER BY id
+clickhouse	refused	refused	refused	refused	-	SELECT id FROM orders ORDER BY id LIMIT 1 BY status
+clickhouse	same	same	same	same	-	SELECT id FROM orders ORDER BY id LIMIT 1, 2
+clickhouse	failed	failed	failed	failed	-	SELECT groupArray(id) FROM users
+clickhouse	refused	refused	refused	refused	-	SELECT arrayJoin([1, 2, 3]) AS x ORDER BY x
+clickhouse	failed	failed	failed	failed	-	SELECT argMax(name, salary), argMin(name, id) FROM users
+clickhouse	refused	refused	refused	refused	-	SELECT quantileExact(0.5)(salary) FROM users
+clickhouse	same	same	same	same	-	SELECT lower(name), upper(name), length(name), substring(name, 2, 2) FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT position(name, 'a'), startsWith(name, 'A'), replaceAll(name, 'a', 'o') FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name ILIKE 'a%' ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT id FROM users WHERE match(name, '^[A-Z]') ORDER BY id
+clickhouse	refused	refused	refused	refused	-	SELECT id FROM users PREWHERE id > 2 WHERE active ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT id FROM users WHERE isNull(dept) OR isNotNull(salary) ORDER BY id
+clickhouse	same	same	same	same	-	SELECT multiIf(id = 1, 'a', id = 2, 'b', 'c') FROM users ORDER BY id
+clickhouse	refused	refused	refused	refused	-	SELECT id = 1 ? 'one' : 'other' FROM users ORDER BY id
+clickhouse	failed	failed	failed	failed	-	SELECT stddevPop(salary), varSamp(salary) FROM users
+clickhouse	refused	refused	refused	refused	-	SELECT avg(amount), sum(qty), any(1) FROM orders
+clickhouse	different	different	different	different	-	SELECT a.id, o.id FROM users a LEFT JOIN orders o ON o.user_id = a.id ORDER BY a.id, o.id
+clickhouse	same	same	same	same	-	SELECT dept, count() AS c FROM users GROUP BY dept HAVING c > 1 ORDER BY dept
+clickhouse	refused	refused	refused	refused	-	SELECT dept, count() FROM users GROUP BY dept WITH TOTALS ORDER BY dept
+clickhouse	same	same	same	same	-	SELECT id AS x, x + 1 AS y FROM users ORDER BY y
+clickhouse	refused	refused	refused	refused	-	WITH 5 AS n SELECT id + n FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id, row_number() OVER (ORDER BY id) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT name || '!' FROM users ORDER BY id
+clickhouse	refused	refused	refused	refused	-	SELECT number FROM numbers(3) ORDER BY number
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE id IN (1, 2) AND dept != 'ops' ORDER BY id
+clickhouse	same	same	same	same	-	SELECT round(amount), round(amount, 1), floor(amount) FROM orders ORDER BY id
+clickhouse	same	same	same	failed	-	SELECT coalesce(a, b, 0), nullIf(a, 7), greatest(a, b) FROM nums ORDER BY k
+clickhouse	same	same	same	same	-	SELECT log(100), log10(100), pow(2, 3)
+clickhouse	different	different	different	same	-	SELECT s, count() FROM nums GROUP BY s ORDER BY s
+clickhouse	same	same	same	same	-	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT CONCAT(CONCAT(name, dept), email) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE CONCAT(name, email) = 'Cleo' ORDER BY id
+clickhouse	same	same	same	same	-	SELECT CONCAT(name) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT CONCAT('a', 'b')
+clickhouse	same	same	same	same	-	SELECT CONCAT(id, '-', dept) FROM users ORDER BY id
+clickhouse	different	different	different	same	-	SELECT dept, MAX(CONCAT(dept, email)) FROM users GROUP BY dept ORDER BY dept
+clickhouse	refused	refused	refused	refused	-	SELECT CONCAT_WS(NULL, name, dept) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT CONCAT_WS('-', 'a', 'b')
+clickhouse	same	same	same	same	-	SELECT LOG(f * f + 1) FROM nums ORDER BY k
+clickhouse	different	different	different	failed	-	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+clickhouse	same	same	same	failed	-	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
+clickhouse	different	different	different	different	-	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+clickhouse	different	same	same	different	-	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+clickhouse	different	same	same	same	-	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
+clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+clickhouse	different	different	different	different	-	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
+clickhouse	same	same	same	same	-	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
+clickhouse	same	same	same	same	-	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+mariadb	same	same	-	same	same	SELECT id FROM users ORDER BY salary DESC, id
+mariadb	same	same	-	same	same	SELECT id FROM users ORDER BY dept, id
+mariadb	same	same	-	same	same	SELECT id, amount FROM orders ORDER BY amount DESC, id LIMIT 1, 3
+mariadb	same	same	-	same	same	SELECT CONCAT(name, '-', dept) FROM users ORDER BY id
+mariadb	same	same	-	same	refused	SELECT CONCAT(name, 1), CONCAT_WS(',', name, dept) FROM users ORDER BY id
+mariadb	failed	same	-	same	same	SELECT IFNULL(dept, 'none'), IF(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+mariadb	different	same	-	different	same	SELECT a / b, a DIV b, a % b, a MOD b FROM nums ORDER BY k
+mariadb	failed	same	-	same	different	SELECT 7 / 2, 7 DIV 2, -7 / 2, -7 DIV 2, 1 / 0
+mariadb	failed	same	-	same	failed	SELECT name || email FROM users ORDER BY id
+mariadb	different	same	-	different	different	SELECT id FROM users WHERE name = 'ada' ORDER BY id
+mariadb	different	same	-	same	different	SELECT id FROM users WHERE name LIKE 'a%' ORDER BY id
+mariadb	refused	same	-	failed	refused	SELECT id FROM users WHERE name REGEXP '^a' ORDER BY id
+mariadb	failed	same	-	refused	same	SELECT id FROM users WHERE name <=> NULL OR dept <=> 'eng' ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE active ORDER BY id
+mariadb	failed	same	-	same	same	SELECT id FROM users WHERE active = 1 ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE NOT active ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE id IN (1, 2) AND dept <> 'ops' ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT id FROM users WHERE (id > 2) XOR (dept = 'eng') ORDER BY id
+mariadb	refused	same	-	same	refused	SELECT GROUP_CONCAT(name) FROM users
+mariadb	refused	same	-	same	refused	SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '; ') FROM users
+mariadb	refused	same	-	same	refused	SELECT dept, GROUP_CONCAT(DISTINCT dept ORDER BY dept DESC) FROM users GROUP BY dept ORDER BY dept
+mariadb	refused	same	-	refused	same	SELECT DATE_FORMAT(created_at, '%Y-%m-%d') FROM users ORDER BY id
+mariadb	refused	same	-	refused	same	SELECT DATE_FORMAT(created_at, '%d/%m/%Y %H:%i') FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT DATE_ADD(created_at, INTERVAL 1 MONTH) FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT DATE_SUB(ordered_on, INTERVAL 7 DAY) FROM orders ORDER BY id
+mariadb	same	same	-	refused	same	SELECT ordered_on + INTERVAL 1 DAY FROM orders ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT DATEDIFF(ordered_on, '2026-01-01') FROM orders ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT TIMESTAMPDIFF(DAY, created_at, '2026-04-01') FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT TIMESTAMPDIFF(MONTH, created_at, '2026-04-01') FROM users ORDER BY id
+mariadb	failed	same	-	failed	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
+mariadb	failed	same	-	failed	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
+mariadb	failed	same	-	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
+mariadb	same	same	-	same	same	SELECT DATE(created_at) FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
+mariadb	refused	same	-	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
+mariadb	failed	same	-	failed	same	SELECT CHAR_LENGTH(name), LENGTH(name), UPPER(name), LCASE(name) FROM users ORDER BY id
+mariadb	failed	same	-	failed	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
+mariadb	failed	same	-	failed	different	SELECT LOCATE('a', name), INSTR(name, 'a') FROM users ORDER BY id
+mariadb	failed	same	-	failed	same	SELECT SUBSTRING_INDEX(email, '@', 1), SUBSTRING_INDEX(email, '@', -1) FROM users ORDER BY id
+mariadb	same	same	-	failed	same	SELECT LEFT(name, 2), RIGHT(name, 2), REVERSE(name), REPEAT(name, 2) FROM users ORDER BY id
+mariadb	same	same	-	failed	same	SELECT LPAD(name, 6, '*'), TRIM(s), REPLACE(name, 'a', 'o') FROM users JOIN nums ON k = id ORDER BY k
+mariadb	failed	same	-	failed	same	SELECT ROUND(amount, 1), ROUND(amount), TRUNCATE(amount, 1), CEILING(amount), FLOOR(amount) FROM orders ORDER BY id
+mariadb	failed	same	-	different	same	SELECT ROUND(f), ROUND(f, 1) FROM nums ORDER BY k
+mariadb	refused	same	-	refused	refused	SELECT CAST(salary AS SIGNED), CAST(id AS CHAR) FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT CAST('12abc' AS SIGNED), '3' + 4
+mariadb	same	same	-	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * b), LOG10(b * b) FROM nums ORDER BY k
+mariadb	same	same	-	failed	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
+mariadb	same	same	-	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
+mariadb	same	same	-	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
+mariadb	failed	same	-	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
+mariadb	different	same	-	different	different	SELECT COUNT(DISTINCT s) FROM nums
+mariadb	failed	same	-	same	same	SELECT SUM(active), AVG(active) FROM users
+mariadb	failed	same	-	same	same	SELECT SUM(dept = 'eng') FROM users
+mariadb	failed	same	-	same	same	SELECT dept, COUNT(*) AS c FROM users GROUP BY dept HAVING c > 1 ORDER BY c, dept
+mariadb	same	same	-	refused	same	SELECT dept, COUNT(*) FROM users GROUP BY dept WITH ROLLUP
+mariadb	same	same	-	same	same	SELECT u.name, o.amount FROM users u LEFT JOIN orders o USING (id) ORDER BY u.id
+mariadb	same	same	-	same	different	SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY u.id, o.id
+mariadb	refused	same	-	refused	refused	SELECT u.id, o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id
+mariadb	same	same	-	same	same	SELECT id, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC, id) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT id, RANK() OVER (ORDER BY salary DESC) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT id, SUM(amount) OVER (ORDER BY id) FROM orders ORDER BY id
+mariadb	same	same	-	same	same	SELECT id, LAG(amount) OVER (ORDER BY id) FROM orders ORDER BY id
+mariadb	same	same	-	same	same	WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r ORDER BY n
+mariadb	same	same	-	same	same	SELECT id FROM users UNION SELECT user_id FROM orders ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users UNION ALL SELECT user_id FROM orders ORDER BY id LIMIT 4
+mariadb	same	same	-	same	same	SELECT CASE WHEN active THEN 'y' ELSE 'n' END FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT FIELD(dept, 'ops', 'eng') FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT ELT(2, 'a', 'b', 'c'), FIND_IN_SET('b', 'a,b,c')
+mariadb	same	same	-	refused	same	SELECT 5 & 3, 5 | 3, 5 ^ 3, 1 << 3, ~0 & 7
+mariadb	refused	same	-	refused	refused	SELECT !active FROM users ORDER BY id
+mariadb	different	same	-	different	different	SELECT "double quoted", 'it''s', 'a\\b'
+mariadb	failed	same	-	failed	same	SELECT MD5(name), SHA1(name) FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT HEX(255), HEX('a'), CONV('ff', 16, 10), BIN(5)
+mariadb	same	same	-	same	same	SELECT id FROM orders WHERE status != 'paid' ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM orders WHERE ordered_on BETWEEN '2026-01-01' AND '2026-02-28' ORDER BY id
+mariadb	same	same	-	same	different	SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders) ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM orders o WHERE amount > (SELECT AVG(amount) FROM orders) ORDER BY id
+mariadb	failed	same	-	same	same	SELECT ISNULL(dept), ISNULL(salary) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT DISTINCT dept FROM users ORDER BY dept DESC
+mariadb	refused	same	-	refused	same	SELECT DATE_FORMAT(created_at, '%W %M') FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(YEAR_MONTH FROM created_at) FROM users ORDER BY id
+mariadb	failed	same	-	failed	failed	SELECT SPACE(3) = '   ', STRCMP('a', 'b'), ASCII('a'), CHAR(65)
+mariadb	same	same	-	different	different	SELECT name FROM users ORDER BY name
+mariadb	different	same	-	same	same	SELECT MAX(s), MIN(s) FROM nums
+mariadb	different	same	-	different	different	SELECT s, COUNT(*) FROM nums GROUP BY s ORDER BY s
+mariadb	failed	same	-	same	same	SELECT TRUE, FALSE, TRUE + 1
+mariadb	different	same	-	failed	different	SELECT REGEXP_REPLACE(name, '[aeiou]', '_') FROM users ORDER BY id
+mariadb	failed	same	-	same	failed	SELECT JSON_EXTRACT('{"a": 1}', '$.a')
+mariadb	refused	same	-	same	same	SELECT CAST('2026-01-05' AS DATE), CAST('2026-01-05 10:00:00' AS DATETIME)
+mariadb	failed	same	-	failed	failed	SELECT MAKEDATE(2026, 32), PERIOD_DIFF(202603, 202601), TO_DAYS('2026-01-02') - TO_DAYS('2026-01-01')
+mariadb	refused	different	-	refused	refused	SELECT FROM_UNIXTIME(0) IS NULL
+mariadb	same	same	-	same	same	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT CONCAT(CONCAT(name, dept), email) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE CONCAT(name, email) = 'Cleo' ORDER BY id
+mariadb	same	same	-	same	same	SELECT CONCAT(name) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT CONCAT('a', 'b')
+mariadb	same	same	-	same	same	SELECT CONCAT(id, '-', dept) FROM users ORDER BY id
+mariadb	same	same	-	different	different	SELECT dept, MAX(CONCAT(dept, email)) FROM users GROUP BY dept ORDER BY dept
+mariadb	same	same	-	same	refused	SELECT CONCAT_WS(NULL, name, dept) FROM users ORDER BY id
+mariadb	same	same	-	same	refused	SELECT CONCAT_WS(dept, name, email) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT CONCAT_WS('-', 'a', 'b')
+mariadb	same	same	-	same	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
+mariadb	same	same	-	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
+mariadb	same	same	-	failed	same	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+mariadb	same	same	-	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
+mariadb	different	same	-	different	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+mariadb	different	same	-	different	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+mariadb	refused	same	-	refused	failed	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+mariadb	refused	same	-	refused	failed	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+mariadb	different	same	-	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
+mariadb	same	same	-	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+mariadb	same	same	-	same	failed	UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
+mariadb	same	same	-	same	same	DELETE FROM users WHERE id = 3
+mariadb	same	same	-	same	different	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
+mariadb	same	same	-	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
+mariadb	same	same	-	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
+mariadb	same	same	-	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
+mariadb	refused	same	-	refused	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
+mariadb	refused	same	-	refused	refused	INSERT IGNORE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
+mariadb	refused	same	-	same	refused	REPLACE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
+mariadb	same	same	-	same	refused	CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price DECIMAL(10,2), qty INT DEFAULT 1, ok TINYINT(1) DEFAULT TRUE); INSERT INTO items (price) VALUES (10.5); INSERT INTO items (name, qty) VALUES ('b', 3)
+mariadb	same	same	-	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+mysql	same	-	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+mysql	same	-	same	same	same	SELECT id FROM users ORDER BY dept, id
+mysql	same	-	same	same	same	SELECT id, amount FROM orders ORDER BY amount DESC, id LIMIT 1, 3
+mysql	same	-	same	same	same	SELECT CONCAT(name, '-', dept) FROM users ORDER BY id
+mysql	same	-	same	same	refused	SELECT CONCAT(name, 1), CONCAT_WS(',', name, dept) FROM users ORDER BY id
+mysql	failed	-	same	same	same	SELECT IFNULL(dept, 'none'), IF(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+mysql	different	-	same	different	same	SELECT a / b, a DIV b, a % b, a MOD b FROM nums ORDER BY k
+mysql	failed	-	same	same	different	SELECT 7 / 2, 7 DIV 2, -7 / 2, -7 DIV 2, 1 / 0
+mysql	failed	-	same	same	failed	SELECT name || email FROM users ORDER BY id
+mysql	different	-	same	different	different	SELECT id FROM users WHERE name = 'ada' ORDER BY id
+mysql	different	-	same	same	different	SELECT id FROM users WHERE name LIKE 'a%' ORDER BY id
+mysql	refused	-	same	failed	refused	SELECT id FROM users WHERE name REGEXP '^a' ORDER BY id
+mysql	failed	-	same	refused	same	SELECT id FROM users WHERE name <=> NULL OR dept <=> 'eng' ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE active ORDER BY id
+mysql	failed	-	same	same	same	SELECT id FROM users WHERE active = 1 ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE NOT active ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE id IN (1, 2) AND dept <> 'ops' ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT id FROM users WHERE (id > 2) XOR (dept = 'eng') ORDER BY id
+mysql	refused	-	same	same	refused	SELECT GROUP_CONCAT(name) FROM users
+mysql	refused	-	same	same	refused	SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '; ') FROM users
+mysql	refused	-	same	same	refused	SELECT dept, GROUP_CONCAT(DISTINCT dept ORDER BY dept DESC) FROM users GROUP BY dept ORDER BY dept
+mysql	refused	-	same	refused	same	SELECT DATE_FORMAT(created_at, '%Y-%m-%d') FROM users ORDER BY id
+mysql	refused	-	same	refused	same	SELECT DATE_FORMAT(created_at, '%d/%m/%Y %H:%i') FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT DATE_ADD(created_at, INTERVAL 1 MONTH) FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT DATE_SUB(ordered_on, INTERVAL 7 DAY) FROM orders ORDER BY id
+mysql	same	-	same	refused	same	SELECT ordered_on + INTERVAL 1 DAY FROM orders ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT DATEDIFF(ordered_on, '2026-01-01') FROM orders ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT TIMESTAMPDIFF(DAY, created_at, '2026-04-01') FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT TIMESTAMPDIFF(MONTH, created_at, '2026-04-01') FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT DATE(created_at) FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
+mysql	refused	-	same	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
+mysql	failed	-	same	failed	same	SELECT CHAR_LENGTH(name), LENGTH(name), UPPER(name), LCASE(name) FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
+mysql	failed	-	same	failed	different	SELECT LOCATE('a', name), INSTR(name, 'a') FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT SUBSTRING_INDEX(email, '@', 1), SUBSTRING_INDEX(email, '@', -1) FROM users ORDER BY id
+mysql	same	-	same	failed	same	SELECT LEFT(name, 2), RIGHT(name, 2), REVERSE(name), REPEAT(name, 2) FROM users ORDER BY id
+mysql	same	-	same	failed	same	SELECT LPAD(name, 6, '*'), TRIM(s), REPLACE(name, 'a', 'o') FROM users JOIN nums ON k = id ORDER BY k
+mysql	failed	-	same	failed	same	SELECT ROUND(amount, 1), ROUND(amount), TRUNCATE(amount, 1), CEILING(amount), FLOOR(amount) FROM orders ORDER BY id
+mysql	failed	-	same	different	same	SELECT ROUND(f), ROUND(f, 1) FROM nums ORDER BY k
+mysql	refused	-	same	refused	refused	SELECT CAST(salary AS SIGNED), CAST(id AS CHAR) FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT CAST('12abc' AS SIGNED), '3' + 4
+mysql	same	-	same	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * b), LOG10(b * b) FROM nums ORDER BY k
+mysql	same	-	same	failed	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
+mysql	same	-	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
+mysql	same	-	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
+mysql	failed	-	same	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
+mysql	different	-	same	different	different	SELECT COUNT(DISTINCT s) FROM nums
+mysql	failed	-	same	same	same	SELECT SUM(active), AVG(active) FROM users
+mysql	failed	-	same	same	same	SELECT SUM(dept = 'eng') FROM users
+mysql	failed	-	same	same	same	SELECT dept, COUNT(*) AS c FROM users GROUP BY dept HAVING c > 1 ORDER BY c, dept
+mysql	same	-	same	refused	same	SELECT dept, COUNT(*) FROM users GROUP BY dept WITH ROLLUP
+mysql	same	-	same	same	same	SELECT u.name, o.amount FROM users u LEFT JOIN orders o USING (id) ORDER BY u.id
+mysql	same	-	same	same	different	SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY u.id, o.id
+mysql	refused	-	same	refused	refused	SELECT u.id, o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id
+mysql	same	-	same	same	same	SELECT id, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC, id) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id, RANK() OVER (ORDER BY salary DESC) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id, SUM(amount) OVER (ORDER BY id) FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT id, LAG(amount) OVER (ORDER BY id) FROM orders ORDER BY id
+mysql	same	-	same	same	same	WITH RECURSIVE r AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM r WHERE n < 5) SELECT n FROM r ORDER BY n
+mysql	same	-	same	same	same	SELECT id FROM users UNION SELECT user_id FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users UNION ALL SELECT user_id FROM orders ORDER BY id LIMIT 4
+mysql	same	-	same	same	same	SELECT CASE WHEN active THEN 'y' ELSE 'n' END FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT FIELD(dept, 'ops', 'eng') FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT ELT(2, 'a', 'b', 'c'), FIND_IN_SET('b', 'a,b,c')
+mysql	same	-	same	refused	same	SELECT 5 & 3, 5 | 3, 5 ^ 3, 1 << 3, ~0 & 7
+mysql	refused	-	same	refused	refused	SELECT !active FROM users ORDER BY id
+mysql	different	-	same	different	different	SELECT "double quoted", 'it''s', 'a\\b'
+mysql	failed	-	same	failed	same	SELECT MD5(name), SHA1(name) FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT HEX(255), HEX('a'), CONV('ff', 16, 10), BIN(5)
+mysql	same	-	same	same	same	SELECT id FROM orders WHERE status != 'paid' ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM orders WHERE ordered_on BETWEEN '2026-01-01' AND '2026-02-28' ORDER BY id
+mysql	same	-	same	same	different	SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders) ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM orders o WHERE amount > (SELECT AVG(amount) FROM orders) ORDER BY id
+mysql	failed	-	same	same	same	SELECT ISNULL(dept), ISNULL(salary) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT DISTINCT dept FROM users ORDER BY dept DESC
+mysql	refused	-	same	refused	same	SELECT DATE_FORMAT(created_at, '%W %M') FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(YEAR_MONTH FROM created_at) FROM users ORDER BY id
+mysql	failed	-	same	failed	failed	SELECT SPACE(3) = '   ', STRCMP('a', 'b'), ASCII('a'), CHAR(65)
+mysql	same	-	same	different	different	SELECT name FROM users ORDER BY name
+mysql	different	-	same	same	same	SELECT MAX(s), MIN(s) FROM nums
+mysql	different	-	same	different	different	SELECT s, COUNT(*) FROM nums GROUP BY s ORDER BY s
+mysql	failed	-	same	same	same	SELECT TRUE, FALSE, TRUE + 1
+mysql	different	-	same	failed	different	SELECT REGEXP_REPLACE(name, '[aeiou]', '_') FROM users ORDER BY id
+mysql	different	-	failed	failed	different	SELECT ANY_VALUE(dept) FROM users WHERE dept = 'eng'
+mysql	failed	-	same	same	failed	SELECT JSON_EXTRACT('{"a": 1}', '$.a')
+mysql	refused	-	same	same	same	SELECT CAST('2026-01-05' AS DATE), CAST('2026-01-05 10:00:00' AS DATETIME)
+mysql	failed	-	same	failed	failed	SELECT MAKEDATE(2026, 32), PERIOD_DIFF(202603, 202601), TO_DAYS('2026-01-02') - TO_DAYS('2026-01-01')
+mysql	refused	-	different	refused	refused	SELECT FROM_UNIXTIME(0) IS NULL
+mysql	same	-	same	same	same	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT CONCAT(CONCAT(name, dept), email) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE CONCAT(name, email) = 'Cleo' ORDER BY id
+mysql	same	-	same	same	same	SELECT CONCAT(name) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT CONCAT('a', 'b')
+mysql	same	-	same	same	same	SELECT CONCAT(id, '-', dept) FROM users ORDER BY id
+mysql	same	-	same	different	different	SELECT dept, MAX(CONCAT(dept, email)) FROM users GROUP BY dept ORDER BY dept
+mysql	same	-	same	same	refused	SELECT CONCAT_WS(NULL, name, dept) FROM users ORDER BY id
+mysql	same	-	same	same	refused	SELECT CONCAT_WS(dept, name, email) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT CONCAT_WS('-', 'a', 'b')
+mysql	same	-	same	same	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
+mysql	same	-	same	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
+mysql	same	-	same	failed	same	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+mysql	same	-	same	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
+mysql	different	-	same	different	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+mysql	different	-	same	different	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+mysql	refused	-	same	refused	failed	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+mysql	refused	-	same	refused	failed	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+mysql	different	-	same	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
+mysql	same	-	same	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+mysql	same	-	same	same	failed	UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
+mysql	same	-	same	same	same	DELETE FROM users WHERE id = 3
+mysql	same	-	same	same	different	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
+mysql	same	-	same	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
+mysql	same	-	same	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
+mysql	same	-	same	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
+mysql	refused	-	same	refused	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
+mysql	refused	-	same	refused	refused	INSERT IGNORE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
+mysql	refused	-	same	same	refused	REPLACE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
+mysql	same	-	same	same	refused	CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price DECIMAL(10,2), qty INT DEFAULT 1, ok TINYINT(1) DEFAULT TRUE); INSERT INTO items (price) VALUES (10.5); INSERT INTO items (name, qty) VALUES ('b', 3)
+mysql	same	-	same	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
+oracle	refused	refused	refused	refused	refused	SELECT NVL2(dept, 'y', 'n') FROM users ORDER BY id
+oracle	different	different	different	different	different	SELECT name || '-' || dept FROM users ORDER BY id
+oracle	refused	refused	refused	refused	refused	SELECT DECODE(dept, 'eng', 1, 'ops', 2, NULL, 0, 9) FROM users ORDER BY id
+oracle	same	same	same	same	same	SELECT id FROM users WHERE ROWNUM <= 2
+oracle	same	same	same	same	same	SELECT 7 / 2 FROM dual
+oracle	different	same	same	different	same	SELECT a / b FROM nums ORDER BY k
+oracle	same	failed	same	failed	failed	SELECT TO_CHAR(created_at, 'YYYY-MM-DD') FROM users ORDER BY id
+oracle	refused	refused	refused	refused	refused	SELECT ADD_MONTHS(ordered_on, 1) FROM orders WHERE id = 12
+oracle	failed	failed	failed	refused	failed	SELECT TRUNC(created_at) FROM users ORDER BY id
+oracle	failed	different	different	same	same	SELECT INSTR(name, 'a') FROM users ORDER BY id
+oracle	same	same	same	same	same	SELECT SUBSTR(name, -2) FROM users ORDER BY id
+oracle	refused	refused	refused	refused	refused	SELECT LISTAGG(name, ',') WITHIN GROUP (ORDER BY id) FROM users
+oracle	same	same	same	same	same	SELECT id FROM users MINUS SELECT user_id FROM orders ORDER BY 1
+oracle	refused	refused	refused	refused	refused	SELECT id, LEVEL FROM users START WITH manager_id IS NULL CONNECT BY PRIOR id = manager_id
+oracle	refused	refused	refused	refused	refused	SELECT u.id, o.id FROM users u, orders o WHERE u.id = o.user_id(+) ORDER BY u.id, o.id
+oracle	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
+oracle	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+oracle	same	same	same	same	same	SELECT LENGTH(name), LOG(10, 100), LN(1) FROM users ORDER BY id
+oracle	same	different	different	different	same	SELECT ordered_on + 7 FROM orders ORDER BY id
+postgresql	-	same	same	different	different	SELECT id, name FROM users ORDER BY name, id
+postgresql	-	same	same	same	same	SELECT dept, COUNT(*), SUM(salary), AVG(salary), MIN(created_at), MAX(name) FROM users GROUP BY dept ORDER BY dept
+postgresql	-	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+postgresql	-	same	same	same	same	SELECT id FROM users ORDER BY salary, id DESC
+postgresql	-	same	same	same	same	SELECT id FROM users ORDER BY dept NULLS FIRST, id
+postgresql	-	same	same	same	same	SELECT id, amount FROM orders ORDER BY amount DESC NULLS LAST, id LIMIT 3 OFFSET 1
+postgresql	-	same	same	same	same	SELECT u.name, o.amount FROM users u LEFT JOIN orders o ON o.user_id = u.id AND o.status = 'paid' ORDER BY u.id, o.id
+postgresql	-	refused	refused	same	different	SELECT u.id, o.id FROM users u FULL OUTER JOIN orders o ON o.user_id = u.id
+postgresql	-	same	same	same	different	SELECT u.id, o.id FROM users u RIGHT JOIN orders o ON o.user_id = u.id
+postgresql	-	same	same	same	same	SELECT name || '-' || COALESCE(dept, 'none') FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT name || email FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT(name, email) FROM users ORDER BY id
+postgresql	-	same	same	same	refused	SELECT CONCAT_WS('|', name, email, dept) FROM users ORDER BY id
+postgresql	-	different	different	same	different	SELECT a / b, a % b, k FROM nums ORDER BY k
+postgresql	-	same	same	same	failed	SELECT a::float / b, k FROM nums ORDER BY k
+postgresql	-	same	same	same	failed	SELECT f::int, k FROM nums WHERE k <> 5 ORDER BY k
+postgresql	-	same	same	same	same	SELECT ROUND(amount, 1), ROUND(amount), id FROM orders ORDER BY id
+postgresql	-	same	same	same	same	SELECT FLOOR(f), CEIL(f), ABS(f), SIGN(a), k FROM nums ORDER BY k
+postgresql	-	failed	failed	same	same	SELECT TRUNC(f), k FROM nums ORDER BY k
+postgresql	-	same	same	same	same	SELECT POWER(b, 2), SQRT(ABS(a)), MOD(a, b), k FROM nums ORDER BY k
+postgresql	-	same	same	failed	same	SELECT GREATEST(a, b), LEAST(a, b), k FROM nums ORDER BY k
+postgresql	-	same	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b, 0), k FROM nums ORDER BY k
+postgresql	-	same	same	same	same	SELECT UPPER(name), LOWER(name), LENGTH(name) FROM users ORDER BY id
+postgresql	-	different	different	refused	same	SELECT SUBSTRING(name FROM 2 FOR 2), POSITION('a' IN name) FROM users ORDER BY id
+postgresql	-	same	same	failed	same	SELECT SUBSTR(name, 2), LEFT(name, 2), RIGHT(name, 2) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT REPLACE(email, 'x.io', 'z'), TRIM(s), LTRIM(s), RTRIM(s) FROM nums JOIN users ON k = id ORDER BY k
+postgresql	-	same	same	failed	same	SELECT LPAD(name, 6, '*'), RPAD(name, 6, '*') FROM users ORDER BY id
+postgresql	-	failed	failed	failed	failed	SELECT SPLIT_PART(email, '@', 2) FROM users ORDER BY id
+postgresql	-	failed	failed	failed	failed	SELECT STRPOS(email, '@') FROM users ORDER BY id
+postgresql	-	failed	failed	failed	same	SELECT INITCAP(name) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name ILIKE '%A%' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE 'A%' ORDER BY id
+postgresql	-	different	different	same	same	SELECT id FROM users WHERE name = 'BOB' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE email NOT LIKE '%x.io' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE '%\_%' ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT id FROM users WHERE name ~ '^[A-Z]' ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT id FROM users WHERE name ~* '^b' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE dept IS DISTINCT FROM 'eng' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE dept IS NOT DISTINCT FROM NULL ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE active ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE NOT active ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE active IS NOT TRUE ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE id IN (SELECT user_id FROM orders) ORDER BY id
+postgresql	-	same	same	same	different	SELECT id FROM users WHERE id NOT IN (SELECT user_id FROM orders) ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users u WHERE EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id AND o.amount > 50) ORDER BY id
+postgresql	-	same	same	refused	same	SELECT id FROM users WHERE salary >= ALL (SELECT salary FROM users WHERE salary IS NOT NULL) ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE salary BETWEEN 70000 AND 100000 ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE (id, dept) IN ((1, 'eng'), (3, 'ops')) ORDER BY id
+postgresql	-	same	same	refused	same	SELECT id, created_at + INTERVAL '1 month' FROM users ORDER BY id
+postgresql	-	same	same	refused	same	SELECT id, created_at - INTERVAL '2 days' FROM users ORDER BY id
+postgresql	-	different	different	different	same	SELECT id, ordered_on + 7 FROM orders ORDER BY id
+postgresql	-	refused	refused	refused	same	SELECT id, ordered_on - DATE '2026-01-01' FROM orders ORDER BY id
+postgresql	-	failed	failed	refused	same	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(MONTH FROM created_at), EXTRACT(DOW FROM created_at) FROM users ORDER BY id
+postgresql	-	failed	failed	refused	same	SELECT EXTRACT(WEEK FROM created_at), EXTRACT(QUARTER FROM created_at), EXTRACT(DOY FROM created_at) FROM users ORDER BY id
+postgresql	-	failed	failed	failed	same	SELECT DATE_PART('hour', created_at) FROM users ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT DATE_TRUNC('month', created_at) FROM users ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT DATE_TRUNC('week', created_at) FROM users ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT TO_CHAR(created_at, 'YYYY-MM-DD') FROM users ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI:SS') FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT created_at::date FROM users ORDER BY id
+postgresql	-	same	same	different	failed	SELECT CAST(salary AS INTEGER) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CAST(id AS VARCHAR) || 'x' FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CAST('42' AS INTEGER) + 1
+postgresql	-	refused	refused	refused	refused	SELECT STRING_AGG(name, ',' ORDER BY id) FROM users
+postgresql	-	refused	refused	refused	refused	SELECT dept, STRING_AGG(name, '; ' ORDER BY name DESC) FROM users GROUP BY dept ORDER BY dept NULLS LAST
+postgresql	-	same	same	same	same	SELECT COUNT(*) FILTER (WHERE status = 'paid'), SUM(amount) FILTER (WHERE qty > 1) FROM orders
+postgresql	-	same	same	same	same	SELECT COUNT(DISTINCT dept), COUNT(dept), SUM(DISTINCT salary) FROM users
+postgresql	-	same	same	refused	same	SELECT BOOL_AND(active), BOOL_OR(active) FROM users
+postgresql	-	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STDDEV_POP(salary), VAR_SAMP(salary) FROM users
+postgresql	-	same	same	same	same	SELECT dept, COUNT(*) FROM users GROUP BY dept HAVING COUNT(*) > 1 ORDER BY dept
+postgresql	-	same	same	refused	same	SELECT dept, active, COUNT(*) FROM users GROUP BY ROLLUP(dept, active)
+postgresql	-	refused	refused	refused	same	SELECT dept, active, COUNT(*) FROM users GROUP BY GROUPING SETS ((dept), (active), ())
+postgresql	-	refused	refused	refused	same	SELECT dept, active, COUNT(*) FROM users GROUP BY CUBE(dept, active)
+postgresql	-	same	same	same	same	SELECT id, ROW_NUMBER() OVER (PARTITION BY dept ORDER BY salary DESC, id) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id, RANK() OVER (ORDER BY salary DESC), DENSE_RANK() OVER (ORDER BY salary) FROM users ORDER BY id
+postgresql	-	same	refused	same	same	SELECT id, LAG(amount) OVER (ORDER BY id), LEAD(amount, 2, 0) OVER (ORDER BY id) FROM orders ORDER BY id
+postgresql	-	same	same	same	same	SELECT id, SUM(amount) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM orders ORDER BY id
+postgresql	-	same	same	same	same	SELECT id, SUM(amount) OVER w, COUNT(*) OVER w FROM orders WINDOW w AS (ORDER BY id) ORDER BY id
+postgresql	-	same	same	same	same	SELECT id, FIRST_VALUE(name) OVER (PARTITION BY dept ORDER BY id), LAST_VALUE(name) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id, NTILE(2) OVER (ORDER BY id), PERCENT_RANK() OVER (ORDER BY id) FROM users ORDER BY id
+postgresql	-	same	same	same	same	WITH t AS (SELECT dept, AVG(salary) AS m FROM users GROUP BY dept) SELECT u.id, t.m FROM users u JOIN t ON t.dept = u.dept ORDER BY u.id
+postgresql	-	same	same	same	same	WITH RECURSIVE r AS (SELECT id, name, 0 AS lvl FROM users WHERE manager_id IS NULL UNION ALL SELECT u.id, u.name, r.lvl + 1 FROM users u JOIN r ON u.manager_id = r.id) SELECT id, lvl FROM r ORDER BY id
+postgresql	-	same	same	same	same	WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5) SELECT SUM(i) FROM n
+postgresql	-	refused	refused	refused	same	SELECT DISTINCT ON (dept) dept, name FROM users ORDER BY dept, salary DESC, id
+postgresql	-	same	same	same	same	SELECT id FROM users UNION SELECT user_id FROM orders ORDER BY 1
+postgresql	-	same	same	same	same	SELECT id FROM users INTERSECT SELECT user_id FROM orders ORDER BY 1
+postgresql	-	same	same	same	same	SELECT id FROM users EXCEPT SELECT user_id FROM orders ORDER BY 1
+postgresql	-	same	same	refused	same	SELECT id FROM users EXCEPT ALL SELECT user_id FROM orders
+postgresql	-	same	same	same	same	SELECT CASE WHEN salary > 100000 THEN 'high' WHEN salary IS NULL THEN 'unknown' ELSE 'low' END FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CASE dept WHEN 'eng' THEN 1 WHEN 'ops' THEN 2 END FROM users ORDER BY id
+postgresql	-	same	refused	refused	refused	SELECT u.name, x.total FROM users u CROSS JOIN LATERAL (SELECT SUM(amount) AS total FROM orders o WHERE o.user_id = u.id) x ORDER BY u.id
+postgresql	-	same	same	same	same	SELECT u.id, (SELECT COUNT(*) FROM orders o WHERE o.user_id = u.id) FROM users u ORDER BY u.id
+postgresql	-	refused	refused	refused	refused	SELECT i FROM generate_series(1, 4) AS g(i) ORDER BY i
+postgresql	-	same	same	refused	same	SELECT v.x, v.y FROM (VALUES (1, 'a'), (2, 'b')) AS v(x, y) ORDER BY v.x
+postgresql	-	refused	refused	refused	refused	SELECT id FROM users WHERE id = ANY(ARRAY[1, 3]) ORDER BY id
+postgresql	-	same	same	failed	same	SELECT MD5(name) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT 1 WHERE '10' < '9'
+postgresql	-	same	same	same	same	SELECT -7 / 2, 7 / 2.0, 5 % 3, 2 ^ 3
+postgresql	-	same	same	refused	same	SELECT 7 & 3, 7 | 8, 1 << 4, 5 # 1
+postgresql	-	refused	refused	same	failed	SELECT TRUE AND NULL, NULL OR TRUE, NOT NULL::boolean
+postgresql	-	failed	same	failed	failed	SELECT REVERSE(name), REPEAT(name, 2), ASCII(name), CHR(65) FROM users ORDER BY id
+postgresql	-	failed	failed	failed	failed	SELECT TRANSLATE(name, 'abc', 'xyz') FROM users ORDER BY id
+postgresql	-	same	refused	failed	same	SELECT REGEXP_REPLACE(email, '[a-z]+', 'Q') FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM orders FETCH FIRST 2 ROWS ONLY
+postgresql	-	same	same	same	same	SELECT o.status, u.dept, SUM(o.amount) FROM orders o JOIN users u ON u.id = o.user_id GROUP BY 1, 2 ORDER BY 1, 2
+postgresql	-	refused	refused	refused	refused	SELECT PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) FROM users
+postgresql	-	same	same	same	same	SELECT AVG(a), AVG(qty) FROM nums, orders
+postgresql	-	same	same	different	same	SELECT id, amount * 1.1, amount / 3 FROM orders ORDER BY id
+postgresql	-	different	different	same	same	SELECT s = 'abc', k FROM nums ORDER BY k
+postgresql	-	refused	different	different	different	SELECT DISTINCT LOWER(s) FROM nums ORDER BY 1
+postgresql	-	different	different	same	same	SELECT COUNT(DISTINCT s) FROM nums
+postgresql	-	different	different	different	different	SELECT s, COUNT(*) FROM nums GROUP BY s ORDER BY s
+postgresql	-	different	different	different	different	SELECT MAX(s), MIN(s) FROM nums
+postgresql	-	refused	refused	refused	refused	SELECT AGE(created_at) IS NULL FROM users ORDER BY id
+postgresql	-	refused	refused	refused	refused	SELECT EXTRACT(EPOCH FROM created_at) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE created_at >= '2026-01-31' AND created_at < DATE '2026-03-01' ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT(CONCAT(name, dept), email) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE CONCAT(name, email) = 'Cleo' ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT(name) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT('a', 'b')
+postgresql	-	same	same	same	same	SELECT CONCAT(id, '-', dept) FROM users ORDER BY id
+postgresql	-	same	same	different	different	SELECT dept, MAX(CONCAT(dept, email)) FROM users GROUP BY dept ORDER BY dept
+postgresql	-	same	same	same	refused	SELECT CONCAT_WS(NULL, name, dept) FROM users ORDER BY id
+postgresql	-	same	same	same	refused	SELECT CONCAT_WS(dept, name, email) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT CONCAT_WS('-', 'a', 'b')
+postgresql	-	same	same	same	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
+postgresql	-	same	same	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
+postgresql	-	same	same	failed	different	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+postgresql	-	same	same	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
+postgresql	-	refused	refused	failed	same	SELECT VARIANCE(DISTINCT salary) FROM users
+postgresql	-	different	different	same	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+postgresql	-	different	different	same	different	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+postgresql	-	different	different	different	different	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
+postgresql	-	same	same	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+postgresql	-	same	same	same	failed	UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
+postgresql	-	same	same	same	same	DELETE FROM users WHERE id = 3
+postgresql	-	same	same	same	different	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
+postgresql	-	same	same	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
+postgresql	-	same	same	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
+postgresql	-	same	same	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
+postgresql	-	refused	refused	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+postgresql	-	refused	refused	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
+postgresql	-	same	same	same	failed	CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price NUMERIC(10,2), qty INT DEFAULT 1, ok BOOLEAN DEFAULT TRUE, CHECK (qty >= 0)); INSERT INTO items (id, price) VALUES (1, 10.5); INSERT INTO items (id, name, qty) VALUES (2, 'b', 3)
+postgresql	-	same	same	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+redshift	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
+redshift	failed	failed	failed	failed	failed	SELECT GETDATE() IS NULL
+redshift	failed	failed	failed	failed	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
+redshift	failed	failed	failed	failed	failed	SELECT DATEDIFF(day, '2026-01-01', ordered_on) FROM orders ORDER BY id
+redshift	failed	refused	refused	refused	refused	SELECT LISTAGG(name, ',') WITHIN GROUP (ORDER BY id) FROM users
+redshift	same	same	same	same	same	SELECT CONCAT(name, dept) FROM users ORDER BY id
+redshift	same	different	different	same	different	SELECT a / b FROM nums ORDER BY k
+redshift	failed	failed	failed	failed	failed	SELECT LEN(name), CHARINDEX('a', name) FROM users ORDER BY id
+redshift	same	same	same	same	same	SELECT TOP 2 id FROM users ORDER BY id
+redshift	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
+redshift	same	same	same	same	same	SELECT LOG(100), LN(1)
+redshift	same	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+redshift	same	same	different	failed	same	SELECT REGEXP_REPLACE(name, '[a-z]', '') FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT IFF(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT NVL(dept, 'none'), ZEROIFNULL(a) FROM users JOIN nums ON k = id ORDER BY id
+snowflake	same	same	same	same	same	SELECT CONCAT(name, dept) FROM users ORDER BY id
+snowflake	different	same	same	different	same	SELECT a / b FROM nums ORDER BY k
+snowflake	refused	refused	refused	refused	same	SELECT id, name FROM users QUALIFY ROW_NUMBER() OVER (PARTITION BY dept ORDER BY id) = 1 ORDER BY id
+snowflake	refused	refused	refused	refused	refused	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
+snowflake	refused	refused	refused	refused	refused	SELECT DATEDIFF('day', '2026-01-01', ordered_on) FROM orders ORDER BY id
+snowflake	same	failed	failed	failed	same	SELECT DATE_TRUNC('month', created_at) FROM users ORDER BY id
+snowflake	failed	refused	refused	refused	refused	SELECT LISTAGG(name, ',') WITHIN GROUP (ORDER BY id) FROM users
+snowflake	same	same	same	different	failed	SELECT id::VARCHAR, salary::INT FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT SUBSTR(name, -2) FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+snowflake	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+snowflake	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
+snowflake	failed	failed	failed	failed	failed	SELECT SPLIT_PART(email, '@', 1), CHARINDEX('@', email) FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT id FROM users WHERE name ILIKE 'a%' ORDER BY id
+snowflake	refused	refused	refused	refused	refused	SELECT DIV0(a, 0) FROM nums WHERE k = 1
+snowflake	same	same	same	same	same	SELECT COUNT_IF(active) FROM users
+snowflake	same	same	different	failed	same	SELECT REGEXP_REPLACE(name, '[a-z]', '') FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT id FROM users ORDER BY salary DESC, id
+sqlite	same	same	same	-	same	SELECT id FROM users ORDER BY dept, id
+sqlite	same	same	same	-	same	SELECT name || '-' || dept FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT IFNULL(dept, 'none'), IIF(salary > 90000, 'hi', 'lo') FROM users ORDER BY id
+sqlite	same	different	different	-	different	SELECT a / b, a % b, a * 1.0 / b FROM nums ORDER BY k
+sqlite	same	same	same	-	same	SELECT 7 / 2, -7 / 2, 7 / 2.0
+sqlite	different	same	same	-	different	SELECT id FROM users WHERE name LIKE 'a%' ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE name GLOB 'A*' ORDER BY id
+sqlite	same	different	different	-	same	SELECT id FROM users WHERE name = 'ada'
+sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE dept IS 'eng' ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE dept IS NOT 'eng' ORDER BY id
+sqlite	failed	refused	refused	-	same	SELECT GROUP_CONCAT(name, '; ') FROM (SELECT name FROM users ORDER BY id)
+sqlite	failed	same	same	-	same	SELECT GROUP_CONCAT(name) FROM users WHERE id = 1
+sqlite	refused	refused	refused	-	refused	SELECT date(created_at), time(created_at) FROM users ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT date(created_at, '+1 month') FROM users ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT datetime(created_at, '-1 day') FROM users ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT strftime('%Y-%m', created_at) FROM users ORDER BY id
+sqlite	refused	refused	refused	-	refused	SELECT strftime('%s', '2026-01-01')
+sqlite	refused	refused	refused	-	refused	SELECT julianday('2026-01-03') - julianday('2026-01-01')
+sqlite	same	same	same	-	same	SELECT LENGTH(name), UPPER(name), SUBSTR(name, 2, 2), SUBSTR(name, -2) FROM users ORDER BY id
+sqlite	failed	different	different	-	same	SELECT INSTR(name, 'a'), REPLACE(name, 'a', 'o'), TRIM(name) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT ROUND(amount, 1), ROUND(amount), ABS(amount) FROM orders ORDER BY id
+sqlite	different	same	same	-	failed	SELECT CAST(salary AS INTEGER), CAST(id AS TEXT) FROM users ORDER BY id
+sqlite	failed	failed	failed	-	failed	SELECT TOTAL(amount), SUM(amount), AVG(amount) FROM orders
+sqlite	refused	same	same	-	refused	SELECT MAX(a, b), MIN(a, b) FROM nums ORDER BY k
+sqlite	same	same	same	-	same	SELECT MAX(a), MIN(b) FROM nums
+sqlite	same	same	same	-	same	SELECT COUNT(DISTINCT dept), COUNT(*) FILTER (WHERE active) FROM users
+sqlite	same	same	same	-	same	SELECT id FROM orders ORDER BY id LIMIT 2 OFFSET 1
+sqlite	same	same	same	-	same	SELECT id, ROW_NUMBER() OVER (ORDER BY salary DESC, id) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT id, SUM(amount) OVER (ORDER BY id ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) FROM orders ORDER BY id
+sqlite	same	same	same	-	same	WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5) SELECT x FROM c ORDER BY x
+sqlite	same	same	same	-	same	SELECT id FROM users EXCEPT SELECT user_id FROM orders ORDER BY id
+sqlite	failed	failed	failed	-	failed	SELECT typeof(1), typeof('a')
+sqlite	failed	failed	failed	-	failed	SELECT hex('a'), quote('it''s'), char(65), unicode('A')
+sqlite	failed	failed	failed	-	different	SELECT printf('%05d', 42), format('%.2f', 3.14159)
+sqlite	same	same	same	-	same	SELECT COALESCE(a, b, 0), NULLIF(a, 7) FROM nums ORDER BY k
+sqlite	same	different	different	-	different	SELECT 5 & 3, 5 | 3, ~5, 1 << 3
+sqlite	same	same	same	-	same	SELECT id FROM users WHERE id IN (SELECT user_id FROM orders) ORDER BY id
+sqlite	same	same	same	-	same	SELECT "name" FROM users WHERE [id] = 1
+sqlite	same	same	same	-	same	SELECT name FROM users WHERE `id` = 1
+sqlite	same	same	same	-	same	SELECT CASE WHEN active THEN 'y' ELSE 'n' END FROM users ORDER BY id
+sqlite	failed	same	same	-	same	SELECT TRUE, FALSE, TRUE = 1
+sqlite	same	same	same	-	same	SELECT log(100), ln(10), pow(2, 3), sqrt(16)
+sqlite	same	same	same	-	same	SELECT dept, SUM(salary) FROM users GROUP BY 1 ORDER BY 1
+sqlite	failed	different	different	-	different	SELECT x'41' = 'A', 'a' = 'A'
+sqlite	failed	same	same	-	failed	SELECT json_extract('{"a": 5}', '$.a')
+sqlite	same	same	same	-	different	SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY u.id, o.id
+sqlite	same	same	same	-	refused	SELECT concat(name, dept), concat_ws('-', name, dept) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT CONCAT(CONCAT(name, dept), email) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT id FROM users WHERE CONCAT(name, email) = 'Cleo' ORDER BY id
+sqlite	same	same	same	-	same	SELECT CONCAT(name) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT CONCAT('a', 'b')
+sqlite	same	same	same	-	same	SELECT CONCAT(id, '-', dept) FROM users ORDER BY id
+sqlite	different	different	different	-	same	SELECT dept, MAX(CONCAT(dept, email)) FROM users GROUP BY dept ORDER BY dept
+sqlite	same	same	same	-	refused	SELECT CONCAT_WS(NULL, name, dept) FROM users ORDER BY id
+sqlite	same	same	same	-	refused	SELECT CONCAT_WS(dept, name, email) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT CONCAT_WS('-', 'a', 'b')
+sqlite	same	same	same	-	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
+sqlite	same	same	same	-	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
+sqlite	same	different	different	-	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+sqlite	same	different	different	-	different	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+sqlite	same	same	same	-	same	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+sqlite	different	same	same	-	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
+sqlite	same	same	same	-	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
+sqlite	same	same	same	-	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+sqlite	same	same	same	-	failed	UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
+sqlite	same	same	same	-	same	DELETE FROM users WHERE id = 3
+sqlite	same	same	same	-	different	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
+sqlite	same	same	same	-	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
+sqlite	same	same	same	-	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
+sqlite	same	same	same	-	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
+sqlite	same	refused	refused	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+sqlite	same	refused	refused	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
+sqlite	same	same	same	-	failed	CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price NUMERIC(10,2), qty INT DEFAULT 1, ok BOOLEAN DEFAULT TRUE, CHECK (qty >= 0)); INSERT INTO items (id, price) VALUES (1, 10.5); INSERT INTO items (id, name, qty) VALUES (2, 'b', 3)
+sqlite	same	same	same	-	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+sqlserver	same	same	same	same	same	SELECT TOP 2 id FROM users ORDER BY id
+sqlserver	same	same	same	same	same	SELECT ISNULL(dept, 'none') FROM users ORDER BY id
+sqlserver	same	same	same	same	same	SELECT name + '-' + dept FROM users ORDER BY id
+sqlserver	same	same	same	same	same	SELECT CONCAT(name, dept) FROM users ORDER BY id
+sqlserver	refused	refused	refused	refused	refused	SELECT LEN(name) FROM users ORDER BY id
+sqlserver	same	different	different	same	different	SELECT a / b FROM nums ORDER BY k
+sqlserver	failed	same	same	failed	same	SELECT YEAR(created_at), MONTH(created_at) FROM users ORDER BY id
+sqlserver	refused	refused	refused	refused	refused	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
+sqlserver	refused	refused	refused	refused	refused	SELECT DATEDIFF(day, '2026-01-01', ordered_on) FROM orders ORDER BY id
+sqlserver	same	same	same	same	same	SELECT id FROM orders ORDER BY id OFFSET 1 ROWS FETCH NEXT 2 ROWS ONLY
+sqlserver	same	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
+sqlserver	same	same	same	same	same	SELECT id FROM users ORDER BY dept, id
+sqlserver	same	same	same	same	same	SELECT IIF(id > 2, 'a', 'b') FROM users ORDER BY id
+sqlserver	refused	refused	refused	refused	refused	SELECT CONVERT(VARCHAR(10), id) FROM users ORDER BY id
+sqlserver	different	same	same	same	failed	SELECT CAST(salary AS INT) FROM users ORDER BY id
+sqlserver	failed	failed	failed	failed	failed	SELECT STDEV(salary), VAR(salary) FROM users
+sqlserver	same	same	same	same	same	SELECT LOG(100), LOG10(100)
+sqlserver	same	refused	refused	same	refused	SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY id) FROM users
+sqlserver	refused	refused	refused	refused	refused	SELECT CHARINDEX('b', name) FROM users ORDER BY id
+sqlserver	refused	refused	refused	refused	refused	SELECT u.id, x.c FROM users u CROSS APPLY (SELECT COUNT(*) AS c FROM orders o WHERE o.user_id = u.id) x ORDER BY u.id
+sqlserver	same	same	same	same	same	SELECT [name] FROM [users] WHERE [id] = 1
+sqlserver	same	same	same	same	same	SELECT COUNT_BIG(*) FROM users
+sqlserver	same	same	same	same	same	SELECT SUBSTRING(name, 0, 3) FROM users ORDER BY id
+sqlserver	same	same	same	same	same	SELECT ROUND(amount, 0) FROM orders ORDER BY id

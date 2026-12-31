@@ -339,6 +339,20 @@ func FuzzTokenizer(f *testing.F) {
 }
 ```
 
+#### 5. Translated SQL on Real Databases
+`task engines` runs every statement in `scripts/enginecheck/cases/` on its own
+database, translates it, runs the translation on PostgreSQL, MySQL, MariaDB,
+SQLite and ClickHouse, and compares the rows. It needs Docker and takes about a
+minute after the images are downloaded.
+
+- The check fails when a result is worse than `scripts/enginecheck/baseline.tsv`.
+  From best to worst: `same`, `refused`, `failed`, `different`.
+- When you change `pkg/transpiler`, add a statement to `cases/<source>.txt` and
+  run `task engines:update`. Explain each changed line of the baseline in the PR.
+- SQL Server, Oracle, Snowflake, BigQuery and Redshift do not run here. Their
+  statements are sources only, and the line after each (`= `) is a PostgreSQL
+  query with the expected rows.
+
 ### Test Requirements
 - **Race detection**: All tests must pass with `-race` flag
 - **Coverage**: New code requires >95% test coverage

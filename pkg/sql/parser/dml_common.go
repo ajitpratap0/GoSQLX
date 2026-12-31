@@ -547,23 +547,9 @@ func (p *Parser) parseDMLOutputClause() ([]ast.Expression, *ast.OutputInto, erro
 		return items, nil, nil
 	}
 	p.advance() // Consume INTO
-	into := &ast.OutputInto{}
-	if p.isType(models.TokenTypePlaceholder) {
-		into.Target = p.currentToken.Token.Value
-		p.advance()
-	} else {
-		name, err := p.parseQualifiedName()
-		if err != nil {
-			return nil, nil, p.qualifiedNameError(err, "OUTPUT INTO target")
-		}
-		into.Target = name
-	}
-	if p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type != models.TokenTypeSelect {
-		cols, err := p.parseInsertColumnList()
-		if err != nil {
-			return nil, nil, err
-		}
-		into.Columns = cols
+	into, err := p.parseSQLServerOutputInto()
+	if err != nil {
+		return nil, nil, err
 	}
 	return items, into, nil
 }

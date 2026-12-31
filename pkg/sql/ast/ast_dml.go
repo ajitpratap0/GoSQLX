@@ -170,11 +170,26 @@ type OutputInto struct {
 	Target string
 	// Columns is the optional column list.
 	Columns []Expression
+	// Following holds a second OUTPUT clause returning rows to the caller.
+	Following *OutputAfterInto
+}
+
+// OutputAfterInto describes OUTPUT ... INTO target OUTPUT items.
+type OutputAfterInto struct {
+	Items       []Expression
+	TargetQuote NameQuote
+	TargetDots  NameDots
 }
 
 func (o *OutputInto) expressionNode()     {}
 func (o OutputInto) TokenLiteral() string { return "INTO" }
-func (o OutputInto) Children() []Node     { return nodifyExpressions(o.Columns) }
+func (o OutputInto) Children() []Node {
+	nodes := nodifyExpressions(o.Columns)
+	if o.Following != nil {
+		nodes = append(nodes, nodifyExpressions(o.Following.Items)...)
+	}
+	return nodes
+}
 
 // InsertDialectFields holds the dialect-specific parts of INSERT. It is
 // held behind InsertStatement.Extras, allocated only for dialect clauses.

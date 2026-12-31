@@ -842,7 +842,7 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	writeDMLModifiers(sb, f, x.Modifiers)
 	writeDMLTop(sb, f, x.Top)
-	if !d.NoFrom && (len(d.From) == 0 || len(x.TableHints) > 0) {
+	if !d.NoFrom && (len(d.From) == 0 || len(x.TableHints) > 0 || x.OutputInto != nil && x.OutputInto.Following != nil) {
 		sb.WriteString(f.kw("FROM"))
 		sb.WriteString(" ")
 	}

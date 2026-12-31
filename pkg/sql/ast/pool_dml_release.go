@@ -35,11 +35,7 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 	for _, e := range d.Output {
 		releaseExpression(e, mode)
 	}
-	if d.OutputInto != nil {
-		for _, e := range d.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-	}
+	releaseOutputInto(d.OutputInto, mode)
 	for i := range d.OrderBy {
 		releaseExpression(d.OrderBy[i].Expression, mode)
 	}
@@ -71,11 +67,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	if d.Top != nil {
 		releaseExpression(d.Top.Count, mode)
 	}
-	if d.OutputInto != nil {
-		for _, e := range d.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-	}
+	releaseOutputInto(d.OutputInto, mode)
 	for _, e := range d.ReturningInto {
 		releaseExpression(e, mode)
 	}
@@ -108,4 +100,14 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 		releaseExpression(partition, mode)
 	}
 	*d = InsertDialectFields{}
+}
+
+func releaseOutputInto(o *OutputInto, mode releaseMode) {
+	if o == nil {
+		return
+	}
+	releaseExpressionList(o.Columns, mode)
+	if o.Following != nil {
+		releaseExpressionList(o.Following.Items, mode)
+	}
 }

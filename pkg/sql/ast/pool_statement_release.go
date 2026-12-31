@@ -894,12 +894,8 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		stmt.Output[i] = nil
 	}
 	stmt.Output = stmt.Output[:0]
-	if stmt.OutputInto != nil {
-		for _, e := range stmt.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-		stmt.OutputInto = nil
-	}
+	releaseOutputInto(stmt.OutputInto, mode)
+	stmt.OutputInto = nil
 	for i, expr := range stmt.Returning {
 		releaseExpression(expr, mode)
 		stmt.Returning[i] = nil

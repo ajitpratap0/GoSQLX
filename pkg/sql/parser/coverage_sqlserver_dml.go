@@ -38,3 +38,45 @@ func (p *Parser) parseSQLServerTargetHints(d *ast.DMLTargetFields) error {
 		p.matchType(models.TokenTypeComma)
 	}
 }
+
+// parseSQLServerOutputInto parses the target of OUTPUT INTO and an optional
+// second OUTPUT list, which is returned to the client.
+func (p *Parser) parseSQLServerOutputInto() (*ast.OutputInto, error) {
+	into := &ast.OutputInto{}
+	var quote ast.NameQuote
+	var dots ast.NameDots
+	if p.isType(models.TokenTypePlaceholder) {
+		into.Target = p.currentToken.Token.Value
+		p.advance()
+	} else {
+		from, noted := p.currentPos, p.hasLostDelimiter
+		name, q, err := p.parseQualifiedNameQuoted()
+		if err != nil {
+			return nil, p.qualifiedNameError(err, "OUTPUT INTO target")
+		}
+		into.Target, quote = name, q
+		if p.hasLostDelimiter != noted {
+			dots = p.recoverNameDots(from)
+		}
+	}
+	if p.isType(models.TokenTypeLParen) && p.peekTypeAt(1) != models.TokenTypeSelect {
+		var err error
+		into.Columns, err = p.parseInsertColumnList()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !p.isDMLOutputKeyword() {
+		return into, nil
+	}
+	p.advance() // OUTPUT
+	returned, err := p.parseSelectColumnList()
+	if err != nil {
+		return nil, err
+	}
+	if p.isType(models.TokenTypeInto) {
+		return nil, p.expectedError("no INTO on the second OUTPUT")
+	}
+	into.Following = &ast.OutputAfterInto{Items: returned, TargetQuote: quote, TargetDots: dots}
+	return into, nil
+}

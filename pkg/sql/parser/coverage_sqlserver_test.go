@@ -74,6 +74,7 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r",
 		"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))",
 		"SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p",
+		"DELETE t OUTPUT deleted.a INTO @x (a) OUTPUT deleted.b",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -260,5 +261,21 @@ func TestCoverageSQLServerPredict(t *testing.T) {
 	first := sqlOf(t, s)
 	if again := sqlOf(t, parseOne(t, d, first)); first != again {
 		t.Fatalf("SQL round trip: %q became %q", first, again)
+	}
+}
+
+func TestCoverageSQLServerOutputAfterInto(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	const sql = "DELETE FROM t OUTPUT deleted.a INTO [dbo].[row.log] (a) OUTPUT deleted.b AS [removed] FROM t INNER JOIN u ON t.a = u.a"
+	stmt := parseOne(t, d, sql).(*ast.DeleteStatement)
+	target := stmt.Extras.OutputInto
+	if len(stmt.Extras.Output) != 1 || target.Target != "dbo.row.log" || len(target.Columns) != 1 ||
+		len(target.Following.Items) != 1 || len(target.Children()) != 2 || len(stmt.From) != 1 || stmt.NoFrom {
+		t.Fatalf("unexpected OUTPUT clauses or DELETE sources: %+v", stmt)
+	}
+	got := sqlOf(t, stmt)
+	if !strings.Contains(got, "[row.log]") || !strings.Contains(got, "DELETE FROM t OUTPUT") ||
+		sqlOf(t, parseOne(t, d, got)) != got {
+		t.Fatalf("SQL round trip failed: %s", got)
 	}
 }

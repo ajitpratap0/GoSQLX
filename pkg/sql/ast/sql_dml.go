@@ -113,11 +113,19 @@ func writeDMLOutput(buf *bytes.Buffer, output []Expression, into *OutputInto) {
 	writeExprList(buf, output)
 	if into != nil && into.Target != "" {
 		buf.WriteString(" INTO ")
-		writeQualifiedName(buf, into.Target)
+		if x := into.Following; x != nil {
+			writeQualifiedNameDots(buf, into.Target, x.TargetQuote, x.TargetDots)
+		} else {
+			writeQualifiedName(buf, into.Target)
+		}
 		if len(into.Columns) > 0 {
 			buf.WriteString(" (")
 			writeColumnRefList(buf, into.Columns)
 			buf.WriteByte(')')
+		}
+		if x := into.Following; x != nil {
+			buf.WriteString(" OUTPUT ")
+			writeExprList(buf, x.Items)
 		}
 	}
 }

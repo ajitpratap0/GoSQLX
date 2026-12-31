@@ -222,3 +222,8 @@ SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(
 SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p
 SELECT d.*, p.s FROM PREDICT(MODEL = (SELECT model FROM dbo.models), DATA = (SELECT a FROM dbo.t) AS d, RUNTIME = ONNX) WITH (s float, label varchar(20)) AS p
 SELECT p.s FROM dbo.t AS d CROSS APPLY PREDICT(MODEL = @m, DATA = d) WITH (s float) AS p
+DELETE t OUTPUT deleted.a INTO @x (a) OUTPUT deleted.b
+DELETE FROM t OUTPUT deleted.a INTO [dbo].[row.log] OUTPUT deleted.b FROM t INNER JOIN u ON t.a = u.a
+UPDATE t SET a = 1 OUTPUT deleted.a INTO @x (a) OUTPUT inserted.a
+INSERT INTO t (a) OUTPUT inserted.a INTO @x (a) OUTPUT inserted.b VALUES (1)
+MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1 OUTPUT inserted.a INTO @x (a) OUTPUT deleted.a

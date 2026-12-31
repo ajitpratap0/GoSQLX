@@ -123,7 +123,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 				strings.EqualFold(word, "xlock")
 		case 6:
 			return strings.EqualFold(word, "unique") || strings.EqualFold(word, "sparse") ||
-				strings.EqualFold(word, "masked") || strings.EqualFold(word, "nolock") ||
+				strings.EqualFold(word, "masked") || strings.EqualFold(word, "output") || strings.EqualFold(word, "nolock") ||
 				strings.EqualFold(word, "nowait")
 		case 7:
 			return strings.EqualFold(word, "predict") || strings.EqualFold(word, "primary") || strings.EqualFold(word, "nocheck") ||

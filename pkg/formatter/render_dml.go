@@ -125,11 +125,21 @@ func writeDMLOutput(sb *strings.Builder, f *nodeFormatter, output []ast.Expressi
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("INTO"))
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteQualifiedName(into.Target))
+		if x := into.Following; x != nil {
+			sb.WriteString(ast.QuoteQualifiedNameDots(into.Target, f.nq(x.TargetQuote), x.TargetDots))
+		} else {
+			sb.WriteString(ast.QuoteQualifiedName(into.Target))
+		}
 		if len(into.Columns) > 0 {
 			sb.WriteString(" (")
 			sb.WriteString(ast.ColumnRefListSQL(into.Columns))
 			sb.WriteString(")")
+		}
+		if x := into.Following; x != nil {
+			sb.WriteString(f.clauseSep())
+			sb.WriteString(f.kw("OUTPUT"))
+			sb.WriteByte(' ')
+			sb.WriteString(f.exprListSQL(x.Items))
 		}
 	}
 }

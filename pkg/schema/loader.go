@@ -43,8 +43,16 @@ func LoadCatalogFromDDL(sql string) (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DDL: %w", err)
 	}
+	return LoadCatalogFromAST(tree)
+}
 
+// LoadCatalogFromAST is LoadCatalogFromDDL for statements that are already
+// parsed, for example in a dialect other than the default.
+func LoadCatalogFromAST(tree *ast.AST) (*Catalog, error) {
 	cat := NewCatalog()
+	if tree == nil {
+		return cat, nil
+	}
 	defaultSchema := NewSchema("default")
 
 	for _, stmt := range tree.Statements {

@@ -49,14 +49,15 @@ func TraceColumnLineage(tree *ast.AST, cat *Catalog) LineageReport {
 			return noLineage("nil catalog schema")
 		}
 	}
-	switch tree.Statements[0].(type) {
+	query := lineageQuery(tree.Statements[0])
+	switch query.(type) {
 	case *ast.SelectStatement, *ast.SetOperation, *ast.Values, *ast.PipeQuery:
 	default:
 		return noLineage("expected a query")
 	}
 
 	t := columnTracer{catalog: cat, budget: columnLineageBudget, tables: make(map[lineageTable]*lineageRelation)}
-	rel := t.query(tree.Statements[0], nil, nil)
+	rel := t.query(query, nil, nil)
 	if rel.star != nil {
 		d := *rel.star
 		d.Message = "lineage incomplete: " + d.Message

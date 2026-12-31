@@ -1232,7 +1232,7 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	c.collectFromOtherNode(node, aliases)
 }
 
-// A PL/SQL loop index is visible in the loop body or FORALL DML. The
+// A PL/SQL or GoogleSQL loop index is visible in the loop body or FORALL DML. The
 // bounds and cursor query are evaluated in the enclosing scope.
 func (c *metadataCollector) collectPLSQLIteration(n *ast.ProcedureStatement, aliases nameList) {
 	for _, expr := range n.Exprs {
@@ -1264,6 +1264,25 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
+	case *ast.CreateRoutineStatement:
+		if n.BigQuery != nil {
+			c.collectGoogleSQLRoutine(n, aliases)
+			return
+		}
+	case *ast.ProcedurePart:
+		// Locals declared inside BEGIN are out of scope in its handler.
+		if n.Word == "BEGIN" {
+			scope, scoped = c.mark(), true
+		}
+	case *ast.DeclareStatement:
+		if n.BigQuery {
+			// Evaluate DEFAULT before the newly declared names are visible.
+			c.walkChildren(node, aliases, nil)
+			for _, v := range n.Vars {
+				c.bindGoogleSQLName(v.Name)
+			}
+			return
+		}
 	case *ast.RoutineBody:
 		scope, scoped = c.bindRoutineNames(n.Names)
 		if implicit := implicitRoutineNames(n.Language); implicit != nil {
@@ -1281,7 +1300,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		}
 		return
 	case *ast.ProcedureStatement:
-		if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") {
+		if (c.plsql || n.BigQuery) && (n.Kind == "FOR" || n.Kind == "FORALL") {
 			c.collectPLSQLIteration(n, aliases)
 			return
 		}

@@ -21,7 +21,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
 	gerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
@@ -343,8 +342,8 @@ type hazardFrame struct {
 
 var (
 	locationType = reflect.TypeFor[models.Location]()
-	// structFlagCache maps a struct *reflplan.Plan to its *structFlags.
-	structFlagCache sync.Map
+	// structFlagCache maps a struct type to its *structFlags.
+	structFlagCache reflplan.TypeCache[structFlags]
 	// nameFields lists the expression-typed fields whose Identifier children
 	// are names (columns, assignment targets), never values. Everything else
 	// is a value position, where a MySQL "text" is a string.
@@ -394,12 +393,10 @@ type structFlags struct {
 // structFlagsOf returns the walk table of the struct plan p, building it on
 // first use. Tables are immutable once published.
 func structFlagsOf(p *reflplan.Plan) *structFlags {
-	if v, ok := structFlagCache.Load(p); ok {
-		if sf, ok := v.(*structFlags); ok {
-			return sf
-		}
-	}
 	t := p.Type
+	if sf := structFlagCache.Load(t); sf != nil {
+		return sf
+	}
 	sf := &structFlags{pos: -1, engine: engineNodes[t], vendor: vendorTypes[t], gap: gapTypes[t], fields: make([]fieldFlags, len(p.Fields))}
 	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
 		sf.pos = f.Index[0]
@@ -409,12 +406,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 		key := name + "." + t.Field(fp.Index).Name
 		sf.fields[i] = fieldFlags{slotOK: !nameFields[key], konst: constFields[key]}
 	}
-	if v, loaded := structFlagCache.LoadOrStore(p, sf); loaded {
-		if prev, ok := v.(*structFlags); ok {
-			return prev
-		}
-	}
-	return sf
+	return structFlagCache.LoadOrStore(t, sf)
 }
 
 func (w *hazardWalk) run(root reflect.Value) {

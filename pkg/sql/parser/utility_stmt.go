@@ -661,7 +661,7 @@ func (p *Parser) beginIsBlock(next string) bool {
 		// statement opens a block (BEGIN ... [EXCEPTION WHEN ERROR THEN
 		// ...] END). Any other word (BEGIN IMMEDIATE) is left to the
 		// transaction statement, which rejects it.
-		return isBigQueryScriptWord(next) || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen
+		return isBigQueryScriptWord(next) || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen || p.peekTypeAt(2) == models.TokenTypeColon && p.isNamePartAt(p.currentPos+1)
 	}
 	return false
 }
@@ -681,8 +681,8 @@ func (p *Parser) beginTransactionOr(blockErr error) (ast.Statement, bool, error)
 	return nil, true, blockErr
 }
 
-// parseCompoundStatement parses a top-level compound statement kept as
-// written, of the given kind: in MariaDB IF, WHILE, LOOP, REPEAT, FOR and
+// parseCompoundStatement parses a top-level compound statement of the
+// given kind: in MariaDB IF, WHILE, LOOP, REPEAT, FOR and
 // CASE (MariaDB runs them outside a stored program), in BigQuery those and a
 // BEGIN ... END block, optionally labelled (lbl: LOOP ... END LOOP lbl).
 // The statement must close every block it opens; ok is false in the other
@@ -703,7 +703,7 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 			return nil, false, nil
 		}
 	}
-	if !p.compoundStatementClosed(kind) {
+	if !p.compoundStatementClosed(kind) && !(p.IsBigQuery() && kind == "BEGIN" && p.wordAt(1) == "END") {
 		// Not a closed compound statement (a T-SQL IF without THEN, an
 		// unclosed block): left to the caller, which reports it.
 		return nil, false, nil
@@ -713,7 +713,7 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 	}
 	start := p.currentPos
 	stmt, ok, err := p.bigQueryCompound(kind)
-	if err == nil && p.IsBigQuery() {
+	if p.IsBigQuery() {
 		if bad := p.bigQueryScriptBadToken(start, p.currentPos); bad >= 0 {
 			p.seek(bad)
 			return nil, true, p.expectedError("GoogleSQL script statement")
@@ -766,9 +766,8 @@ func isBigQueryScriptWord(w string) bool {
 // end) that cannot appear in a GoogleSQL script, or -1: a statement that
 // starts with a word isBigQueryScriptWord rejects (NULL;, BEGIN TRY,
 // BEGIN NOT ATOMIC), a PL/SQL := assignment or :name bind variable, or a
-// FOR loop that is not FOR name IN (query). The text of a block is kept as
-// written, so this check is what rejects the procedural code of the other
-// dialects.
+// FOR loop that is not FOR name IN (query). Preserve the diagnostic at the
+// first foreign construct even when parsing stopped later in the block.
 func (p *Parser) bigQueryScriptBadToken(start, end int) int {
 	// caseExpr counts the open CASE expressions, whose THEN and ELSE are
 	// followed by a value rather than a statement; stmtCase the open CASE
@@ -1505,6 +1504,9 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	text, err := p.consumeUtilityText(p.hasIndexedBody(kind, start))
 	if err != nil {
 		return nil, true, err
+	}
+	if kind == "DECLARE" && p.foreignGoogleSQLDeclare(start, p.currentPos) {
+		return nil, true, p.expectedError("BigQuery for a variable declaration")
 	}
 	if err := p.verbatimTailError(start, p.currentPos); err != nil {
 		return nil, true, err

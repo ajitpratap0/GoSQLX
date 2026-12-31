@@ -164,3 +164,35 @@ func TestBigQueryScriptingInvalidBlocks(t *testing.T) {
 		}
 	}
 }
+
+func TestBigQueryScriptingGates(t *testing.T) {
+	rejectScript(t, keywords.DialectDuckDB, "CREATE FUNCTION d.f(x ANY TYPE) AS (x)")
+	rejectScript(t, keywords.DialectDuckDB, "CREATE TEMP FUNCTION f(x INT64) RETURNS INT64 LANGUAGE js AS 'return x;'")
+	for _, d := range []keywords.SQLDialect{
+		keywords.DialectPostgreSQL, keywords.DialectSQLite, keywords.DialectOracle,
+		keywords.DialectRedshift, keywords.DialectSQLServer, keywords.DialectClickHouse, keywords.DialectSnowflake,
+	} {
+		for _, sql := range []string{
+			"DECLARE x INT64 DEFAULT 1", "DECLARE x, y STRING",
+			"CREATE TEMP FUNCTION f(x INT64) AS (x + 1)",
+			"CREATE TEMP FUNCTION f(x INT64) RETURNS INT64 LANGUAGE js AS 'return x;'",
+			"CREATE FUNCTION d.f(x ANY TYPE) AS (x)",
+			"CREATE PROCEDURE d.p(x INT64) BEGIN SELECT x; END",
+		} {
+			rejectScript(t, d, sql)
+		}
+	}
+}
+
+func TestBigQueryScriptingVariants(t *testing.T) {
+	for _, sql := range []string{
+		"BEGIN END",
+		"BEGIN L: LOOP BREAK L; END LOOP L; END",
+		"DECLARE r RANGE<DATE> DEFAULT RANGE<DATE> '[2020-01-01, 2020-02-01)'",
+		"CREATE FUNCTION d.f(r RANGE<TIMESTAMP>) RETURNS RANGE<TIMESTAMP> AS (r)",
+		"CREATE TEMP FUNCTION f(x INT64) AS (IF(x < 0, -x, x))",
+		"BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN RAISE USING MESSAGE = @@error.message; END",
+	} {
+		checkedBigQueryStatement(t, sql)
+	}
+}

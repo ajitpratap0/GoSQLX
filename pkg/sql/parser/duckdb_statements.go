@@ -156,7 +156,7 @@ func (p *Parser) duckDBObjectKind() string {
 		switch w := p.wordAt(i); w {
 		case "OR", "REPLACE", "TEMP", "TEMPORARY", "PERSISTENT", "LOCAL":
 		case "MACRO", "FUNCTION": // synonyms
-			return "MACRO"
+			return p.duckDBMacroKind(w, i)
 		case "TYPE", "SECRET", "SEQUENCE", "SCHEMA", "DATABASE", "TRIGGER":
 			return w
 		default:

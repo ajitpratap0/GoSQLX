@@ -17,6 +17,10 @@ func (p *Parser) bigQueryScriptStatement() (ast.Statement, error) {
 	}
 	switch {
 	case p.isUnquotedWord("DECLARE"):
+		// Preserve the existing handling of PL/SQL, cursors and @variables.
+		if p.peekTypeAt(1) == models.TokenTypePlaceholder || p.peekTypeAt(3) == models.TokenTypeAssignment || p.wordAt(1) == "CURSOR" || p.wordAt(2) == "CURSOR" {
+			return nil, nil
+		}
 		return p.bigQueryDeclare()
 	case p.isType(models.TokenTypeCreate):
 		i := 1
@@ -61,7 +65,7 @@ func (p *Parser) bigQueryDeclare() (ast.Statement, error) {
 			continue
 		}
 		if !p.isUnquotedWord("DEFAULT") {
-			if v.DataType, err = p.parseDataType(); err != nil {
+			if v.DataType, err = p.bigQueryScriptType(); err != nil {
 				return nil, err
 			}
 		}
@@ -119,7 +123,7 @@ func (p *Parser) bigQueryRoutine() (ast.Statement, error) {
 			}
 			if s.Kind == "FUNCTION" && p.takeWords("ANY", "TYPE") {
 				param.DataType = "ANY TYPE"
-			} else if param.DataType, err = p.parseDataType(); err != nil {
+			} else if param.DataType, err = p.bigQueryScriptType(); err != nil {
 				return nil, err
 			}
 			s.Params = append(s.Params, param)
@@ -164,7 +168,7 @@ func (p *Parser) bigQueryRoutineOptions() ([]ast.TableOption, error) {
 func (p *Parser) bigQueryFunctionBody(b *ast.BigQueryRoutine) error {
 	var err error
 	if p.takeWords("RETURNS") {
-		if b.Returns, err = p.parseDataType(); err != nil {
+		if b.Returns, err = p.bigQueryScriptType(); err != nil {
 			return err
 		}
 	}
@@ -231,51 +235,180 @@ func (p *Parser) foreignGoogleSQLFunction(offset int) bool {
 	if p.dialectTyped == dialect.Unknown || p.dialectTyped.SupportsGoogleSQLScripting() {
 		return false
 	}
-	i := p.currentPos + offset + 1
-	if p.utilityWord(i) == "IF" && p.utilityWord(i+1) == "NOT" && p.utilityWord(i+2) == "EXISTS" {
-		i += 3
-	}
-	params := p.nameEnd(i)
-	if params == i || params >= len(p.tokens) || p.tokens[params].Token.Type != models.TokenTypeLParen {
-		return false
-	}
-	end := p.groupEnd(params)
+	end := p.routineParamsEnd(p.currentPos + offset + 1)
 	if end < 0 {
 		return false
 	}
-	as := p.topLevelWord(end, "AS")
-	if as < 0 || as+1 >= len(p.tokens) {
-		return false
+	i := p.afterFunctionReturns(end)
+	if p.utilityWord(i) == "NOT" && p.utilityWord(i+1) == "DETERMINISTIC" {
+		i++
 	}
-	if p.tokens[as+1].Token.Type == models.TokenTypeLParen {
-		return true
+	if p.utilityWord(i) == "DETERMINISTIC" {
+		i++
 	}
-	return p.dialectTyped != dialect.PostgreSQL && as >= end+2 && p.utilityWord(as-2) == "LANGUAGE" && p.utilityWord(as-1) == "JS"
+	switch p.utilityWord(i) {
+	case "LANGUAGE":
+		return p.utilityWord(i+1) == "JS" && (p.dialectTyped != dialect.PostgreSQL || p.wordAt(offset-1) == "TEMP" || p.wordAt(offset-1) == "TEMPORARY")
+	case "REMOTE":
+		return p.utilityWord(i+1) == "WITH" && p.utilityWord(i+2) == "CONNECTION"
+	case "OPTIONS":
+		i = p.groupEnd(i + 1)
+	}
+	return p.utilityWord(i) == "AS" && i+1 < len(p.tokens) && p.tokens[i+1].Token.Type == models.TokenTypeLParen
 }
 
-// The compatibility grammar also accepts foreign routines as unchecked
-// units. Leave PL/SQL AS BEGIN, single-statement procedures and SQL/PSM
-// RETURNS ... RETURN/BEGIN with that parser, never the checked GoogleSQL
-// path. A malformed GoogleSQL expression or block still returns its error.
+// Inspect only the header. A RETURN query may have its own AS (e.g. a CTE).
+func (p *Parser) afterFunctionReturns(i int) int {
+	if p.utilityWord(i) != "RETURNS" {
+		return i
+	}
+	i += 2
+	if i >= len(p.tokens) {
+		return i
+	}
+	switch p.tokens[i].Token.Type {
+	case models.TokenTypeLParen:
+		return p.groupEnd(i)
+	case models.TokenTypeLt:
+		depth := 0
+		for ; i < len(p.tokens); i++ {
+			switch p.tokens[i].Token.Type {
+			case models.TokenTypeLt:
+				depth++
+			case models.TokenTypeGt:
+				depth--
+			case models.TokenTypeShiftRight:
+				depth -= 2
+			case models.TokenTypeSemicolon:
+				return -1
+			}
+			if depth <= 0 {
+				return i + 1
+			}
+		}
+	}
+	return i
+}
+
+// Leave unrelated foreign routine grammars to the existing unchecked
+// compatibility parser. Never fall back after a GoogleSQL body starts.
 func (p *Parser) legacyRoutineBody(offset int, kind string) bool {
 	name := p.currentPos + offset + 1
 	if p.utilityWord(name) == "IF" {
 		name += 3
 	}
-	after := p.groupEnd(p.nameEnd(name))
+	params := p.nameEnd(name)
+	after := p.groupEnd(params)
 	if after < 0 {
-		return false
+		return p.utilityWord(params) == "AS" || params < len(p.tokens) && p.tokens[params].Token.Type == models.TokenTypePlaceholder
 	}
 	if kind == "PROCEDURE" {
 		switch p.utilityWord(after) {
-		case "AS", "SELECT":
+		case "AS", "IS", "SELECT", "UPDATE", "INSERT", "DELETE":
 			return true
 		}
-	} else if p.utilityWord(after) == "RETURNS" {
-		switch p.utilityWord(after + 2) {
-		case "BEGIN", "RETURN":
-			return true
-		}
+		return false
+	}
+	if p.utilityWord(after) == "RETURN" { // PL/SQL
+		return true
+	}
+	if p.utilityWord(after) != "RETURNS" {
+		return false
+	}
+	i := p.afterFunctionReturns(after)
+	if p.utilityWord(i) == "DETERMINISTIC" {
+		i++
+	}
+	switch p.utilityWord(i) {
+	case "BEGIN", "RETURN":
+		return true
+	case "LANGUAGE":
+		return p.utilityWord(i+1) == "SQL"
+	case "AS":
+		return p.utilityWord(i+1) == "BEGIN" || p.utilityWord(i+1) == "RETURN" || i+1 < len(p.tokens) && p.tokens[i+1].Token.Type == models.TokenTypeDollarQuotedString
 	}
 	return false
+}
+
+// DuckDB allows typed macros spelled CREATE FUNCTION ... AS (expr).
+// Only defer to the foreign function check for non-macro clauses.
+func (p *Parser) duckDBMacroKind(word string, offset int) string {
+	if word == "FUNCTION" {
+		name := p.currentPos + offset + 1
+		if end := p.routineParamsEnd(name); end >= 0 {
+			switch p.utilityWord(end) {
+			case "RETURNS", "OPTIONS", "LANGUAGE":
+				return ""
+			}
+			for i := name; i < end; i++ {
+				if p.utilityWord(i) == "ANY" && p.utilityWord(i+1) == "TYPE" {
+					return ""
+				}
+			}
+		}
+	}
+	return "MACRO"
+}
+
+// A parameter list followed immediately by BEGIN is also a MySQL/MariaDB
+// procedure. Other engines require AS, IS, LANGUAGE or BEGIN ATOMIC.
+func (p *Parser) foreignGoogleSQLProcedure(offset int) bool {
+	switch p.dialectTyped {
+	case dialect.Unknown, dialect.BigQuery, dialect.MySQL, dialect.MariaDB:
+		return false
+	}
+	end := p.routineParamsEnd(p.currentPos + offset + 1)
+	if end < 0 {
+		return false
+	}
+	if p.utilityWord(end) == "OPTIONS" {
+		end = p.groupEnd(end + 1)
+		if end < 0 {
+			return false
+		}
+	}
+	return p.utilityWord(end) == "BEGIN" && p.utilityWord(end+1) != "ATOMIC"
+}
+
+// Leave anonymous blocks and cursor declarations to their own grammars.
+// Neither a comma before the type nor DEFAULT in a bare variable declaration
+// is part of the other engines' top-level DECLARE syntax.
+func (p *Parser) foreignGoogleSQLDeclare(start, end int) bool {
+	if p.dialectTyped == dialect.Unknown || p.dialectTyped.SupportsGoogleSQLScripting() || end <= start+2 || !p.isIdentifierAt(start+1) {
+		return false
+	}
+	if p.tokens[start+2].Token.Type != models.TokenTypeComma && p.utilityWord(start+2) != "DEFAULT" && p.utilityWord(start+3) != "DEFAULT" {
+		return false
+	}
+	for i := start + 2; i < end; i++ {
+		if p.utilityWord(i) == "BEGIN" || p.utilityWord(i) == "CURSOR" {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *Parser) routineParamsEnd(name int) int {
+	if p.utilityWord(name) == "IF" && p.utilityWord(name+1) == "NOT" && p.utilityWord(name+2) == "EXISTS" {
+		name += 3
+	}
+	return p.groupEnd(p.nameEnd(name))
+}
+
+func (p *Parser) bigQueryScriptType() (string, error) {
+	if !p.takeWords("RANGE") {
+		return p.parseDataType()
+	}
+	if !p.matchType(models.TokenTypeLt) {
+		return "", p.expectedError("< after RANGE")
+	}
+	element := keywordIn(p.wordAt(0), "DATE", "DATETIME", "TIMESTAMP")
+	if element == "" {
+		return "", p.expectedError("DATE, DATETIME or TIMESTAMP")
+	}
+	p.advance()
+	if !p.matchType(models.TokenTypeGt) {
+		return "", p.expectedError("> after range type")
+	}
+	return "RANGE<" + element + ">", nil
 }

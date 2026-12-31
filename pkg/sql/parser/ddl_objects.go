@@ -203,6 +203,8 @@ func (p *Parser) verbatimKindAllowed(i int) bool {
 	switch p.wordAt(i) {
 	case "FUNCTION":
 		return !p.foreignGoogleSQLFunction(i)
+	case "PROCEDURE":
+		return !p.foreignGoogleSQLProcedure(i)
 	case "STORAGE", "NOTIFICATION", "API":
 		return p.wordAt(i+1) == "INTEGRATION" && p.alterDialect(dialectSnowflake)
 	}

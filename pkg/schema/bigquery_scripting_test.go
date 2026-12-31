@@ -4,11 +4,12 @@
 package schema_test
 
 import (
+	"testing"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/schema"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"testing"
 )
 
 func TestGoogleSQLScriptLineage(t *testing.T) {

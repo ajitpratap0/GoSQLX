@@ -86,6 +86,7 @@ const (
 	engineSQLServerGraphMatch
 	engineOutputInto
 	engineConversationTimer
+	engineCopyInto
 )
 
 var engineNodes = map[reflect.Type]engineNode{
@@ -100,6 +101,7 @@ var engineNodes = map[reflect.Type]engineNode{
 	reflect.TypeFor[ast.SQLServerGraphMatch]():        engineSQLServerGraphMatch,
 	reflect.TypeFor[ast.OutputInto]():                 engineOutputInto,
 	reflect.TypeFor[ast.ConversationTimerStatement](): engineConversationTimer,
+	reflect.TypeFor[ast.CopyIntoStatement]():          engineCopyInto,
 
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
@@ -1193,6 +1195,10 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			case "SPATIAL":
 				return "SQL Server SPATIAL INDEX"
 			}
+		}
+	case engineCopyInto:
+		if c := addr[ast.CopyIntoStatement](v); c != nil && c.SQLServer != nil {
+			return "SQL Server COPY INTO"
 		}
 	case engineConversationTimer:
 		return "SQL Server BEGIN CONVERSATION TIMER"

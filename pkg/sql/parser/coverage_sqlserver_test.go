@@ -323,3 +323,34 @@ func TestCoverageSQLServerConversationTimer(t *testing.T) {
 		t.Fatalf("timer block was not fully parsed: %+v", tree)
 	}
 }
+
+func TestCoverageSQLServerCopy(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	const sql = "COPY INTO dbo.t (a DEFAULT 0 1, [b] 2) FROM 'https://x/a.csv', 'https://x/b.csv' WITH (FILE_TYPE = 'CSV', FIRSTROW = 2, CREDENTIAL = (IDENTITY = 'Managed Identity'))"
+	stmt := parseOne(t, d, sql).(*ast.CopyIntoStatement)
+	x := stmt.SQLServer
+	if stmt.Into.Name != "dbo.t" || len(stmt.Columns) != 2 || len(x.Locations) != 2 ||
+		x.ColumnMappings[0].Default == nil || x.ColumnMappings[0].Ordinal.TokenLiteral() != "1" ||
+		x.ColumnMappings[1].Ordinal.TokenLiteral() != "2" || stmt.Option("FIRSTROW").Expr.TokenLiteral() != "2" ||
+		len(stmt.Option("CREDENTIAL").Options) != 1 || len(stmt.Children()) != 8 {
+		t.Fatalf("unexpected COPY input or options: %+v", stmt)
+	}
+	first := sqlOf(t, stmt)
+	if again := sqlOf(t, parseOne(t, d, first)); first != again {
+		t.Fatalf("SQL round trip: %q became %q", first, again)
+	}
+	for _, dialect := range []keywords.SQLDialect{
+		keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB,
+		keywords.DialectSQLite, keywords.DialectOracle, keywords.DialectSnowflake,
+		keywords.DialectBigQuery, keywords.DialectRedshift, keywords.DialectClickHouse,
+		keywords.DialectDuckDB,
+	} {
+		tree, err := gosqlx.ParseWithDialect(sql, dialect)
+		if err == nil {
+			if len(tree.UncheckedStatements()) == 0 {
+				t.Errorf("%s accepted the SQL Server COPY INTO options", dialect)
+			}
+			ast.ReleaseAST(tree)
+		}
+	}
+}

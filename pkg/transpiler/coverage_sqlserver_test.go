@@ -45,12 +45,13 @@ func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
 		{"CREATE XML INDEX sx ON t (x) USING XML INDEX px FOR PATH", "XML INDEX"},
 		{"CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (0, 0, 500, 200))", "SPATIAL INDEX"},
 		{"BEGIN CONVERSATION TIMER (@h) TIMEOUT = 120", "BEGIN CONVERSATION TIMER"},
+		{"COPY INTO dbo.t FROM 'https://x.blob.core.windows.net/c/t.csv' WITH (FILE_TYPE = 'CSV', FIRSTROW = 2)", "COPY INTO"},
 
 		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
 		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},
 	} {
 		t.Run(tc.sql, func(t *testing.T) {
-			for _, to := range []keywords.SQLDialect{dPostgres, dMySQL, dBigQuery, dRedshift, dClickHouse} {
+			for _, to := range []keywords.SQLDialect{dPostgres, dMySQL, dBigQuery, dRedshift, dClickHouse, dGeneric} {
 				got, err := Transpile(tc.sql, dSQLServer, to)
 				if err == nil || !strings.Contains(err.Error(), tc.name) {
 					t.Errorf("to %s: SQL %q, error %v; want refusal naming %q", to, got, err, tc.name)

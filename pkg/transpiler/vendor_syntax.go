@@ -116,7 +116,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dSQLServer {
 		switch len(word) {
 		case 4:
-			return strings.EqualFold(word, "with") || strings.EqualFold(word, "hash") ||
+			return strings.EqualFold(word, "copy") || strings.EqualFold(word, "with") || strings.EqualFold(word, "hash") ||
 				strings.EqualFold(word, "into")
 		case 5:
 			return strings.EqualFold(word, "timer") || strings.EqualFold(word, "match") || strings.EqualFold(word, "nodes") || strings.EqualFold(word, "index") || strings.EqualFold(word, "check") ||

@@ -222,6 +222,9 @@ func (p *Parser) isTSQLStatementStartAt() bool {
 	if p.isTSQLLabelAt(p.currentPos) || tsqlStatementWords[p.utilityWord(p.currentPos)] {
 		return true
 	}
+	if p.isUnquotedWord("COPY") && p.peekTypeAt(1) == models.TokenTypeInto {
+		return true
+	}
 	_, ok := p.batchSeparatorEnd(p.currentPos)
 	return ok
 }

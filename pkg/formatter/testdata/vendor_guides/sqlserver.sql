@@ -236,3 +236,6 @@ CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (XMIN 
 CREATE SPATIAL INDEX si2 ON t (g) USING GEOGRAPHY_AUTO_GRID WITH (CELLS_PER_OBJECT = 32)
 BEGIN CONVERSATION TIMER (@h) TIMEOUT = 120
 BEGIN CONVERSATION TIMER (@conversation) TIMEOUT = @seconds
+COPY INTO dbo.t FROM 'https://x.blob.core.windows.net/c/t.csv' WITH (FILE_TYPE = 'CSV', FIRSTROW = 2)
+COPY INTO dbo.t ([a] DEFAULT 0 1, b 2) FROM 'https://x.blob.core.windows.net/c/a.csv', 'https://x.blob.core.windows.net/c/b.csv' WITH (FILE_TYPE = 'CSV', FIELDQUOTE = '"', CREDENTIAL = (IDENTITY = 'Managed Identity'))
+COPY INTO dbo.t FROM 'https://x.blob.core.windows.net/c/t.parquet' WITH (FILE_TYPE = 'PARQUET')

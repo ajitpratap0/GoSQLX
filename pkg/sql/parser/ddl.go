@@ -47,6 +47,9 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
+		return p.parseSymmetricKey("CREATE")
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -107,6 +110,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsOracle() && !orAlter && modText == "" && p.takeWords("JSON", "RELATIONAL", "DUALITY", "VIEW") {
+		return p.parseCreateView(orReplace, false, true)
+	}
 	// Determine object type
 	switch {
 	case p.isType(models.TokenTypeMaterialized):
@@ -140,7 +146,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		return stmt, nil
 	case p.isType(models.TokenTypeView):
 		p.advance() // Consume VIEW
-		stmt, err := p.parseCreateView(orReplace, temporary)
+		stmt, err := p.parseCreateView(orReplace, temporary, false)
 		if err != nil {
 			return nil, err
 		}
@@ -190,7 +196,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	}
 	indexKind := ""
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
-		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) {
+		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) && (k != "VECTOR" || p.IsSQLServer() || p.IsOracle()) {
 		indexKind = k
 		p.advance()
 	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
@@ -397,7 +403,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			// Parse column definition into a local value (no heap
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
-			if err := p.parseColumnDefInto(&colDef); err != nil {
+			if err := p.parseColumnOrAttribute(&colDef, stmt.OfType != nil); err != nil {
 				return err
 			}
 			stmt.Columns = append(stmt.Columns, colDef)
@@ -878,6 +884,9 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 		break
 	}
 
+	if p.IsSQLServer() && len(stmt.Tables) == 1 && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		return stmt, p.parseSQLServerPartitions(stmt)
+	}
 	// Parse optional RESTART IDENTITY / CONTINUE IDENTITY
 	if p.isTokenMatch("RESTART") {
 		p.advance() // Consume RESTART

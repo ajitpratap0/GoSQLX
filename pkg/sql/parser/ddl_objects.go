@@ -1101,6 +1101,14 @@ func (p *Parser) isQueryStart() bool {
 // PARTITION OF parent, and ClickHouse AS other_table. It reports whether one
 // was parsed.
 func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, error) {
+	if p.IsOracle() && p.matchType(models.TokenTypeOf) {
+		var err error
+		stmt.OfType, err = p.parseAssignmentColumn()
+		if err == nil && p.isType(models.TokenTypeLParen) {
+			err = p.parseCreateTableElements(stmt)
+		}
+		return true, err
+	}
 	switch {
 	case p.isType(models.TokenTypeLike):
 		p.advance() // LIKE
@@ -1515,6 +1523,10 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
 	for {
 		switch {
+		case p.IsOracle() && stmt.ClusterName == nil && p.peekTypeAt(1) != models.TokenTypeBy && p.takeWords("CLUSTER"):
+			if err := p.parseOracleCluster(stmt); err != nil {
+				return err
+			}
 		case p.wordAt(0) == "INHERITS" && p.tokenAt(1).Token.Type == models.TokenTypeLParen &&
 			stmt.Inherits == nil:
 			p.advance() // INHERITS

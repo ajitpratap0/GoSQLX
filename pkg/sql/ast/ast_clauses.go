@@ -22,8 +22,10 @@ import (
 // It supports both simple and recursive Common Table Expressions (CTEs).
 // Phase 2 Complete: Full parser integration with all statement types.
 type WithClause struct {
-	Recursive bool
-	CTEs      []*CommonTableExpr
+	XMLNamespaces         []XMLNamespace
+	ChangeTrackingContext Expression
+	Recursive             bool
+	CTEs                  []*CommonTableExpr
 	// Declarations is the verbatim text of the PL/SQL function and procedure
 	// declarations that open an Oracle WITH clause (WITH FUNCTION f(...)
 	// RETURN ... IS BEGIN ... END; c AS (...) SELECT ...). Empty elsewhere.
@@ -35,9 +37,20 @@ type WithClause struct {
 func (w *WithClause) statementNode()      {}
 func (w WithClause) TokenLiteral() string { return "WITH" }
 func (w WithClause) Children() []Node {
-	children := make([]Node, len(w.CTEs))
-	for i, cte := range w.CTEs {
-		children[i] = cte
+	return w.appendChildren(make([]Node, 0, len(w.CTEs)+len(w.XMLNamespaces)))
+}
+
+func (w *WithClause) appendChildren(children []Node) []Node {
+	if w.ChangeTrackingContext != nil {
+		children = append(children, w.ChangeTrackingContext)
+	}
+	for _, ns := range w.XMLNamespaces {
+		if ns.URI != nil {
+			children = append(children, ns.URI)
+		}
+	}
+	for _, cte := range w.CTEs {
+		children = append(children, cte)
 	}
 	return children
 }
@@ -537,6 +550,7 @@ func (t TopClause) Children() []Node {
 //   - FETCH FIRST 5 ROWS ONLY
 //   - FETCH FIRST 10 PERCENT ROWS WITH TIES
 type FetchClause struct {
+	Approx bool // Oracle FETCH APPROX FIRST
 	// OffsetValue is the number of rows to skip (OFFSET n ROWS)
 	OffsetValue *int64
 	// FetchValue is the number of rows to fetch (FETCH n ROWS)
@@ -929,8 +943,9 @@ func (t TableOption) Children() []Node {
 
 // IndexColumn represents a column in an index definition
 type IndexColumn struct {
-	Column  string
-	Collate string
+	Language Expression // SQL Server full-text language identifier
+	Column   string
+	Collate  string
 	// CollateQuoted records that the collation name was written as a
 	// double-quoted identifier (COLLATE "C"); it is re-quoted on output
 	// because PostgreSQL folds a bare C to c.
@@ -952,6 +967,12 @@ type IndexColumn struct {
 func (i *IndexColumn) expressionNode()     {}
 func (i IndexColumn) TokenLiteral() string { return i.Column }
 func (i IndexColumn) Children() []Node {
+	if i.Language != nil {
+		if i.Expr != nil {
+			return []Node{i.Expr, i.Language}
+		}
+		return []Node{i.Language}
+	}
 	if i.Expr != nil {
 		return []Node{i.Expr}
 	}

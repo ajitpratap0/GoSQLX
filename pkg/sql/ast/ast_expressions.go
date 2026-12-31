@@ -736,6 +736,7 @@ type NamedArgument struct {
 	Bare bool
 	// ColonEquals reports the PostgreSQL name := value spelling.
 	ColonEquals bool
+	Equals      bool // SQL Server VECTOR_SEARCH parameters
 }
 
 func (n *NamedArgument) expressionNode()     {}
@@ -752,9 +753,10 @@ func (n NamedArgument) Children() []Node {
 // Server / BigQuery), which returns NULL on conversion failure instead of
 // raising an error.
 type CastExpression struct {
-	Expr Expression
-	Type string
-	Try  bool
+	ConversionDefault Expression // Oracle DEFAULT ... ON CONVERSION ERROR
+	Expr              Expression
+	Type              string
+	Try               bool
 	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
 	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
 	// Safe is set.
@@ -784,6 +786,12 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
+	}
+	if c.ConversionDefault != nil {
+		if c.Format != nil {
+			return []Node{c.Expr, c.ConversionDefault, c.Format}
+		}
+		return []Node{c.Expr, c.ConversionDefault}
 	}
 	if c.Format != nil {
 		return []Node{c.Expr, c.Format}
@@ -875,7 +883,8 @@ func (s SubstringExpression) Children() []Node {
 // Examples: INTERVAL '1 day', INTERVAL '2 hours', INTERVAL '1 year 2 months',
 // and the ANSI qualified forms INTERVAL '1' DAY, INTERVAL '1-2' YEAR TO MONTH.
 type IntervalExpression struct {
-	Value string // The interval specification string (e.g., '1 day', '2 hours')
+	YearPrecision *uint8 // optional leading precision of YEAR(p) [TO MONTH]
+	Value         string // The interval specification string (e.g., '1 day', '2 hours')
 	// Qualifier is the ANSI interval qualifier written after the quoted value,
 	// upper-cased, e.g. "DAY", "YEAR TO MONTH", or a MySQL unit such as
 	// "YEAR_MONTH". Empty for INTERVAL '1 day' and for the MySQL numeric form

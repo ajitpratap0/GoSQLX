@@ -298,6 +298,12 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderUnsupported(v, opts)
 	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 		return renderTSQLBlock(v, opts)
+	case *ast.SymmetricKeyStatement:
+		return renderStyled(v, opts)
+	case *ast.SendStatement:
+		return renderStyled(v, opts)
+	case *ast.ReceiveStatement:
+		return renderStyled(v, opts)
 	case *ast.CopyIntoStatement:
 		return renderStyled(v, opts)
 	case *ast.CreateTriggerStatement:
@@ -558,6 +564,16 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	}
 
 	writeInsertHead(sb, f, i)
+	if hints := insertExtras(i).TableHints; len(hints) > 0 {
+		sb.WriteString(f.kw(" WITH ("))
+		for i, h := range hints {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(ast.TableHintSQL(h, f.kw))
+		}
+		sb.WriteByte(')')
+	}
 
 	// MySQL INSERT ... SET form: Columns[k] = Values[0][k].
 	setForm := i.SetSyntax && i.Query == nil && len(i.Columns) > 0 &&
@@ -665,6 +681,10 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	upds := make([]string, len(u.Assignments))
 	for i, upd := range u.Assignments {
+		if w, ok := upd.Value.(*ast.WriteExpression); ok {
+			upds[i] = ast.ColumnRefSQL(upd.Column) + w.SQL()
+			continue
+		}
 		op, value := ast.SplitAssignment(upd.Value)
 		upds[i] = ast.ColumnRefSQL(upd.Column) + " " + op + " " + f.exprSQL(value)
 	}
@@ -1060,7 +1080,9 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	sb.WriteString(f.kw("MERGE INTO"))
+	sb.WriteString(f.kw("MERGE "))
+	writeDMLTop(sb, f, m.Top)
+	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
 	sb.WriteString(tableRefSQL(&m.TargetTable, f))
 	if m.TargetAlias != "" {
@@ -1344,6 +1366,9 @@ func renderWith(w *ast.WithClause, f *nodeFormatter) string {
 	if w.Recursive {
 		sb.WriteString(f.kw("RECURSIVE"))
 		sb.WriteString(" ")
+	}
+	if w.ChangeTrackingContext != nil || len(w.XMLNamespaces) > 0 {
+		sb.WriteString(w.SQLServerPrefix(f.kw))
 	}
 	if w.Declarations != "" {
 		sb.WriteString(w.Declarations)
@@ -1655,6 +1680,9 @@ func fetchSQL(fc *ast.FetchClause, f *nodeFormatter) string {
 		fmt.Fprintf(&sb, " %s %d %s", f.kw("OFFSET"), *fc.OffsetValue, f.kw("ROWS"))
 	}
 	fetchType := ast.FetchTypeText(fc.FetchType)
+	if fc.Approx {
+		fetchType = "APPROX " + fetchType
+	}
 	fmt.Fprintf(&sb, " %s %s", f.kw("FETCH"), f.kw(fetchType))
 	if fc.FetchValue != nil {
 		fmt.Fprintf(&sb, " %d", *fc.FetchValue)

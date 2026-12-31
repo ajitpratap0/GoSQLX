@@ -16,6 +16,25 @@ package ast
 
 import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
+func releaseWithClause(w *WithClause, mode releaseMode) {
+	releaseExpression(w.ChangeTrackingContext, mode)
+	for _, ns := range w.XMLNamespaces {
+		releaseExpression(ns.URI, mode)
+	}
+	for _, cte := range w.CTEs {
+		if cte == nil {
+			continue
+		}
+		releaseStatement(cte.Statement, mode)
+		cte.Statement = nil
+		releaseExpression(cte.ScalarExpr, mode)
+		cte.ScalarExpr = nil
+	}
+	w.CTEs = nil
+	w.ChangeTrackingContext = nil
+	w.XMLNamespaces = nil
+}
+
 // GetInsertStatement gets an InsertStatement from the pool
 func GetInsertStatement() *InsertStatement {
 	return insertStmtPool.Get().(*InsertStatement)
@@ -46,16 +65,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -173,16 +183,7 @@ func releaseUpdateStatement(stmt *UpdateStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -255,16 +256,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -360,16 +352,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -853,19 +836,14 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	}
 
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
+	if stmt.Top != nil {
+		releaseExpression(stmt.Top.Count, mode)
+		stmt.Top = nil
+	}
 	// Release OnCondition
 	releaseExpression(stmt.OnCondition, mode)
 	stmt.OnCondition = nil

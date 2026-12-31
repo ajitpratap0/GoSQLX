@@ -658,3 +658,152 @@ func (w *hazardWalk) checkIntervalSyntax(iv *ast.IntervalExpression, pos models.
 		w.syntaxError("INTERVAL string without a separate unit", hint, pos)
 	}
 }
+
+// vendorConstruct runs on the source tree. In particular the target-side
+// check would be too late for FETCH APPROX, which row-limit rewrites can
+// already have turned into a plain LIMIT.
+func (w *hazardWalk) vendorConstruct(node any) string {
+	switch s := node.(type) {
+	case *ast.MergeStatement:
+		if s.Top != nil {
+			return "MERGE TOP"
+		}
+	case *ast.InsertDialectFields:
+		if len(s.TableHints) > 0 {
+			return "INSERT WITH (table hints)"
+		}
+	case *ast.WithClause:
+		if len(s.XMLNamespaces) > 0 {
+			return "WITH XMLNAMESPACES"
+		}
+		if s.ChangeTrackingContext != nil {
+			return "WITH CHANGE_TRACKING_CONTEXT"
+		}
+	case *ast.NextValueForExpression:
+		if s.Over != nil {
+			return "NEXT VALUE FOR ... OVER"
+		}
+	case *ast.WriteExpression:
+		return "UPDATE .WRITE"
+	case *ast.TruncateStatement:
+		if len(s.Partitions) > 0 {
+			return "TRUNCATE WITH (PARTITIONS)"
+		}
+	case *ast.CreateTableStatement:
+		if s.OfType != nil {
+			return "CREATE TABLE OF"
+		}
+		if s.ClusterName != nil {
+			return "CREATE TABLE CLUSTER"
+		}
+		if w.from == dSQLServer {
+			for _, o := range s.Options {
+				if o.Name == "TEXTIMAGE_ON" {
+					return "CREATE TABLE TEXTIMAGE_ON"
+				}
+			}
+		}
+	case *ast.CreateIndexStatement:
+		if s.Kind == "VECTOR" {
+			return "CREATE VECTOR INDEX"
+		}
+		if s.Fulltext != nil {
+			return "CREATE FULLTEXT INDEX ... KEY INDEX"
+		}
+		if s.IndexType != nil {
+			return "INDEXTYPE IS"
+		}
+	case *ast.CreateViewStatement:
+		if s.Duality {
+			return "JSON RELATIONAL DUALITY VIEW"
+		}
+	case *ast.AlterTableOperation:
+		if s.DropContinuation {
+			return "ALTER TABLE DROP CONSTRAINT, COLUMN"
+		}
+		if s.Type == ast.DropColumn && s.Parenthesized {
+			return "ALTER TABLE DROP (columns)"
+		}
+	case *ast.SymmetricKeyStatement:
+		return s.Action + " SYMMETRIC KEY"
+	case *ast.SendStatement:
+		return "SEND ON CONVERSATION"
+	case *ast.ReceiveStatement:
+		return "RECEIVE"
+	case *ast.CastExpression:
+		if s.ConversionDefault != nil {
+			return "CAST DEFAULT ON CONVERSION ERROR"
+		}
+	case *ast.FetchClause:
+		if s.Approx {
+			return "FETCH APPROX"
+		}
+	case *ast.LiteralValue:
+		if w.from == dOracle && s.Type == "float" {
+			if v, ok := s.Value.(string); ok && len(v) > 0 {
+				switch v[len(v)-1] {
+				case 'd', 'D':
+					return "Oracle BINARY_DOUBLE literal"
+				case 'f', 'F':
+					return "Oracle BINARY_FLOAT literal"
+				}
+			}
+		}
+	case *ast.IntervalExpression:
+		if s.YearPrecision != nil {
+			return "INTERVAL YEAR(p)"
+		}
+	case *ast.BinaryExpression:
+		if w.from == dOracle && (s.Operator == "MEMBER" || s.Operator == "NOT MEMBER" || s.Operator == "MEMBER OF" || s.Operator == "NOT MEMBER OF" || strings.Contains(s.Operator, "MULTISET")) {
+			return s.Operator
+		}
+	case *ast.IsPredicateExpression:
+		if s.Predicate == "OF" || s.Predicate == "EMPTY" || s.Predicate == "A SET" {
+			return "IS " + s.Predicate
+		}
+	case *ast.ObjectLiteral:
+		if s.JSON {
+			return "Oracle JSON {...}"
+		}
+	case *ast.FieldAccessExpression:
+		if w.from == dOracle && s.IsCall && strings.EqualFold(s.Field, "getClobVal") {
+			return "XMLType.getClobVal()"
+		}
+	case *ast.JSONObjectEntry:
+		if s.FormatJSON {
+			return "JSON_OBJECT FORMAT JSON"
+		}
+	case *ast.FunctionCall:
+		return w.vendorCall(s)
+	}
+	return ""
+}
+
+func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
+	if f.NameQuote != 0 {
+		return ""
+	}
+	switch {
+	case w.from == dSQLServer && (strings.EqualFold(f.Name, "OPENXML") || strings.EqualFold(f.Name, "VECTOR_SEARCH") || strings.EqualFold(f.Name, "CHANGETABLE")):
+		return f.Name
+	case w.from == dOracle && strings.EqualFold(f.Name, "CURSOR") && len(f.Arguments) == 1:
+		if q, ok := f.Arguments[0].(*ast.SubqueryExpression); ok && q.Bare {
+			return "CURSOR(SELECT ...)"
+		}
+	case w.from == dOracle && strings.EqualFold(f.Name, "XMLQUERY"):
+		return "XMLQUERY RETURNING CONTENT"
+	case strings.EqualFold(f.Name, "JSON_OBJECT") || strings.EqualFold(f.Name, "JSON_ARRAY"):
+		if len(f.Arguments) == 1 {
+			if id, ok := f.Arguments[0].(*ast.Identifier); ok && id.Name == "*" && w.from == dOracle {
+				return "JSON_OBJECT(*)"
+			}
+		}
+		if f.Extras != nil && len(f.Extras.Tail) > 0 {
+			if w.to == dOracle && w.from == dSQLServer {
+				return ""
+			}
+			return f.Name + " options"
+		}
+	}
+	return ""
+}

@@ -78,7 +78,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 
 	for {
 		opPos := p.currentLocation()
-		op, err := p.parseAlterTableAction()
+		var op *ast.AlterTableOperation
+		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
+			op, err = p.parseAlterDrop(&ast.AlterTableOperation{DropContinuation: true})
+		} else {
+			op, err = p.parseAlterTableAction()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -514,6 +519,9 @@ func (p *Parser) parseAlterTail(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 
 // parseAlterDrop parses the action after DROP.
 func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
+	if p.IsOracle() && p.matchType(models.TokenTypeLParen) {
+		return p.parseOracleDropColumns(op)
+	}
 	word := p.utilityWord(p.currentPos)
 	switch word {
 	case "COLUMN":
@@ -656,6 +664,9 @@ func (p *Parser) parseAlterDropNames(op *ast.AlterTableOperation, what string, s
 	}
 	set(&ast.Ident{Name: name.Name, Quote: name.Quotes})
 	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
+		if p.wordAt(1) == "COLUMN" || p.wordAt(1) == "CONSTRAINT" {
+			break
+		}
 		p.advance()
 		more := p.parseColumnName()
 		if more == nil {

@@ -35,6 +35,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	p.advance() // Consume (
 
+	if p.IsSQLServer() && equalsUpper(funcName, "CHANGETABLE") && p.isUnquotedWord("CHANGES") && (p.peekTypeAt(2) == models.TokenTypeComma || p.peekTypeAt(2) == models.TokenTypePeriod) && p.isOptionNameToken(1) {
+		return p.parseChangeTable(funcName)
+	}
 	// Parse function arguments
 	var arguments []ast.Expression
 	var distinct bool
@@ -175,6 +178,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 					p.exprDrop(argBase)
 					return nil, err
 				}
+			} else if quirky && p.IsSQLServer() && equalsUpper(funcName, "VECTOR_SEARCH") && p.isVectorArgument() {
+				if arg, err = p.parseVectorArgument(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
 			} else if quirky && p.isOpenRowsetBulk(funcName) {
 				// SQL Server OPENROWSET(BULK 'path', options): BULK introduces
 				// the file name.
@@ -218,6 +226,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			} else if p.isWord("SEPARATOR") {
 				// MySQL GROUP_CONCAT SEPARATOR clause; parsed below.
 				break
+			} else if len(p.exprScratch) == argBase+1 && p.IsOracle() && equalsUpper(funcName, "XMLQUERY") && (p.isUnquotedWord("PASSING") || p.isUnquotedWord("RETURNING")) {
+				p.exprDrop(argBase)
+				return p.parseOracleXMLQuery(funcName, arg)
 			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
 				// JSON_VALUE(doc, path RETURNING type ...); parsed below.
 				break
@@ -931,7 +942,7 @@ func (p *Parser) parseJSONObjectArg() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos}, nil
+	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos, FormatJSON: p.IsOracle() && p.takeWords("FORMAT", "JSON")}, nil
 }
 
 // isXMLNamedArgFunc reports whether funcName is an SQL/XML constructor whose
@@ -959,7 +970,7 @@ func hasQuirkyArgs(funcName string) bool {
 	case 11:
 		return equalsUpper(funcName, "JSON_OBJECT")
 	case 13:
-		return equalsUpper(funcName, "XMLATTRIBUTES")
+		return equalsUpper(funcName, "XMLATTRIBUTES") || equalsUpper(funcName, "VECTOR_SEARCH")
 	case 14:
 		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_TRANSFORM")
 	}

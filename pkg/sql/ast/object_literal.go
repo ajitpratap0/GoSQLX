@@ -26,6 +26,7 @@ import (
 //
 // It is the constant form of OBJECT_CONSTRUCT.
 type ObjectLiteral struct {
+	JSON    bool // Oracle JSON {...}
 	Entries []ObjectEntry
 	Pos     models.Location // Source position of the opening brace
 }
@@ -67,6 +68,9 @@ func (o *ObjectLiteral) SQL() string {
 func (o *ObjectLiteral) writeSQL(buf *bytes.Buffer) {
 	if o == nil {
 		return
+	}
+	if o.JSON {
+		buf.WriteString("JSON ")
 	}
 	buf.WriteByte('{')
 	for i, e := range o.Entries {

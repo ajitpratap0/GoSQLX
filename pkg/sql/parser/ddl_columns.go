@@ -64,6 +64,12 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 // caller owns, so CREATE TABLE can parse straight into its column list
 // without a heap object per column.
 func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
+	return p.parseColumnOrAttribute(colDef, false)
+}
+
+// In an Oracle object table the type already defines its attributes.
+// The optional list following OF type supplies constraints on those names.
+func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) error {
 	name := p.parseColumnName()
 	if name == nil {
 		return goerrors.ExpectedTokenError(
@@ -78,7 +84,7 @@ func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
 	// arguments and array suffixes; see parseColumnType. SQLite, ClickHouse and
 	// SQL Server columns may omit it.
 	dataTypeStr := ""
-	if !p.columnTypeOmitted() {
+	if !attribute && !p.columnTypeOmitted() {
 		var err error
 		dataTypeStr, err = p.parseColumnType()
 		if err != nil {

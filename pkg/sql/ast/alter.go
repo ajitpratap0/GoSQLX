@@ -206,7 +206,8 @@ type AlterTableOperation struct {
 	Period *PeriodDefinition
 	// Parenthesized is true when the column definitions are wrapped in
 	// parentheses (Oracle / MySQL ADD (...), MODIFY (...)).
-	Parenthesized bool
+	Parenthesized    bool
+	DropContinuation bool // SQL Server COLUMN or CONSTRAINT after a comma in DROP
 	// ExtraNames are the further names of DROP COLUMN a, b (SQL Server).
 	ExtraNames []*Ident
 	// Restrict is true when DROP ... ended in RESTRICT.

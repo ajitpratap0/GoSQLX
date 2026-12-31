@@ -46,6 +46,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.advance()
 		return expr, nil
 	}
+
 	// A plain identifier is the commonest operand (every column reference).
 	// Only a few of the probes below can match one, so it takes its own path.
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
@@ -911,7 +912,7 @@ func (p *Parser) peekMoneyFraction() bool {
 // parseObjectLiteral parses a Snowflake object constant {'k': v, ...}; the
 // current token is the opening brace.
 func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
-	obj := &ast.ObjectLiteral{Pos: p.currentLocation()}
+	obj := &ast.ObjectLiteral{Pos: p.currentLocation(), JSON: p.IsOracle()}
 	p.advance() // Consume {
 	if p.isType(models.TokenTypeRBrace) {
 		p.advance()
@@ -997,6 +998,10 @@ func (p *Parser) parseConnectByPrior() (ast.Expression, error) {
 // probe there tests for a different token type. For the other tokens it is
 // reached after those probes already failed, and they would fail again.
 func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
+	if p.IsOracle() && p.isUnquotedWord("JSON") && p.peekTypeAt(1) == models.TokenTypeLBrace {
+		p.advance()
+		return p.parseObjectLiteral()
+	}
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
 		if expr, ok, err := p.parseIdentifierLedForm(); ok {
 			return expr, err

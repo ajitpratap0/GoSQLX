@@ -149,6 +149,9 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(')')
 	}
 	switch {
+	case c.OfType != nil:
+		st.writeKw(buf, " OF ")
+		st.writeExpr(buf, c.OfType)
 	case c.Like != "":
 		buf.WriteByte(' ')
 		st.writeKw(buf, "LIKE ")
@@ -244,6 +247,13 @@ func writeBoundValue(buf *bytes.Buffer, e Expression, st DDLStyle) {
 }
 
 func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyle) {
+	if c.ClusterName != nil {
+		st.writeKw(buf, " CLUSTER ")
+		st.writeExpr(buf, c.ClusterName)
+		buf.WriteString(" (")
+		st.writeExprList(buf, c.ClusterColumns)
+		buf.WriteByte(')')
+	}
 	if len(c.Inherits) > 0 {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "INHERITS (")
@@ -793,17 +803,57 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 
 	// A columnstore index may omit the column list.
-	if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
+	if len(c.Columns) > 0 || c.Fulltext == nil && !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
 		buf.WriteString(" (")
 		for i := range c.Columns {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
 			writeIndexColumn(buf, &c.Columns[i], st)
+			if lang := c.Columns[i].Language; lang != nil {
+				st.writeKw(buf, " LANGUAGE ")
+				st.writeExpr(buf, lang)
+			}
 		}
 		buf.WriteByte(')')
 	}
 
+	if x := c.Fulltext; x != nil {
+		st.writeKw(buf, " KEY INDEX ")
+		st.writeExpr(buf, x.Key)
+		if x.Catalog != nil {
+			st.writeKw(buf, " ON ")
+			st.writeExpr(buf, x.Catalog)
+		}
+		if mode := keywordOneOf(x.ChangeTracking, []string{"AUTO", "MANUAL", "OFF"}); mode != "" {
+			st.writeKw(buf, " WITH CHANGE_TRACKING ")
+			if x.Equals {
+				buf.WriteString("= ")
+			}
+			st.writeKw(buf, mode)
+		}
+	}
+	if c.IndexType != nil {
+		st.writeKw(buf, " INDEXTYPE IS ")
+		st.writeExpr(buf, c.IndexType)
+		if c.IndexParameters != nil {
+			st.writeKw(buf, " PARAMETERS (")
+			st.writeExpr(buf, c.IndexParameters)
+			buf.WriteByte(')')
+		}
+	}
+	if v := c.Vector; v != nil {
+		if org := keywordOneOf(v.Organization, []string{"INMEMORY NEIGHBOR GRAPH", "NEIGHBOR PARTITIONS"}); org != "" {
+			st.writeKw(buf, " ORGANIZATION "+org)
+		}
+		if d := keywordOneOf(v.Distance, []string{"COSINE", "DOT", "EUCLIDEAN", "EUCLIDEAN_SQUARED", "MANHATTAN", "HAMMING", "JACCARD"}); d != "" {
+			st.writeKw(buf, " DISTANCE "+d)
+		}
+		if v.Accuracy != nil {
+			st.writeKw(buf, " WITH TARGET ACCURACY ")
+			st.writeExpr(buf, v.Accuracy)
+		}
+	}
 	if len(c.Include) > 0 {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "INCLUDE (")
@@ -920,6 +970,9 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	} else if c.Temporary {
 		st.writeKw(buf, "TEMPORARY ")
 	}
+	if c.Duality {
+		st.writeKw(buf, "JSON RELATIONAL DUALITY ")
+	}
 	st.writeKw(buf, "VIEW ")
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
@@ -937,6 +990,14 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if c.Duality && len(c.DualityActions) > 0 {
+		st.writeKw(buf, " WITH")
+		for _, a := range c.DualityActions {
+			if v := keywordOneOf(a, []string{"INSERT", "UPDATE", "DELETE"}); v != "" {
+				st.writeKw(buf, " "+v)
+			}
+		}
+	}
 	opt := ViewWithOptionText(c.WithOption)
 	if c.ReadOnly {
 		buf.WriteString(st.sep())
@@ -1132,6 +1193,20 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 			}
 			writeQualifiedNameDots(buf, name, nameQuoteAt(quotes, i), t.TableDots(i))
 		}
+	}
+	if len(t.Partitions) > 0 {
+		st.writeKw(buf, " WITH (PARTITIONS (")
+		for i, r := range t.Partitions {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			buf.WriteString(r.Start.SQL())
+			if r.End != nil {
+				st.writeKw(buf, " TO ")
+				buf.WriteString(r.End.SQL())
+			}
+		}
+		buf.WriteString("))")
 	}
 	if t.RestartIdentity {
 		buf.WriteByte(' ')

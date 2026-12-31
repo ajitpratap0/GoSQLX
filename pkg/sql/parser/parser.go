@@ -1311,6 +1311,9 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			}
 		}
 	}
+	if stmt, err := p.parseSQLServerCommand(); stmt != nil || err != nil {
+		return stmt, err
+	}
 	// Utility statements (BEGIN, COMMIT, SET, USE, CALL, GRANT, ...) are
 	// dispatched by value, after every typed statement has been ruled out.
 	if stmt, ok, err := p.parseUtilityStatement(); ok {

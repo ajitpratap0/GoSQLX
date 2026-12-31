@@ -348,7 +348,18 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.str(op.Text)
 		}
 	case DropColumn:
-		w.str(w.columnKeyword("DROP", op))
+		if op.Parenthesized {
+			w.kwStr("DROP (")
+			w.str(w.colNames(op.ColumnName, op.ExtraNames))
+			w.str(")")
+			w.writeDropTail(op)
+			return
+		}
+		if op.DropContinuation {
+			w.kwStr("COLUMN")
+		} else {
+			w.str(w.columnKeyword("DROP", op))
+		}
 		if op.IfExists {
 			w.str(" ")
 			w.kwStr("IF EXISTS")
@@ -361,7 +372,11 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		if k := alterWordsText(op.ConstraintKind); k != "" {
 			kind = k
 		}
-		w.kwStr("DROP " + kind)
+		if op.DropContinuation {
+			w.kwStr(kind)
+		} else {
+			w.kwStr("DROP " + kind)
+		}
 		if op.ConstraintKind == "PRIMARY KEY" {
 			return
 		}

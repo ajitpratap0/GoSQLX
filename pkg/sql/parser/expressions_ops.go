@@ -616,6 +616,9 @@ func (p *Parser) parseCollateSuffix(left ast.Expression) (ast.Expression, error)
 //	IS [NOT] DISTINCT FROM expr     IS [NOT] DISTINCT FROM
 //	IS [NOT] expr                   SQLite only: null-safe equality
 func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot bool) (ast.Expression, error) {
+	if p.IsOracle() && p.isType(models.TokenTypeOf) {
+		return p.parseOracleTypeTest(left, isPos, isNot)
+	}
 	if p.isType(models.TokenTypeNull) {
 		p.advance() // Consume NULL
 		return &ast.BinaryExpression{
@@ -693,6 +696,10 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 func (p *Parser) parseIsKeywordPredicate() string {
 	oracleLike := p.IsOracle() || p.isGenericOrUnknownDialect()
 	switch {
+	case p.IsOracle() && p.takeWords("A", "SET"):
+		return "A SET"
+	case p.IsOracle() && p.takeWords("EMPTY"):
+		return "EMPTY"
 	case oracleLike && p.isUnquotedWord("NAN"):
 		p.advance()
 		return "NAN"

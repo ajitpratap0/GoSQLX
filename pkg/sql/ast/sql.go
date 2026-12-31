@@ -720,6 +720,11 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" AS ")
 		writeDataType(buf, c.Type)
+		if c.ConversionDefault != nil {
+			buf.WriteString(" DEFAULT ")
+			writeExpr(buf, c.ConversionDefault)
+			buf.WriteString(" ON CONVERSION ERROR")
+		}
 		if c.Format != nil {
 			buf.WriteString(" FORMAT ")
 			writeExpr(buf, c.Format)
@@ -1060,6 +1065,13 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		f.extrasRO().Separator.writeSQL(buf)
 	}
 	buf.WriteByte(')')
+	if f.Extras != nil && f.Extras.OpenXMLTable != nil {
+		buf.WriteString(" WITH (")
+		writeExpr(buf, f.Extras.OpenXMLTable)
+		buf.WriteByte(')')
+	} else if f.Extras != nil && len(f.Extras.OpenXML) > 0 {
+		writeOpenXML(buf, f.Extras.OpenXML)
+	}
 	f.extrasRO().Keep.writeSQL(buf)
 	// NullTreatment is IGNORE NULLS or RESPECT NULLS; anything else can only
 	// come from a hand-built AST and is dropped rather than written raw.
@@ -1116,7 +1128,9 @@ func (n *NamedArgument) writeSQL(buf *bytes.Buffer) {
 	} else {
 		writeSafeIdentifier(buf, n.Name)
 	}
-	if n.ColonEquals {
+	if n.Equals {
+		buf.WriteString(" = ")
+	} else if n.ColonEquals {
 		buf.WriteString(" := ")
 	} else {
 		buf.WriteString(" => ")
@@ -1207,7 +1221,7 @@ func (i *IntervalExpression) SQL() string {
 	if i == nil {
 		return ""
 	}
-	if i.ValueExpr == nil && !stringLiteralNeedsEscape(i.Value) && (i.Qualifier == "" || IntervalQualifierText(i.Qualifier) != "") {
+	if i.YearPrecision == nil && i.ValueExpr == nil && !stringLiteralNeedsEscape(i.Value) && (i.Qualifier == "" || IntervalQualifierText(i.Qualifier) != "") {
 		if i.Qualifier != "" {
 			return "INTERVAL '" + i.Value + "' " + i.Qualifier
 		}
@@ -1230,6 +1244,13 @@ func (i *IntervalExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writeStringLiteral(buf, i.Value)
+	if i.YearPrecision != nil {
+		fmt.Fprintf(buf, " YEAR(%d)", *i.YearPrecision)
+		if i.Qualifier == "YEAR TO MONTH" {
+			buf.WriteString(" TO MONTH")
+		}
+		return
+	}
 	// The qualifier is a known interval qualifier (DAY, YEAR TO MONTH, see
 	// IntervalQualifierText); anything else can only come from a hand-built
 	// AST and is dropped rather than written raw.
@@ -1957,6 +1978,9 @@ func (w *WithClause) writeSQL(buf *bytes.Buffer) {
 	if w.Recursive {
 		buf.WriteString("RECURSIVE ")
 	}
+	if w.ChangeTrackingContext != nil || len(w.XMLNamespaces) > 0 {
+		buf.WriteString(w.SQLServerPrefix(nil))
+	}
 	if w.Declarations != "" {
 		buf.WriteString(w.Declarations)
 		if len(w.CTEs) > 0 {
@@ -2135,7 +2159,9 @@ func (m *MergeStatement) SQL() string {
 		m.With.writeSQL(sb)
 		sb.WriteByte(' ')
 	}
-	sb.WriteString("MERGE INTO ")
+	sb.WriteString("MERGE ")
+	writeDMLTop(sb, m.Top)
+	sb.WriteString("INTO ")
 	sb.WriteString(tableRefSQL(&m.TargetTable))
 	if m.TargetAlias != "" {
 		sb.WriteString(" ")
@@ -2431,6 +2457,10 @@ func writeAssignments(buf *bytes.Buffer, upds []UpdateExpression) {
 			buf.WriteString(", ")
 		}
 		writeColumnRef(buf, upds[i].Column)
+		if w, ok := upds[i].Value.(*WriteExpression); ok {
+			w.writeSQL(buf)
+			continue
+		}
 		buf.WriteByte(' ')
 		op, value := SplitAssignment(upds[i].Value)
 		buf.WriteString(op)
@@ -2691,6 +2721,9 @@ func writeFetch(buf *bytes.Buffer, f *FetchClause) {
 		buf.WriteString(" ROWS")
 	}
 	buf.WriteString(" FETCH ")
+	if f.Approx {
+		buf.WriteString("APPROX ")
+	}
 	buf.WriteString(FetchTypeText(f.FetchType))
 	if f.FetchValue != nil {
 		buf.WriteByte(' ')

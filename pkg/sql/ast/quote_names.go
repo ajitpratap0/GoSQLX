@@ -1250,6 +1250,7 @@ var (
 		"IS DISTINCT FROM", "IS NOT DISTINCT FROM",
 		"IN", "NOT IN", "AGAINST", "DIV", "MOD", "OVERLAPS", "GLOB",
 		"NOT GLOB", "MATCH", "NOT MATCH", "SOUNDS LIKE", "MEMBER OF",
+		"MEMBER", "NOT MEMBER", "SUBMULTISET", "NOT SUBMULTISET", "SUBMULTISET OF", "NOT SUBMULTISET OF", "NOT MEMBER OF", "MULTISET UNION", "MULTISET UNION ALL", "MULTISET UNION DISTINCT",
 	}
 	// columnConstraintKeywords: the constraint kinds columnConstraintSQL
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and

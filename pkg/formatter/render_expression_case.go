@@ -83,6 +83,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
 		copy.Format = c.expr(v.Format)
+		copy.ConversionDefault = c.expr(v.ConversionDefault)
 		if !v.TypeAsString {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}

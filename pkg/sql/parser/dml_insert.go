@@ -103,6 +103,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsSQLServer() && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		hints, err := p.parseTableHints()
+		if err != nil {
+			return nil, err
+		}
+		stmt.EnsureExtras().TableHints = hints
+	}
 	// PostgreSQL: INSERT INTO t AS u [(cols)] ... — the target-table alias.
 	// AS is required (a bare alias is invalid SQL for INSERT), so AS here is
 	// unambiguous and accepted regardless of dialect.

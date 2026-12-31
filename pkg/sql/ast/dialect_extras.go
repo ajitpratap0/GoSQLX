@@ -102,8 +102,10 @@ type StringPieces struct {
 
 // FunctionExtras holds dialect aggregate clauses.
 type FunctionExtras struct {
-	Separator *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
-	Keep      *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
+	OpenXML      []OpenXMLColumn
+	OpenXMLTable Expression    // alternative schema source for OPENXML
+	Separator    *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
+	Keep         *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
 	// All is set for the ALL set quantifier written before the arguments:
 	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
 	All bool

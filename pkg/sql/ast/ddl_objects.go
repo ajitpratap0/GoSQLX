@@ -76,6 +76,9 @@ const (
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
 // It is embedded in CreateTableStatement.
 type CreateTableExtras struct {
+	OfType         Expression // Oracle object table
+	ClusterName    Expression
+	ClusterColumns []Expression
 	// OrReplace is CREATE OR REPLACE TABLE (Snowflake, MariaDB, ClickHouse).
 	OrReplace bool
 	// Kind is the table-kind modifier as written, upper-cased: TEMP,
@@ -182,9 +185,28 @@ type TTLRule struct {
 	Set     []QuerySetting
 }
 
+// FulltextIndexOptions holds the SQL Server key index, optional full-text
+// catalog and change tracking policy.
+type FulltextIndexOptions struct {
+	Key, Catalog   Expression
+	ChangeTracking string
+	Equals         bool
+}
+
+// VectorIndexOptions describes Oracle's graph and partition vector indexes.
+type VectorIndexOptions struct {
+	Organization string
+	Distance     string
+	Accuracy     Expression
+}
+
 // CreateIndexExtras holds the parts of CREATE INDEX beyond the core. It is
 // embedded in CreateIndexStatement.
 type CreateIndexExtras struct {
+	IndexType       Expression            // Oracle domain index
+	IndexParameters Expression            // optional Oracle domain index PARAMETERS literal
+	Fulltext        *FulltextIndexOptions // SQL Server KEY INDEX ... ON ...
+	Vector          *VectorIndexOptions   // Oracle vector organization and search settings
 	// OrReplace is MariaDB CREATE OR REPLACE INDEX.
 	OrReplace bool
 	// Kind is the index kind written before INDEX: FULLTEXT, SPATIAL,
@@ -217,6 +239,8 @@ type CreateIndexExtras struct {
 // ViewExtras holds the CREATE VIEW / CREATE MATERIALIZED VIEW forms beyond
 // the core. It is embedded in both view statements.
 type ViewExtras struct {
+	Duality        bool     // Oracle JSON RELATIONAL DUALITY VIEW
+	DualityActions []string // root table annotations, in source order
 	// OrAlter is SQL Server CREATE OR ALTER VIEW.
 	OrAlter bool
 	// Modifiers are the words written between CREATE [OR REPLACE] and VIEW,
@@ -304,6 +328,7 @@ func TableKindText(s string) string { return keywordOneOf(s, tableKindKeywords) 
 
 // indexKindKeywords are the CREATE INDEX kinds the renderers write.
 var indexKindKeywords = []string{
+	"VECTOR",
 	"FULLTEXT", "SPATIAL", "BITMAP", "CLUSTERED", "NONCLUSTERED",
 	"COLUMNSTORE", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE",
 }
@@ -360,7 +385,7 @@ func (c *CreateTableStatement) HasColumnList() bool {
 	if len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
 		return true
 	}
-	return c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil
+	return c.OfType == nil && c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil
 }
 
 // resetTableOptions releases the expressions held by opts and clears every
@@ -416,6 +441,9 @@ func putExpressions(list []Expression, mode releaseMode) {
 
 // resetCreateTableExtras releases the nodes held by x and clears it.
 func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
+	releaseExpression(x.OfType, mode)
+	releaseExpression(x.ClusterName, mode)
+	putExpressions(x.ClusterColumns, mode)
 	releaseStatement(x.AsQuery, mode)
 	if x.Clone != nil {
 		releaseExpression(x.Clone.Point, mode)
@@ -436,6 +464,15 @@ func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
 // resetCreateIndexExtras releases the nodes held by x and clears it,
 // keeping the slices' backing arrays.
 func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
+	releaseExpression(x.IndexType, mode)
+	releaseExpression(x.IndexParameters, mode)
+	if x.Fulltext != nil {
+		releaseExpression(x.Fulltext.Key, mode)
+		releaseExpression(x.Fulltext.Catalog, mode)
+	}
+	if x.Vector != nil {
+		releaseExpression(x.Vector.Accuracy, mode)
+	}
 	*x = CreateIndexExtras{
 		Include: x.Include[:0],
 		Options: resetTableOptions(x.Options, mode),
@@ -531,6 +568,13 @@ func appendEngineChildren(children []Node, e *TableEngineClauses) []Node {
 // time-travel point, the partition bound, the BigQuery PARTITION BY and
 // CLUSTER BY expressions and the ENGINE clauses.
 func (x *CreateTableExtras) appendChildren(children []Node) []Node {
+	if x.OfType != nil {
+		children = append(children, x.OfType)
+	}
+	if x.ClusterName != nil {
+		children = append(children, x.ClusterName)
+		children = appendExprChildren(children, x.ClusterColumns)
+	}
 	children = appendExprChild(children, x.PartitionExpr)
 	children = appendExprChildren(children, x.ClusterBy)
 	if x.Clone != nil {

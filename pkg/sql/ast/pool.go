@@ -629,6 +629,22 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	switch s := stmt.(type) {
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
+	case *SymmetricKeyStatement:
+		// Name and Protector are inline identifiers.
+		releaseExpression(s.Owner, mode)
+		releaseExpression(s.Password, mode)
+	case *SendStatement:
+		releaseExpression(s.Conversation, mode)
+		releaseExpression(s.MessageType, mode)
+		releaseExpression(s.Body, mode)
+	case *ReceiveStatement:
+		if s.Top != nil {
+			releaseExpression(s.Top.Count, mode)
+		}
+		putExpressions(s.Columns, mode)
+		releaseExpression(s.Queue, mode)
+		releaseExpression(s.Into, mode)
+		releaseExpression(s.Where, mode)
 	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
 		*MaterializedViewLogStatement, *AlterCompileStatement:
 		releaseTypedUtility(s, mode)
@@ -711,6 +727,7 @@ func PutCreateIndexStatement(stmt *CreateIndexStatement) {
 
 	for i := range stmt.Columns {
 		PutExpression(stmt.Columns[i].Expr)
+		PutExpression(stmt.Columns[i].Language)
 		stmt.Columns[i] = IndexColumn{}
 	}
 	stmt.Columns = stmt.Columns[:0]
@@ -857,6 +874,15 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.ContinueIdentity = false
 	stmt.CascadeType = ""
 	stmt.Storage = ""
+	for _, r := range stmt.Partitions {
+		if r.Start != nil {
+			releaseExpression(r.Start, releaseAll)
+		}
+		if r.End != nil {
+			releaseExpression(r.End, releaseAll)
+		}
+	}
+	stmt.Partitions = nil
 	stmt.TableQuotes = nil
 	stmt.tableDots = nil
 

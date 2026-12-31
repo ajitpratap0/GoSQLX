@@ -153,6 +153,9 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		}
 	}
 
+	if err := p.parseOpenXMLColumns(&tableRef); err != nil {
+		return tableRef, err
+	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return tableRef, nil
@@ -179,7 +182,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && p.aliasKeepsAS()
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -362,6 +365,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 	}
 
+	if err := p.parseOpenXMLColumns(&ref); err != nil {
+		return ref, err
+	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return ref, nil
@@ -385,7 +391,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && p.aliasKeepsAS()
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&ref))
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()

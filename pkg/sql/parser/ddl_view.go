@@ -28,7 +28,7 @@ import (
 )
 
 // parseCreateView parses CREATE [OR REPLACE] [TEMPORARY] VIEW statement
-func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStatement, error) {
+func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.CreateViewStatement, error) {
 	stmt := &ast.CreateViewStatement{
 		OrReplace: orReplace,
 		Temporary: temporary,
@@ -132,6 +132,10 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 		)
 	}
 	stmt.Query = query
+	if duality {
+		stmt.Duality = true
+		return stmt, p.parseDualityActions(stmt)
+	}
 
 	// Oracle: WITH READ ONLY [CONSTRAINT name]
 	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "READ" && p.wordAt(2) == "ONLY" {

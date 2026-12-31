@@ -1157,6 +1157,9 @@ func (p *Parser) parseFetchClause() (*ast.FetchClause, error) {
 	// Consume FETCH keyword (already checked by caller)
 	p.advance()
 
+	if p.IsOracle() {
+		fetchClause.Approx = p.takeWords("APPROX")
+	}
 	// Parse FIRST or NEXT
 	if p.isType(models.TokenTypeFirst) {
 		fetchClause.FetchType = "FIRST"

@@ -65,6 +65,9 @@ func OperatorNeedsRetarget(e Expression, target string) bool {
 	case *UnicodeEscapeExpression:
 		return x != nil && target != "postgresql"
 	case *ObjectLiteral:
+		if x != nil && x.JSON {
+			return target != "oracle"
+		}
 		return x != nil && target != "snowflake" && target != "clickhouse"
 	case *ODBCEscape:
 		return x != nil && target != "mysql" && target != "mariadb"

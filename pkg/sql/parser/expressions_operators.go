@@ -96,6 +96,11 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		return p.parseComparisonOperatorSuffix(left, afterComparison)
 	}
 
+	if p.IsOracle() {
+		if next, ok, err := p.oracleCollectionSuffix(left); ok {
+			return next, suffixPredicate, err
+		}
+	}
 	// Check for NOT prefix for BETWEEN, LIKE, IN operators
 	notPrefix := false
 	if p.isType(models.TokenTypeNot) && p.notOperatorFollows() {

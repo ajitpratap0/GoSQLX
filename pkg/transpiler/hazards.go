@@ -766,6 +766,11 @@ var (
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos models.Location) {
 	if w.translate {
+		if w.from != w.to && (w.from == dSQLServer || w.from == dOracle) && v.CanAddr() && v.Addr().CanInterface() {
+			if name := w.vendorConstruct(v.Addr().Interface()); name != "" {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: name, Pos: pos, Target: w.to})
+			}
+		}
 		w.visitSource(t, v)
 		return
 	}
@@ -1611,7 +1616,9 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	// target, including the source dialect itself: written back as an
 	// identifier it would become a column.
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
-	if !full && !stringDoubleQuotes(from) {
+	// The source walk also checks vendor-only syntax for targets without
+	// a hazard table. Keep rewrites off for those targets.
+	if !full && !stringDoubleQuotes(from) && (from == to || from != dSQLServer && from != dOracle) {
 		return nil
 	}
 	if full && from == dOracle {

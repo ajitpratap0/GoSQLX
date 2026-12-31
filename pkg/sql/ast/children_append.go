@@ -154,11 +154,7 @@ func appendChildren(dst []Node, n Node) []Node {
 		return dst
 
 	case *WithClause:
-		for _, cte := range t.CTEs {
-			dst = append(dst, cte)
-		}
-		return dst
-
+		return t.appendChildren(dst)
 	case *CommonTableExpr:
 		if t.Statement != nil {
 			dst = append(dst, t.Statement)
@@ -248,6 +244,9 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
+		if t.ConversionDefault != nil {
+			dst = append(dst, t.ConversionDefault)
+		}
 		if t.Format != nil {
 			dst = append(dst, t.Format)
 		}

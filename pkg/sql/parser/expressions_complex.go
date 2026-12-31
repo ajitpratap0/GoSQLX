@@ -191,6 +191,15 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	var fallback ast.Expression
+	if p.IsOracle() && !try && p.matchType(models.TokenTypeDefault) {
+		if fallback, err = p.parseExpression(); err != nil {
+			return nil, err
+		}
+		if !p.takeWords("ON", "CONVERSION", "ERROR") {
+			return nil, p.expectedError("ON CONVERSION ERROR")
+		}
+	}
 	// BigQuery CAST(expr AS type FORMAT fmt).
 	var format ast.Expression
 	if p.dialectTyped == dialect.BigQuery && p.isUnquotedWord("FORMAT") {
@@ -207,10 +216,11 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	p.advance() // Consume )
 
 	return &ast.CastExpression{
-		Expr:   expr,
-		Type:   dataType,
-		Try:    try,
-		Format: format,
+		Expr:              expr,
+		Type:              dataType,
+		Try:               try,
+		ConversionDefault: fallback,
+		Format:            format,
 	}, nil
 }
 
@@ -239,6 +249,9 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	if p.isStringLiteral() {
 		value := p.currentToken.Token.Value
 		p.advance()
+		if p.IsOracle() && p.isUnquotedWord("YEAR") && p.peekTypeAt(1) == models.TokenTypeLParen {
+			return p.parseOracleYearInterval(value)
+		}
 		return &ast.IntervalExpression{Value: value, Qualifier: p.parseIntervalQualifier()}, nil
 	}
 

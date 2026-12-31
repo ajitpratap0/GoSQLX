@@ -398,7 +398,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	}
 	bareReserved := q == 0 && p.isBareReservedWord()
 	p.advance()
-	for p.isType(models.TokenTypePeriod) {
+	for p.isType(models.TokenTypePeriod) && !p.isWriteSuffix() {
 		p.advance() // Consume .
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name after .")
@@ -453,6 +453,17 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 		col, err := p.parseAssignmentTarget()
 		if err != nil {
 			return nil, err
+		}
+		if context == "SET" && p.isWriteSuffix() {
+			write, err := p.parseSQLServerWrite(col)
+			if err != nil {
+				return nil, err
+			}
+			updates = append(updates, write)
+			if !p.matchType(models.TokenTypeComma) {
+				return updates, nil
+			}
+			continue
 		}
 		compound, err := p.parseAssignmentOperator()
 		if err != nil {

@@ -160,6 +160,7 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 		return
 	}
 	writeQualifiedNameDots(buf, i.TableName, i.extrasRO().TableNameQuote, i.TableNameDots())
+	writeTableHints(buf, i.extrasRO().TableHints, false)
 	if x := i.extrasRO(); x.TableAlias != "" {
 		if x.TableAliasBare {
 			buf.WriteByte(' ')

@@ -131,15 +131,21 @@ func (a AnyAllExpression) Children() []Node {
 //
 // Predicate is the canonical upper-case keyword phrase after IS [NOT].
 type IsPredicateExpression struct {
-	Expr      Expression
-	Not       bool
-	Predicate string
-	Pos       models.Location // Source position of the IS keyword
+	TypeNames      []Expression // Oracle IS OF (TYPE t, ...)
+	TypeKeyword    bool
+	TypeBeforeList bool // IS OF TYPE (t) rather than IS OF (TYPE t)
+	Expr           Expression
+	Not            bool
+	Predicate      string
+	Pos            models.Location // Source position of the IS keyword
 }
 
 func (i *IsPredicateExpression) expressionNode()     {}
 func (i IsPredicateExpression) TokenLiteral() string { return "IS" }
 func (i IsPredicateExpression) Children() []Node {
+	if len(i.TypeNames) > 0 {
+		return appendExprChildren([]Node{i.Expr}, i.TypeNames)
+	}
 	if i.Expr == nil {
 		return nil
 	}

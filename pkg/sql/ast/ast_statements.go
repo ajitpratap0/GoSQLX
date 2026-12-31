@@ -705,6 +705,23 @@ func (c *CreateIndexStatement) statementNode()      {}
 func (c CreateIndexStatement) TokenLiteral() string { return "CREATE INDEX" }
 func (c CreateIndexStatement) Children() []Node {
 	children := make([]Node, 0)
+	if c.IndexType != nil {
+		children = append(children, c.IndexType)
+	}
+	if c.IndexParameters != nil {
+		children = append(children, c.IndexParameters)
+	}
+	if x := c.Fulltext; x != nil {
+		if x.Key != nil {
+			children = append(children, x.Key)
+		}
+		if x.Catalog != nil {
+			children = append(children, x.Catalog)
+		}
+	}
+	if c.Vector != nil && c.Vector.Accuracy != nil {
+		children = append(children, c.Vector.Accuracy)
+	}
 	for i := range c.Columns {
 		children = append(children, &c.Columns[i])
 	}
@@ -721,6 +738,7 @@ func (c CreateIndexStatement) Children() []Node {
 //	WHEN NOT MATCHED THEN INSERT
 //	WHEN NOT MATCHED BY SOURCE THEN UPDATE/DELETE
 type MergeStatement struct {
+	Top *TopClause
 	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
 	// Server); nil when there is none.
 	With        *WithClause
@@ -767,6 +785,9 @@ func (m *MergeStatement) childrenInPlace() []Node {
 	children := make([]Node, 0, n)
 	if m.With != nil {
 		children = append(children, m.With)
+	}
+	if m.Top != nil {
+		children = append(children, m.Top)
 	}
 	children = append(children, &m.TargetTable, &m.SourceTable)
 	if m.OnCondition != nil {
@@ -1015,6 +1036,7 @@ func (d DropStatement) Children() []Node     { return nil }
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 type TruncateStatement struct {
+	Partitions       []PartitionRange
 	Pos              models.Location // Source position of the TRUNCATE keyword (1-based line and column)
 	Tables           []string        // Table names to truncate
 	RestartIdentity  bool            // RESTART IDENTITY - reset sequences
@@ -1036,7 +1058,18 @@ type TruncateStatement struct {
 
 func (t *TruncateStatement) statementNode()      {}
 func (t TruncateStatement) TokenLiteral() string { return "TRUNCATE TABLE" }
-func (t TruncateStatement) Children() []Node     { return nil }
+func (t TruncateStatement) Children() []Node {
+	var out []Node
+	for _, r := range t.Partitions {
+		if r.Start != nil {
+			out = append(out, r.Start)
+		}
+		if r.End != nil {
+			out = append(out, r.End)
+		}
+	}
+	return out
+}
 
 // PragmaStatement represents a SQLite PRAGMA statement.
 // Examples: PRAGMA table_info(users), PRAGMA journal_mode = WAL, PRAGMA integrity_check

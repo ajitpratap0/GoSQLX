@@ -32,6 +32,8 @@ type part struct {
 	// quoted is set inside a quoted name. The stand-in then needs its quotes:
 	// a formatter drops those of a plain name.
 	quoted bool
+	// double is set inside double quotes.
+	double bool
 }
 
 // Template keeps all source offsets in bytes. Only the stand-ins change during
@@ -59,16 +61,17 @@ type frame struct {
 	hidden bool
 }
 
-// The patterns are compiled on first use: programs that never read a template
-// do not pay for them at start-up.
-var (
-	loopCondition = lazyPattern(`\bloop\s*\.`)
-	loopEdge      = lazyPattern(`\bloop\s*\.\s*(first|last)\b`)
-	endRaw        = lazyPattern(`\{%[-+]?\s*endraw\s*[-+]?%\}`)
-)
+// patterns are compiled on first use: programs that never read a template do
+// not pay for them at start-up (TestInitHeapBudget).
+var patterns struct {
+	once                            sync.Once
+	loopCondition, loopEdge, endRaw *regexp.Regexp
+}
 
-func lazyPattern(expr string) func() *regexp.Regexp {
-	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+func compilePatterns() {
+	patterns.loopCondition = regexp.MustCompile(`\bloop\s*\.`)
+	patterns.loopEdge = regexp.MustCompile(`\bloop\s*\.\s*(first|last)\b`)
+	patterns.endRaw = regexp.MustCompile(`\{%[-+]?\s*endraw\s*[-+]?%\}`)
 }
 
 // Parse scans SQL and Jinja together. In particular, a quote inside a Jinja
@@ -78,6 +81,7 @@ func Parse(src string) (*Template, error) {
 	if !strings.Contains(src, "{") {
 		return t, nil
 	}
+	patterns.once.Do(compilePatterns)
 	scan := scanner{Template: t, atStart: true}
 	var quote string
 	bom := len(src) - len(strings.TrimPrefix(src, "\ufeff"))
@@ -93,8 +97,9 @@ func Parse(src string) (*Template, error) {
 			switch {
 			case quote != "":
 				p.role = text
+				p.double = quote == `"`
 				p.quoted = quote == `"` || quote == "`"
-			case src[i+1] == '{' && !loopEdge().MatchString(body):
+			case src[i+1] == '{' && !patterns.loopEdge.MatchString(body):
 				p.expr = true
 				p.start -= len(suffixWord(src[max(bom, t.lastEnd()):p.start]))
 				p.end += len(prefixWord(src[p.end:]))
@@ -168,7 +173,7 @@ func (s *scanner) tag(p *part, body string) {
 	tag := tagName(body)
 	switch tag {
 	case "raw":
-		if match := endRaw().FindStringIndex(s.src[p.end:]); match != nil {
+		if match := patterns.endRaw.FindStringIndex(s.src[p.end:]); match != nil {
 			p.end += match[1]
 		}
 		return
@@ -179,7 +184,7 @@ func (s *scanner) tag(p *part, body string) {
 		n := len(s.stack)
 		s.stack = append(s.stack, frame{
 			hidden: n > 0 && s.stack[n-1].masked(), tag: tag, index: len(s.parts), branch: -1, atStart: s.atStart,
-			opaque: tag != "for" && (tag != "if" || loopCondition().MatchString(body)),
+			opaque: tag != "for" && (tag != "if" || patterns.loopCondition.MatchString(body)),
 		})
 		return
 	}

@@ -199,6 +199,9 @@ func (t *Template) Restore(out string) (string, error) {
 	}
 	src, dst := neighbors(t.sql, before), neighbors(out, spans)
 	out, spans = t.dropInserted(out, before, spans)
+	if out, err = t.keepQuotes(out, spans); err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	cursor := 0
 	for i, p := range t.parts {
@@ -260,6 +263,35 @@ func (t *Template) dropInserted(out string, before, after []span) (string, []spa
 	}
 	b.WriteString(out[cursor:])
 	return b.String(), moved
+}
+
+// keepQuotes puts back the double quotes of a string that a formatter wrote
+// in single quotes (MySQL, BigQuery): the text of a construct in it can hold
+// a single quote.
+func (t *Template) keepQuotes(out string, spans []span) (string, error) {
+	var b []byte
+	for i, p := range t.parts {
+		if !p.double {
+			continue
+		}
+		open := strings.LastIndexAny(out[:spans[i].start], `'"`)
+		end := strings.IndexAny(out[spans[i].end:], `'"`) + spans[i].end
+		if open < 0 || end < spans[i].end || out[open] != '\'' {
+			continue
+		}
+		if out[end] != '\'' || open > 0 && (out[open-1] == '\\' || out[open-1] == '\'') ||
+			out[end-1] == '\\' || end+1 < len(out) && out[end+1] == '\'' {
+			return "", fmt.Errorf("quotes around Jinja construct %d changed", i+1)
+		}
+		if b == nil {
+			b = []byte(out)
+		}
+		b[open], b[end] = '"', '"'
+	}
+	if b == nil {
+		return out, nil
+	}
+	return string(b), nil
 }
 
 func optional(word string) bool {

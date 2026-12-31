@@ -143,6 +143,12 @@ func TestJinjaKeepsSQL(t *testing.T) {
 			}
 		}
 	}
+	const quotes = `SELECT "{{ a }}", "x {{ b }} y {{ c }}", '{{ d }}' FROM t`
+	for _, d := range []keywords.SQLDialect{"bigquery", "mysql"} {
+		if out, err := FormatWithDialect(quotes, FormatOptions{Jinja: true}, d); err != nil || squash(out) != squash(quotes) {
+			t.Errorf("%s: %q, %v", d, out, err)
+		}
+	}
 	const brackets = "SELECT [{{ x }}], [a_{{ x }}] FROM t"
 	if out, err := FormatWithDialect(brackets, FormatOptions{Jinja: true}, "sqlserver"); err != nil || squash(out) != squash(brackets) {
 		t.Errorf("%q, %v", out, err)

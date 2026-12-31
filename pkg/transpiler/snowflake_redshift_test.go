@@ -73,6 +73,11 @@ func TestSnowflakeRedshiftNamedRefusals(t *testing.T) {
 		{"redshift", "ALTER DATASHARE ds ADD TABLE public.t", "ALTER DATASHARE"},
 		{"redshift", "DROP DATASHARE ds", "DROP DATASHARE"},
 		{"redshift", "CREATE GROUP g WITH USER u", "CREATE GROUP"},
+		{"redshift", "DETACH RLS POLICY p ON TABLE t, u FROM bob, ROLE r, PUBLIC", "DETACH RLS POLICY"},
+		{"redshift", "DETACH MASKING POLICY p ON t (a) FROM ROLE r", "DETACH MASKING POLICY"},
+		{"redshift", "ALTER DATASHARE d ADD FUNCTION f(int)", "ALTER DATASHARE"},
+		{"redshift", "GRANT USAGE ON DATASHARE d TO ACCOUNT '123' VIA DATA CATALOG", "GRANT DATASHARE"},
+		{"redshift", "CREATE GROUP g", "CREATE GROUP"},
 		{"redshift", "CANCEL 123", "CANCEL"},
 		{"redshift", "USE db", "USE"},
 	} {

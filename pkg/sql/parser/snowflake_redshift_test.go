@@ -203,6 +203,10 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"ALTER DATASHARE ds ADD ALL TABLES IN SCHEMA public",
 		"ALTER DATASHARE ds SET PUBLICACCESSIBLE FALSE",
 		"ATTACH MASKING POLICY p ON t (a) TO PUBLIC PRIORITY 10",
+		"DETACH MASKING POLICY p ON t (a) FROM ROLE r",
+		"DETACH RLS POLICY p ON TABLE t, u FROM user, ROLE r, PUBLIC",
+		"ALTER DATASHARE d ADD FUNCTION f(int)",
+		"ALTER TABLE t ROW LEVEL SECURITY ON FOR DATASHARES",
 		"CANCEL 123 'cancelled'",
 	} {
 		for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLite} {
@@ -291,5 +295,44 @@ func TestRedshiftMaskingIfNotExists(t *testing.T) {
 	p := warehouseTree[*ast.RedshiftPolicyStatement](t, "redshift", "CREATE MASKING POLICY IF NOT EXISTS p WITH (a INT) USING (a + 1)")
 	if !p.IfNotExists || p.Name.Name != "p" || p.Using == nil {
 		t.Fatal(p.SQL())
+	}
+}
+
+func TestRedshiftAdministrativeForms(t *testing.T) {
+	const rs = keywords.DialectRedshift
+	g := warehouseTree[*ast.CreateGroupStatement](t, rs, "CREATE GROUP g USER a, b")
+	if g.With || len(g.Users) != 2 {
+		t.Fatal(g.SQL())
+	}
+	if len(warehouseTree[*ast.CreateGroupStatement](t, rs, "CREATE GROUP g").Users) != 0 {
+		t.Fatal("unexpected members")
+	}
+	share := warehouseTree[*ast.DatashareStatement](t, rs, "CREATE DATASHARE d PUBLICACCESSIBLE = TRUE MANAGEDBY ADX")
+	if share.Set || !share.Equals || !share.ManagedByADX || share.PublicAccessible == nil || !*share.PublicAccessible {
+		t.Fatal(share.SQL())
+	}
+	inc := warehouseTree[*ast.DatashareStatement](t, rs, "ALTER DATASHARE d SET INCLUDENEW FALSE FOR SCHEMA s")
+	if inc.IncludeNew == nil || *inc.IncludeNew || inc.Schema.Name != "s" {
+		t.Fatal(inc.SQL())
+	}
+	fn := warehouseTree[*ast.DatashareStatement](t, rs, "ALTER DATASHARE d ADD FUNCTION f(int), s.g()")
+	if len(fn.Functions) != 2 || len(fn.Functions[0].Types) != 1 || len(fn.Children()) != 3 {
+		t.Fatal(fn.SQL())
+	}
+	policy := warehouseTree[*ast.RedshiftPolicyStatement](t, rs, "CREATE RLS POLICY p WITH (a INT) AS t USING (t.a = 1)")
+	if policy.Alias.Name != "t" || policy.Using == nil {
+		t.Fatal(policy.SQL())
+	}
+	detach := warehouseTree[*ast.RedshiftPolicyStatement](t, rs, "DETACH RLS POLICY p ON TABLE t, u FROM user, ROLE r, PUBLIC")
+	if !detach.Detach || !detach.TableKeyword || len(detach.MoreTables) != 1 || len(detach.MorePrincipals) != 2 || detach.MorePrincipals[1].Kind != "PUBLIC" || len(detach.Children()) != 5 {
+		t.Fatal(detach.SQL())
+	}
+	rls := warehouseTree[*ast.AlterStatement](t, rs, "ALTER TABLE t ROW LEVEL SECURITY ON CONJUNCTION TYPE OR FOR DATASHARES").Operation.(*ast.AlterTableOperation)
+	if !rls.ForDatashares || rls.Conjunction != "OR" {
+		t.Fatal("missing row security options")
+	}
+	parts := warehouseTree[*ast.AlterStatement](t, rs, "ALTER TABLE t ADD PARTITION (a = 1) LOCATION 's3://b/1' PARTITION (a = 2) LOCATION 's3://b/2'").Operation.(*ast.AlterTableOperation)
+	if len(parts.MorePartitions) != 1 || parts.MorePartitions[0].Location != "s3://b/2" || len(parts.Children()) != 2 {
+		t.Fatal("missing partition")
 	}
 }

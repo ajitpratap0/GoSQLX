@@ -163,6 +163,9 @@ type AlterOperation interface {
 
 // AlterTableOperation represents operations that can be performed on a table
 type AlterTableOperation struct {
+	MorePartitions   []ExternalPartition
+	Conjunction      string // Redshift RLS conjunction type (AND or OR)
+	ForDatashares    bool
 	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
 	PartitionValues  []Expression // Redshift external table partition assignments
 	Location         string       // LOCATION of an external partition
@@ -289,6 +292,11 @@ func (a AlterTableOperation) Children() []Node {
 	var children []Node
 	for _, v := range a.PartitionValues {
 		children = append(children, v)
+	}
+	for _, part := range a.MorePartitions {
+		for _, v := range part.Values {
+			children = append(children, v)
+		}
 	}
 	if a.ColumnDef != nil {
 		children = append(children, a.ColumnDef)

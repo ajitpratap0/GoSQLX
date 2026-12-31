@@ -825,7 +825,7 @@ func (w *hazardWalk) checkWarehouseSyntax(node any, pos models.Location) {
 	case *ast.CancelStatement:
 		name = "Redshift CANCEL"
 	case *ast.CreateGroupStatement:
-		name = "Redshift CREATE GROUP WITH USER"
+		name = "Redshift CREATE GROUP"
 	case *ast.UseStatement:
 		if w.from == dRedshift && !mysqlFamily(w.to) && w.to != dSQLServer && w.to != dSnowflake && w.to != dClickHouse {
 			name = "Redshift USE"

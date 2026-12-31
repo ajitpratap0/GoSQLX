@@ -47,7 +47,7 @@ func (p *Parser) redshiftStatement() (ast.Statement, error) {
 			s.Message = msg
 		}
 		return s, nil
-	case p.isType(models.TokenTypeCreate), p.isUnquotedWord("ATTACH"):
+	case p.isType(models.TokenTypeCreate), p.isUnquotedWord("ATTACH"), p.isUnquotedWord("DETACH"):
 		if (p.peekValueIs(1, "MASKING") || p.peekValueIs(1, "RLS")) && p.peekValueIs(2, "POLICY") {
 			return p.redshiftPolicy()
 		}
@@ -55,14 +55,18 @@ func (p *Parser) redshiftStatement() (ast.Statement, error) {
 			p.advance()
 			p.advance()
 			group, ok := p.decodeObjectName()
-			if !ok || !p.acceptWords("WITH", "USER") {
-				return nil, p.expectedError("group WITH USER")
-			}
-			users, ok := p.decodeObjectNames()
 			if !ok {
-				return nil, p.expectedError("user name")
+				return nil, p.expectedError("group name")
 			}
-			return &ast.CreateGroupStatement{Name: group, Users: users}, nil
+			s := &ast.CreateGroupStatement{Name: group, With: p.acceptWords("WITH")}
+			if p.acceptWords("USER") {
+				if s.Users, ok = p.decodeObjectNames(); !ok {
+					return nil, p.expectedError("user name")
+				}
+			} else if s.With {
+				return nil, p.expectedError("USER after WITH")
+			}
+			return s, nil
 		}
 		if !p.isType(models.TokenTypeCreate) {
 			return nil, nil
@@ -81,18 +85,18 @@ func (p *Parser) redshiftStatement() (ast.Statement, error) {
 }
 
 func (p *Parser) redshiftPolicy() (ast.Statement, error) {
-	s := &ast.RedshiftPolicyStatement{Attach: p.isUnquotedWord("ATTACH"), Kind: p.wordAt(1)}
+	s := &ast.RedshiftPolicyStatement{Detach: p.isUnquotedWord("DETACH"), Attach: p.isUnquotedWord("ATTACH"), Kind: p.wordAt(1)}
 	p.advance()
 	p.advance()
 	p.advance()
 	var ok bool
-	if !s.Attach && s.Kind == "MASKING" {
+	if !s.Attach && !s.Detach && s.Kind == "MASKING" {
 		s.IfNotExists = p.acceptWords("IF", "NOT", "EXISTS")
 	}
 	if s.Name, ok = p.decodeObjectName(); !ok {
 		return nil, p.expectedError("policy name")
 	}
-	if !s.Attach {
+	if !s.Attach && !s.Detach {
 		if p.acceptWords("WITH") {
 			params, err := p.parseTypedParameters()
 			if err != nil {
@@ -104,6 +108,11 @@ func (p *Parser) redshiftPolicy() (ast.Statement, error) {
 			s.Parameters = params
 		} else if s.Kind == "MASKING" {
 			return nil, p.expectedError("WITH")
+		}
+		if s.Kind == "RLS" && p.acceptWords("AS") {
+			if s.Alias, ok = p.decodeObjectName(); !ok {
+				return nil, p.expectedError("policy alias")
+			}
 		}
 		if !p.acceptWords("USING") || !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("USING (expression)")
@@ -123,33 +132,56 @@ func (p *Parser) redshiftPolicy() (ast.Statement, error) {
 	if !p.acceptWords("ON") {
 		return nil, p.expectedError("ON")
 	}
+	s.TableKeyword = s.Kind == "RLS" && p.acceptWords("TABLE")
 	if s.Table, ok = p.decodeObjectName(); !ok {
 		return nil, p.expectedError("table name")
+	}
+	if s.Kind == "RLS" && p.isType(models.TokenTypeComma) {
+		p.advance()
+		if s.MoreTables, ok = p.decodeObjectNames(); !ok {
+			return nil, p.expectedError("table name")
+		}
 	}
 	if s.Kind == "MASKING" {
 		if s.Columns, ok = p.decodeParenNames(); !ok {
 			return nil, p.expectedError("masked column list")
 		}
-		if p.acceptWords("USING") {
+		if !s.Detach && p.acceptWords("USING") {
 			if s.Inputs, ok = p.decodeParenNames(); !ok {
 				return nil, p.expectedError("input columns")
 			}
 		}
 	}
-	if !p.acceptWords("TO") {
-		return nil, p.expectedError("TO")
+	preposition := "TO"
+	if s.Detach {
+		preposition = "FROM"
 	}
-	if p.acceptWords("PUBLIC") {
-		s.PrincipalKind = "PUBLIC"
-	} else {
-		if p.acceptWords("ROLE") {
-			s.PrincipalKind = "ROLE"
-		}
-		if s.Principal, ok = p.decodeObjectName(); !ok {
-			return nil, p.expectedError("user or role")
-		}
+	if !p.acceptWords(preposition) {
+		return nil, p.expectedError(preposition)
 	}
-	if s.Kind == "MASKING" && p.acceptWords("PRIORITY") {
+	for i := 0; ; i++ {
+		var principal ast.RedshiftPrincipal
+		if p.acceptWords("PUBLIC") {
+			principal.Kind = "PUBLIC"
+		} else {
+			if p.acceptWords("ROLE") {
+				principal.Kind = "ROLE"
+			}
+			if principal.Name, ok = p.decodeObjectName(); !ok {
+				return nil, p.expectedError("user or role")
+			}
+		}
+		if i == 0 {
+			s.PrincipalKind, s.Principal = principal.Kind, principal.Name
+		} else {
+			s.MorePrincipals = append(s.MorePrincipals, principal)
+		}
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance()
+	}
+	if !s.Detach && s.Kind == "MASKING" && p.acceptWords("PRIORITY") {
 		if !p.isType(models.TokenTypeNumber) || !isDecimalDigitString(p.currentToken.Token.Value) {
 			return nil, p.expectedError("priority number")
 		}
@@ -190,14 +222,36 @@ func (p *Parser) redshiftDatashare() (ast.Statement, error) {
 			return nil, err
 		}
 		s.Recipient = value
+		if s.Verb == "GRANT" && s.RecipientKind == "ACCOUNT" {
+			s.ViaDataCatalog = p.acceptWords("VIA", "DATA", "CATALOG")
+		}
 	case s.Verb == "DROP":
-	case p.acceptWords("SET", "PUBLICACCESSIBLE"):
+	case p.isUnquotedWord("SET") || s.Verb == "CREATE" && p.isUnquotedWord("PUBLICACCESSIBLE"):
+		s.Set = p.acceptWords("SET")
+		include := s.Verb == "ALTER" && p.acceptWords("INCLUDENEW")
+		if !include && !p.acceptWords("PUBLICACCESSIBLE") {
+			return nil, p.expectedError("datashare setting")
+		}
+		if p.tokenIsEq(p.currentPos) {
+			s.Equals = true
+			p.advance()
+		}
 		flag := p.isUnquotedWord("TRUE")
 		if !flag && !p.isUnquotedWord("FALSE") {
 			return nil, p.expectedError("TRUE or FALSE")
 		}
-		s.PublicAccessible = &flag
 		p.advance()
+		if include {
+			s.IncludeNew = &flag
+			if !p.acceptWords("FOR", "SCHEMA") {
+				return nil, p.expectedError("FOR SCHEMA")
+			}
+			if s.Schema, ok = p.decodeObjectName(); !ok {
+				return nil, p.expectedError("schema name")
+			}
+		} else {
+			s.PublicAccessible = &flag
+		}
 	case s.Verb == "ALTER":
 		s.Action = p.wordAt(0)
 		if s.Action != "ADD" && s.Action != "REMOVE" {
@@ -206,6 +260,11 @@ func (p *Parser) redshiftDatashare() (ast.Statement, error) {
 		p.advance()
 		if p.acceptWords("ALL", "TABLES", "IN", "SCHEMA") {
 			s.ObjectKind = "ALL TABLES IN SCHEMA"
+		} else if p.acceptWords("ALL", "FUNCTIONS", "IN", "SCHEMA") {
+			s.ObjectKind = "ALL FUNCTIONS IN SCHEMA"
+		} else if p.acceptWords("FUNCTION") {
+			s.ObjectKind = "FUNCTION"
+			return p.redshiftShareFunctions(s)
 		} else {
 			s.ObjectKind = p.wordAt(0)
 			if s.ObjectKind != "SCHEMA" && s.ObjectKind != "TABLE" {
@@ -217,7 +276,43 @@ func (p *Parser) redshiftDatashare() (ast.Statement, error) {
 			return nil, p.expectedError("datashare object name")
 		}
 	}
+	if s.Verb == "CREATE" {
+		s.ManagedByADX = p.acceptWords("MANAGEDBY", "ADX")
+	}
 	return s, nil
+}
+
+func (p *Parser) redshiftShareFunctions(s *ast.DatashareStatement) (ast.Statement, error) {
+	for {
+		n, ok := p.decodeObjectName()
+		if !ok || !p.isType(models.TokenTypeLParen) {
+			return nil, p.expectedError("function name and signature")
+		}
+		p.advance()
+		fn := ast.DatashareFunction{Name: n}
+		if !p.isType(models.TokenTypeRParen) {
+			for {
+				typ, err := p.parseDataType()
+				if err != nil {
+					return nil, err
+				}
+				fn.Types = append(fn.Types, typ)
+				if !p.isType(models.TokenTypeComma) {
+					break
+				}
+				p.advance()
+			}
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(") after signature")
+		}
+		p.advance()
+		s.Functions = append(s.Functions, fn)
+		if !p.isType(models.TokenTypeComma) {
+			return s, nil
+		}
+		p.advance()
+	}
 }
 
 // isSuperPath permits field selection after subscripting a SUPER value.
@@ -259,6 +354,14 @@ func (p *Parser) redshiftTableAction(op *ast.AlterTableOperation, word string) (
 		op.Type = ast.AlterTableOther
 		op.Keyword = "ROW LEVEL SECURITY " + p.wordAt(0)
 		p.advance()
+		if p.acceptWords("CONJUNCTION", "TYPE") {
+			if !p.isUnquotedWord("AND") && !p.isUnquotedWord("OR") {
+				return nil, p.expectedError("AND or OR")
+			}
+			op.Conjunction = p.wordAt(0)
+			p.advance()
+		}
+		op.ForDatashares = p.acceptWords("FOR", "DATASHARES")
 		return op, nil
 	}
 	if p.isUnquotedWord("IF") {
@@ -270,21 +373,26 @@ func (p *Parser) redshiftTableAction(op *ast.AlterTableOperation, word string) (
 		p.advance()
 		p.advance()
 	}
-	p.advance() // PARTITION
-	values, err := p.parseWarehouseAssignments(false)
-	if err != nil {
-		return nil, err
-	}
-	if !p.isUnquotedWord("LOCATION") {
-		return nil, p.expectedError("LOCATION")
-	}
-	p.advance()
-	if !p.isStringLiteral() {
-		return nil, p.expectedError("partition location string")
-	}
 	op.Type = ast.AddExternalPartition
-	op.PartitionValues = values
-	op.Location = p.parseStringLiteral()
+	for {
+		p.advance() // PARTITION
+		values, err := p.parseWarehouseAssignments(false)
+		if err != nil {
+			return nil, err
+		}
+		if !p.acceptWords("LOCATION") || !p.isStringLiteral() {
+			return nil, p.expectedError("LOCATION and partition location string")
+		}
+		location := p.parseStringLiteral()
+		if op.PartitionValues == nil {
+			op.PartitionValues, op.Location = values, location
+		} else {
+			op.MorePartitions = append(op.MorePartitions, ast.ExternalPartition{Values: values, Location: location})
+		}
+		if !p.isUnquotedWord("PARTITION") {
+			break
+		}
+	}
 	return op, nil
 }
 

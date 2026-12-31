@@ -224,8 +224,8 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if !p.atStatementBoundary() {
 		return nil, false, nil
 	}
-	if p.isUnquotedWord("ATTACH") && (p.peekValueIs(1, "RLS") || p.peekValueIs(1, "MASKING")) && p.peekValueIs(2, "POLICY") {
-		return nil, true, p.expectedError("Redshift for ATTACH POLICY")
+	if (p.isUnquotedWord("ATTACH") || p.isUnquotedWord("DETACH")) && (p.peekValueIs(1, "RLS") || p.peekValueIs(1, "MASKING")) && p.peekValueIs(2, "POLICY") {
+		return nil, true, p.expectedError("Redshift for ATTACH or DETACH POLICY")
 	}
 	if p.IsSQLServer() && p.isTSQLLabelAt(p.currentPos) {
 		pos := p.currentLocation()

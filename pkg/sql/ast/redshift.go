@@ -16,8 +16,25 @@ package ast
 
 import "strings"
 
-// RedshiftPolicyStatement defines or attaches an RLS or masking policy.
+// ExternalPartition holds one additional partition in a Redshift ADD list.
+type ExternalPartition struct {
+	Values   []Expression
+	Location string
+}
+
+// RedshiftPrincipal distinguishes a user from a ROLE or PUBLIC.
+type RedshiftPrincipal struct {
+	Kind string
+	Name ObjectName
+}
+
+// RedshiftPolicyStatement defines, attaches or detaches an RLS or masking policy.
 type RedshiftPolicyStatement struct {
+	Detach          bool
+	Alias           ObjectName
+	TableKeyword    bool
+	MoreTables      []ObjectName
+	MorePrincipals  []RedshiftPrincipal
 	IfNotExists     bool
 	Attach          bool
 	Kind            string // RLS or MASKING
@@ -32,6 +49,9 @@ type RedshiftPolicyStatement struct {
 }
 
 func (s *RedshiftPolicyStatement) TokenLiteral() string {
+	if s.Detach {
+		return "DETACH"
+	}
 	if s.Attach {
 		return "ATTACH"
 	}
@@ -43,16 +63,25 @@ func (s *RedshiftPolicyStatement) Children() []Node {
 	for _, p := range s.Parameters {
 		out = append(out, p)
 	}
+	if s.Alias.Name != "" {
+		out = append(out, &s.Alias)
+	}
 	if s.Using != nil {
 		out = append(out, s.Using)
 	}
-	if s.Attach {
+	if s.Attach || s.Detach {
 		out = append(out, &s.Table)
+		out = appendObjectNodes(out, s.MoreTables)
 	}
 	out = appendObjectNodes(out, s.Columns)
 	out = appendObjectNodes(out, s.Inputs)
 	if s.Principal.Name != "" {
 		out = append(out, &s.Principal)
+	}
+	for i := range s.MorePrincipals {
+		if n := &s.MorePrincipals[i].Name; n.Name != "" {
+			out = append(out, n)
+		}
 	}
 	return out
 }
@@ -71,7 +100,7 @@ func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
 		b.WriteString(st.kw("IF NOT EXISTS "))
 	}
 	writeObjectName(&b, s.Name, st)
-	if !s.Attach {
+	if !s.Attach && !s.Detach {
 		if len(s.Parameters) > 0 {
 			b.WriteString(st.kw(" WITH ("))
 			for i, p := range s.Parameters {
@@ -82,13 +111,24 @@ func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
 			}
 			b.WriteByte(')')
 		}
+		if s.Alias.Name != "" {
+			b.WriteString(st.kw(" AS "))
+			writeObjectName(&b, s.Alias, st)
+		}
 		b.WriteString(st.kw(" USING ("))
 		b.WriteString(st.exprText(s.Using))
 		b.WriteByte(')')
 		return b.String()
 	}
 	b.WriteString(st.kw(" ON "))
+	if s.TableKeyword {
+		b.WriteString(st.kw("TABLE "))
+	}
 	writeObjectName(&b, s.Table, st)
+	if len(s.MoreTables) > 0 {
+		b.WriteString(", ")
+		writeObjectNames(&b, s.MoreTables, st)
+	}
 	if len(s.Columns) > 0 {
 		b.WriteString(" (")
 		writeObjectNames(&b, s.Columns, st)
@@ -99,14 +139,15 @@ func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
 		writeObjectNames(&b, s.Inputs, st)
 		b.WriteByte(')')
 	}
-	b.WriteString(st.kw(" TO "))
-	if s.PrincipalKind == "PUBLIC" {
-		b.WriteString(st.kw("PUBLIC"))
+	if s.Detach {
+		b.WriteString(st.kw(" FROM "))
 	} else {
-		if s.PrincipalKind == "ROLE" {
-			b.WriteString(st.kw("ROLE "))
-		}
-		writeObjectName(&b, s.Principal, st)
+		b.WriteString(st.kw(" TO "))
+	}
+	writePrincipal(&b, st, s.PrincipalKind, s.Principal)
+	for _, pr := range s.MorePrincipals {
+		b.WriteString(", ")
+		writePrincipal(&b, st, pr.Kind, pr.Name)
 	}
 	if s.Priority != "" && decimalDigits(s.Priority) {
 		b.WriteString(st.kw(" PRIORITY "))
@@ -115,10 +156,34 @@ func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
 	return b.String()
 }
 
+func writePrincipal(b *strings.Builder, st DDLStyle, kind string, name ObjectName) {
+	if kind == "PUBLIC" {
+		b.WriteString(st.kw("PUBLIC"))
+		return
+	}
+	if kind == "ROLE" {
+		b.WriteString(st.kw("ROLE "))
+	}
+	writeObjectName(b, name, st)
+}
+
+// DatashareFunction identifies one overload by its argument types.
+type DatashareFunction struct {
+	Name  ObjectName
+	Types []string
+}
+
 // DatashareStatement manages a share, its members and access grants.
 type DatashareStatement struct {
 	Verb               string
 	Name               ObjectName
+	Set                bool
+	Equals             bool
+	ManagedByADX       bool
+	IncludeNew         *bool
+	Schema             ObjectName
+	ViaDataCatalog     bool
+	Functions          []DatashareFunction
 	PublicAccessible   *bool
 	Action, ObjectKind string
 	Objects            []ObjectName
@@ -130,6 +195,12 @@ func (s *DatashareStatement) TokenLiteral() string { return KeywordWordsText(s.V
 
 func (s *DatashareStatement) Children() []Node {
 	out := appendObjectNodes([]Node{&s.Name}, s.Objects)
+	if s.Schema.Name != "" {
+		out = append(out, &s.Schema)
+	}
+	for i := range s.Functions {
+		out = append(out, &s.Functions[i].Name)
+	}
 	if s.Recipient != nil {
 		out = append(out, s.Recipient)
 	}
@@ -145,12 +216,28 @@ func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
 	b.WriteString(st.kw(" DATASHARE "))
 	writeObjectName(&b, s.Name, st)
 	switch {
-	case s.PublicAccessible != nil:
-		b.WriteString(st.kw(" SET PUBLICACCESSIBLE "))
-		if *s.PublicAccessible {
-			b.WriteString(st.kw("TRUE"))
+	case s.PublicAccessible != nil || s.IncludeNew != nil:
+		if s.Set {
+			b.WriteString(st.kw(" SET"))
+		}
+		flag := s.PublicAccessible
+		if s.IncludeNew != nil {
+			flag = s.IncludeNew
+			b.WriteString(st.kw(" INCLUDENEW"))
 		} else {
-			b.WriteString(st.kw("FALSE"))
+			b.WriteString(st.kw(" PUBLICACCESSIBLE"))
+		}
+		if s.Equals {
+			b.WriteString(" =")
+		}
+		if *flag {
+			b.WriteString(st.kw(" TRUE"))
+		} else {
+			b.WriteString(st.kw(" FALSE"))
+		}
+		if s.IncludeNew != nil {
+			b.WriteString(st.kw(" FOR SCHEMA "))
+			writeObjectName(&b, s.Schema, st)
 		}
 	case s.Recipient != nil:
 		if s.Verb == "GRANT" {
@@ -160,9 +247,29 @@ func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
 		}
 		b.WriteString(st.kw(KeywordWordsText(s.RecipientKind) + " "))
 		b.WriteString(st.exprText(s.Recipient))
+		if s.ViaDataCatalog {
+			b.WriteString(st.kw(" VIA DATA CATALOG"))
+		}
 	case s.Action != "":
 		b.WriteString(st.kw(" " + KeywordWordsText(s.Action) + " " + KeywordWordsText(s.ObjectKind) + " "))
 		writeObjectNames(&b, s.Objects, st)
+		for i, fn := range s.Functions {
+			if i != 0 {
+				b.WriteString(", ")
+			}
+			writeObjectName(&b, fn.Name, st)
+			b.WriteByte('(')
+			for j, typ := range fn.Types {
+				if j != 0 {
+					b.WriteString(", ")
+				}
+				b.WriteString(QuoteDataType(typ))
+			}
+			b.WriteByte(')')
+		}
+	}
+	if s.ManagedByADX {
+		b.WriteString(st.kw(" MANAGEDBY ADX"))
 	}
 	return b.String()
 }
@@ -170,6 +277,7 @@ func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
 // CreateGroupStatement assigns the initial members of a Redshift group.
 type CreateGroupStatement struct {
 	Name  ObjectName
+	With  bool
 	Users []ObjectName
 }
 
@@ -181,8 +289,13 @@ func (s *CreateGroupStatement) RenderSQL(st DDLStyle) string {
 	var b strings.Builder
 	b.WriteString(st.kw("CREATE GROUP "))
 	writeObjectName(&b, s.Name, st)
-	b.WriteString(st.kw(" WITH USER "))
-	writeObjectNames(&b, s.Users, st)
+	if s.With {
+		b.WriteString(st.kw(" WITH"))
+	}
+	if len(s.Users) > 0 {
+		b.WriteString(st.kw(" USER "))
+		writeObjectNames(&b, s.Users, st)
+	}
 	return b.String()
 }
 

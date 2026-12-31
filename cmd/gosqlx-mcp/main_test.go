@@ -518,3 +518,32 @@ func TestSharedClientIPWarning(t *testing.T) {
 		})
 	}
 }
+
+// Before, every argument but --stdio was ignored and an HTTP server started.
+func TestRun_Arguments(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		want    string
+		wantErr string
+	}{
+		{args: []string{"--help"}, want: "--stdio"},
+		{args: []string{"-h"}, want: "Usage:"},
+		{args: []string{"--version"}, want: "gosqlx-mcp " + gosqlx.Version},
+		{args: []string{"--studio"}, wantErr: `unknown argument "--studio"`},
+		{args: []string{"--stdio", "extra"}, wantErr: `unknown argument "extra"`},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			var out strings.Builder
+			err := run(tc.args, &out)
+			if tc.wantErr == "" && err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("run error = %v, want %q", err, tc.wantErr)
+			}
+			if !strings.Contains(out.String(), tc.want) {
+				t.Errorf("output = %q, want it to contain %q", out.String(), tc.want)
+			}
+		})
+	}
+}

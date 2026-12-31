@@ -32,12 +32,17 @@ Statements the target engine rejects:
 |----|-------------|------------|
 | PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, ClickHouse | Session `SET`, `SHOW`, `DESCRIBE`, `EXPLAIN` options, `LOCK`, engine-specific `GRANT`/`REVOKE` and DDL, `ALTER TABLE` actions, `IF [NOT] EXISTS`, partial and expression indexes, generated and identity columns, `TRUNCATE` options and materialized views the target lacks | Write the statement for the target by hand |
 | the same targets | `MERGE` forms, multi-table `DELETE ... USING`, `WITH` before `UPDATE` or `DELETE`, `SET (a, b) = ...`, `ON CONFLICT ON CONSTRAINT`, `LATERAL`, `TABLESAMPLE`, `TRY_CAST`, `KEEP`, `IGNORE NULLS`, `SIMILAR TO`, `WITHIN GROUP`, compound intervals, and functions such as `MEDIAN`, where the target lacks them | Follow the error's `Hint` |
-| SQL Server | `JOIN ... USING`, `NATURAL JOIN`, row values in `IN` or comparisons | Join with `ON`, compare the columns one by one |
-| MySQL, MariaDB | `FULL OUTER JOIN` | `LEFT JOIN` `UNION ALL` the unmatched right rows |
-| Oracle | A bare name that Oracle reserves, such as `date` or `level` | Quote it in the source, in the case the table has |
+| the same targets | Types the target lacks, such as `ENUM`, `UUID`, `JSONB`, `VARIANT` and `TIMESTAMPTZ`, and functions of one engine, such as SQLite's `strftime` and `datetime`, ClickHouse's `arrayJoin` and `EXTRACT(EPOCH)`. Names of your own types and functions are still copied | Use the target's type or function |
+| SQL Server | `JOIN ... USING`, `NATURAL JOIN`, row values in `IN` or comparisons; `WITH`, or `ORDER BY` without a row limit, inside a subquery | Join with `ON`, compare the columns one by one; move the `WITH` to the top |
+| SQL Server | Built-in functions of the source that SQL Server lacks and that have no exact equivalent, such as `LENGTH`, `LPAD`, `MD5`, Oracle `TO_CHAR`, `JSON_EXTRACT`, `MEDIAN` and `TIMESTAMPDIFF` | Follow the error's `Hint` |
+| ClickHouse | `UNIQUE`, `UPDATE ... FROM` | Write the statement for ClickHouse by hand |
+| MySQL, MariaDB | `FULL OUTER JOIN`; an `INTERVAL` used as a value | `LEFT JOIN` `UNION ALL` the unmatched right rows; add the interval to a date |
+| Oracle | A bare name that Oracle reserves, such as `date` or `level`; `TEXT`; the schema name `public` | Quote the name in the source, in the case the table has; use `VARCHAR(n)`; rename the schema |
+| Oracle | A cast to `BOOLEAN`; `MODIFY COLUMN` | `CASE WHEN x <> 0 THEN 1 ELSE 0 END`; Oracle's `MODIFY` with only the parts that change |
+| SQL Server, Oracle, Snowflake, Redshift | A MySQL or MariaDB `SERIAL` column | Write `BIGINT NOT NULL AUTO_INCREMENT UNIQUE` in the source; for Redshift, write `BIGINT IDENTITY(1,1)` by hand |
 | PostgreSQL | MySQL and MariaDB integer display widths, parenthesized comma joins, `CONVERT` with `CHAR(n)`, `TIME(p)` or `DECIMAL(p, s)`; Oracle `CYCLE` without `USING`; SQLite `time()` and `UNSIGNED` | Use a plain type, `CAST`, explicit `CROSS JOIN` |
 | SQLite | Unparenthesized `DEFAULT` expressions, `ENUM`, `PERSISTENT` generated columns, qualified `*` in function arguments | Parenthesize, or use `TEXT` with a `CHECK` |
-| PostgreSQL, SQLite | Oracle length units such as `VARCHAR2(20 BYTE)` | Add a `CHECK` constraint |
+| PostgreSQL, SQLite | Oracle length units: `CHAR(20 BYTE)`, and for SQLite also `VARCHAR2(20 BYTE)` | Choose a character limit, or add a `CHECK` constraint |
 | Snowflake | MySQL and MariaDB `KEY`, `INDEX`, `FULLTEXT`, `SPATIAL` in `CREATE TABLE`; `NO MINVALUE` in sequences; Oracle `SET UNUSED` | Review the clause, then remove it |
 | BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
 | BigQuery, Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
@@ -50,9 +55,15 @@ Statements the target accepts but reads differently:
 | Engines that skip `NULL` in `GREATEST`/`LEAST` (PostgreSQL, Redshift, SQL Server, ClickHouse) ↔ engines that return `NULL` | A call with a possibly `NULL` argument that cannot be repeated (subquery, parameter), or with more than 8 arguments | Write the `CASE`, or pass `COALESCE(x, 0)` |
 | MySQL, MariaDB → others | `STD`, `STDDEV` or `VARIANCE` quoted, or with a space before the parenthesis | `STDDEV(x)`, or `db.stddev(x)` for your own function |
 | MySQL, MariaDB → PostgreSQL, SQLite, SQL Server, Oracle, Snowflake, ClickHouse; Snowflake → these, MySQL, MariaDB | `SYSDATE()`, which is session time in one and UTC in the other | `NOW()` in MySQL; the target's UTC function from Snowflake |
+| ClickHouse, Snowflake ↔ others | `CONCAT_WS` of values that may be `NULL` | Pass `COALESCE(x, '')`, or write the call for the target |
+| MySQL, MariaDB → others; any → SQL Server, PostgreSQL | `SUBSTR(s, 0)` from MySQL and MariaDB; a negative `SUBSTR` start to SQL Server, or to PostgreSQL when an argument cannot be repeated | Follow the error's `Hint` |
+| any → MySQL, MariaDB | `STDDEV(DISTINCT x)` | Compute it over a `SELECT DISTINCT` subquery |
+| Oracle, Snowflake → SQLite | `TRUNC(x)` when `x` may be a date | Write `DATE(x)` for a date, or `TRUNC(x * 1)` for a number |
 | PostgreSQL → MariaDB, Redshift, BigQuery, and others | `REGEXP_REPLACE` that replaces one match, uses position or occurrence arguments, or group references the target writes differently | Write the call for the target |
 | MySQL ↔ PostgreSQL; SQLite → either | `->` and `->>` with a path where the target takes a key, or the reverse | `d ->> 'a'` in PostgreSQL, `d ->> '$.a'` in MySQL |
 | any → ClickHouse | `LEFT JOIN r ... WHERE r.col IS NULL` | Write the query with `SETTINGS join_use_nulls = 1` |
+| Oracle, BigQuery → ClickHouse | `INSTR` with a start position | `position(s, x, start)` |
+| any → ClickHouse | A correlated subquery that computes with a count, such as `(SELECT COUNT(*) + 1 ...)`, or replaces `NULL` by a value that cannot be repeated | Select the count alone and compute around the subquery |
 | any → SQLite | `TIME`, `TIMESTAMP` or `DATETIME` casts that may hold fractional seconds, time zones or non-ISO text | Cast an ISO literal with whole seconds, cast to `DATE`, or compare the text |
 | SQL Server → any other | `TIMESTAMP` and `ROWVERSION` columns | A binary column that a trigger updates |
 | any → SQL Server | Timestamp precision above 7, Snowflake `TIMESTAMP` without a precision, casts to `TIMESTAMP WITH TIME ZONE` without an offset | Give a precision of 7 or less, or an offset |
@@ -85,7 +96,14 @@ Outside `transpile`:
 - [ ] **Transpile output**: comments are kept, and many constructs are written in the target's spelling. Update snapshots.
   - Optimizer hints and MySQL executable comments become plain comments for another dialect.
   - A bare `DECIMAL` gets the source's default precision: MySQL `DECIMAL` becomes `DECIMAL(10,0)` in PostgreSQL.
+  - SQL Server gets T-SQL functions: `CEIL` becomes `CEILING`, and the one-argument `log(x)` of PostgreSQL and SQLite becomes `LOG10(x)`.
+  - `CONCAT(a, b)` keeps the source's `NULL` result: from MySQL to PostgreSQL it becomes `a || b`, and from PostgreSQL to MySQL its arguments are wrapped in `COALESCE`.
   - `GREATEST`, `LEAST` and `REGEXP_REPLACE` keep the source's `NULL` handling and number of replacements.
+  - From MySQL and MariaDB to PostgreSQL, only `TINYINT(1)` becomes `BOOLEAN`; a plain `TINYINT` becomes `SMALLINT`. Declare flags as `TINYINT(1)` or `BOOLEAN`.
+  - PostgreSQL and Oracle `TIMESTAMP` and SQL Server `DATETIME2` columns become `DATETIME(6)` for MySQL and MariaDB, which keeps the fractional seconds.
+- [ ] **`gosqlx-mcp`** exits with an error on an unknown argument. It used to ignore it and start the HTTP server, so check your MCP client's configuration for misspelled arguments. `--help` and `--version` are new.
+- [ ] **Lint rule L021** (`OR` instead of `IN`) reports each `OR` chain once, so its counts drop. Update lint baselines.
+- [ ] **GitHub Action annotations** keep spaces and other special characters in file names, so they point to the right file.
 - [ ] **`CONNECT BY`** is read and written before `GROUP BY`, as Oracle requires.
 - [ ] **VS Code settings that were ignored now work**: `gosqlx.validation.enable`, `gosqlx.format.indentSize`, `gosqlx.format.uppercaseKeywords` and `gosqlx.performance.collectMetrics`. If you had set `validation.enable` to `false`, diagnostics now disappear.
 

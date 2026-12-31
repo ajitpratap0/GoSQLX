@@ -280,7 +280,7 @@ uses the files at the tag.
    - `performance_baselines.json` (the `version` field only)
    - `python/pyproject.toml`, `__version__` in `python/pygosqlx/__init__.py`,
      and the changes section of `python/README.md`
-   - version notes in `cmd/gosqlx/cmd/doc.go`, `cmd/gosqlx/cmd/root.go` and this
+   - version notes in `cmd/gosqlx/doc.go`, `cmd/gosqlx/cmd/doc.go`, `cmd/gosqlx/cmd/root.go` and this
      file's "Production Status"; the Supported Versions table in `SECURITY.md`
 
    Do **not** bump `doc.go`, `pkg/gosqlx/doc.go`, `docs/*.md` banners or
@@ -353,8 +353,7 @@ Open it right after the tag: until it merges, the README metrics check fails on
 PRs.
 
 1. Pins:
-   - version history in `doc.go`; version banners in `pkg/gosqlx/doc.go` and
-     `cmd/gosqlx/doc.go`
+   - version history in `doc.go`; version banner in `pkg/gosqlx/doc.go`
    - `task docs:metrics` (README block, `docs/*.md` banners, website
      `PROJECT.version`)
    - the version line in `llms.txt`, `examples/README.md`, install pins in

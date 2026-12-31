@@ -42,6 +42,7 @@ func (w *hazardWalk) adapt(stmt ast.Statement, gaps gapScreen) {
 		w.adaptClauses(stmt)
 	}
 	w.adaptStatement(stmt)
+	w.adaptForms(stmt)
 	if gaps.names {
 		w.quoteTargetWords(stmt)
 	}
@@ -49,6 +50,7 @@ func (w *hazardWalk) adapt(stmt ast.Statement, gaps gapScreen) {
 
 // adaptClauses rewrites the clauses of every statement and query in stmt.
 func (w *hazardWalk) adaptClauses(stmt ast.Statement) {
+	forms := w.from != w.to && w.to != dGeneric
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.SelectStatement:
@@ -75,6 +77,9 @@ func (w *hazardWalk) adaptClauses(stmt ast.Statement) {
 				}
 			}
 		}
+		if forms {
+			w.adaptForm(n)
+		}
 		return true
 	})
 }
@@ -91,18 +96,64 @@ func findGaps(sql string, src sourceFeatures, from, to keywords.SQLDialect, pref
 		return gapScreen{}
 	}
 	words := findWords(sql)
-	booleans := lacksBooleans(from, to)
 	windows := to == dSQLServer || to == dOracle
 	return gapScreen{
 		// adaptExpr: function names, IS DISTINCT FROM however the source
 		// spells it (<=>, IS in SQLite, DECODE, EQUAL_NULL), -> and ->>.
-		expressions: booleans || from == dSQLite || strings.Contains(sql, "->") || strings.Contains(sql, "<=>") ||
-			words.has(wordSubstr|wordTrim|wordIf|wordFilter|wordDistinct|wordDecode|wordEqual),
-		// adaptClauses.
-		clauses: booleans || words.has(wordMaterialized) || windows && words.has(wordWindow) ||
-			to == dClickHouse && words.has(wordUpdate|wordDelete),
-		names: src.nonASCII || holdsTargetWord(sql, from, to),
+		expressions: windows || from == dSQLite || strings.Contains(sql, "->") || strings.Contains(sql, "<=>") ||
+			words.has(wordSubstr|wordTrim|wordIf|wordFilter|wordDistinct|wordDecode|wordEqual) ||
+			// adaptShape, for the targets left.
+			words.has(wordBig|wordBool|wordEvery|wordRole|wordNextSet|wordCurrval),
+		// adaptClauses and adaptForm.
+		clauses: windows || words.has(wordMaterialized|wordDuplicate) ||
+			words.has(wordUpdate) && (updatesFrom(from) || to == dClickHouse) ||
+			to == dClickHouse && words.has(wordDelete|wordOffset|wordAll) ||
+			readsJoinedList(from) && !mysqlFamily(to) && words.has(wordJoin) && joinsList(sql) ||
+			mysqlFamily(to) && starAfterComma(sql),
+		names: src.nonASCII || to == dOracle && words.has(wordPublic) || holdsTargetWord(sql, from, to),
 	}
+}
+
+// starAfterComma reports a * that may stand after another select-list item.
+func starAfterComma(sql string) bool {
+	return afterSpace(sql, '*', func(before string) bool { return strings.HasSuffix(before, ",") })
+}
+
+// joinsList reports a ( that may start a joined list of tables.
+func joinsList(sql string) bool {
+	return afterSpace(sql, '(', func(before string) bool {
+		return len(before) >= 4 && hasPrefixFold(before[len(before)-4:], "join")
+	})
+}
+
+// afterSpace reports a byte c where the text before it, without spaces, ends
+// as ends wants or in what may be a comment.
+func afterSpace(sql string, c byte, ends func(before string) bool) bool {
+	comments := strings.Contains(sql, "--") || strings.Contains(sql, "#")
+	for i := 0; ; i++ {
+		k := strings.IndexByte(sql[i:], c)
+		if k < 0 {
+			return false
+		}
+		i += k
+		j := i
+		for j > 0 && isSpaceByte(sql[j-1]) {
+			j--
+		}
+		if comments || j > 0 && sql[j-1] == '/' || ends(sql[:j]) {
+			return true
+		}
+	}
+}
+
+// updatesFrom reports a source whose UPDATE ... FROM adaptUpdateFrom rewrites.
+func updatesFrom(d keywords.SQLDialect) bool {
+	return d == dPostgres || d == dSQLite || d == dSnowflake
+}
+
+// readsJoinedList reports a source where (a, b) can be joined.
+func readsJoinedList(d keywords.SQLDialect) bool {
+	return mysqlFamily(d) || d == dSQLite || d == dGeneric
 }
 
 func trueLiteral() ast.Expression { return &ast.LiteralValue{Value: "TRUE", Type: "bool"} }
@@ -154,6 +205,18 @@ func (w *hazardWalk) adaptCall(f *ast.FunctionCall) ast.Expression {
 		return f
 	}
 	name := strings.ToUpper(f.Name)
+	if w.from != w.to && w.to != dGeneric {
+		e := w.adaptShape(f, name)
+		if e != ast.Expression(f) {
+			return e
+		}
+		if w.to == dSQLServer {
+			if e := w.adaptSQLServerCall(f, strings.ToUpper(f.Name)); e != ast.Expression(f) {
+				return e
+			}
+		}
+		name = strings.ToUpper(f.Name)
+	}
 	plain := f.Over == nil && f.Filter == nil && !f.Distinct
 	switch {
 	case name == "SUBSTRING" && plain:
@@ -365,6 +428,11 @@ func (w *hazardWalk) condition(slot *ast.Expression) {
 	case *ast.Identifier:
 		if x.Name != "*" {
 			*slot = &ast.BinaryExpression{Left: x, Operator: "<>", Right: intLiteral("0"), Pos: x.Pos}
+		}
+	case *ast.CastExpression:
+		switch strings.ToUpper(x.Type) {
+		case "BOOLEAN", "BOOL", "BIT":
+			*slot = &ast.BinaryExpression{Left: x, Operator: "<>", Right: intLiteral("0")}
 		}
 	case *ast.LiteralValue:
 		if strings.EqualFold(x.Type, "bool") || strings.EqualFold(x.Type, "boolean") {

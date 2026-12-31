@@ -546,6 +546,21 @@ var wordFold = func() (t [256]byte) {
 // in more than one way. It scans words
 // lexically, strings and comments included, so it can only over-report.
 func caseMayDiffer(out string, words map[string][]string) bool {
+	// The words the source spells more than one way, found in one pass: a
+	// word repeated n times in both texts would otherwise cost n*n compares.
+	// Nil, so free, in the usual case.
+	var mixed map[string]bool
+	for k, spellings := range words {
+		for _, s := range spellings[1:] {
+			if s != spellings[0] {
+				if mixed == nil {
+					mixed = make(map[string]bool)
+				}
+				mixed[k] = true
+				break
+			}
+		}
+	}
 	var buf [64]byte
 	for i := 0; i < len(out); {
 		if !wordByte(out[i]) {
@@ -559,6 +574,7 @@ func caseMayDiffer(out string, words map[string][]string) bool {
 		w := out[i:j]
 		i = j
 		var spellings []string
+		var several bool
 		if len(w) <= len(buf) && isASCII(w) {
 			k := buf[:len(w)]
 			for n := 0; n < len(w); n++ {
@@ -568,19 +584,15 @@ func caseMayDiffer(out string, words map[string][]string) bool {
 				}
 				k[n] = c
 			}
-			spellings = words[string(k)]
+			spellings, several = words[string(k)], mixed[string(k)]
 		} else {
-			spellings = words[strings.ToUpper(w)]
-		}
-		if len(spellings) == 0 {
-			continue
+			key := strings.ToUpper(w)
+			spellings, several = words[key], mixed[key]
 		}
 		// A word spelled more than one way in the source needs the
 		// positional pairing of the full pass.
-		for _, s := range spellings {
-			if s != w {
-				return true
-			}
+		if len(spellings) != 0 && (several || spellings[0] != w) {
+			return true
 		}
 	}
 	return false

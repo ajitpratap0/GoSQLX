@@ -18,7 +18,7 @@ func TestTranspileDateArithmeticOperands(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "clickhouse today() to sqlserver", from: dClickHouse, to: dSQLServer,
 			sql:  "SELECT today() + 1, today() - today()",
-			want: "SELECT DATEADD(day, 1, today()), DATEDIFF(day, today(), today())"},
+			want: "SELECT DATEADD(day, 1, CAST(GETDATE() AS DATE)), DATEDIFF(day, CAST(GETDATE() AS DATE), CAST(GETDATE() AS DATE))"},
 		{name: "whole-number operands to sqlserver", from: dPostgres, to: dSQLServer,
 			sql:  "SELECT CURRENT_DATE + -1, CURRENT_DATE + CAST('3' AS BIGINT), CURRENT_DATE + 2 * 3 % 2",
 			want: "SELECT DATEADD(day, -1, CAST(GETDATE() AS DATE)), DATEADD(day, CAST('3' AS BIGINT), CAST(GETDATE() AS DATE)), DATEADD(day, 2 * 3 % 2, CAST(GETDATE() AS DATE))"},

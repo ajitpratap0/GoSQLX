@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -404,8 +405,11 @@ func portableAlterUser(text string) bool {
 	return len(rest) == 0 || len(rest) == 2 && rest[0] == "ACCOUNT" && (rest[1] == "LOCK" || rest[1] == "UNLOCK")
 }
 
-// immediateText matches EXECUTE IMMEDIATE with one string and nothing else.
-var immediateText = regexp.MustCompile(`(?is)^\s*EXECUTE\s+IMMEDIATE\s+'((?:[^'\\]|'')*)'\s*;?\s*$`)
+// immediateText matches EXECUTE IMMEDIATE with one string and nothing else. It
+// is compiled on first use, as programs that never translate have no use for it.
+var immediateText = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?is)^\s*EXECUTE\s+IMMEDIATE\s+'((?:[^'\\]|'')*)'\s*;?\s*$`)
+})
 
 // translateImmediate rewrites EXECUTE IMMEDIATE 'statement' for MariaDB, which
 // has the command too: the statement in the string is translated like any
@@ -413,7 +417,7 @@ var immediateText = regexp.MustCompile(`(?is)^\s*EXECUTE\s+IMMEDIATE\s+'((?:[^'\
 // a variable, a USING or INTO clause, several statements, or a statement that
 // is refused itself.
 func translateImmediate(u *ast.UtilityStatement, from, to keywords.SQLDialect) bool {
-	m := immediateText.FindStringSubmatch(u.Text)
+	m := immediateText().FindStringSubmatch(u.Text)
 	if m == nil {
 		return false
 	}

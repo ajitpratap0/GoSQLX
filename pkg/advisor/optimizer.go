@@ -59,6 +59,7 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -141,6 +142,19 @@ func (o *Optimizer) Rules() []Rule {
 	return o.rules
 }
 
+// statementPos returns where stmt starts, or zero when that is not recorded.
+func statementPos(stmt ast.Statement) models.Location {
+	switch s := stmt.(type) {
+	case *ast.SelectStatement:
+		return s.Pos
+	case *ast.UpdateStatement:
+		return s.Pos
+	case *ast.DeleteStatement:
+		return s.Pos
+	}
+	return models.Location{}
+}
+
 // Analyze inspects all statements in the given AST and returns an OptimizationResult.
 //
 // Each configured rule is applied to every statement in the AST. The result
@@ -159,6 +173,13 @@ func (o *Optimizer) Analyze(tree *ast.AST) *OptimizationResult {
 	for _, stmt := range tree.Statements {
 		for _, rule := range o.rules {
 			ruleSuggestions := rule.Analyze(stmt)
+			for i := range ruleSuggestions {
+				// A rule that names no place is about the whole statement.
+				if s := &ruleSuggestions[i]; s.Line == 0 {
+					pos := statementPos(stmt)
+					s.Line, s.Column = pos.Line, pos.Column
+				}
+			}
 			suggestions = append(suggestions, ruleSuggestions...)
 		}
 	}

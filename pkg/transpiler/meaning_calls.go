@@ -12,21 +12,52 @@ import (
 )
 
 // This file rewrites the calls that keep their name across dialects but not
-// their result: GREATEST / LEAST with a NULL argument, and REGEXP_REPLACE.
+// their result: GREATEST / LEAST with a NULL argument, REGEXP_REPLACE, and
+// the ones of meaning_functions.go.
 
 // translateCalls rewrites or refuses those calls in stmt.
 func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	return rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		if b, ok := e.(*ast.BinaryExpression); ok {
+			translateLike(b, from, to)
+			return e, nil
+		}
+		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
+			return translateEmptyCount(q)
+		}
 		f, ok := e.(*ast.FunctionCall)
-		if !ok || f == nil || f.NameQuote != 0 || f.Over != nil || f.Filter != nil || f.Distinct ||
+		if !ok || f == nil || f.NameQuote != 0 {
+			return e, nil
+		}
+		name := strings.ToUpper(f.Name)
+		if name == "STDDEV" || name == "VARIANCE" {
+			return translateSample(f, name, from, to)
+		}
+		if f.Over != nil || f.Filter != nil || f.Distinct ||
 			len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || len(f.Parameters) > 0 {
 			return e, nil
 		}
-		switch {
-		case strings.EqualFold(f.Name, "GREATEST"), strings.EqualFold(f.Name, "LEAST"):
+		switch name {
+		case "GREATEST", "LEAST":
 			return translateExtreme(f, from, to)
-		case strings.EqualFold(f.Name, "REGEXP_REPLACE"):
+		case "REGEXP_REPLACE":
 			return translateRegexpReplace(f, from, to)
+		case "LOG":
+			return translateLog(f, from, to), nil
+		case "CONCAT":
+			return translateConcat(f, from, to)
+		case "CONCAT_WS", "CONCATWITHSEPARATOR":
+			return f, translateConcatWS(f, from, to)
+		case "SUBSTR", "SUBSTRING":
+			return translateSubstring(f, from, to)
+		case "TRUNC":
+			return f, refuseDateTrunc(f, from, to)
+		case "MD5", "SHA1", "SHA":
+			return translateHash(f, name, from, to), nil
+		case "HEX", "TO_HEX":
+			return translateHashText(f, name, from, to), nil
+		case "INSTR":
+			return translateInstr(f, from, to)
 		}
 		return e, nil
 	})

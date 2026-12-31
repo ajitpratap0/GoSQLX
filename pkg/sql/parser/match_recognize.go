@@ -33,7 +33,7 @@ func (p *Parser) isMatchRecognizeKeywordAt() bool {
 	if !p.Capabilities().SupportsMatchRecognize {
 		return false
 	}
-	return strings.EqualFold(p.currentToken.Token.Value, "MATCH_RECOGNIZE")
+	return p.isUnquotedWord("MATCH_RECOGNIZE")
 }
 
 // parseMatchRecognize parses the MATCH_RECOGNIZE clause. The current token

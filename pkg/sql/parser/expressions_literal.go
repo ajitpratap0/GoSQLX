@@ -1067,7 +1067,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		if err != nil {
 			return nil, err
 		}
-		quotes, dots := p.wholeFunctionNameQuote(identQuotes, identName, identPos)
+		quotes, dots := p.wholeFunctionNameQuote(p.calledNameQuote(identQuotes, identName), identName, identPos)
 		funcCall.NameQuote = quotes
 		funcCall.SetNameDots(dots)
 		if link != "" {

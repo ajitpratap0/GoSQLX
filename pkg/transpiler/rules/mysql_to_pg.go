@@ -73,25 +73,16 @@ func MySQLLimitCommaToOffset(_ ast.Statement) error {
 	return nil
 }
 
-// MySQLBooleanToPgBool rewrites TINYINT columns (MySQL's conventional boolean
-// representation) to BOOLEAN for PostgreSQL.
+// MySQLBooleanToPgBool rewrites TINYINT(1) columns, which MySQL's BOOLEAN
+// stands for, to BOOLEAN for PostgreSQL. TINYINT without the width is a number.
 //
-// Only TINYINT with no explicit size argument or TINYINT(1) is rewritten.
-//
-// MySQL:      active TINYINT(1)  or  active TINYINT
+// MySQL:      active TINYINT(1)
 // PostgreSQL: active BOOLEAN
 func MySQLBooleanToPgBool(stmt ast.Statement) error {
-	ct, ok := stmt.(*ast.CreateTableStatement)
-	if !ok {
-		return nil
-	}
-	for i := range ct.Columns {
-		col := &ct.Columns[i]
-		// ColumnDef.Type is a bare type string like "TINYINT", "TINYINT(1)", etc.
-		t := strings.ToUpper(strings.TrimSpace(col.Type))
-		if t == "TINYINT" || t == "TINYINT(1)" {
+	eachColumn(stmt, func(col *ast.ColumnDef) {
+		if strings.EqualFold(strings.TrimSpace(col.Type), "TINYINT(1)") {
 			col.Type = "BOOLEAN"
 		}
-	}
+	})
 	return nil
 }

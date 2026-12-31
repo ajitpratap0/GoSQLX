@@ -118,6 +118,10 @@ func TestFaithfulEngineArguments(t *testing.T) {
 			t.Errorf("stale engine: %s", out)
 		}
 	}
+	const join = "CREATE TABLE t (k UInt64) ENGINE=Join(ANY, LEFT, k)"
+	if got := parseWith(t, join, "clickhouse").SQL(); got != join {
+		t.Error(got)
+	}
 	rejectFaithful(t, sql, "mysql", "mariadb", "postgresql", "sqlserver", "sqlite", "generic")
 	rejectFaithful(t, "CREATE TABLE t (x UInt8) ENGINE = S3(x,)", "clickhouse")
 }

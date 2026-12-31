@@ -37,6 +37,9 @@ func TestFaithfulClickHouseDDL(t *testing.T) {
 
 func TestFaithfulMySQL(t *testing.T) {
 	for sql, name := range map[string]string{
+		"SELECT CONVERT(x USING utf8mb4)":                   "CONVERT USING",
+		"SELECT CAST(x AS CHAR CHARACTER SET latin1)":       "CHARACTER SET",
+		"SELECT CAST(x AS CHAR CHARSET utf8mb4)":            "CHARSET",
 		"SELECT CONVERT(x USING `my charset`)":              "CONVERT USING",
 		"SELECT CAST(x AS CHAR CHARACTER SET `my charset`)": "CHARACTER SET",
 		"SELECT CAST(x AS CHAR(10) CHARSET `my charset`)":   "CHARSET",

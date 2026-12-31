@@ -169,3 +169,4 @@ SELECT * FROM t AS start WITH (NOLOCK)
 SELECT * FROM srv...t
 SELECT * FROM [my server]...[order] AS print WITH (NOLOCK)
 SELECT * FROM srv.db..t AS start WITH (NOLOCK) JOIN db..u AS connect WITH (HOLDLOCK) ON 1 = 1
+SELECT * FROM t AS window WITH (NOLOCK)

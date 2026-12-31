@@ -1115,23 +1115,26 @@ func clickHouseOrderedSyntax(n ast.Node) string {
 	return ""
 }
 
-// Check delimited character sets before data type and call rewriting.
+// Check both bare and delimited character sets before type rewriting.
+// The original bare syntax uses CastExpression.Type and KeywordArgument.TypeName.
 func mysqlLiteralSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch x := n.(type) {
 	case *ast.ColumnConstraint:
-		if x.Type == "SRID" && to != dMySQL {
+		if x.Type == "SRID" && to != dMySQL && len(x.Value) > 2 && x.Value[0] == '0' && (x.Value[1]|32 == 'x' || x.Value[1]|32 == 'b') {
 			return "column SRID"
 		}
 	case *ast.CastExpression:
-		if x.Charset != nil && !mysqlFamily(to) {
-			if x.CharsetShort {
+		if !mysqlFamily(to) {
+			if x.CharsetShort || containsFold(x.Type, " charset ") {
 				return "CAST CHARSET"
 			}
-			return "CAST CHARACTER SET"
+			if x.Charset != nil || containsFold(x.Type, " character set ") {
+				return "CAST CHARACTER SET"
+			}
 		}
 	case *ast.FunctionCall:
 		if len(x.Arguments) == 2 && strings.EqualFold(x.Name, "CONVERT") && !mysqlFamily(to) {
-			if k, ok := x.Arguments[1].(*ast.KeywordArgument); ok && k.Keyword == "USING" && k.Value != nil {
+			if k, ok := x.Arguments[1].(*ast.KeywordArgument); ok && k.Keyword == "USING" {
 				return "CONVERT USING"
 			}
 		}

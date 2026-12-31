@@ -538,7 +538,14 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 
 func writeTableOptionValue(buf *bytes.Buffer, o *TableOption, st DDLStyle) {
 	if o.ValueKind == TableOptionCall {
-		writeFunctionName(buf, o.Value)
+		// Engine names occupy a name-only position. A word like Join
+		// cannot introduce a clause here, even though it is reserved
+		// in ordinary expressions.
+		if isWordIdentifier(o.Value) {
+			buf.WriteString(o.Value)
+		} else {
+			writeQuotedIdentifier(buf, o.Value)
+		}
 		buf.WriteByte('(')
 		st.writeExprList(buf, o.ValueArgs)
 		buf.WriteByte(')')

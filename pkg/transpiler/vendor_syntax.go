@@ -36,26 +36,28 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 }
 
 // vendorSyntaxNeeded reports whether checkVendorSyntax can find something in a
-// statement of sql: it holds a word or a number that one of the forms in
-// bigQuerySyntax or clickHouseSyntax is written with. A false positive only
-// costs a walk. A new form there needs its word in vendorWord.
+// statement of sql. A false positive only costs a walk. A new form needs
+// its word in vendorWord or a check for its punctuation here.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from != to && mysqlFamily(from) {
-		// Only delimited charset names and non-decimal SRIDs need
-		// the extra source check.
-		return !mysqlFamily(to) && strings.IndexByte(sql, '`') >= 0 &&
-			(operatorWord(sql, "using") || operatorWord(sql, "charset") || operatorWord(sql, "character")) ||
-			from == dMySQL && strings.IndexByte(sql, '0') >= 0 && operatorWord(sql, "srid")
-	}
-	if from == dPostgres && from != to {
-		return strings.Contains(sql, "~~") || strings.IndexByte(sql, '?') >= 0
-	}
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to {
 		return false
 	}
-	first, special := vendorFirstBigQuery, vendorAnyByte
-	if from == dClickHouse {
+	var first, special uint8
+	switch from {
+	case dPostgres:
+		return strings.Contains(sql, "~~") || strings.IndexByte(sql, '?') >= 0 &&
+			(strings.Contains(sql, "?-") || strings.Contains(sql, "?||") || strings.Contains(sql, "?#"))
+	case dMySQL, dMariaDB:
+		if strings.IndexByte(sql, '(') < 0 {
+			return false
+		}
+		first, special = vendorFirstMySQL, vendorAnyByte
+	case dBigQuery:
+		first, special = vendorFirstBigQuery, vendorAnyByte
+	case dClickHouse:
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
+	default:
+		return false
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -96,6 +98,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorFirstMySQL            // MySQL or MariaDB
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -112,6 +115,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
+	mark("cs", vendorFirstMySQL)
 	mark("0123456789nivpcdgare", vendorFirstClickHouse)
 	t[')'] |= vendorFirstClickHouse
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
@@ -142,6 +146,17 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "replace")
 		case 8:
 			return strings.EqualFold(word, "parallel") || strings.EqualFold(word, "describe")
+		}
+		return false
+	}
+	if mysqlFamily(from) {
+		switch len(word) {
+		case 4:
+			return strings.EqualFold(word, "srid")
+		case 7:
+			return strings.EqualFold(word, "convert") || strings.EqualFold(word, "charset")
+		case 9:
+			return strings.EqualFold(word, "character")
 		}
 		return false
 	}

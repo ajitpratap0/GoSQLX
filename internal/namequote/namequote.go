@@ -120,15 +120,24 @@ func TableAliasNeedsAS(name string, d keywords.SQLDialect) bool {
 	if len(name) < 3 {
 		return false
 	}
+	if len(name) == 6 && strings.EqualFold(name, "WINDOW") {
+		return true
+	}
 	switch d {
 	case keywords.DialectClickHouse:
 		return IsEngineReserved(name, d)
 	case keywords.DialectSQLServer:
 		return strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT") || IsEngineReserved(name, d)
 	case keywords.DialectDuckDB:
-		return strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "POSITIONAL") || strings.EqualFold(name, "SEMI") || strings.EqualFold(name, "ANTI")
+		return strings.EqualFold(name, "TABLESAMPLE") || strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "POSITIONAL") || strings.EqualFold(name, "SEMI") || strings.EqualFold(name, "ANTI")
+	case keywords.DialectBigQuery:
+		return strings.EqualFold(name, "MATCH_RECOGNIZE")
+	case keywords.DialectRedshift:
+		return strings.EqualFold(name, "MINUS")
+	case keywords.DialectOracle:
+		return strings.EqualFold(name, "MINUS") || strings.EqualFold(name, "MATCH_RECOGNIZE")
 	case keywords.DialectSnowflake:
-		return strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "MATCH_CONDITION") || strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT")
+		return strings.EqualFold(name, "MINUS") || strings.EqualFold(name, "MATCH_RECOGNIZE") || strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "MATCH_CONDITION") || strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT")
 	case keywords.DialectMySQL, keywords.DialectMariaDB:
 		return strings.EqualFold(name, "STRAIGHT_JOIN") || strings.EqualFold(name, "LOCK") || strings.EqualFold(name, "PROCEDURE") ||
 			d == keywords.DialectMariaDB && (strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT"))

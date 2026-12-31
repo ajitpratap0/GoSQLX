@@ -562,3 +562,18 @@ func (d Dialect) Capabilities() Capabilities {
 		}
 	}
 }
+
+// JoinAlias reports whether an alias may name an entire joined table.
+func (d Dialect) JoinAlias() bool {
+	return d == PostgreSQL || d == DuckDB || d == SQLite
+}
+
+// NestedJoinConditions allows a JOIN inside the right operand before ON.
+func (d Dialect) NestedJoinConditions() bool {
+	return d == PostgreSQL || d == DuckDB || d == SQLServer || d == BigQuery
+}
+
+// ODBCEscapes covers scalar function, datetime and outer join escapes.
+func (d Dialect) ODBCEscapes() bool {
+	return d == MySQL || d == MariaDB || d == SQLServer
+}

@@ -1608,61 +1608,61 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		} else {
 			sb.WriteString(")")
 		}
-		return sb.String()
-	}
-	if t.Lateral {
-		sb.WriteString(f.kw("LATERAL"))
-		sb.WriteString(" ")
-	}
-	if t.Subquery != nil {
-		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(t.Subquery, f))
-		sb.WriteString(")")
-	} else if rows := ast.RowsFromSQL(t, f.kw); rows != "" {
-		sb.WriteString(rows)
-	} else if t.TableFunc != nil {
-		sb.WriteString(f.tableFuncSQL(t))
-		if t.WithOrdinality {
-			sb.WriteString(" ")
-			sb.WriteString(f.kw("WITH ORDINALITY"))
-		}
-	} else if t.SetSubquery != nil {
-		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(t.SetSubquery, f))
-		sb.WriteString(")")
-	} else if m := t.DialectModifiers(); m.Values != nil {
-		if !m.ValuesBare {
-			sb.WriteString("(")
-		}
-		sb.WriteString(f.kw("VALUES"))
-		sb.WriteString(strings.TrimPrefix(m.Values.SQL(), "VALUES"))
-		if !m.ValuesBare {
-			sb.WriteString(")")
-		}
-	} else if d := dialectTable(t); d.Pipe != nil {
-		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(d.Pipe, f))
-		sb.WriteString(")")
-	} else if d.Query != nil {
-		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(d.Query, f))
-		sb.WriteString(")")
-	} else if d.File {
-		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
 	} else {
-		if t.Only {
-			sb.WriteString(f.kw("ONLY"))
+		if t.Lateral {
+			sb.WriteString(f.kw("LATERAL"))
 			sb.WriteString(" ")
 		}
-		if m.UnpivotObject {
-			sb.WriteString(f.kw("UNPIVOT "))
-		}
-		if m.FlowResult && ast.ValidFlowResult(t.Name) {
-			sb.WriteString(t.Name)
+		if t.Subquery != nil {
+			sb.WriteString("(")
+			sb.WriteString(tableSubqueryForDialect(t.Subquery, f))
+			sb.WriteString(")")
+		} else if rows := ast.RowsFromSQL(t, f.kw); rows != "" {
+			sb.WriteString(rows)
+		} else if t.TableFunc != nil {
+			sb.WriteString(f.tableFuncSQL(t))
+			if t.WithOrdinality {
+				sb.WriteString(" ")
+				sb.WriteString(f.kw("WITH ORDINALITY"))
+			}
+		} else if t.SetSubquery != nil {
+			sb.WriteString("(")
+			sb.WriteString(tableSubqueryForDialect(t.SetSubquery, f))
+			sb.WriteString(")")
+		} else if m := t.DialectModifiers(); m.Values != nil {
+			if !m.ValuesBare {
+				sb.WriteString("(")
+			}
+			sb.WriteString(f.kw("VALUES"))
+			sb.WriteString(strings.TrimPrefix(m.Values.SQL(), "VALUES"))
+			if !m.ValuesBare {
+				sb.WriteString(")")
+			}
+		} else if d := dialectTable(t); d.Pipe != nil {
+			sb.WriteString("(")
+			sb.WriteString(tableSubqueryForDialect(d.Pipe, f))
+			sb.WriteString(")")
+		} else if d.Query != nil {
+			sb.WriteString("(")
+			sb.WriteString(tableSubqueryForDialect(d.Query, f))
+			sb.WriteString(")")
+		} else if d.File {
+			sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
 		} else {
-			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+			if t.Only {
+				sb.WriteString(f.kw("ONLY"))
+				sb.WriteString(" ")
+			}
+			if m.UnpivotObject {
+				sb.WriteString(f.kw("UNPIVOT "))
+			}
+			if m.FlowResult && ast.ValidFlowResult(t.Name) {
+				sb.WriteString(t.Name)
+			} else {
+				sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+			}
+			sb.WriteString(ast.TableRefNameSuffixSQL(t))
 		}
-		sb.WriteString(ast.TableRefNameSuffixSQL(t))
 	}
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {

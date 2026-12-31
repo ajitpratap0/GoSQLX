@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
@@ -243,7 +244,7 @@ func (w *hazardWalk) checkOpenSourceSyntax(n engineNode, v reflect.Value, pos mo
 			refuse("CAST AS ... ARRAY")
 		}
 	case engineTableModifiers:
-		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !mysqlFamily(w.to) {
+		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !dialect.Dialect(w.to).ODBCEscapes() {
 			refuse("{ OJ ... } outer join")
 		}
 	case engineTableRef:
@@ -1071,4 +1072,24 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 	if strings.EqualFold(id.Name, "CONNECT_BY_ISLEAF") || strings.EqualFold(id.Name, "CONNECT_BY_ISCYCLE") {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
+}
+
+// sharedQuerySyntax checks forms that must survive rewriting as a unit.
+func sharedQuerySyntax(n ast.Node, to dialect.Dialect) string {
+	switch s := n.(type) {
+	case *ast.TableReference:
+		if g := ast.TableRefJoinGroup(s); g != nil {
+			if s.Alias != "" && !to.JoinAlias() {
+				return "alias after a parenthesized join group"
+			}
+			if g.ODBC && !to.ODBCEscapes() {
+				return "{ OJ ... } outer join"
+			}
+		}
+	case *ast.ODBCEscape:
+		if !to.ODBCEscapes() {
+			return "{" + s.Kind + " ...} ODBC escape"
+		}
+	}
+	return ""
 }

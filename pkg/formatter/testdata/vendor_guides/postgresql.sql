@@ -184,3 +184,9 @@ ALTER LANGUAGE l OWNER TO u
 ALTER RULE r ON t RENAME TO q
 ALTER ROUTINE r() OWNER TO u
 ALTER GROUP g ADD USER u
+SELECT * FROM (a JOIN b USING (id)) j
+SELECT * FROM (a JOIN b USING (id)) AS j WHERE j.id = 1
+SELECT * FROM a JOIN b JOIN c ON b.x = c.x ON a.y = b.y
+SELECT * FROM a LEFT JOIN b INNER JOIN c ON b.x = c.x ON a.y = b.y
+SELECT * FROM t JOIN (a JOIN b USING (id)) AS j(id, v) ON j.id = t.id
+SELECT * FROM a JOIN b JOIN c JOIN d USING (id) USING (id) USING (id)

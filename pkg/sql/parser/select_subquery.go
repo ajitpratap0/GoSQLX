@@ -578,7 +578,7 @@ func (p *Parser) isBareTableHintToken() bool {
 // Unlike a group at the left-most position of a FROM clause, which
 // parseParenthesizedJoin flattens, the group is kept whole: the ON condition
 // after it may only see the group as a unit, and outer joins inside and
-// outside it do not associate freely. It takes no alias.
+// outside it do not associate freely.
 func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	p.depth++
 	defer func() { p.depth-- }()
@@ -601,12 +601,8 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	}
 	p.advance() // Consume )
 
-	if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
-		return ast.TableReference{}, goerrors.UnsupportedFeatureError(
-			"alias after a parenthesized join group",
-			p.currentLocation(),
-			"",
-		)
+	if p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword() {
+		return p.aliasedJoin(tables, joins)
 	}
 	return ast.TableReference{Modifiers: &ast.TableModifiers{
 		Group: &ast.JoinGroup{Tables: tables, Joins: joins},

@@ -207,7 +207,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		switch {
 		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.insertClause == insertClauseValues):
 			return p.parseObjectLiteral()
-		case p.isMySQLFamily():
+		case p.dialectTyped.ODBCEscapes():
 			return p.parseODBCEscape()
 		}
 	}

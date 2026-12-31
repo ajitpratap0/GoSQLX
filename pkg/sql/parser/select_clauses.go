@@ -188,7 +188,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 // joined table. Joins found inside the parentheses are returned in source
 // order so the caller can continue the join chain after them.
 func (p *Parser) parseFromItem() (ast.TableReference, []ast.JoinClause, error) {
-	if p.isType(models.TokenTypeLBrace) && p.isMySQLFamily() && p.peekValueIs(1, "OJ") {
+	if p.isType(models.TokenTypeLBrace) && p.dialectTyped.ODBCEscapes() && p.peekValueIs(1, "OJ") {
 		return p.mysqlOJ()
 	}
 	if p.isParenthesizedJoinStart() {
@@ -352,6 +352,10 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	if p.dialectTyped.JoinAlias() && (p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword()) {
+		ref, err := p.aliasedJoin([]ast.TableReference{first}, joins)
+		return ref, nil, err
+	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++
@@ -442,6 +446,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 		jc.Outer = jc.Outer && unnest
 		optional := p.joinConditionOptional(joinType, &jc) || unnest
 		if joinType != "PASTE" && (!optional || !p.duckDB() && (p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing))) {
+			if !optional && !isNatural && !isApply && joinType != "CROSS" && !p.isType(models.TokenTypeOn) && !p.isType(models.TokenTypeUsing) {
+				if err := p.nestedJoin(&joinedTableRef); err != nil {
+					return nil, err
+				}
+			}
 			if joinCondition, joinUsing, err = p.parseJoinCondition(joinType, isNatural, isApply); err != nil {
 				return nil, err
 			}

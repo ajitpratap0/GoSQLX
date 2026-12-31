@@ -288,7 +288,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
-	found := t.AliasAS
+	found := t.AliasAS && t.joinGroup() == nil
 	if st := t.ForSystemTime; st != nil && st.AfterAlias {
 		found = true
 		if reset {
@@ -301,7 +301,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 			m.ValuesBare, m.HintsNoWith = false, false
 		}
 	}
-	if reset {
+	if reset && t.joinGroup() == nil {
 		t.AliasAS = false
 	}
 	return found

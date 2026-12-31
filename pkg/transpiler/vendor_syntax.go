@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -40,7 +41,17 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to {
+		return false
+	}
+	src, dst := dialect.Dialect(from), dialect.Dialect(to)
+	if src.JoinAlias() && !dst.JoinAlias() && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "join") {
+		return true
+	}
+	if src.ODBCEscapes() && !dst.ODBCEscapes() && strings.IndexByte(sql, '{') >= 0 {
+		return true
+	}
+	if from != dBigQuery && from != dClickHouse {
 		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
@@ -147,11 +158,14 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	if !ok {
 		return
 	}
-	var name string
-	if w.from == dBigQuery {
-		name = bigQuerySyntax(n, w.to)
-	} else {
-		name = clickHouseSyntax(n, w.to)
+	name := sharedQuerySyntax(n, dialect.Dialect(w.to))
+	if name == "" {
+		switch w.from {
+		case dBigQuery:
+			name = bigQuerySyntax(n, w.to)
+		case dClickHouse:
+			name = clickHouseSyntax(n, w.to)
+		}
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

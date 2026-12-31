@@ -426,7 +426,7 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, fmt.Errorf("the PostgreSQL Unicode escape syntax U& has no equivalent in %s", r.target())
 		}
 	case *ODBCEscape:
-		if x != nil && r.to != "mysql" && r.to != "mariadb" {
+		if x != nil && r.to != "mysql" && r.to != "mariadb" && r.to != "sqlserver" {
 			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
 		}
 	case *ObjectLiteral:

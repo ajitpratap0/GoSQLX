@@ -2651,57 +2651,57 @@ func tableRefSQL(t *TableReference) string {
 func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	if g := t.joinGroup(); g != nil {
 		writeJoinGroup(buf, g)
-		return
-	}
-	if t.Lateral {
-		buf.WriteString("LATERAL ")
-	}
-	if t.Subquery != nil {
-		buf.WriteByte('(')
-		t.Subquery.writeSQL(buf)
-		buf.WriteByte(')')
-	} else if rows := RowsFromSQL(t, nil); rows != "" {
-		buf.WriteString(rows)
-	} else if t.TableFunc != nil {
-		t.TableFunc.writeSQLWithLink(buf, t)
-		if t.WithOrdinality {
-			buf.WriteString(" WITH ORDINALITY")
-		}
-	} else if t.SetSubquery != nil {
-		buf.WriteByte('(')
-		t.SetSubquery.writeSQL(buf)
-		buf.WriteByte(')')
-	} else if m := t.modifiersRO(); m.Values != nil {
-		if m.ValuesBare {
-			m.Values.writeSQL(buf)
-		} else {
-			buf.WriteByte('(')
-			m.Values.writeSQL(buf)
-			buf.WriteByte(')')
-		}
-	} else if d := m.dialectTable(); d.Pipe != nil {
-		buf.WriteByte('(')
-		d.Pipe.writeSQL(buf)
-		buf.WriteByte(')')
-	} else if d.Query != nil {
-		buf.WriteByte('(')
-		writeStmt(buf, d.Query)
-		buf.WriteByte(')')
-	} else if d.File {
-		writeStringLiteral(buf, t.Name)
 	} else {
-		if t.Only {
-			buf.WriteString("ONLY ")
+		if t.Lateral {
+			buf.WriteString("LATERAL ")
 		}
-		if m.UnpivotObject {
-			buf.WriteString("UNPIVOT ")
-		}
-		if m.FlowResult && ValidFlowResult(t.Name) {
-			buf.WriteString(t.Name)
+		if t.Subquery != nil {
+			buf.WriteByte('(')
+			t.Subquery.writeSQL(buf)
+			buf.WriteByte(')')
+		} else if rows := RowsFromSQL(t, nil); rows != "" {
+			buf.WriteString(rows)
+		} else if t.TableFunc != nil {
+			t.TableFunc.writeSQLWithLink(buf, t)
+			if t.WithOrdinality {
+				buf.WriteString(" WITH ORDINALITY")
+			}
+		} else if t.SetSubquery != nil {
+			buf.WriteByte('(')
+			t.SetSubquery.writeSQL(buf)
+			buf.WriteByte(')')
+		} else if m := t.modifiersRO(); m.Values != nil {
+			if m.ValuesBare {
+				m.Values.writeSQL(buf)
+			} else {
+				buf.WriteByte('(')
+				m.Values.writeSQL(buf)
+				buf.WriteByte(')')
+			}
+		} else if d := m.dialectTable(); d.Pipe != nil {
+			buf.WriteByte('(')
+			d.Pipe.writeSQL(buf)
+			buf.WriteByte(')')
+		} else if d.Query != nil {
+			buf.WriteByte('(')
+			writeStmt(buf, d.Query)
+			buf.WriteByte(')')
+		} else if d.File {
+			writeStringLiteral(buf, t.Name)
 		} else {
-			writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
+			if t.Only {
+				buf.WriteString("ONLY ")
+			}
+			if m.UnpivotObject {
+				buf.WriteString("UNPIVOT ")
+			}
+			if m.FlowResult && ValidFlowResult(t.Name) {
+				buf.WriteString(t.Name)
+			} else {
+				writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
+			}
+			writeTableRefNameSuffix(buf, t)
 		}
-		writeTableRefNameSuffix(buf, t)
 	}
 	writeTableRefPreAlias(buf, t, identityKeyword)
 	if t.Alias != "" && !tableAliasFollowsClause(t) {

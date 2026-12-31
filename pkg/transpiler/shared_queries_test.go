@@ -1,0 +1,34 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler
+
+import (
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"strings"
+	"testing"
+)
+
+func TestSharedQueryRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		from, to  keywords.SQLDialect
+		sql, name string
+	}{
+		{dPostgres, dMySQL, "SELECT * FROM (a JOIN b USING (id)) j", "alias after a parenthesized join"},
+		{dPostgres, dBigQuery, "SELECT * FROM t JOIN (a JOIN b USING (id)) AS j ON j.id=t.id", "alias after a parenthesized join"},
+		{dSQLServer, dPostgres, "SELECT {fn NOW()}", "ODBC"},
+		{dSQLServer, dRedshift, "SELECT * FROM {oj a LEFT OUTER JOIN b ON a.id=b.id}", "outer join"},
+	} {
+		if out, err := Transpile(tc.sql, tc.from, tc.to); err == nil || !strings.Contains(err.Error(), tc.name) {
+			t.Errorf("%s -> %s: %q %v", tc.sql, tc.to, out, err)
+		}
+	}
+}
+func TestSharedQueryAliasTranslation(t *testing.T) {
+	for _, pair := range [][2]keywords.SQLDialect{{dPostgres, dSQLite}, {dSQLite, dPostgres}} {
+		out, err := Transpile("SELECT j.id FROM (a JOIN b USING (id)) AS j", pair[0], pair[1])
+		if err != nil || !strings.Contains(out, ") AS j") {
+			t.Errorf("%v: %q %v", pair, out, err)
+		}
+	}
+}

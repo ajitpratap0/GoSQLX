@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,7 +31,7 @@ func TestBaselineCoversCases(t *testing.T) {
 	if err := base.covers(cases); err != nil {
 		t.Error(err)
 	}
-	path := filepath.Join(t.TempDir(), "baseline.tsv")
+	dir := t.TempDir()
 	var results []result
 	for _, c := range cases {
 		r := result{testCase: c, cells: make([]cell, len(targets))}
@@ -39,11 +40,11 @@ func TestBaselineCoversCases(t *testing.T) {
 		}
 		results = append(results, r)
 	}
-	if err := writeBaseline(path, results); err != nil {
+	if err := writeBaseline(filepath.Join(dir, "baseline.tsv"), results); err != nil {
 		t.Fatal(err)
 	}
 	want, _ := os.ReadFile("baseline.tsv")
-	if got, _ := os.ReadFile(path); string(got) != string(want) {
+	if got, _ := fs.ReadFile(os.DirFS(dir), "baseline.tsv"); string(got) != string(want) {
 		t.Error("baseline.tsv is not in the order that -update writes; run task engines:update")
 	}
 }

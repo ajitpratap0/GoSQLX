@@ -7,8 +7,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -82,7 +82,8 @@ func hasOrderBy(sql string) bool {
 // statement above it, "? " the query that reads what that statement wrote, and
 // "-- " a comment. The files are not SQL scripts, so they are not named .sql.
 func loadCases(dir string) ([]testCase, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
+	root := os.DirFS(dir)
+	files, err := fs.Glob(root, "*.txt")
 	if err != nil {
 		return nil, err
 	}
@@ -92,15 +93,15 @@ func loadCases(dir string) ([]testCase, error) {
 	var cases []testCase
 	seen := map[string]bool{}
 	for _, file := range files {
-		data, err := os.ReadFile(file) // #nosec G304 -- a case file of this repository
+		data, err := fs.ReadFile(root, file)
 		if err != nil {
 			return nil, err
 		}
-		source := strings.TrimSuffix(filepath.Base(file), ".txt")
+		source := strings.TrimSuffix(file, ".txt")
 		first := len(cases)
 		for n, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
-			at := fmt.Sprintf("%s:%d", filepath.Base(file), n+1)
+			at := fmt.Sprintf("%s:%d", file, n+1)
 			expect, isExpect := strings.CutPrefix(line, "= ")
 			check, isCheck := strings.CutPrefix(line, "? ")
 			switch {
@@ -122,7 +123,7 @@ func loadCases(dir string) ([]testCase, error) {
 		}
 		for _, c := range cases[first:] {
 			if c.expect == "" && !slices.Contains(targets, source) {
-				return nil, fmt.Errorf("%s: %s is not run here, so this statement needs an expected query (= ): %s", filepath.Base(file), source, c.sql)
+				return nil, fmt.Errorf("%s: %s is not run here, so this statement needs an expected query (= ): %s", file, source, c.sql)
 			}
 		}
 	}

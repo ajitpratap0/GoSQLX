@@ -594,6 +594,26 @@ func (s *Scanner) checkUnionOperand(operand ast.Statement, inUnionRight, leftLit
 		if inUnionRight {
 			s.checkUnionSelect(op, leftLiteral, at, result)
 		}
+	case *ast.PipeQuery:
+		if op == nil || !inUnionRight {
+			return
+		}
+		if q, ok := op.Query.(ast.Statement); ok {
+			s.checkUnionOperand(q, true, leftLiteral, at, result)
+		}
+		// FROM t |> ... |> SELECT a: the columns are those of the last SELECT.
+		sel := ast.SelectStatement{From: op.From, Joins: op.Joins, Pos: op.Pos}
+		if len(op.From) > 0 {
+			sel.TableName = op.From[0].Name
+		}
+		for i := range op.Operators {
+			if op.Operators[i].Kind == ast.PipeSelect {
+				sel.Columns = op.Operators[i].Expressions
+			}
+		}
+		if len(sel.From) > 0 || len(sel.Columns) > 0 {
+			s.checkUnionSelect(&sel, leftLiteral, at, result)
+		}
 	}
 }
 

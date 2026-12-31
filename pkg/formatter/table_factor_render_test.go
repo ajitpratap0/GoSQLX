@@ -327,6 +327,9 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		"Values": func(m *ast.TableModifiers) {
 			m.Values = &ast.Values{Rows: [][]ast.Expression{{num("1")}}}
 		},
+		"Pipe": func(m *ast.TableModifiers) {
+			m.Pipe = &ast.PipeQuery{From: []ast.TableReference{{Name: "u"}}}
+		},
 		"TableSample": func(m *ast.TableModifiers) {
 			m.TableSample = &ast.TableSampleClause{Keyword: "SAMPLE", Args: []ast.Expression{num("5")}}
 		},

@@ -58,7 +58,7 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 		}
 		child, ok := s.Left.(*SetOperation)
 		if !ok || child == nil {
-			return false
+			return isPipeQuery(s.Left)
 		}
 		if child.Tail != nil {
 			return true // its ORDER BY / LIMIT belongs inside the parentheses
@@ -73,7 +73,7 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 	}
 	child, ok := s.Right.(*SetOperation)
 	if !ok || child == nil {
-		return false
+		return isPipeQuery(s.Right)
 	}
 	if child.Tail != nil {
 		return true
@@ -83,6 +83,13 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 	}
 	// a UNION b INTERSECT c already reads as a UNION (b INTERSECT c).
 	return setOperatorPrecedence(child.Operator) <= setOperatorPrecedence(s.Operator)
+}
+
+// isPipeQuery reports whether q is a pipe query, which is an operand of a set
+// operation only in parentheses.
+func isPipeQuery(q Statement) bool {
+	p, ok := q.(*PipeQuery)
+	return ok && p != nil && p.Parens == 0
 }
 
 // HoistLeadingWith returns the WITH clause of the first SELECT of s together
@@ -210,6 +217,14 @@ func SetOperationKeyword(s *SetOperation, dialect string) (string, bool) {
 		}
 	} else if s.All {
 		op += " ALL"
+	}
+	if s.ColumnMatch != nil {
+		if p := s.ColumnMatch.Prefix(); p != "" {
+			op = p + " " + op
+		}
+		if t := s.ColumnMatch.Suffix(); t != "" {
+			op += " " + t
+		}
 	}
 	return op, known
 }

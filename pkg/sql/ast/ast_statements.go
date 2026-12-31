@@ -57,6 +57,16 @@ type SetOperation struct {
 	LeftWithHoisted bool
 	// RightParenthesized reports that Right was written as "(query)".
 	RightParenthesized bool
+	// WithBeforeParens belongs to Parens below. It and the two flags after
+	// it sit here so that they share a word with the ones above.
+	WithBeforeParens bool `astjson:"after=OuterParens"`
+	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
+	// INTERSECT DISTINCT). It means the same as no quantifier.
+	Distinct bool `astjson:"after=WithBeforeParens"`
+	// Minus reports that an EXCEPT was written with the Oracle / Snowflake
+	// synonym MINUS. Operator is still EXCEPT; renderers write MINUS unless
+	// the target dialect is known not to accept it.
+	Minus bool `astjson:"after=Distinct"`
 	// Pos is the source position of the set operator keyword (UNION, EXCEPT,
 	// INTERSECT, MINUS), 1-based line and column.
 	Pos models.Location
@@ -75,14 +85,10 @@ type SetOperation struct {
 	// enclosing operation instead. The counts are int32 so that they share
 	// a word and SetOperation keeps its size class.
 	Parens, OuterParens int32
-	WithBeforeParens    bool
-	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
-	// INTERSECT DISTINCT). It means the same as no quantifier.
-	Distinct bool
-	// Minus reports that an EXCEPT was written with the Oracle / Snowflake
-	// synonym MINUS. Operator is still EXCEPT; renderers write MINUS unless
-	// the target dialect is known not to accept it.
-	Minus bool
+	// ColumnMatch says that the operands' columns are matched by name
+	// (BY NAME, CORRESPONDING) and how; nil when they are matched by
+	// position.
+	ColumnMatch *SetColumnMatch
 }
 
 func (s *SetOperation) statementNode()       {}
@@ -95,6 +101,9 @@ func (s SetOperation) Children() []Node {
 	}
 	if s.Right != nil {
 		nodes = append(nodes, s.Right)
+	}
+	if s.ColumnMatch != nil {
+		nodes = append(nodes, s.ColumnMatch)
 	}
 	if s.Tail != nil {
 		nodes = append(nodes, s.Tail)
@@ -170,8 +179,12 @@ func (s SetOperation) Children() []Node {
 //   - Enhanced LATERAL JOIN support via TableReference.Lateral
 //   - FILTER clause support via FunctionCall.Filter
 type SelectStatement struct {
-	With              *WithClause
-	Distinct          bool
+	With     *WithClause
+	Distinct bool
+	// FromFirst reports a FROM clause written before SELECT (ClickHouse
+	// FROM t SELECT a). Renderers write it there for the source dialect;
+	// ClearSourceSpellings resets it. It takes the padding after Distinct.
+	FromFirst         bool         `astjson:"after=TableName"`
 	DistinctOnColumns []Expression // PostgreSQL DISTINCT ON (expr, ...) clause
 	Top               *TopClause   // SQL Server TOP N [PERCENT] clause
 	Columns           []Expression

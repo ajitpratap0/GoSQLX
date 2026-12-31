@@ -204,7 +204,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	}
 
 	switch {
-	case p.isType(models.TokenTypeSelect), p.isType(models.TokenTypeWith), p.isInsertQueryParenStart():
+	case p.isSubqueryStart(), p.isInsertQueryParenStart():
 		// INSERT ... SELECT, INSERT ... WITH cte AS (...) SELECT (#537), or a
 		// parenthesized query INSERT INTO t [(cols)] (SELECT ...) (#610).
 		qe, err := p.parseInsertQuery()
@@ -462,7 +462,7 @@ func inlineDataFormatNeedsTabs(format string) bool {
 func (p *Parser) isInsertTableKeyword() bool {
 	next := p.peekToken().Token
 	switch next.Type {
-	case models.TokenTypeLParen, models.TokenTypeValues, models.TokenTypeSelect, models.TokenTypeWith,
+	case models.TokenTypeLParen, models.TokenTypeValues, models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeFrom,
 		models.TokenTypeSemicolon, models.TokenTypeEOF, models.TokenTypeComma, models.TokenTypePeriod:
 		return false
 	}
@@ -791,11 +791,8 @@ func (p *Parser) isInsertQueryParenStart() bool {
 	if !p.isType(models.TokenTypeLParen) {
 		return false
 	}
-	switch p.peekToken().Token.Type {
-	case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
-		return true
-	}
-	return false
+	t := p.peekToken().Token.Type
+	return t == models.TokenTypeLParen || p.isSubqueryStartType(t)
 }
 
 // parseInsertSourceQuery parses the query source of INSERT ... SELECT,

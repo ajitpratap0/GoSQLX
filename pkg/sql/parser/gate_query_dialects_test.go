@@ -181,9 +181,9 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT t.geo.Lat FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT t.geo.STDistance(@p) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT t.geo.STBuffer(1).STArea() FROM t`, "....OO.....", "....OO....."},
-		{`SELECT t.geo.STAsText().Length FROM t`, "....OO.....", ".....O....."},
-		{`SELECT CAST(x AS geography).Lat FROM t`, "....O......", "..........."},
-		{`SELECT dbo.f(x).Lat`, "....OO.....", ".....O....."},
+		{`SELECT t.geo.STAsText().Length FROM t`, "....OO...O.", ".....O....."},
+		{`SELECT CAST(x AS geography).Lat FROM t`, "....O....O.", "..........."},
+		{`SELECT dbo.f(x).Lat`, "....OO...O.", ".....O....."},
 		{`SELECT 1 WHERE geography::Point(1, 2, 4326).Lat > 0`, "....O......", "..........."},
 		{`SELECT -geography::Point(1, 2, 4326).Lat`, "....O......", "..........."},
 		// SQL Server rejects these: a reserved word, a number, *, a variable

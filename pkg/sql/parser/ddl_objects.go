@@ -773,6 +773,9 @@ func (p *Parser) parseOptionSpec(spec *optionSpec) (ast.TableOption, error) {
 			opt.Form = ast.TableOptionEquals
 			p.advance()
 		}
+		if spec.words[0] == "AUTO" && p.wordAt(0) != "YES" && p.wordAt(0) != "NO" {
+			return opt, p.expectedError("YES or NO after AUTO REFRESH")
+		}
 	default:
 		if p.isType(models.TokenTypeEq) {
 			p.advance()
@@ -1090,13 +1093,7 @@ func (p *Parser) parseOnCluster() (string, error) {
 
 // isQueryStart reports whether the current token starts a query expression.
 func (p *Parser) isQueryStart() bool {
-	switch p.currentToken.Token.Type {
-	case models.TokenTypeSelect, models.TokenTypeWith:
-		return true
-	case models.TokenTypeLParen:
-		return p.isInsertQueryParenStart()
-	}
-	return false
+	return p.isSubqueryStart() || p.isInsertQueryParenStart()
 }
 
 // parseCreateTableSource parses the forms of CREATE TABLE that take their
@@ -1177,8 +1174,7 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 		stmt.PartitionBound = bound
 		return true, nil
 	case p.isType(models.TokenTypeAs) && p.dialect == string(keywords.DialectClickHouse) &&
-		p.tokenAt(1).Token.Type != models.TokenTypeSelect &&
-		p.tokenAt(1).Token.Type != models.TokenTypeWith &&
+		!p.isSubqueryStartType(p.tokenAt(1).Token.Type) &&
 		p.tokenAt(1).Token.Type != models.TokenTypeLParen:
 		p.advance() // AS
 		from, noted := p.currentPos, p.hasLostDelimiter

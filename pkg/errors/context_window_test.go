@@ -16,6 +16,7 @@ package errors
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -198,7 +199,7 @@ func TestLineRange(t *testing.T) {
 		}
 	}
 	// A huge upper bound must not allocate proportionally.
-	if got := lineRange("a\nb", 1, 1<<40); len(got) != 2 {
+	if got := lineRange("a\nb", 1, math.MaxInt); len(got) != 2 {
 		t.Errorf("lineRange with huge last = %q, want 2 lines", got)
 	}
 }
@@ -327,16 +328,16 @@ func TestContext_HighlightAndPaddingCapped(t *testing.T) {
 }
 
 func TestContext_InvalidLocations(t *testing.T) {
-	for _, loc := range []models.Location{{Line: 0, Column: 1}, {Line: -1, Column: 1}, {Line: 3, Column: 1}, {Line: 1 << 62, Column: 1}} {
+	for _, loc := range []models.Location{{Line: 0, Column: 1}, {Line: -1, Column: 1}, {Line: 3, Column: 1}, {Line: math.MaxInt, Column: 1}} {
 		if got := FormatMultiLineContext("a\nb", loc, 1); got != "" {
 			t.Errorf("FormatMultiLineContext(%+v) = %q, want empty", loc, got)
 		}
-		if got := FormatContextWindow("a\nb", loc, 1, 1<<62, 1<<62); got != "" {
+		if got := FormatContextWindow("a\nb", loc, 1, math.MaxInt, math.MaxInt); got != "" {
 			t.Errorf("FormatContextWindow(%+v) = %q, want empty", loc, got)
 		}
 	}
 	// Huge before/after counts and negative counts must neither panic nor over-allocate.
-	if got := FormatContextWindow("a\nb\nc", models.Location{Line: 2, Column: 1}, 1, 1<<62, 1<<62); !strings.Contains(got, " 3 | c") || !strings.Contains(got, " 1 | a") {
+	if got := FormatContextWindow("a\nb\nc", models.Location{Line: 2, Column: 1}, 1, math.MaxInt, math.MaxInt); !strings.Contains(got, " 3 | c") || !strings.Contains(got, " 1 | a") {
 		t.Errorf("unexpected window for huge counts: %q", got)
 	}
 	if got := FormatContextWindow("a\nb\nc", models.Location{Line: 2, Column: 1}, 1, -1, -1); !strings.Contains(got, " 2 | b") || strings.Contains(got, " 1 | a") || strings.Contains(got, " 3 | c") {

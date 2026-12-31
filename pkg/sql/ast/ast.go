@@ -302,7 +302,7 @@ func (a *AST) NoteLostNameDelimiter(loc models.Location) {
 		return
 	}
 	t := a.writableTail()
-	t.lostLine = uint32(min(max(loc.Line, 1), 1<<31)) // line 1 when the position is unknown
+	t.lostLine = uint32(min(max(loc.Line, 1), 1<<31-1)) // line 1 when the position is unknown
 	t.lostCol = uint16(min(max(loc.Column, 0), 1<<16-1))
 }
 

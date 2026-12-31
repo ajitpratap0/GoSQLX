@@ -349,7 +349,7 @@ func (t *Template) keepLiterals(out string, spans []span) (string, []span, error
 	// What a backslash means depends on the dialect. One reading has to fit
 	// every construct: a wrong one can find a literal that starts at the
 	// closing quote of another. The first is the reading of Parse.
-	for _, escapes := range [][2]bool{{true, true}, {true, false}, {false, false}} {
+	for _, escapes := range [][2]bool{{!t.plain, !t.plain}, {!t.plain, t.plain}, {t.plain, t.plain}} {
 		from, to := literals(t.sql, before, escapes[0]), literals(out, spans, escapes[1])
 		var b strings.Builder
 		cursor, fits := 0, true
@@ -551,8 +551,22 @@ func Format(src string, format func(string) (string, error)) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	out, err := t.format(format)
+	if err != nil && escapedQuote(src) {
+		// The wrong reading of a backslash can still give valid SQL, whose
+		// constructs then do not fit the literals of the result.
+		if other, e := scanTemplate(src, !t.plain); e == nil {
+			if again, e := other.format(format); e == nil {
+				return again, nil
+			}
+		}
+	}
+	return out, err
+}
+
+func (t *Template) format(format func(string) (string, error)) (string, error) {
 	var out string
-	err = t.Resolve(func(s string) error {
+	err := t.Resolve(func(s string) error {
 		var e error
 		out, e = format(s)
 		return e

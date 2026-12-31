@@ -173,6 +173,10 @@ func TestJinjaRequotedNeighbor(t *testing.T) {
 		{"bigquery", "SELECT \"it's {{ x }}\", \"b\" FROM t", "SELECT \"it's {{ x }}\", 'b' FROM t"},
 		{"mysql", "SELECT '\\'{{ x }}', '\\'{{ x }}', 1, '\\'{{ x }}' FROM t", "SELECT '\\'{{ x }}', '\\'{{ x }}', 1, '\\'{{ x }}' FROM t"},
 		{"bigquery", "SELECT '{{ x }}\\'', '{{ x }}\\'', 1, '{{ x }}\\'' FROM t", "SELECT '{{ x }}\\'', '{{ x }}\\'', 1, '{{ x }}\\'' FROM t"},
+		// A backslash is an ordinary character here.
+		{"postgresql", "SELECT split_part(p, '\\', 1) {% if x %}, b {% endif %}, '{{ y }}' FROM {{ ref('t') }}", "SELECT split_part(p, '\\', 1) {% if x %}, b {% endif %}, '{{ y }}' FROM {{ ref('t') }}"},
+		{"sqlserver", "SELECT a FROM {{ ref('t') }} WHERE p = 'C:\\' AND q = {{ x }}", "SELECT a FROM {{ ref('t') }} WHERE p = 'C:\\' AND q = {{ x }}"},
+		{"oracle", "SELECT 'C:\\' {# c #}, '{{ x }}' FROM t", "SELECT 'C:\\' {# c #}, '{{ x }}' FROM t"},
 		{"postgresql", "SELECT $$a\\$$, $$\\{{ x }}\\$$ FROM t", "SELECT 'a\\', $$\\{{ x }}\\$$ FROM t"},
 		{"snowflake", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t"},
 		{"postgresql", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t"},

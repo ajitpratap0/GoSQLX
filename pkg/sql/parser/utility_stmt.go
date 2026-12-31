@@ -1490,7 +1490,7 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if typed != nil {
 		return typed, true, nil
 	}
-	u.Unchecked = !p.utilityChecked(kind, start, p.currentPos)
+	u.Unchecked = p.unchecked(kind, start, p.currentPos)
 	return u, true, nil
 }
 
@@ -1559,7 +1559,7 @@ func (p *Parser) parseSetStatement() (ast.Statement, bool, error) {
 			return leaf, true, err
 		}
 	}
-	stmt.Unchecked = !p.utilityChecked("SET", start, end)
+	stmt.Unchecked = p.unchecked("SET", start, end)
 	return stmt, true, nil
 }
 
@@ -1613,7 +1613,7 @@ func (p *Parser) parseUseStatement() (ast.Statement, bool, error) {
 	}
 	stmt.Text = p.renderTokenRange(start, end)
 	p.seek(end)
-	stmt.Unchecked = !p.utilityChecked("USE", start, end)
+	stmt.Unchecked = p.unchecked("USE", start, end)
 	return stmt, true, nil
 }
 

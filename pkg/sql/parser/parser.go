@@ -180,6 +180,7 @@ func (p *Parser) Reset() {
 	p.strict = false
 	p.pipesAsConcat = false
 	p.legacyShapes = false
+	p.skipFormChecks = false
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
@@ -363,6 +364,16 @@ func WithLegacyExpressionShapes() ParserOption {
 	return func(p *Parser) { p.legacyShapes = true }
 }
 
+// WithoutStatementChecks skips the comparison of statements kept as written
+// (LOAD DATA, SET, ALTER TABLE actions, ...) with the statement forms of the
+// dialect. The tree is the same except that the Unchecked fields stay false,
+// so AST.UncheckedStatements no longer reports those statements; it still
+// reports procedural code. Use it where that report is not needed: the check
+// reads each of those statements a second time. The linter uses it.
+func WithoutStatementChecks() ParserOption {
+	return func(p *Parser) { p.skipFormChecks = true }
+}
+
 // Dialect returns the SQL dialect configured for this parser.
 // Returns "postgresql" if no dialect was explicitly set.
 func (p *Parser) Dialect() string {
@@ -501,6 +512,9 @@ type Parser struct {
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
+	// skipFormChecks is the opt-in set by WithoutStatementChecks. It sits
+	// here to use the padding.
+	skipFormChecks bool
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See limitTokenView.

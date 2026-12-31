@@ -38,8 +38,10 @@
 package parser
 
 import (
+	"maps"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
@@ -97,32 +99,94 @@ type formInstr struct {
 	text  string
 }
 
+// compiledForm is a form with its program, which is compiled when the form is
+// first tried.
 type compiledForm struct {
-	dialects alterDialects
-	prog     []formInstr
+	form string
+	prog atomic.Pointer[[]formInstr]
 }
 
-// compiledForms holds the compiled forms by statement kind. They are
-// compiled on first use, so programs that parse no such statement do not pay
-// for them.
-var compiledForms = sync.OnceValue(func() map[string][]compiledForm {
-	forms := make(map[string][]compiledForm)
+func (f *compiledForm) program() []formInstr {
+	if prog := f.prog.Load(); prog != nil {
+		return *prog
+	}
+	prog := compileForm(f.form)
+	f.prog.Store(&prog)
+	return prog
+}
+
+// formKey selects the forms of a statement kind in some dialects.
+type formKey struct {
+	kind string
+	mask alterDialects
+}
+
+// maxFormKeys bounds formCache. A kind can be a word of the SQL text.
+const maxFormKeys = 4096
+
+// formCache holds the forms of the statement kinds parsed so far. A program
+// pays only for the forms it uses: all of them together take megabytes. The
+// map is replaced, never changed, so that readers need no lock.
+var formCache struct {
+	forms atomic.Pointer[map[formKey][]compiledForm]
+	mu    sync.Mutex
+}
+
+func formsOf(kind string, mask alterDialects) []compiledForm {
+	if forms := formCache.forms.Load(); forms != nil {
+		if list, ok := (*forms)[formKey{kind, mask}]; ok {
+			return list
+		}
+	}
+	return addForms(kind, mask)
+}
+
+// addForms looks the forms of a kind up in utilityForms and caches them.
+func addForms(kind string, mask alterDialects) []compiledForm {
+	var list []compiledForm
 	for _, table := range utilityForms {
-		for _, f := range table {
-			prog := compileForm(f.form)
-			for kind := range strings.SplitSeq(f.kind, "|") {
-				forms[kind] = append(forms[kind], compiledForm{f.dialects, prog})
+		for i := range table {
+			if f := &table[i]; f.dialects&mask != 0 && f.isKind(kind) {
+				list = append(list, compiledForm{form: f.form})
 			}
 		}
 	}
-	return forms
-})
+	formCache.mu.Lock()
+	defer formCache.mu.Unlock()
+	forms := map[formKey][]compiledForm{}
+	if old := formCache.forms.Load(); old != nil {
+		if len(*old) >= maxFormKeys {
+			return list
+		}
+		maps.Copy(forms, *old)
+	}
+	forms[formKey{strings.Clone(kind), mask}] = list
+	formCache.forms.Store(&forms)
+	return list
+}
+
+// isKind reports whether kind is one of the form's kinds.
+func (f *utilityForm) isKind(kind string) bool {
+	for rest, more := f.kind, true; more; {
+		var k string
+		if k, rest, more = strings.Cut(rest, "|"); k == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// unchecked is the value of the Unchecked field of a statement of that kind
+// kept as written from tokens [start, end).
+func (p *Parser) unchecked(kind string, start, end int) bool {
+	return !p.skipFormChecks && !p.utilityChecked(kind, start, end)
+}
 
 // utilityChecked reports whether tokens [start, end) are, as a whole, one of
 // the listed forms of the statement kind in the parser's dialect. The parser
 // state is unchanged.
 func (p *Parser) utilityChecked(kind string, start, end int) bool {
-	forms := compiledForms()[kind]
+	forms := formsOf(kind, p.alterMask())
 	if len(forms) == 0 {
 		return false
 	}
@@ -133,13 +197,9 @@ func (p *Parser) utilityChecked(kind string, start, end int) bool {
 		end = len(p.tokens)
 	}
 	savedPos, savedTok := p.currentPos, p.currentToken
-	mask := p.alterMask()
 	matched := false
 	for i := range forms {
-		if forms[i].dialects&mask == 0 {
-			continue
-		}
-		m := formMatcher{p: p, prog: forms[i].prog, end: end, steps: formSteps(end - start)}
+		m := formMatcher{p: p, prog: forms[i].program(), end: end, steps: formSteps(end - start)}
 		if matched = m.match(0, start, 0); matched {
 			break
 		}
@@ -274,6 +334,9 @@ func (m *formMatcher) classEnd(class utilityClass, i int) int {
 	case classVal:
 		return m.valueEnd(i)
 	case classExpr, classQuery:
+		if class == classExpr && m.plainValueAt(i) {
+			return i + 1
+		}
 		end, err := p.subParse(i, class == classExpr)
 		if err != nil {
 			m.steps -= m.end - i // it may have read all of it
@@ -319,6 +382,17 @@ func (m *formMatcher) classEnd(class utilityClass, i int) int {
 		return i
 	}
 	return -1
+}
+
+// plainValueAt reports whether token i is a literal or an identifier that is
+// a whole expression, because the statement or the list item ends after it.
+// The parser would allocate a node for it.
+func (m *formMatcher) plainValueAt(i int) bool {
+	switch m.p.tokens[i].Token.Type {
+	case models.TokenTypeNumber, models.TokenTypeSingleQuotedString, models.TokenTypeIdentifier:
+		return i+1 == m.end || m.punctAt(i+1, ",") || m.punctAt(i+1, ")")
+	}
+	return false
 }
 
 // longWordAt reports whether token i is an unquoted word that utilityWord

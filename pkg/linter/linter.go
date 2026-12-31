@@ -287,6 +287,8 @@ func (l *Linter) lint(sql, filename string) (FileResult, ignores) {
 	tkz.KeepExecutableComments(true)
 	p := parser.GetParser()
 	defer parser.PutParser(p)
+	// No rule reports statements kept as written; validate does.
+	p.ApplyOptions(parser.WithoutStatementChecks())
 	if l.dialect != "" && l.dialect != keywords.DialectUnknown {
 		tkz.SetDialect(l.dialect)
 		p.ApplyOptions(parser.WithDialect(string(l.dialect)))

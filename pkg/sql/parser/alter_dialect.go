@@ -302,6 +302,6 @@ func (p *Parser) parseAlterVerbatim(word string) (ast.Statement, error) {
 	if typed != nil {
 		return typed, nil
 	}
-	u.Unchecked = !p.utilityChecked(u.Kind, start, end)
+	u.Unchecked = p.unchecked(u.Kind, start, end)
 	return u, nil
 }

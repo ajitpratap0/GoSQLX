@@ -2,3 +2,4 @@
   - Nothing that parsed before is rejected. The exit code stays 0 without `--strict`.
   - `AST.UncheckedStatements()`, JSON output, MCP `validate_sql` and the WASM build report the same statements. SARIF uses the new rule `sql-unchecked-statement`.
   - New fields: `ast.UncheckedStatement.Procedural`, and `Unchecked` on `ast.UtilityStatement`, `ast.SetStatement`, `ast.UseStatement` and `ast.AlterTableOperation`.
+  - `parser.WithoutStatementChecks()` skips the comparison where the report is not needed. The linter uses it, so the `Unchecked` fields are false in `linter.Context.AST`.

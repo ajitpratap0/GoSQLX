@@ -49,6 +49,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -181,6 +182,13 @@ type Table struct {
 	PrimaryKey  []string
 	ForeignKeys []ForeignKey
 	Indexes     []Index
+
+	// order holds the keys of Columns as AddColumn saw them. It can list a
+	// column that was deleted from the map since, and misses one that was
+	// written to the map directly. A copy of the table shares the slice until
+	// it first changes it, which orderOwner detects.
+	order      []string
+	orderOwner *Table
 }
 
 // Column represents a table column.
@@ -256,9 +264,50 @@ func NewTable(name string) *Table {
 
 // AddColumn adds a column to the table. If a column with the same name
 // already exists, it is replaced. Columns are stored with their original
-// name but lookups are case-insensitive.
+// name but lookups are case-insensitive. The order of the calls is the column
+// order of the table (see OrderedColumns); a replaced column keeps its place.
 func (t *Table) AddColumn(col *Column) {
-	t.Columns[strings.ToLower(col.Name)] = col
+	key := strings.ToLower(col.Name)
+	if _, exists := t.Columns[key]; !exists {
+		t.ownOrder()
+		if len(t.order) != len(t.Columns) {
+			// Columns were deleted from the map. Forget their places, so
+			// that adding one again puts it at the end.
+			t.order = slices.DeleteFunc(t.order, func(k string) bool {
+				_, ok := t.Columns[k]
+				return !ok
+			})
+		}
+		t.order = append(t.order, key)
+	}
+	t.Columns[key] = col
+}
+
+// ownOrder gives t its own order slice before a change, so that a shallow
+// copy of a table never writes to the original's.
+func (t *Table) ownOrder() {
+	if t.orderOwner != t {
+		t.order, t.orderOwner = slices.Clone(t.order), t
+	}
+}
+
+// OrderedColumns returns the columns in table order, which is the order in
+// which AddColumn, LoadFromDDL or LoadCatalogFromDDL added them. It returns
+// false when the order is unknown because a column was written to the Columns
+// map directly.
+func (t *Table) OrderedColumns() ([]*Column, bool) {
+	cols := make([]*Column, 0, len(t.Columns))
+	seen := make(map[string]bool, len(t.Columns))
+	for _, key := range t.order {
+		if col, ok := t.Columns[key]; ok && !seen[key] {
+			seen[key] = true
+			cols = append(cols, col)
+		}
+	}
+	if len(cols) != len(t.Columns) {
+		return nil, false
+	}
+	return cols, true
 }
 
 // GetColumn looks up a column by name. Returns the column and true if found,

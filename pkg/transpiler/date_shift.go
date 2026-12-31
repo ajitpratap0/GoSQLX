@@ -27,6 +27,9 @@ func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bo
 	if words.has(wordInterval|wordToChar) || words.has(wordNow) && (to == dSnowflake || to == dRedshift || strings.ContainsAny(sql, "\"`[")) {
 		return true
 	}
+	if mysqlFamily(from) && !mysqlFamily(to) && words.has(wordNow|wordTime) && nowWithPrecision(sql, to) {
+		return true
+	}
 	if !words.has(wordDate | wordTime) {
 		return false
 	}
@@ -222,6 +225,9 @@ func translateDateCall(f *ast.FunctionCall, name string, from, to keywords.SQLDi
 			}
 			return &ast.Identifier{Name: "CURRENT_TIME"}, nil
 		}
+	}
+	if name == "NOW" && mysqlFamily(from) && len(a) == 1 {
+		return translateNow(f, to)
 	}
 	if to == dBigQuery || to == dGeneric {
 		return f, nil

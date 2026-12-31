@@ -1972,3 +1972,31 @@ func (c *expressionCase) jsonClauses(x ast.JSONClauses) ast.JSONClauses {
 	}
 	return x
 }
+
+// jsonTable cases the syntax around names and expressions. Keep the
+// original table intact for the next rendering style.
+func (c *expressionCase) jsonTable(t *ast.JSONTable) *ast.JSONTable {
+	copy := *t
+	if t.PathName != nil {
+		copy.PathName = &ast.Identifier{Name: c.slot(t.PathName.SQL())}
+	}
+	copy.JSONClauses = c.jsonClauses(t.JSONClauses)
+	copy.Columns = make([]*ast.JSONTableColumn, len(t.Columns))
+	for i, col := range t.Columns {
+		x := *col
+		if col.Name != nil {
+			x.Name = &ast.Identifier{Name: c.slot(col.Name.SQL())}
+		}
+		if col.Type != "" {
+			x.Type = c.slot(lowerDataType(col.Type))
+		}
+		x.Path = c.expr(col.Path)
+		x.Options = c.jsonClauses(col.Options)
+		x.Handlers = c.jsonClauses(col.Handlers)
+		if col.Nested != nil {
+			x.Nested = c.jsonTable(col.Nested)
+		}
+		copy.Columns[i] = &x
+	}
+	return &copy
+}

@@ -53,6 +53,11 @@ func TestJSONXMLGates(t *testing.T) {
 		sql     string
 		allowed []keywords.SQLDialect
 	}{
+		{`SELECT * FROM JSON_TABLE(d, '$' AS root COLUMNS(a int PATH '$')) jt`, []keywords.SQLDialect{pg}},
+		{`SELECT * FROM JSON_TABLE(d FORMAT JSON, '$' COLUMNS(a int PATH '$')) jt`, []keywords.SQLDialect{pg, ora}},
+		{`SELECT * FROM JSON_TABLE(d, '$' COLUMNS(a int PATH '$') ERROR ON ERROR) jt`, []keywords.SQLDialect{pg}},
+		{`SELECT * FROM JSON_TABLE(d, '$' COLUMNS(NESTED PATH '$' COLUMNS ())) jt`, nil},
+		{`SELECT * FROM JSON_TABLE(d, '$' COLUMNS(a int PATH '$' DEFAULT 1 ON NULL)) jt`, nil},
 		{`SELECT JSON_QUERY(d, '$' OMIT QUOTES)`, []keywords.SQLDialect{pg}},
 		{`SELECT JSON_VALUE(d, '$' PASSING b AS "x")`, []keywords.SQLDialect{pg, ora}},
 		{`SELECT JSON_ARRAY(a FORMAT JSON, b)`, []keywords.SQLDialect{pg, ora}},
@@ -79,5 +84,24 @@ func TestJSONXMLGates(t *testing.T) {
 				t.Errorf("%s %s: accepted=%v, err=%v", d, tc.sql, err == nil, err)
 			}
 		}
+	}
+}
+
+func TestJSONXMLTableTree(t *testing.T) {
+	arg := openSourceNode[*ast.ClauseArgument](t, keywords.DialectPostgreSQL, `SELECT * FROM json_table(d, '$' AS root PASSING b AS x COLUMNS (i FOR ORDINALITY, a int PATH '$.a' DEFAULT 0 ON EMPTY, NESTED PATH '$.b[*]' AS n COLUMNS (j text PATH '$')) ERROR ON ERROR) AS jt`)
+	x := arg.Table
+	if x == nil || arg.Clause != "" || len(arg.Children()) != 2 || len(x.Columns) != 3 || len(x.Children()) != 6 || x.PathName.Name != "root" || len(x.Passing) != 1 || len(x.Tail) != 1 {
+		t.Fatal(arg.SQL())
+	}
+	if !x.Columns[0].Ordinality || len(x.Columns[1].Handlers.Tail) != 1 || x.Columns[2].Nested == nil {
+		t.Fatal(x.SQL())
+	}
+	nested := x.Columns[2].Nested
+	if nested.PathName.Name != "n" || len(nested.Columns) != 1 || nested.Columns[0].Path == nil {
+		t.Fatal(x.SQL())
+	}
+	nested.Columns[0].Name.Name = "renamed"
+	if !strings.Contains(arg.SQL(), "renamed") {
+		t.Fatal(arg.SQL())
 	}
 }

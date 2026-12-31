@@ -387,7 +387,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.ClauseArgument:
 		copy := *v
 		copy.Head = c.expr(v.Head)
-		// The parser retains this clause as raw text, including names.
+		if v.Table != nil {
+			copy.Table = c.jsonTable(v.Table)
+			return c.result(&copy)
+		}
+		// XMLTABLE retains the clause as raw text, including names.
 		return copy.SQL()
 	case *ast.DefaultExpr:
 		return "default"

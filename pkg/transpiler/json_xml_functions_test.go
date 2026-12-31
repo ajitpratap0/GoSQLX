@@ -26,6 +26,8 @@ func TestJSONXMLRefusals(t *testing.T) {
 		from      keywords.SQLDialect
 		sql, form string
 	}{
+		{dPostgres, `SELECT * FROM JSON_TABLE(d, '$' AS root COLUMNS (i FOR ORDINALITY)) jt`, "JSON_TABLE"},
+		{dOracle, `SELECT * FROM JSON_TABLE(d FORMAT JSON, '$' COLUMNS (a NUMBER PATH '$.a')) jt`, "JSON_TABLE"},
 		{dPostgres, `SELECT json_query(js, '$' OMIT QUOTES)`, "JSON_QUERY"},
 		{dPostgres, `SELECT json_exists(js, '$' PASSING a AS x)`, "PASSING"},
 		{dPostgres, `SELECT json_array(SELECT a FROM t)`, "JSON_ARRAY"},

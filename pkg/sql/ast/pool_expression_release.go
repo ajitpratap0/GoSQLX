@@ -855,7 +855,31 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			}
 		case *JSONObjectEntry:
 			workQueue = append(workQueue, e.Key, e.Value)
+		case *JSONTable:
+			if e.PathName != nil {
+				workQueue = append(workQueue, e.PathName)
+			}
+			workQueue = append(workQueue, e.Passing...)
+			workQueue = append(workQueue, e.Tail...)
+			for _, col := range e.Columns {
+				workQueue = append(workQueue, col)
+			}
+		case *JSONTableColumn:
+			if e.Name != nil {
+				workQueue = append(workQueue, e.Name)
+			}
+			workQueue = append(workQueue, e.Options.Tail...)
+			workQueue = append(workQueue, e.Handlers.Tail...)
+			if e.Path != nil {
+				workQueue = append(workQueue, e.Path)
+			}
+			if e.Nested != nil {
+				workQueue = append(workQueue, e.Nested)
+			}
 		case *ClauseArgument:
+			if e.Table != nil {
+				workQueue = append(workQueue, e.Table)
+			}
 			if e.Head != nil {
 				workQueue = append(workQueue, e.Head)
 			}

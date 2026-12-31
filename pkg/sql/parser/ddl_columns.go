@@ -642,8 +642,7 @@ func isQuotedTokenType(tok models.Token) bool {
 func (p *Parser) isClauseArgument(funcName string) bool {
 	switch {
 	case equalsUpper(funcName, "JSON_TABLE"):
-		return p.isUnquotedWord("COLUMNS") && p.peekToken().Token.Type == models.TokenTypeLParen &&
-			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.PostgreSQL)
+		return p.isJSONTableClause()
 	case equalsUpper(funcName, "XMLTABLE"):
 		return (p.isUnquotedWord("PASSING") || p.isUnquotedWord("COLUMNS")) &&
 			p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
@@ -651,25 +650,15 @@ func (p *Parser) isClauseArgument(funcName string) bool {
 	return false
 }
 
-// parseClauseArgument keeps the clause words after head, up to the ")" that
-// closes the call, as text. For JSON_TABLE that is COLUMNS and its
-// parenthesized list; for XMLTABLE it is PASSING / COLUMNS and everything
-// after them.
+// parseClauseArgument reads JSON_TABLE columns or the XMLTABLE clause.
 func (p *Parser) parseClauseArgument(funcName string, head ast.Expression) (*ast.ClauseArgument, error) {
-	pos := p.currentLocation()
-	var clause string
 	if equalsUpper(funcName, "JSON_TABLE") {
-		p.advance() // Consume COLUMNS
-		cols, err := p.parseTypeArgsString()
-		if err != nil {
-			return nil, err
-		}
-		clause = "COLUMNS " + cols
-	} else {
-		var err error
-		if clause, err = p.parseRawUntilClose(); err != nil {
-			return nil, err
-		}
+		return p.jsonTableArgument(head)
+	}
+	pos := p.currentLocation()
+	clause, err := p.parseRawUntilClose()
+	if err != nil {
+		return nil, err
 	}
 	if !ast.IsPlainRawText(clause) {
 		return nil, goerrors.UnsupportedFeatureError(

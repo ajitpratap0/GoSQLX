@@ -1082,6 +1082,12 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 	}
 	name := strings.ToUpper(f.Name)
 	switch name {
+	case "JSON_TABLE":
+		for _, a := range f.Arguments {
+			if arg, ok := a.(*ast.ClauseArgument); ok && arg.Table != nil {
+				return "JSON_TABLE ... COLUMNS"
+			}
+		}
 	case "JSON_SCALAR":
 		if from == dPostgres {
 			return name + "()"

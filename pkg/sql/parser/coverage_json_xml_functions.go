@@ -367,6 +367,8 @@ func (p *Parser) jsonActionAllowed(name string, b *ast.JSONBehavior) bool {
 		return false
 	}
 	switch name {
+	case "JSON_TABLE":
+		return b.Target == "ERROR" && (b.Action == "ERROR" || p.IsPostgreSQL() && b.Action == "EMPTY" || p.IsOracle() && b.Action == "NULL")
 	case "JSON_EXISTS":
 		return b.Target == "ERROR" && (b.Action == "ERROR" || b.Action == "TRUE" || b.Action == "FALSE" || b.Action == "UNKNOWN" && p.IsPostgreSQL())
 	case "JSON_VALUE":
@@ -386,7 +388,7 @@ func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expres
 	}
 	switch strings.ToUpper(name) {
 	case "JSON_QUERY", "JSON_VALUE", "JSON_EXISTS", "JSON_TABLE":
-		if !p.isType(models.TokenTypeComma) {
+		if !p.isType(models.TokenTypeComma) && !(p.IsOracle() && equalsUpper(name, "JSON_TABLE") && p.isJSONTableClause()) {
 			return nil, p.expectedError("comma before JSON path")
 		}
 	case "JSON_OBJECT", "JSON_OBJECTAGG":
@@ -406,4 +408,173 @@ func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expres
 // implicit table or select-list alias here.
 func (p *Parser) isJSONArrayFormat() bool {
 	return p.dmlReturning && len(p.currentToken.Token.Value) == 6 && p.dialectTyped == dialect.PostgreSQL && p.isUnquotedWord("FORMAT") && p.wordAt(1) == "JSON"
+}
+
+// JSON_TABLE has one path argument carrying the row clauses. Oracle can
+// omit the row path and put COLUMNS immediately after the document.
+func (p *Parser) isJSONTableClause() bool {
+	switch p.dialectTyped {
+	case dialect.MySQL, dialect.MariaDB:
+		return p.isWord("COLUMNS")
+	case dialect.Oracle:
+		return p.isWord("COLUMNS") || p.isWord("ERROR") || p.isWord("NULL") || p.isWord("PASSING")
+	case dialect.PostgreSQL:
+		return p.isWord("COLUMNS") || p.isWord("AS") || p.isWord("PASSING")
+	}
+	return false
+}
+
+func (p *Parser) jsonTableArgument(head ast.Expression) (*ast.ClauseArgument, error) {
+	arg := &ast.ClauseArgument{Head: head, Pos: p.currentLocation()}
+	t, err := p.parseJSONTable(false)
+	if err != nil {
+		return nil, err
+	}
+	arg.Table = t
+	// Keep the public MySQL Clause field as a derived compatibility view.
+	// Rendering and tree walks always use Table.
+	if p.IsMySQL() {
+		arg.Clause = t.SQL()
+	}
+	return arg, nil
+}
+
+func (p *Parser) parseJSONTable(nested bool) (*ast.JSONTable, error) {
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
+		return nil, err
+	}
+	t := &ast.JSONTable{}
+	if p.IsPostgreSQL() && p.matchType(models.TokenTypeAs) {
+		if !p.isAliasAfterAS() {
+			return nil, p.expectedError("JSON_TABLE path name")
+		}
+		t.PathName = &ast.Identifier{Name: p.currentToken.Token.Value, Quotes: p.aliasNameQuote()}
+		p.advance()
+	}
+	if !nested {
+		if err = p.parseJSONPassing(&t.JSONClauses); err != nil {
+			return nil, err
+		}
+		if p.IsOracle() {
+			t.BeforeColumns = true
+			if err = p.jsonBehaviors("JSON_TABLE", &t.JSONClauses); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if !p.takeWords("COLUMNS") || !p.matchType(models.TokenTypeLParen) {
+		return nil, p.expectedError("COLUMNS (")
+	}
+	for {
+		col, err := p.parseJSONTableColumn()
+		if err != nil {
+			return nil, err
+		}
+		t.Columns = append(t.Columns, col)
+		if !p.matchType(models.TokenTypeComma) {
+			break
+		}
+	}
+	if !p.matchType(models.TokenTypeRParen) {
+		return nil, p.expectedError(") after JSON_TABLE columns")
+	}
+	if !nested && p.IsPostgreSQL() {
+		if err = p.jsonBehaviors("JSON_TABLE", &t.JSONClauses); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
+
+func (p *Parser) jsonTablePath() (ast.Expression, error) {
+	if !p.isStringLiteral() {
+		return nil, p.expectedError("JSON path literal")
+	}
+	return p.parsePrimaryExpression()
+}
+
+func (p *Parser) parseJSONTableColumn() (*ast.JSONTableColumn, error) {
+	c := &ast.JSONTableColumn{}
+	var err error
+	if p.takeWords("NESTED") {
+		c.NestedPath = p.takeWords("PATH")
+		if c.Path, err = p.jsonTablePath(); err != nil {
+			return nil, err
+		}
+		if c.Nested, err = p.parseJSONTable(true); err != nil {
+			return nil, err
+		}
+		return c, nil
+	}
+	if !p.isWordToken() {
+		return nil, p.expectedError("JSON_TABLE column name")
+	}
+	c.Name = &ast.Identifier{Name: p.currentToken.Token.Value, Quotes: p.aliasNameQuote()}
+	p.advance()
+	if p.takeWords("FOR", "ORDINALITY") {
+		c.Ordinality = true
+		return c, nil
+	}
+	if !p.IsOracle() || p.oracleJSONColumnType() {
+		if c.Type, err = p.parseDataType(); err != nil {
+			return nil, err
+		}
+	}
+	kind := "JSON_VALUE"
+	if p.takeWords("EXISTS") {
+		c.Exists = true
+		kind = "JSON_EXISTS"
+	} else if !p.isMySQLFamily() {
+		if p.isWord("FORMAT") {
+			format, err := p.parseJSONFormat(nil)
+			if err != nil {
+				return nil, err
+			}
+			c.Options.Tail = append(c.Options.Tail, format)
+			kind = "JSON_QUERY"
+		}
+		if p.IsPostgreSQL() || kind == "JSON_QUERY" {
+			p.jsonWrapperQuotes(&c.Options)
+			if len(c.Options.Tail) > 0 {
+				kind = "JSON_QUERY"
+			}
+		}
+	}
+	if p.takeWords("PATH") {
+		if c.Path, err = p.jsonTablePath(); err != nil {
+			return nil, err
+		}
+	} else if p.isMySQLFamily() {
+		return nil, p.expectedError("PATH in JSON_TABLE column")
+	}
+	if !c.Exists || !p.isMySQLFamily() {
+		if err = p.jsonBehaviors(kind, &c.Handlers); err != nil {
+			return nil, err
+		}
+		// JSON_TABLE historically canonicalizes Oracle q-quoted defaults to
+		// ordinary string literals. The tokenizer has already decoded the text.
+		if p.IsOracle() {
+			for _, a := range c.Handlers.Tail {
+				if b, ok := a.(*ast.JSONBehavior); ok {
+					if v, ok := b.Default.(*ast.LiteralValue); ok && v.DialectExtras().Prefix == "q" {
+						v.EnsureExtras().Prefix = ""
+					}
+				}
+			}
+		}
+	}
+	return c, nil
+}
+
+func (p *Parser) oracleJSONColumnType() bool {
+	if p.isAnyType(models.TokenTypeRParen, models.TokenTypeComma) {
+		return false
+	}
+	switch p.wordAt(0) {
+	case "PATH", "EXISTS", "FORMAT", "ERROR", "NULL", "DEFAULT":
+		return false
+	}
+	return true
 }

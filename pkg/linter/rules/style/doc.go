@@ -20,24 +20,21 @@
 //
 // # Rules in this Package
 //
-// L006: Column Alignment (no auto-fix)
+// L006: Column Alignment (auto-fix)
 //   - Checks that SELECT columns are properly aligned
 //   - Detects misaligned columns in multi-line SELECT statements
 //   - Severity: Info
-//   - Requires manual formatting adjustment
 //
-// L008: Comma Placement (no auto-fix)
+// L008: Comma Placement (auto-fix)
 //   - Enforces consistent comma placement: trailing or leading
 //   - Configurable style: CommaTrailing or CommaLeading
 //   - Severity: Info
-//   - Requires manual restructuring
 //
-// L009: Aliasing Consistency (no auto-fix)
+// L009: Aliasing Consistency (auto-fix of missing AS)
 //   - Checks for consistent table and column alias usage
 //   - Detects mixed use of full names and aliases
-//   - Configurable: prefer explicit AS keyword or implicit aliases
+//   - Param as: explicit also requires AS before every alias
 //   - Severity: Warning
-//   - Requires manual refactoring
 //
 // # Usage Examples
 //
@@ -78,21 +75,13 @@
 //
 // Aliasing Consistency with Explicit AS (L009):
 //
-//	rule := style.NewAliasingConsistencyRule(true)  // Prefer explicit AS
-//	violations, _ := rule.Check(ctx)
+//	rule, err := style.NewAliasingConsistencyRule(true).WithParams(map[string]any{"as": "explicit"})
 //	// Enforces:
 //	// SELECT u.name
 //	// FROM users AS u              <- Explicit AS keyword
 //	// JOIN orders AS o ON u.id = o.user_id
 //
-// Aliasing Consistency with Implicit Aliases (L009):
-//
-//	rule := style.NewAliasingConsistencyRule(false)  // Allow implicit
-//	violations, _ := rule.Check(ctx)
-//	// Allows:
-//	// SELECT u.name
-//	// FROM users u                 <- Implicit alias (no AS)
-//	// JOIN orders o ON u.id = o.user_id
+// Without the param, "FROM users u" is accepted too.
 //
 // # Style Conventions
 //
@@ -121,30 +110,12 @@
 //   - Common in ad-hoc queries
 //   - Preferred in some codebases for brevity
 //
-// # Rule Limitations
+// # Automatic Fixes
 //
-// None of the style rules support auto-fixing because they require:
-//
-// L006 (Column Alignment):
-//   - Complex indentation calculation
-//   - Semantic understanding of SELECT structure
-//   - Preservation of comments and formatting
-//   - Manual alignment is more reliable
-//
-// L008 (Comma Placement):
-//   - Multi-line restructuring
-//   - Potential comment relocation
-//   - Context-sensitive placement decisions
-//   - Manual editing ensures correct results
-//
-// L009 (Aliasing Consistency):
-//   - AST analysis of all table references
-//   - Renaming references throughout query
-//   - Risk of breaking query semantics
-//   - Manual refactoring is safer
-//
-// These rules provide guidance and detect violations but require developer
-// intervention to fix properly.
+// L006 gives a misaligned column the most common indentation of its list. L008
+// moves the comma across the line break and leaves comments where they are.
+// L009 inserts AS when the param as is explicit. A finding without one safe
+// correction, such as a mix of aliases and full names, has CanAutoFix false.
 //
 // # Configuration Recommendations
 //
@@ -152,13 +123,13 @@
 //
 //	style.NewColumnAlignmentRule()                        // Enforce alignment
 //	style.NewCommaPlacementRule(style.CommaTrailing)      // Traditional style
-//	style.NewAliasingConsistencyRule(true)                // Explicit AS
+//	style.NewAliasingConsistencyRule(true)                // Consistent aliases
 //
 // Modern application style:
 //
 //	style.NewColumnAlignmentRule()                        // Still align columns
 //	style.NewCommaPlacementRule(style.CommaLeading)       // Leading commas
-//	style.NewAliasingConsistencyRule(false)               // Allow implicit
+//	style.NewAliasingConsistencyRule(false)               // Consistent aliases
 //
 // Relaxed style (minimal enforcement):
 //
@@ -192,31 +163,25 @@
 //	# Check style
 //	gosqlx lint query.sql
 //
-//	# Style rules don't support --fix
-//	# Violations must be fixed manually
+//	# Fix what has one safe correction
+//	gosqlx lint --auto-fix query.sql
 //
 // Configuration file (.gosqlx.yml):
 //
-//	linter:
-//	  rules:
-//	    - id: L006
-//	      enabled: true
-//	    - id: L008
-//	      enabled: true
-//	      config:
-//	        comma_style: trailing  # or 'leading'
-//	    - id: L009
-//	      enabled: true
-//	      config:
-//	        prefer_explicit_as: true  # or false
+//	rules:
+//	  L006:
+//	    enabled: true
+//	  L008:
+//	    params:
+//	      style: trailing  # or leading
+//	  L009:
+//	    params:
+//	      as: explicit     # or any
 //
 // # AST vs Text-Based Analysis
 //
-// L006 and L008 are text-based rules:
-//   - Analyze raw line content
-//   - Fast, no parsing required
-//   - Work even on syntactically invalid SQL
-//   - Pattern-based detection
+// L006 and L008 use the tokens. L006 falls back to the lines of SQL that does
+// not parse, and L008 does not check SQL that does not tokenize.
 //
 // L009 is hybrid (AST-preferred, text-fallback):
 //   - Prefers AST analysis for accuracy

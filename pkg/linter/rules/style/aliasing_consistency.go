@@ -15,11 +15,14 @@
 package style
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/internal/fix"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // AliasStyle represents the preferred alias style for table and column aliases.
@@ -44,7 +47,6 @@ const (
 //
 // Rule ID: L009
 // Severity: Warning
-// Auto-fix: Not supported (requires semantic analysis and renaming)
 //
 // Example violation:
 //
@@ -63,18 +65,14 @@ const (
 // to text-based analysis for syntactically invalid SQL.
 type AliasingConsistencyRule struct {
 	linter.BaseRule
-	preferExplicitAS bool
+	dialect keywords.SQLDialect
+	as      AliasStyle
 }
 
 // NewAliasingConsistencyRule creates a new L009 rule instance.
 //
-// Parameters:
-//   - preferExplicitAS: If true, prefers explicit AS keyword in aliases (recommended)
-//
-// Note: The preferExplicitAS parameter is currently informational. The rule focuses
-// on consistency of alias usage rather than AS keyword presence.
-//
-// Returns a configured AliasingConsistencyRule ready for use with the linter.
+// preferExplicitAS has no effect and is kept for compatibility.
+// Use WithParams with as set to explicit to require AS.
 func NewAliasingConsistencyRule(preferExplicitAS bool) *AliasingConsistencyRule {
 	return &AliasingConsistencyRule{
 		BaseRule: linter.NewBaseRule(
@@ -82,9 +80,9 @@ func NewAliasingConsistencyRule(preferExplicitAS bool) *AliasingConsistencyRule 
 			"Aliasing Consistency",
 			"Table and column aliases should be used consistently",
 			linter.SeverityWarning,
-			false, // No auto-fix - requires careful analysis
+			true,
 		),
-		preferExplicitAS: preferExplicitAS,
+		as: "any",
 	}
 }
 
@@ -103,7 +101,11 @@ func (r *AliasingConsistencyRule) Check(ctx *linter.Context) ([]linter.Violation
 	}
 
 	// AST-based analysis
-	return r.checkASTBased(ctx)
+	vs, err := r.checkASTBased(ctx)
+	if r.as == AliasExplicit {
+		vs = append(vs, r.implicitAliases(ctx, nil)...)
+	}
+	return vs, err
 }
 
 // checkTextBased performs text-based alias checking using pattern matching.
@@ -350,18 +352,216 @@ func tokenizeForAliases(line string) []string {
 	return words
 }
 
-// Fix is not supported for this rule as it requires semantic analysis and renaming.
-//
-// Auto-fixing aliasing consistency would require:
-//   - Adding aliases to all tables (choosing appropriate short names)
-//   - Renaming all table references throughout the query
-//   - Handling qualified column references (table.column -> alias.column)
-//   - Preserving query semantics and avoiding name conflicts
-//
-// These transformations risk breaking queries and are best done manually by
-// developers who understand the query logic.
-//
-// Returns the content unchanged with nil error.
+// ParamNames implements linter.Configurable.
+func (r *AliasingConsistencyRule) ParamNames() []string { return []string{"as"} }
+
+// WithParams implements linter.Configurable.
+func (r *AliasingConsistencyRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.EnumParam(params, "as", &c.as, AliasExplicit, "any"); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// WithDialect excludes Oracle table aliases from the AS check.
+func (r *AliasingConsistencyRule) WithDialect(d keywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = d
+	return &c
+}
+
+// The AST identifies aliases but does not store their positions.
+func (r *AliasingConsistencyRule) implicitAliases(ctx *linter.Context, edits *fix.Edits) []linter.Violation {
+	if r.as != AliasExplicit || ctx.ParseErr != nil || ctx.Tokens == nil {
+		return nil
+	}
+	var vs []linter.Violation
+	// A joined derived table can be visited through both FROM and JOIN.
+	var seen map[int]bool
+	ts := ctx.Tokens
+	report := func(i int, alias string) {
+		if alias == "" || i < 1 || i >= len(ts) || ts[i].Token.Value != alias ||
+			ts[i].Token.Type == models.TokenTypeAs || ts[i-1].Token.Type == models.TokenTypeAs {
+			return
+		}
+		if seen[i] {
+			return
+		}
+		if seen == nil {
+			seen = make(map[int]bool)
+		}
+		seen[i] = true
+		pos := ts[i].Start
+		if edits.Wants(pos) {
+			at := edits.Offset(pos)
+			insert := "AS "
+			if ts[i-1].End == pos {
+				insert = " AS "
+			}
+			edits.Replace(at, at, insert)
+		}
+		vs = append(vs, linter.Violation{
+			Rule: r.ID(), RuleName: r.Name(), Severity: r.Severity(),
+			Message: "Alias written without AS", Location: pos, Line: ctx.GetLine(pos.Line),
+			Suggestion: "Insert AS before the alias", CanAutoFix: true,
+		})
+	}
+	tables := func(i int, refs []ast.TableReference) {
+		for n := range refs {
+			if n > 0 {
+				i = aliasBoundary(ts, i+1, models.TokenTypeComma) + 1
+			}
+			if i >= len(ts) {
+				return
+			}
+			report(tableAliasIndex(ts, i), refs[n].Alias)
+		}
+	}
+	merge := 0
+	for _, node := range ctx.Nodes() {
+		if s, ok := node.(*ast.SelectStatement); ok {
+			i := fix.TokenIndex(ts, s.Pos)
+			if i < 0 {
+				continue
+			}
+			for i < len(ts) && ts[i].Token.Type == models.TokenTypeLParen {
+				i++
+			}
+			i = aliasBoundary(ts, i, models.TokenTypeSelect)
+			if i >= len(ts) || ts[i].Token.Type != models.TokenTypeSelect {
+				continue
+			}
+			// Each alias ends its select item.
+			for _, col := range s.Columns {
+				i = aliasBoundary(ts, i+1, models.TokenTypeComma, models.TokenTypeFrom, models.TokenTypeInto, models.TokenTypeWhere,
+					models.TokenTypeGroupBy, models.TokenTypeOrderBy, models.TokenTypeHaving, models.TokenTypeLimit,
+					models.TokenTypeOffset, models.TokenTypeFetch, models.TokenTypeFor, models.TokenTypeUnion,
+					models.TokenTypeExcept, models.TokenTypeIntersect, models.TokenTypeRParen, models.TokenTypeSemicolon, models.TokenTypeEOF)
+				if a, ok := col.(*ast.AliasedExpression); ok {
+					report(i-1, a.Alias)
+				}
+				if i >= len(ts) || ts[i].Token.Type != models.TokenTypeComma {
+					break
+				}
+			}
+			if r.dialect != keywords.DialectOracle && len(s.From) > 0 {
+				from := aliasBoundary(ts, i, models.TokenTypeFrom)
+				tables(from+1+ast.JoinOpenParens(s.Joins), s.From)
+			}
+			continue
+		}
+		if r.dialect == keywords.DialectOracle {
+			continue
+		}
+		switch s := node.(type) {
+		case *ast.JoinClause:
+			i := fix.TokenIndex(ts, s.Pos)
+			if i < 0 || s.Right.Alias == "" {
+				continue
+			}
+			if strings.HasSuffix(s.Type, " APPLY") {
+				i++
+			} else if !s.Comma && s.Hint != "STRAIGHT_JOIN" {
+				i = aliasBoundary(ts, i, models.TokenTypeJoin, models.TokenTypeLeftJoin, models.TokenTypeRightJoin,
+					models.TokenTypeInnerJoin, models.TokenTypeOuterJoin, models.TokenTypeFullJoin, models.TokenTypeCrossJoin)
+			}
+			report(tableAliasIndex(ts, i+1), s.Right.Alias)
+		case *ast.UpdateStatement:
+			i := fix.TokenIndex(ts, s.Pos)
+			if i < 0 {
+				continue
+			}
+			if s.Extras != nil {
+				i += len(s.Extras.Modifiers)
+			}
+			report(tableAliasIndex(ts, i+1), s.Alias)
+			if s.Extras != nil && len(s.Extras.Tables) > 0 {
+				tables(aliasBoundary(ts, i+1, models.TokenTypeComma)+1, s.Extras.Tables)
+			}
+			if len(s.From) > 0 {
+				tables(aliasBoundary(ts, i+1, models.TokenTypeFrom)+1, s.From)
+			}
+		case *ast.DeleteStatement:
+			i := fix.TokenIndex(ts, s.Pos)
+			if i < 0 {
+				continue
+			}
+			if !s.NoFrom {
+				i = aliasBoundary(ts, i+1, models.TokenTypeFrom)
+			}
+			report(tableAliasIndex(ts, i+1), s.Alias)
+			if len(s.From) > 0 {
+				tables(aliasBoundary(ts, i+1, models.TokenTypeFrom)+1, s.From)
+			}
+			if len(s.Using) > 0 {
+				tables(aliasBoundary(ts, i+1, models.TokenTypeUsing)+1, s.Using)
+			}
+		case *ast.MergeStatement:
+			// MERGE has no Pos. Visit its tokens in statement order.
+			for merge < len(ts) && ts[merge].Token.Type != models.TokenTypeMerge {
+				merge++
+			}
+			merge++
+			if merge < len(ts) && ts[merge].Token.Type == models.TokenTypeInto {
+				merge++
+			}
+			report(tableAliasIndex(ts, merge), s.TargetAlias)
+			using := aliasBoundary(ts, merge, models.TokenTypeUsing)
+			report(tableAliasIndex(ts, using+1), s.SourceAlias)
+		}
+	}
+	return vs
+}
+
+// Find a separator or clause outside nested expressions and queries.
+func aliasBoundary(ts []models.TokenWithSpan, start int, kinds ...models.TokenType) int {
+	depth := 0
+	for i := start; i < len(ts); i++ {
+		typ := ts[i].Token.Type
+		if depth == 0 && slices.Contains(kinds, typ) {
+			// IS [NOT] DISTINCT FROM belongs to the expression.
+			if typ == models.TokenTypeFrom && i > 0 && ts[i-1].Token.Type == models.TokenTypeDistinct {
+				continue
+			}
+			return i
+		}
+		switch typ {
+		case models.TokenTypeLParen, models.TokenTypeLBracket, models.TokenTypeLBrace:
+			depth++
+		case models.TokenTypeRParen, models.TokenTypeRBracket, models.TokenTypeRBrace:
+			if depth == 0 {
+				return len(ts)
+			}
+			depth--
+		case models.TokenTypeSemicolon, models.TokenTypeEOF:
+			return len(ts)
+		}
+	}
+	return len(ts)
+}
+
+// Skip the qualified name, derived query or table function before the alias.
+func tableAliasIndex(ts []models.TokenWithSpan, i int) int {
+	if i < len(ts) && (ts[i].Token.Type == models.TokenTypeOnly || ts[i].Token.Type == models.TokenTypeLateral) {
+		i++
+	}
+	if i < len(ts) && ts[i].Token.Type != models.TokenTypeLParen {
+		i++
+		for i < len(ts) && ts[i].Token.Type == models.TokenTypePeriod {
+			i += 2
+		}
+	}
+	if i < len(ts) && ts[i].Token.Type == models.TokenTypeLParen {
+		i = aliasBoundary(ts, i+1, models.TokenTypeRParen) + 1
+		if i+1 < len(ts) && ts[i].Token.Type == models.TokenTypeWith && strings.EqualFold(ts[i+1].Token.Value, "ordinality") {
+			i += 2
+		}
+	}
+	return i
+}
+
+// Fix inserts AS only for the selected implicit aliases.
 func (r *AliasingConsistencyRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return content, nil
+	return fix.Apply(r, r.dialect, content, violations, r.implicitAliases)
 }

@@ -255,7 +255,7 @@ The server has hover text for SQL keywords, not for table or column names. If ke
 
 **Diagnosis:**
 
-The CLI auto-fixes only the style rules that support it: L001 (Trailing Whitespace), L002 (Mixed Indentation), L003 (Consecutive Blank Lines), L007 (Keyword Case Consistency) and L010 (Redundant Whitespace). See the [Linting Rules reference](LINTING_RULES.md) for the full list of rules and which ones are auto-fixable. Violations from other rules, for example L004 (Indentation Depth) and L005 (Long Lines), are reported but never rewritten.
+The CLI fixes only the findings that have one safe correction: those of L001, L002, L003, L006, L007, L008 and L010, L021 with `--profile full`, and L009 when `as: explicit` is set. See the [Linting Rules reference](LINTING_RULES.md) for the full list of rules and which ones are auto-fixable. Violations from other rules, for example L004 (Indentation Depth) and L005 (Long Lines), are reported but never rewritten.
 
 **Solutions:**
 ```bash
@@ -1373,14 +1373,18 @@ rules:
 
 #### Q: Which linter rules support auto-fix?
 
-**A:** Five rules, as listed in the [Linting Rules reference](LINTING_RULES.md):
+**A:** Nine rules, as listed in the [Linting Rules reference](LINTING_RULES.md):
 - **L001**: Trailing Whitespace
 - **L002**: Mixed Indentation
 - **L003**: Consecutive Blank Lines
+- **L006**: Column Alignment
 - **L007**: Keyword Case Consistency
+- **L008**: Comma Placement
+- **L009**: Aliasing Consistency, only to insert `AS` when the `as: explicit` setting asks for it
 - **L010**: Redundant Whitespace
+- **L021**: OR Instead of IN, for whole numbers and strings (`--profile full`)
 
-Not auto-fixable: L004 (Indentation Depth), L005 (Long Lines), L006 (Column Alignment), L008 (Comma Placement), L009 (Aliasing Consistency) and the safety, performance and naming rules L011-L030.
+The other rules only report, because their findings have more than one possible correction or need knowledge of the data.
 
 #### Q: How do I run only specific linter rules?
 

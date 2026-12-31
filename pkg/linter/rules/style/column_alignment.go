@@ -18,8 +18,10 @@ import (
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/internal/fix"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // ColumnAlignmentRule (L006) checks for proper column alignment in multi-line
@@ -31,7 +33,6 @@ import (
 //
 // Rule ID: L006
 // Severity: Info
-// Auto-fix: Not supported (requires complex formatting logic)
 //
 // Example violation:
 //
@@ -60,13 +61,12 @@ import (
 // matching the byte columns documented on models.Location.
 type ColumnAlignmentRule struct {
 	linter.BaseRule
+	dialect keywords.SQLDialect
 }
 
 // NewColumnAlignmentRule creates a new L006 rule instance.
 //
 // Returns a configured ColumnAlignmentRule ready for use with the linter.
-// The rule does not support auto-fix due to the complexity of preserving
-// formatting while adjusting indentation.
 func NewColumnAlignmentRule() *ColumnAlignmentRule {
 	return &ColumnAlignmentRule{
 		BaseRule: linter.NewBaseRule(
@@ -74,7 +74,7 @@ func NewColumnAlignmentRule() *ColumnAlignmentRule {
 			"Column Alignment",
 			"SELECT columns should be properly aligned",
 			linter.SeverityInfo,
-			false, // No auto-fix - complex formatting
+			true,
 		),
 	}
 }
@@ -91,7 +91,7 @@ func NewColumnAlignmentRule() *ColumnAlignmentRule {
 // Returns a slice of violations (one per misaligned column) and nil error.
 func (r *ColumnAlignmentRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.Tokens != nil && ctx.AST != nil && ctx.ParseErr == nil {
-		return r.checkTokens(ctx), nil
+		return r.checkTokens(ctx, nil), nil
 	}
 	return r.checkLines(ctx), nil
 }
@@ -113,8 +113,11 @@ var selectListEnd = map[string]bool{
 // The AST is consulted only for a SELECT whose list spans two or more column
 // lines, the only lists that can be misaligned, so most queries are checked
 // from the tokens alone.
-func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violation {
+func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context, edits *fix.Edits) []linter.Violation {
 	violations := []linter.Violation{}
+	if ctx.AST == nil || ctx.ParseErr != nil {
+		return nil
+	}
 	var selects map[models.Location]bool // built on the first multi-line list
 	var indents, lines, cols []int       // reused for every list
 	toks := ctx.Tokens
@@ -149,6 +152,10 @@ func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violatio
 				}
 			case depth == 0 && t.Start.Line > prevEnd:
 				colLine := ctx.GetLine(t.Start.Line)
+				// A comment may have started on an earlier line.
+				if t.Start.Column != leadingWhitespaceBytes(colLine)+1 {
+					break
+				}
 				indents = append(indents, getIndentSize(colLine))
 				lines = append(lines, t.Start.Line)
 				cols = append(cols, leadingWhitespaceBytes(colLine)+1)
@@ -173,7 +180,7 @@ func (r *ColumnAlignmentRule) checkTokens(ctx *linter.Context) []linter.Violatio
 		if !selects[toks[i].Start] && !(i > 0 && toks[i-1].Token.Type == models.TokenTypeLParen && selects[toks[i-1].Start]) {
 			continue
 		}
-		violations = append(violations, r.checkColumnAlignment(indents, lines, cols, selectLine, ctx)...)
+		violations = append(violations, r.checkColumnAlignment(indents, lines, cols, ctx, selectLine, edits)...)
 	}
 	return violations
 }
@@ -216,7 +223,7 @@ func (r *ColumnAlignmentRule) checkLines(ctx *linter.Context) []linter.Violation
 
 	// Find SELECT statements and check their column alignment
 	inSelectColumns := false
-	selectLineNum := 0
+
 	columnIndents := []int{}
 	columnLines := []int{}
 	columnCols := []int{} // 1-based byte column of each column's first character
@@ -228,7 +235,7 @@ func (r *ColumnAlignmentRule) checkLines(ctx *linter.Context) []linter.Violation
 		// Detect start of SELECT
 		if strings.HasPrefix(upper, "SELECT") {
 			inSelectColumns = true
-			selectLineNum = lineNum + 1
+
 			columnIndents = []int{}
 			columnLines = []int{}
 			columnCols = []int{}
@@ -261,7 +268,7 @@ func (r *ColumnAlignmentRule) checkLines(ctx *linter.Context) []linter.Violation
 				trimmed == "" {
 				// End of columns, check alignment
 				if len(columnIndents) > 1 {
-					violations = append(violations, r.checkColumnAlignment(columnIndents, columnLines, columnCols, selectLineNum, ctx)...)
+					violations = append(violations, r.checkColumnAlignment(columnIndents, columnLines, columnCols, ctx, 0, nil)...)
 				}
 				inSelectColumns = false
 				continue
@@ -277,7 +284,7 @@ func (r *ColumnAlignmentRule) checkLines(ctx *linter.Context) []linter.Violation
 
 	// Handle case where SELECT is at end of file
 	if inSelectColumns && len(columnIndents) > 1 {
-		violations = append(violations, r.checkColumnAlignment(columnIndents, columnLines, columnCols, selectLineNum, ctx)...)
+		violations = append(violations, r.checkColumnAlignment(columnIndents, columnLines, columnCols, ctx, 0, nil)...)
 	}
 
 	return violations
@@ -294,7 +301,7 @@ func (r *ColumnAlignmentRule) checkLines(ctx *linter.Context) []linter.Violation
 // matching 1-based byte columns used for the reported Location.
 //
 // Returns a slice of violations for misaligned columns.
-func (r *ColumnAlignmentRule) checkColumnAlignment(indents, lines, cols []int, _ int, ctx *linter.Context) []linter.Violation {
+func (r *ColumnAlignmentRule) checkColumnAlignment(indents, lines, cols []int, ctx *linter.Context, selectLine int, edits *fix.Edits) []linter.Violation {
 	violations := []linter.Violation{}
 
 	if len(indents) < 2 {
@@ -318,24 +325,47 @@ func (r *ColumnAlignmentRule) checkColumnAlignment(indents, lines, cols []int, _
 		}
 	}
 
+	// Leave a tie alone if including a standalone first item reverses it.
+	conflict := lines[0] != selectLine && indents[0] != expectedIndent && indentCounts[indents[0]] == maxCount
+	// Only copy from another list item. CASE branches can affect the mode.
+	sample := 0
+	if selectLine > 0 && !conflict && maxCount < len(indents)-1 {
+		for i := 1; i < len(lines); i++ {
+			if indents[i] == expectedIndent && columnStart(ctx.Tokens, lines[i], cols[i]) {
+				sample = i
+				break
+			}
+		}
+	}
 	// Report misaligned columns
 	for i, indent := range indents[1:] { // Skip first column
 		if indent != expectedIndent {
 			lineNum := lines[i+1]
+			pos := models.Location{Line: lineNum, Column: cols[i+1]}
+			canFix := sample != 0 && columnStart(ctx.Tokens, lineNum, pos.Column)
+			if canFix && edits.Wants(pos) {
+				end := edits.Offset(pos)
+				edits.Replace(end-pos.Column+1, end, ctx.GetLine(lines[sample])[:cols[sample]-1])
+			}
 			violations = append(violations, linter.Violation{
 				Rule:       r.ID(),
 				RuleName:   r.Name(),
 				Severity:   r.Severity(),
 				Message:    "Column not aligned with other columns",
-				Location:   models.Location{Line: lineNum, Column: cols[i+1]},
+				Location:   pos,
 				Line:       ctx.GetLine(lineNum),
 				Suggestion: "Align column to match other columns in the SELECT list",
-				CanAutoFix: false,
+				CanAutoFix: canFix,
 			})
 		}
 	}
 
 	return violations
+}
+
+func columnStart(tokens []models.TokenWithSpan, line, col int) bool {
+	i := fix.TokenIndex(tokens, models.Location{Line: line, Column: col})
+	return i > 0 && (tokens[i].Token.Type == models.TokenTypeComma || tokens[i-1].Token.Type == models.TokenTypeComma)
 }
 
 // getIndentSize calculates the indentation size of a line.
@@ -374,17 +404,14 @@ func leadingWhitespaceBytes(line string) int {
 	return len(line)
 }
 
-// Fix is not supported for this rule as it requires complex formatting logic.
-//
-// Auto-fixing column alignment would require:
-//   - Understanding SELECT clause structure
-//   - Preserving comments and inline formatting
-//   - Choosing appropriate indentation levels
-//   - Handling edge cases (subqueries, CASE expressions, etc.)
-//
-// These decisions are best made by developers using a dedicated SQL formatter.
-//
-// Returns the content unchanged with nil error.
+// WithDialect keeps the fix on the same token path as Check.
+func (r *ColumnAlignmentRule) WithDialect(d keywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = d
+	return &c
+}
+
+// Fix copies the indentation of the first matching continuation column.
 func (r *ColumnAlignmentRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return content, nil
+	return fix.Apply(r, r.dialect, content, violations, r.checkTokens)
 }

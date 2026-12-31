@@ -184,3 +184,5 @@ SELECT DISTINCT ON (user_id) user_id, id, amount FROM orders ORDER BY user_id, a
 SELECT DISTINCT ON (dept) id FROM users ORDER BY dept, id DESC
 SELECT u.id, x.amount FROM users u CROSS JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ORDER BY u.id
 SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2
+CREATE TABLE marks (id INT PRIMARY KEY, code VARCHAR(9) DEFAULT lower('X'), qty INT DEFAULT 1 + 1); INSERT INTO marks (id) VALUES (1)
+? SELECT id, code, qty FROM marks ORDER BY id

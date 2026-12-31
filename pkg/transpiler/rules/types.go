@@ -15,7 +15,6 @@
 package rules
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -297,42 +296,15 @@ func isMySQLIntegerWidthType(upper string) bool {
 	return false
 }
 
-// StripMySQLDisplayWidth removes the display width from MySQL / MariaDB integer
-// column types for targets that reject it, and spells MySQL's boolean
-// TINYINT(1) as BIT for SQL Server and NUMBER(1) for Oracle. Types with a modifier (INT(11) UNSIGNED)
-// are left as written.
-//
-// MySQL:      CREATE TABLE t (n INT(11), f TINYINT(1))
-// SQL Server: CREATE TABLE t (n INT, f BIT)
+// StripMySQLDisplayWidth removes integer display widths from dump columns.
 func StripMySQLDisplayWidth(to keywords.SQLDialect) func(ast.Statement) error {
-	switch to {
-	case keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSnowflake:
-	default:
+	if mysqlFamily(to) {
 		return nil
 	}
 	return func(stmt ast.Statement) error {
 		eachColumn(stmt, func(col *ast.ColumnDef) {
-			base, arg, ok := splitType(col.Type)
-			if !ok || arg == "" {
-				return
-			}
-			upper := strings.ToUpper(base)
-			if !isMySQLIntegerWidthType(upper) {
-				return
-			}
-			if _, err := strconv.Atoi(arg); err != nil {
-				return
-			}
-			switch {
-			case upper == "TINYINT" && arg == "1" && to == keywords.DialectSQLServer:
-				col.Type = "BIT"
-			case upper == "TINYINT" && arg == "1" && to == keywords.DialectOracle:
-				col.Type = "NUMBER(1)"
-			case to == keywords.DialectOracle && upper != "INT" && upper != "INTEGER" && upper != "SMALLINT":
-				// Oracle has no TINYINT, MEDIUMINT or BIGINT to strip the width from.
-			default:
-				col.Type = base
-			}
+			word, arg, _ := typeWords(col.Type)
+			col.Type = dumpInteger(col.Type, word, arg, to)
 		})
 		return nil
 	}

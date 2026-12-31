@@ -15,12 +15,60 @@ import (
 // their result: GREATEST / LEAST with a NULL argument, REGEXP_REPLACE, and
 // the ones of meaning_functions.go.
 
+// translateDumpCalls records every refusal before the other call rules run.
+func translateDumpCalls(stmt ast.Statement, sql string, lines []int, to keywords.SQLDialect) error {
+	var found []*UnsupportedConstructError
+	_ = rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		out, construct, hint := rules.MySQLDumpExpression(e, to, isCondition, sql, lines)
+		if construct == "" {
+			return out, nil
+		}
+		pos := firstLocated([]ast.Expression{e})
+		if s, ok := stmt.(*ast.SelectStatement); ok && pos.Line == 0 {
+			pos = s.Pos
+		}
+		found = append(found, &UnsupportedConstructError{Construct: construct, Pos: pos, Target: to, Hint: hint})
+		// A refused call must not trigger another target-specific refusal.
+		return intLiteral("0"), nil
+	})
+	return allFound(found)
+}
+
 // translateCalls rewrites or refuses those calls in stmt.
-func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	return rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect, joinComparisons bool) error {
+	var lines []int
+	var pending julianDays
+	// A column default takes the bare keyword in every target.
+	table, plainTable := stmt.(*ast.CreateTableStatement)
+	plainTable = plainTable && table.AsQuery == nil
+	if _, alter := stmt.(*ast.AlterTableStatement); alter {
+		plainTable = true
+	}
+	joins := nullSafeJoins(stmt, joinComparisons)
+	return rewriteCalls(stmt, to, &pending, func(e ast.Expression) (ast.Expression, error) {
+		if out, err := sourceOperator(e, from, to, joins); out != nil || err != nil {
+			return out, err
+		}
 		if b, ok := e.(*ast.BinaryExpression); ok {
+			if pending != nil && b.Operator == "-" {
+				if out, err := pending.difference(b, to); out != nil || err != nil {
+					return out, err
+				}
+			}
 			translateLike(b, from, to)
-			return e, nil
+			return translateDateBinary(b, from, to)
+		}
+		if x, ok := e.(*ast.CastExpression); ok && x.Try && from == dSQLServer && to != dGeneric {
+			return serverTryCast(x, to, stmt)
+		}
+		if x, ok := e.(*ast.ExtractExpression); ok && from != dGeneric && to != dGeneric {
+			return translateExtract(x, from, to)
+		}
+		if from == dSQLite && to != dGeneric && !plainTable && bareDateWord(e, "CURRENT_TIMESTAMP") {
+			return utcTimestamp(to), nil
+		}
+		if from == dOracle && to != dBigQuery && bareDateWord(e, "SYSTIMESTAMP") {
+			return currentTimestamp(to), nil
 		}
 		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
 			return translateEmptyCount(q)
@@ -30,14 +78,27 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			return e, nil
 		}
 		name := strings.ToUpper(f.Name)
+		clickDateCall := from == dClickHouse && clickDateFunction(name)
+		small := smallFunction(name, from) && to != dGeneric
+		if (dateFunction(name) || clickDateCall || small) && quotedDateCall(f, sql, &lines) {
+			return f, nil
+		}
 		if name == "STDDEV" || name == "VARIANCE" {
 			return translateSample(f, name, from, to)
+		}
+		if small {
+			return translateSmall(f, name, from, to)
 		}
 		if f.Over != nil || f.Filter != nil || f.Distinct ||
 			len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || len(f.Parameters) > 0 {
 			return e, nil
 		}
+		if clickDateCall && to != dGeneric {
+			return clickDate(f, name, to)
+		}
 		switch name {
+		case "DATEDIFF", "DATEPART", "DATENAME", "ADD_MONTHS":
+			return datePartsCall(f, name, from, to)
 		case "GREATEST", "LEAST":
 			return translateExtreme(f, from, to)
 		case "REGEXP_REPLACE":
@@ -56,8 +117,16 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			}
 			f.Name = "SUBSTRING"
 			return translateSubstring(f, from, to)
-		case "TRUNC":
-			return f, refuseDateTrunc(f, from, to)
+		case "LEFT", "RIGHT":
+			return translateEnds(f, name, from, to)
+		case "DATE", "TIME", "DATETIME", "CURRENT_TIMESTAMP", "UNIXEPOCH", "JULIANDAY", "STRFTIME":
+			if from == dSQLite && to != dGeneric {
+				return pending.translate(f, name, to)
+			}
+		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "DATE_FORMAT":
+			return translateDateFormat(f, name, from, to)
+		case "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "GETUTCDATE", "SYSUTCDATETIME", "GETDATE", "NOW":
+			return translateDateCall(f, name, from, to)
 		case "MD5", "SHA1", "SHA":
 			return translateHash(f, name, from, to), nil
 		case "HEX", "TO_HEX":
@@ -227,7 +296,7 @@ var repeatableCalls = map[string]bool{
 	"COALESCE": true, "COUNT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true,
 	"ABS": true, "ROUND": true, "FLOOR": true, "CEIL": true, "CEILING": true,
 	"LOWER": true, "UPPER": true, "LENGTH": true, "NULLIF": true,
-	"CHAR_LENGTH": true, "INSTR": true, "LOCATE": true, "STRPOS": true, "CHARINDEX": true, "POSITION": true,
+	"CHAR_LENGTH": true, "INSTR": true, "LOCATE": true, "STRPOS": true, "CHARINDEX": true, "POSITION": true, "POSITIONUTF8": true,
 	"SUBSTR": true, "SUBSTRING": true, "REPLACE": true, "TRIM": true, "LTRIM": true, "RTRIM": true,
 }
 
@@ -255,13 +324,25 @@ func repeatable(e ast.Expression) bool {
 			return false
 		}
 		switch x.Operator {
-		case "+", "-", "*", "/", "%", "||":
+		case "+", "-", "*", "/", "%", "||", "=", "<>", "!=", "<", "<=", ">", ">=", "AND", "OR":
 			return repeatable(x.Left) && repeatable(x.Right)
 		}
 	case *ast.CastExpression:
 		return x != nil && repeatable(x.Expr)
+	case *ast.KeywordArgument: // POSITION(a IN b)
+		return x != nil && repeatable(x.Value)
 	case *ast.PositionExpression:
 		return x != nil && repeatable(x.Substr) && repeatable(x.Str)
+	case *ast.CaseExpression:
+		if x == nil || x.Value != nil && !repeatable(x.Value) || x.ElseClause != nil && !repeatable(x.ElseClause) {
+			return false
+		}
+		for _, w := range x.WhenClauses {
+			if !repeatable(w.Condition) || !repeatable(w.Result) {
+				return false
+			}
+		}
+		return true
 	case *ast.FunctionCall:
 		if x == nil || x.NameQuote != 0 || x.Over != nil || x.Filter != nil || !repeatableCalls[strings.ToUpper(x.Name)] ||
 			len(x.OrderBy) > 0 || len(x.WithinGroup) > 0 || len(x.Parameters) > 0 || x.Extras != nil {

@@ -39,3 +39,9 @@ SELECT LENGTH(name), LOG(10, 100), LN(1) FROM users ORDER BY id
 = SELECT length(name), 2, 0 FROM users ORDER BY id
 SELECT ordered_on + 7 FROM orders ORDER BY id
 = SELECT ordered_on+7 FROM orders ORDER BY id
+SELECT * FROM (SELECT id, name FROM users ORDER BY id DESC) WHERE ROWNUM <= 2
+= SELECT id, name FROM users ORDER BY id DESC LIMIT 2
+SELECT DECODE(dept, 'eng', 1, NULL, 2, 3) FROM users ORDER BY id
+= SELECT CASE WHEN dept = 'eng' THEN 1 WHEN dept IS NULL THEN 2 ELSE 3 END FROM users ORDER BY id
+SELECT user_id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id FETCH FIRST 40 PERCENT ROWS WITH TIES
+= SELECT user_id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id FETCH FIRST (SELECT CEIL(COUNT(*) * 0.4) FROM orders WHERE user_id IS NOT NULL) ROWS WITH TIES

@@ -51,12 +51,31 @@ func requoteIdentifiers(stmt ast.Statement, from, to keywords.SQLDialect, delims
 		return
 	}
 	ast.SetNameQuoteStyle(stmt, identifierDelimiter(to), false)
+	if to == dOracle || to == dSnowflake {
+		keepBareAliases(stmt)
+	}
 	if delims {
 		ast.RestyleDataTypes(stmt, identifierDelimiter(to))
 		if to == keywords.DialectBigQuery {
 			restyleFieldNames(stmt, identifierDelimiter(to))
 		}
 	}
+}
+
+// keepBareAliases writes an alias that is a keyword of the parser but no
+// reserved word in Oracle and Snowflake as the source did, without quotes: both
+// store a bare name in upper case, so AS "key" would not be the x.key that
+// refers to it.
+func keepBareAliases(stmt ast.Statement) {
+	ast.Inspect(stmt, func(n ast.Node) bool {
+		if a, ok := n.(*ast.AliasedExpression); ok && !a.AliasQuote.Part(0) {
+			switch strings.ToUpper(a.Alias) {
+			case "FIRST", "KEY", "LANGUAGE", "LAST", "PARTITION", "RANGE", "RANK", "WINDOW":
+				a.AliasQuote = a.AliasQuote.WithBareHash(true)
+			}
+		}
+		return true
+	})
 }
 
 // restyleFieldNames sets the delimiter of the field names selected from a

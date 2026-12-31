@@ -68,3 +68,17 @@ INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users
 ? SELECT id, name, dept, salary FROM users ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, substring(name, 2, id - 3) FROM users ORDER BY id
+SELECT groupConcat(name) FROM users WHERE id = 1
+SELECT groupConcat('; ')(name) FROM users WHERE id = 2
+SELECT id FROM users QUALIFY ROW_NUMBER() OVER (PARTITION BY dept ORDER BY id) = 1 ORDER BY id
+SELECT number FROM numbers(4) ORDER BY number
+SELECT id, dept FROM users WHERE dept IS NOT NULL ORDER BY id LIMIT 1 BY dept
+SELECT id FROM users PREWHERE id > 2 ORDER BY id SETTINGS max_threads = 1
+SELECT u.id FROM users AS u LEFT SEMI JOIN orders AS o ON o.user_id = u.id ORDER BY u.id
+SELECT u.id FROM users AS u LEFT ANTI JOIN orders AS o ON o.user_id = u.id ORDER BY u.id
+SELECT id FROM users WHERE id GLOBAL IN (SELECT user_id FROM orders WHERE user_id IS NOT NULL) ORDER BY id
+WITH 2 AS k SELECT x.id + k FROM (SELECT id FROM users) AS x ORDER BY x.id
+SELECT id AS key, any(name) AS table FROM users GROUP BY id ORDER BY key
+SELECT user_id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id LIMIT 2 WITH TIES
+SELECT toStartOfMonth(ordered_on), toYYYYMM(ordered_on) FROM orders ORDER BY id

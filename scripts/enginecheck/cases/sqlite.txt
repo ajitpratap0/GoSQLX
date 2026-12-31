@@ -67,6 +67,9 @@ SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+SELECT id FROM users WHERE id == 2
+SELECT date(ordered_on, 'start of month', '+1 month', '-1 day') FROM orders ORDER BY id
+SELECT id, max(id, 3) FROM users ORDER BY id
 
 -- Statements that write. The query after them reads the result.
 UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
@@ -89,3 +92,9 @@ CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', p
 ? SELECT id, name, price, qty FROM items ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, SUBSTR(name, 3, id - 3), SUBSTR(name, 1, id - 3) FROM users ORDER BY id
+INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
+? SELECT id, name, dept FROM users ORDER BY id
+INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
+? SELECT id, name FROM users ORDER BY id
+SELECT GROUP_CONCAT(name, '|' ORDER BY id) FROM users

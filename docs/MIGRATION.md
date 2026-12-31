@@ -26,6 +26,7 @@
 | SQLite → PostgreSQL | Unqualified `ORDER BY` alias after `*` or `t.*` | List the columns, or qualify the sort key |
 | to BigQuery, Redshift, Snowflake | Column types and casts the target has no type for: `ENUM`, `SET`, `ZEROFILL`, arrays, `INET`, `XML`, a cast to `UNSIGNED` or `JSON`; to BigQuery also `AUTO_INCREMENT`, `IDENTITY` and `SERIAL` | Follow the error's `Hint` |
 | between engines that read a start below 1 differently | `SUBSTR(s, n)` where `n` may be below 1 and `n` or `s` cannot be written twice, such as `SUBSTR(s, f(n))` | Use a start that is at least 1, such as `GREATEST(n, 1)` |
+| PostgreSQL or SQLite → Redshift | `ON CONFLICT`, which Redshift does not read | Load a staging table and use `MERGE` |
 | to BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
 | to BigQuery or Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
 
@@ -46,6 +47,7 @@
 - [ ] **`validate --strict`** (and `validate.strict_mode`) now also fails on statements GoSQLX keeps as written in a form it does not know, such as `LOAD DATA nonsense`. Until now only procedural code was reported, and not that of a PostgreSQL `DO $$ ... $$` block. A correct but rare option can be reported too; without `--strict` it is only a note. The same statements appear in `AST.UncheckedStatements()`, JSON `unchecked_statements` and SARIF (rule `sql-unchecked-statement`); the new `UncheckedStatement.Procedural` field tells the two apart.
 - [ ] **`SHOW`** in a form the dialect does not have, such as `SHOW TABLES nonsense`, parses to `*ast.UtilityStatement` instead of `*ast.ShowStatement`.
 - [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
+- [ ] **More SQL translates**: many statements that v1.20.0 refused or copied are now written in the target's form, such as date functions, `QUALIFY`, `DISTINCT ON`, `ROWNUM`, `CROSS APPLY`, joined `UPDATE` and `DELETE`, and `WITH TIES`. See [Common forms](CLI_GUIDE.md#common-forms). Code that relied on an error for them now gets SQL. `N'...'` becomes `'...'` outside SQL Server and Oracle.
 
 ### Optional new features
 

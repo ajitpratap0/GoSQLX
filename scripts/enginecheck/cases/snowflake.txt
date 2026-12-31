@@ -37,3 +37,7 @@ SELECT COUNT_IF(active) FROM users
 = SELECT count(*) filter (where active) from users
 SELECT REGEXP_REPLACE(name, '[a-z]', '') FROM users ORDER BY id
 = SELECT regexp_replace(name,'[a-z]','','g') FROM users ORDER BY id
+SELECT DIV0(id, 0), NVL2(dept, 1, 0) FROM users ORDER BY id
+= SELECT 0, CASE WHEN dept IS NULL THEN 0 ELSE 1 END FROM users ORDER BY id
+SELECT ROW_NUMBER() OVER (ORDER BY SEQ4()) AS n FROM TABLE(GENERATOR(ROWCOUNT => 3)) ORDER BY n
+= SELECT generate_series(1, 3)

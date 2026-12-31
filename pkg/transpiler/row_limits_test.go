@@ -68,7 +68,7 @@ func TestTranspileLimitToTopAcrossDialects(t *testing.T) {
 
 func TestTranspileTopRejectsUnsupportedSemantics(t *testing.T) {
 	for _, target := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite, keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectOracle, keywords.DialectGeneric} {
-		for _, sql := range []string{"SELECT TOP 10 PERCENT a FROM t", "SELECT TOP 1 WITH TIES a FROM t ORDER BY a", "SELECT TOP (@n) a FROM t", "SELECT a FROM (SELECT TOP 10 PERCENT a FROM t) AS q"} {
+		for _, sql := range []string{"SELECT TOP 10 PERCENT a FROM t", "SELECT TOP 1.5 PERCENT WITH TIES a FROM t ORDER BY a", "SELECT TOP (@n) a FROM t", "SELECT a FROM (SELECT TOP 10 PERCENT a FROM t) AS q"} {
 			t.Run(string(target)+"/"+sql, func(t *testing.T) {
 				got, err := transpiler.Transpile(sql, keywords.DialectSQLServer, target)
 				if err == nil || got != "" {
@@ -129,7 +129,6 @@ func TestTranspileTopSetOperandToSQLiteRefused(t *testing.T) {
 
 func TestTranspileLimitWithTiesToSQLServerRefused(t *testing.T) {
 	for _, sql := range []string{
-		"SELECT a FROM t ORDER BY a LIMIT 2 WITH TIES",
 		"SELECT a FROM t ORDER BY a LIMIT 2 WITH TIES OFFSET 1",
 		"SELECT a FROM t UNION SELECT b FROM u ORDER BY 1 LIMIT 2 WITH TIES",
 	} {
@@ -142,15 +141,11 @@ func TestTranspileLimitWithTiesToSQLServerRefused(t *testing.T) {
 	}
 }
 
-func TestTranspileDMLTopRefused(t *testing.T) {
-	for _, sql := range []string{"UPDATE TOP (2) t SET a = 1", "DELETE TOP (2) FROM t"} {
-		t.Run(sql, func(t *testing.T) {
-			got, err := transpiler.Transpile(sql, keywords.DialectSQLServer, keywords.DialectPostgreSQL)
-			if err == nil || got != "" || !strings.Contains(err.Error(), "DML TOP") {
-				t.Fatalf("got %q, %v; want DML TOP refusal", got, err)
-			}
-		})
-	}
+func TestTranspileDMLTop(t *testing.T) {
+	runGapCases(t, []gapCase{
+		{name: "UPDATE TOP", from: dSQLServer, to: dPostgres, sql: "UPDATE TOP (2) t SET a = 1", want: "UPDATE t SET a = 1 WHERE ctid IN (SELECT ctid FROM t LIMIT 2)"},
+		{name: "DELETE TOP", from: dSQLServer, to: dPostgres, sql: "DELETE TOP (2) FROM t", want: "DELETE FROM t WHERE ctid IN (SELECT ctid FROM t LIMIT 2)"},
+	})
 }
 
 func TestTranspileSetOperationRowLimits(t *testing.T) {
@@ -331,7 +326,7 @@ func TestTranspileWithTiesNeverLost(t *testing.T) {
 					}
 					return
 				}
-				if target != keywords.DialectPostgreSQL && target != keywords.DialectOracle {
+				if target != keywords.DialectPostgreSQL && target != keywords.DialectOracle && target != keywords.DialectSQLServer {
 					t.Fatalf("target cannot express FETCH WITH TIES: got %q", got)
 				}
 				if !strings.Contains(got, "WITH TIES") {

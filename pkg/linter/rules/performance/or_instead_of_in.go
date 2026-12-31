@@ -165,7 +165,8 @@ func (r *OrInsteadOfInRule) checkChains(ctx *linter.Context, edits *fix.Edits) [
 // Match the AST against consecutive tokens. Parentheses outside this OR
 // belong to its parent and stay in place.
 func (f *orChainFinder) matchChain(or *ast.BinaryExpression) bool {
-	if f.ctx.Tokens == nil || f.ctx.ParseErr != nil {
+	// ClickHouse can treat NULL IN (...) as false instead of NULL.
+	if f.ctx.Tokens == nil || f.ctx.ParseErr != nil || f.rule.dialect == keywords.DialectClickHouse {
 		return false
 	}
 	if f.offsets == nil {
@@ -176,7 +177,7 @@ func (f *orChainFinder) matchChain(or *ast.BinaryExpression) bool {
 		}
 	}
 	m := chainMatch{ctx: f.ctx, offsets: f.offsets, next: -1, collect: f.edits.Wants(or.Pos)}
-	if !m.term(or) {
+	if !m.term(or) || f.rule.dialect == keywords.DialectOracle && m.terms > maxOracleIn {
 		return false
 	}
 	if m.collect {
@@ -189,10 +190,14 @@ func (f *orChainFinder) matchChain(or *ast.BinaryExpression) bool {
 	return true
 }
 
+// maxOracleIn is the most values Oracle before 23ai accepts in an IN list.
+const maxOracleIn = 1000
+
 type chainMatch struct {
 	ctx              *linter.Context
 	offsets          fix.Offsets
 	next, start, end int
+	terms            int
 	column, kind     string
 	parts            []models.TokenWithSpan
 	collect          bool
@@ -231,7 +236,7 @@ func (m *chainMatch) term(expr ast.Expression) bool {
 			return false
 		}
 		if strings.EqualFold(e.Operator, "OR") {
-			return m.term(e.Left) && m.take(e.Pos, 0) && m.term(e.Right)
+			return m.term(e.Left) && m.take(e.Pos, models.TokenTypeOr) && m.term(e.Right)
 		}
 		if e.Operator != "=" {
 			return false
@@ -290,11 +295,12 @@ func (m *chainMatch) literal(expr ast.Expression) bool {
 	typ := m.ctx.Tokens[m.next].Token.Type
 	kind := lit.Type
 	switch kind {
-	case "int", "float":
+	case "int":
+		// Decimals stay: PostgreSQL compares a REAL column with 0.1 as double
+		// precision after =, but as REAL inside IN.
 		if typ != models.TokenTypeNumber {
 			return false
 		}
-		kind = "number"
 	case "string":
 		if first != m.next {
 			return false
@@ -321,6 +327,7 @@ func (m *chainMatch) literal(expr ast.Expression) bool {
 		}
 	}
 	m.kind = kind
+	m.terms++
 	if m.collect {
 		m.values = append(m.values, m.ctx.SQL[m.offsets.Offset(m.ctx.Tokens[first].Start):m.end])
 	}

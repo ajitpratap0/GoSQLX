@@ -4,6 +4,7 @@
 package performance_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
@@ -31,6 +32,9 @@ func TestOrInsteadOfInUnsafeChains(t *testing.T) {
 		{"x=1 OR x=2 /* keep */ OR x=3", 1},
 		{"x=1 -- keep\r\n OR x=2 OR x=3", 1},
 		{"x='a' OR x='b' OR x='c' /* keep */ 'd'", 1},
+		{"x=1 OR x=2.5 OR x=3", 1},
+		{"x=1 OR x=2e5 OR x=3", 1},
+		{"x=1 || x=2 || x=3", 1}, // concatenation with PIPES_AS_CONCAT
 	} {
 		t.Run(tc.where, func(t *testing.T) {
 			sql := "SELECT * FROM t WHERE " + tc.where
@@ -45,6 +49,37 @@ func TestOrInsteadOfInUnsafeChains(t *testing.T) {
 			}
 			if got, err := l.Fix(sql); err != nil || got != sql {
 				t.Fatalf("Fix = %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestOrInsteadOfInDialectLimits(t *testing.T) {
+	chain := func(n int) string {
+		return "SELECT * FROM t WHERE x=1" + strings.Repeat(" OR x=2", n-1)
+	}
+	for _, tc := range []struct {
+		name    string
+		dialect keywords.SQLDialect
+		terms   int
+		fixable bool
+	}{
+		{"clickhouse", keywords.DialectClickHouse, 3, false},
+		{"oracle at the limit", keywords.DialectOracle, 1000, true},
+		{"oracle over the limit", keywords.DialectOracle, 1001, false},
+		{"postgresql", keywords.DialectPostgreSQL, 1001, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := linter.New(performance.NewOrInsteadOfInRule())
+			l.SetDialect(tc.dialect)
+			sql := chain(tc.terms)
+			res := l.LintString(sql, "")
+			if res.SyntaxError() != nil || len(res.Violations) != 1 || res.Violations[0].CanAutoFix != tc.fixable {
+				t.Fatalf("got %+v, %v", res.Violations, res.SyntaxError())
+			}
+			got, err := l.Fix(sql)
+			if err != nil || (got != sql) != tc.fixable {
+				t.Fatalf("fixed = %v, %v; want %v", got != sql, err, tc.fixable)
 			}
 		})
 	}

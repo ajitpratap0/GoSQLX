@@ -1,0 +1,1 @@
+- `ON CONFLICT` to BigQuery and Redshift was copied, which neither reads. It is now a `MERGE` for BigQuery and refused for Redshift.

@@ -139,7 +139,7 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"oracle currval to mysql", `INSERT INTO t VALUES (s.currval)`, ora, my, "CURRVAL"},
 		{"pg array to sqlserver", `SELECT ARRAY[1, 2]`, pg, ms, "ARRAY"},
 		{"pg array to mysql", `SELECT ARRAY[1, 2]`, pg, my, "ARRAY"},
-		{"pg on conflict to mysql", `INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO NOTHING`, pg, my, "ON CONFLICT"},
+		{"pg on conflict to clickhouse", `INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO NOTHING`, pg, ch, "ON CONFLICT"},
 		{"pg distinct on to mysql", `SELECT DISTINCT ON (a) a, b FROM t`, pg, my, "DISTINCT ON"},
 		{"pg returning to oracle needs into", `INSERT INTO t (a) VALUES (1) RETURNING a`, pg, ora, "RETURNING"},
 		{"pg for update to sqlserver", `SELECT a FROM t FOR UPDATE`, pg, ms, "locking"},

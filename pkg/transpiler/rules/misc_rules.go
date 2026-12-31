@@ -162,7 +162,19 @@ func valuesFunctionStep(to keywords.SQLDialect) step {
 			return ok && x != nil && strings.EqualFold(x.Name, "VALUES")
 		},
 		apply: func(stmt ast.Statement) error {
-			return fmt.Errorf("the function VALUES(...) cannot be transpiled to %s: it names the new row of ON DUPLICATE KEY UPDATE there", to)
+			var err error
+			ast.Inspect(stmt, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.UpsertClause:
+					return false // translated from EXCLUDED.column
+				case *ast.FunctionCall:
+					if strings.EqualFold(x.Name, "VALUES") {
+						err = fmt.Errorf("the function VALUES(...) cannot be transpiled to %s: it names the new row of ON DUPLICATE KEY UPDATE there", to)
+					}
+				}
+				return err == nil
+			})
+			return err
 		},
 	}
 }

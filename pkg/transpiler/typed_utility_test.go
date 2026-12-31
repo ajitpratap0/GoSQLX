@@ -230,14 +230,13 @@ func TestRownumToFetchSkipsConnectBy(t *testing.T) {
 
 // MySQL, MariaDB and SQL Server reject a derived table without an alias
 // (checked on the live engines, #1047: the ROWNUM translation made such
-// queries reach them); the other targets accept it.
+// queries reach them), so it gets one; the other targets accept it.
 func TestTranspileDerivedTableAlias(t *testing.T) {
 	const sql = "SELECT * FROM (SELECT a FROM t) WHERE a > 1"
 	for _, to := range []keywords.SQLDialect{my, mar, ms} {
-		_, err := Transpile(sql, ora, to)
-		var uc *UnsupportedConstructError
-		if !errors.As(err, &uc) || uc.Construct != "derived table without an alias" {
-			t.Errorf("Transpile(oracle->%s) error = %v, want the derived-table refusal", to, err)
+		const want = "SELECT * FROM (SELECT a FROM t) derived_1 WHERE a > 1"
+		if got, err := Transpile(sql, ora, to); err != nil || got != want {
+			t.Errorf("Transpile(oracle->%s) = %q, %v; want %q", to, got, err, want)
 		}
 	}
 	for _, to := range []keywords.SQLDialect{pg, sl, sf, ch} {

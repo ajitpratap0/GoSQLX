@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -320,9 +321,11 @@ type hazardWalk struct {
 	found        []*UnsupportedConstructError
 	late         []*UnsupportedConstructError // reported only when found is empty
 	changed      bool
-	plusToConcat bool // a T-SQL + chain became ||
-	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
-	groupingOnly bool // a target with no support table but a grouping row (BigQuery, Redshift)
+	mergeSource  *ast.TableReference // the USING query of the MERGE being checked; its alias is SourceAlias
+	derived      int                 // aliases given to derived tables
+	plusToConcat bool                // a T-SQL + chain became ||
+	dqOnly       bool                // only the double-quoted string translation (from == to or unchecked target)
+	groupingOnly bool                // a target with no support table but a grouping row (BigQuery, Redshift)
 	// groupingCalls: the source may hold a GROUPING() call (its text has
 	// "grouping" in some letter case), so a SELECT is searched for one.
 	groupingCalls bool
@@ -838,10 +841,9 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			// an alias (MySQL error 1248, a syntax error in the others);
 			// Oracle, PostgreSQL 16+, SQLite, Snowflake and ClickHouse
 			// accept it.
-			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" &&
+			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" && r != w.mergeSource &&
 				(mysqlFamily(w.to) || w.to == dSQLServer) {
-				w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table without an alias", Pos: pos, Target: w.to,
-					Hint: "give the subquery in FROM an alias"})
+				w.nameDerivedTable(r, pos)
 			}
 			if len(r.TableHints) > 0 {
 				w.require(hzTableHints, pos)
@@ -1330,6 +1332,48 @@ func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location)
 	if len(x.QueryHints) > 0 {
 		w.require(hzQueryHints, pos)
 	}
+}
+
+// nameDerivedTable gives derived table r the alias the target requires. No
+// name of the source can refer to it, since it had none. SQL Server also needs
+// a name for each of its columns (Msg 8155), which is refused where missing.
+func (w *hazardWalk) nameDerivedTable(r *ast.TableReference, pos models.Location) {
+	if w.to == dSQLServer {
+		q := ast.Statement(r.SetSubquery)
+		if r.Subquery != nil {
+			q = r.Subquery
+		}
+		if !namesColumns(q) {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table with a column that has no name", Pos: pos, Target: w.to,
+				Hint: "give every expression of the subquery in FROM an alias"})
+			return
+		}
+	}
+	w.derived++
+	r.Alias = "derived_" + strconv.Itoa(w.derived)
+}
+
+// namesColumns reports whether every column of query q has a name.
+func namesColumns(q ast.Statement) bool {
+	for {
+		op, ok := q.(*ast.SetOperation)
+		if !ok || op == nil {
+			break
+		}
+		q = op.Left
+	}
+	s, ok := q.(*ast.SelectStatement)
+	if !ok || s == nil {
+		return false
+	}
+	for _, c := range s.Columns {
+		switch c.(type) {
+		case *ast.Identifier, *ast.AliasedExpression, *ast.StarExpression:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func (w *hazardWalk) checkInsert(s *ast.InsertStatement, pos models.Location) {

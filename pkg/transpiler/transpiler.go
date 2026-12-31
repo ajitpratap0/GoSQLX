@@ -332,6 +332,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			}
 			tree.Statements[i] = stmt
 		}
+		// ON CONFLICT and ON DUPLICATE KEY UPDATE for a target that spells
+		// them another way (upsert.go).
+		if from != to {
+			var err error
+			if stmt, err = translateUpsert(stmt, tree.Statements[:i], from, to); err != nil {
+				refused.add(i, err)
+			}
+			tree.Statements[i] = stmt
+		}
 		if err := applyRules(ruleList, stmt); err != nil {
 			refused.add(i, err)
 			if _, ok := errors.AsType[rules.TypeErrors](err); !ok {

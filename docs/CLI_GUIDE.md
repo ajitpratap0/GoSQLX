@@ -1086,8 +1086,7 @@ construct:
 
 - ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
   `SETTINGS`, `FORMAT`, `WITH FILL`.
-- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
-  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
+- MySQL and MariaDB `REPLACE`, `INSERT IGNORE`, `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
   sequences.
 - Table, index and `ALTER TABLE` options and storage clauses that the target
   engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
@@ -1099,7 +1098,9 @@ construct:
   never equals a `BLOB`. Plain `TRIM(v)` is copied unchanged and has the same
   limit. SQLite's collation applies to the result, so letter case, trailing
   spaces and sort order can differ.
-- `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
+- `ON CONFLICT` and `ON DUPLICATE KEY UPDATE` where the target would store
+  other rows, and always for Redshift and ClickHouse; see [Upserts](#upserts).
+- `RETURNING`, `DISTINCT ON` (kept for ClickHouse),
   `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
 - Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
   Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`
@@ -1572,6 +1573,29 @@ gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMI
 gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS INT) FROM t"
 # SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
 ```
+
+##### Upserts
+
+| Source | Target | `transpile` writes |
+|---|---|---|
+| `ON CONFLICT (k) DO UPDATE SET a = EXCLUDED.a` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE a = VALUES(a)`, in an order where no value reads a column assigned before it; `WHERE c` as `a = CASE WHEN c THEN VALUES(a) ELSE a END` |
+| `ON CONFLICT DO NOTHING` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE k = t.k`, which leaves the row as it is |
+| `ON CONFLICT (k) ...` | SQL Server, Oracle, Snowflake, BigQuery | `MERGE INTO t USING (SELECT 1 AS k, 2 AS a) excluded ON t.k = excluded.k WHEN MATCHED THEN UPDATE ... WHEN NOT MATCHED THEN INSERT ...`, with `WITH (HOLDLOCK)` for SQL Server |
+| `ON DUPLICATE KEY UPDATE` | SQLite | `ON CONFLICT DO UPDATE`, which also reacts to every unique key (SQLite 3.35 and later) |
+| `ON DUPLICATE KEY UPDATE` | PostgreSQL, SQL Server, Oracle, Snowflake, BigQuery | `ON CONFLICT (k) DO UPDATE` or `MERGE`, when the script's `CREATE TABLE` shows one unique key that the insert can meet; otherwise refused |
+
+- `ON DUPLICATE KEY UPDATE` updates the row for a clash with any unique key,
+  where `ON CONFLICT (k)` reports an error for the other keys. It is refused
+  when the script's `CREATE TABLE` shows another key the insert can meet.
+- An insert whose rows may repeat a key is refused where the engines store
+  different rows. Distinct literal keys and a `SELECT` grouped by the key are
+  accepted. PostgreSQL reports an error for a repeated key, and so do SQL Server
+  and Oracle.
+- In Oracle and Snowflake, two sessions that insert the same new key at the same
+  time can both take the `NOT MATCHED` branch. Oracle then reports the unique
+  key; Snowflake does not enforce one.
+- The statements were run on PostgreSQL 17, MySQL 8.4, MariaDB 11.8 and SQLite;
+  the `MERGE` form ran on PostgreSQL 17 only.
 
 ##### Types for BigQuery, Redshift and Snowflake
 

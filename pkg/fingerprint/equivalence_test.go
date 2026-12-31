@@ -949,6 +949,9 @@ func nameProjection(ts []models.TokenWithSpan, d keywords.SQLDialect, source boo
 		if k != models.TokenTypeIdentifier && k != models.TokenTypeDoubleQuotedString && !dotted {
 			continue
 		}
+		if i > 1 && ts[i-1].Token.Type == models.TokenTypeBy && strings.EqualFold(ts[i-2].Token.Value, "IDENTIFIED") {
+			continue // an Oracle password, which becomes ?
+		}
 		q := quotedOracle(x)
 		value := x.Token.Value
 		if !dotted {

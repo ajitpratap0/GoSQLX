@@ -110,7 +110,7 @@
   "transpile": {
     "sql": "SELECT `name`, IFNULL(`city`, 'unknown') AS city FROM `users` ORDER BY `name` LIMIT 10",
     "outputs": {
-      "clickhouse": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST LIMIT 10",
+      "clickhouse": "SELECT name, ifNull(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST LIMIT 10",
       "mariadb": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name LIMIT 10",
       "mysql": "SELECT name, IFNULL(city, 'unknown') AS city FROM users ORDER BY name LIMIT 10",
       "oracle": "SELECT name, COALESCE(city, 'unknown') AS city FROM users ORDER BY name NULLS FIRST FETCH FIRST 10 ROWS ONLY",

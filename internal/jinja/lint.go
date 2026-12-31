@@ -4,6 +4,7 @@
 package jinja
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -78,6 +79,84 @@ func Fix(l *linter.Linter, src string, fix func(sql string, accept func(string) 
 	}
 	return t.Restore(fix(t.sql, func(fixed string) bool {
 		_, err := t.Restore(fixed)
-		return err == nil
+		return err == nil && t.sameExpressions(fixed)
 	}))
+}
+
+// sameExpressions reports whether the expression next to each construct is
+// unchanged in fixed. A construct can stand for an operator: with "AND b" for
+// x, "a = 1 OR a = 2 {{ x }}" is not "a IN (1, 2) {{ x }}".
+func (t *Template) sameExpressions(fixed string) bool {
+	after, err := t.locate(fixed)
+	if err != nil {
+		return false
+	}
+	from := slices.Collect(sqlTokens(t.sql, !t.plain, false))
+	to := slices.Collect(sqlTokens(fixed, !t.plain, false))
+	same := func(a, b token) bool { return sameToken(a.text, b.text) }
+	for i, p := range t.parts {
+		if p.role != comment && p.role != query || strings.HasPrefix(t.src[p.start:], "{#") {
+			continue
+		}
+		leftA, rightA := expressions(from, t.masks[i].span)
+		leftB, rightB := expressions(to, after[i])
+		if !slices.EqualFunc(leftA, leftB, same) || !slices.EqualFunc(rightA, rightB, same) {
+			return false
+		}
+	}
+	return true
+}
+
+// expressions returns the tokens of the expression that ends before s and of
+// the one that starts after it, up to a comma, a clause or a parenthesis
+// around them. What is in parentheses of its own is left out: a construct
+// outside them cannot change how it is read.
+func expressions(tokens []token, s span) (left, right []token) {
+	depth := 0
+	for i := sort.Search(len(tokens), func(i int) bool { return tokens[i].end > s.start }) - 1; i >= 0; i-- {
+		if ends(tokens[i].text, ")", "(", &depth) {
+			break
+		}
+		if depth == 0 {
+			left = append(left, tokens[i])
+		}
+	}
+	depth = 0
+	for i := sort.Search(len(tokens), func(i int) bool { return tokens[i].start >= s.end }); i < len(tokens); i++ {
+		if ends(tokens[i].text, "(", ")", &depth) {
+			break
+		}
+		if depth == 0 {
+			right = append(right, tokens[i])
+		}
+	}
+	return left, right
+}
+
+// ends reports whether an expression stops at a token. opening and closing are
+// the parentheses in reading direction.
+func ends(text, opening, closing string, depth *int) bool {
+	switch text {
+	case opening:
+		*depth++
+		return false
+	case closing:
+		*depth--
+		return *depth < 0
+	}
+	if *depth > 0 {
+		return false
+	}
+	if text == "," {
+		return true
+	}
+	if len(text) > len("INTERSECT") {
+		return false
+	}
+	switch strings.ToUpper(text) {
+	case "SELECT", "FROM", "WHERE", "GROUP", "ORDER", "HAVING", "QUALIFY", "WINDOW", "LIMIT",
+		"UNION", "INTERSECT", "EXCEPT", "JOIN", "ON", "SET", "VALUES", "WITH", "RETURNING":
+		return true
+	}
+	return false
 }

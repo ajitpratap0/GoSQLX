@@ -268,6 +268,10 @@ func (w *hazardWalk) gapTableRef(r *ast.TableReference, pos models.Location) {
 	if f == nil || f.NameQuote != 0 {
 		return
 	}
+	if strings.EqualFold(f.Name, "numbers") && w.from != dClickHouse ||
+		strings.EqualFold(f.Name, "generate_series") && !slices.Contains(tableFunctions["GENERATE_SERIES"], w.from) {
+		return
+	}
 	if accepts, ok := tableFunctions[strings.ToUpper(f.Name)]; ok && !slices.Contains(accepts, w.to) {
 		w.refuseGap(strings.ToUpper(f.Name)+"() in FROM", "the target has no such table function; load or generate the rows another way", pos)
 	}

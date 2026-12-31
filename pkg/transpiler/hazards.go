@@ -246,7 +246,6 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	dMariaDB: mysqlFuncHazards,
 	dPostgres: {
 		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake, dClickHouse}},
-		{"GENERATE_SERIES", -1, []keywords.SQLDialect{dPostgres}},
 		{"ARRAY_AGG", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
 		{"TO_CHAR", -1, []keywords.SQLDialect{dPostgres, dOracle, dSnowflake}},
 		{"AGE", -1, []keywords.SQLDialect{dPostgres}},

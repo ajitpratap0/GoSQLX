@@ -1,0 +1,64 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler
+
+import (
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+func TestRowSources(t *testing.T) {
+	const pg = "SELECT g.n FROM generate_series(1, 5, 2) g(n)"
+	const cte = "SELECT g.n FROM (WITH RECURSIVE s (n) AS (SELECT 1 UNION ALL SELECT n + 2 FROM s WHERE n + 2 <= 5) SELECT n FROM s) g"
+	for _, tc := range []struct {
+		from, to  keywords.SQLDialect
+		sql, want string
+	}{
+		{dPostgres, dMySQL, pg, cte},
+		{dPostgres, dSQLite, pg, cte},
+		{dPostgres, dSnowflake, pg, cte},
+		{dPostgres, dOracle, pg, "SELECT g.n FROM (SELECT 1 + (LEVEL - 1) * 2 AS n FROM dual CONNECT BY LEVEL <= 3) g"},
+		{dPostgres, dMariaDB, pg, "SELECT g.n FROM (SELECT seq AS n FROM seq_1_to_5_step_2) g"},
+		{dPostgres, dSQLServer, "SELECT g FROM t CROSS JOIN generate_series(t.lo,t.hi) g", "SELECT g FROM t CROSS APPLY GENERATE_SERIES(t.lo, t.hi, 1) g(g)"},
+		{dPostgres, dSQLServer, pg, "SELECT g.n FROM GENERATE_SERIES(1, 5, 2) g(n)"},
+		{dPostgres, dClickHouse, pg, "SELECT g.n FROM (SELECT 1 + toInt128(number) * 2 AS n FROM numbers(0, 3)) g"},
+		{dPostgres, dClickHouse, "SELECT n FROM generate_series(2,4) AS n", "SELECT n FROM (SELECT number AS n FROM numbers(2, 3)) n"},
+		{dPostgres, dMariaDB, "SELECT g FROM generate_series(8,1,-2) g", "SELECT g FROM (SELECT seq AS g FROM seq_8_to_2_step_2) g"},
+		{dPostgres, dSQLite, "SELECT g FROM generate_series(5,1,-2) g", "SELECT g FROM (WITH RECURSIVE s (n) AS (SELECT 5 UNION ALL SELECT n - 2 FROM s WHERE n - 2 >= 1) SELECT n AS g FROM s) g"},
+		{dPostgres, dOracle, "SELECT * FROM generate_series(3,1) g", "SELECT * FROM (SELECT 3 + (LEVEL - 1) * 1 AS g FROM dual WHERE 1 = 0 CONNECT BY LEVEL <= 0) g"},
+		{dPostgres, dSQLServer, "SELECT g FROM t JOIN generate_series(1,3) g ON g=t.id", "SELECT g FROM t INNER JOIN GENERATE_SERIES(1, 3, 1) g(g) ON g = t.id"},
+		{dClickHouse, dPostgres, "SELECT number FROM numbers(2,3)", "SELECT number FROM generate_series(2, 4, 1) numbers(number)"},
+		{dClickHouse, dOracle, "SELECT number FROM numbers(3)", `SELECT "number" FROM (SELECT 0 + (LEVEL - 1) * 1 AS "number" FROM dual CONNECT BY LEVEL <= 3) numbers`},
+		{dClickHouse, dMySQL, "SELECT number FROM numbers(0)", "SELECT number FROM (WITH RECURSIVE s (n) AS (SELECT 0 WHERE 1 = 0 UNION ALL SELECT n + 1 FROM s WHERE n + 1 <= -1) SELECT n AS number FROM s) numbers"},
+		{dSnowflake, dPostgres, "SELECT ROW_NUMBER() OVER (ORDER BY SEQ4()) AS x FROM TABLE(GENERATOR(ROWCOUNT => 5))", "SELECT n AS x FROM generate_series(1, 5, 1) generated(n)"},
+		{dMariaDB, dPostgres, "SELECT seq FROM seq_1_to_10", "SELECT seq FROM seq_1_to_10"},
+		{dMySQL, dPostgres, "SELECT generate_series(2,3)", "SELECT generate_series(2, 3)"},
+	} {
+		wantTranspiled(t, tc.sql, tc.from, tc.to, tc.want)
+	}
+}
+
+func TestRowSourcesRefused(t *testing.T) {
+	for _, tc := range []struct {
+		from, to keywords.SQLDialect
+		sql, why string
+	}{
+		{dPostgres, dBigQuery, "SELECT * FROM generate_series(1,3)", "GENERATE_SERIES"},
+		{dPostgres, dRedshift, "SELECT * FROM generate_series(1,3)", "GENERATE_SERIES"},
+		{dPostgres, dSQLServer, "SELECT generate_series(1,3)", "GENERATE_SERIES"},
+		{dPostgres, dSQLite, "SELECT * FROM generate_series(a,3)", "GENERATE_SERIES"},
+		{dPostgres, dOracle, "SELECT * FROM generate_series(1,3,0)", "GENERATE_SERIES"},
+		{dPostgres, dClickHouse, "SELECT * FROM generate_series('2024-01-01'::date, '2024-02-01'::date, INTERVAL '1 day')", "GENERATE_SERIES"},
+		{dPostgres, dMySQL, "SELECT * FROM generate_series(1,1001)", "GENERATE_SERIES"},
+		{dClickHouse, dPostgres, "SELECT * FROM system.numbers LIMIT 5", "system.numbers"},
+		{dClickHouse, dMySQL, "SELECT number FROM numbers(1001)", "numbers"},
+		{dClickHouse, dSQLite, "SELECT number FROM numbers(k)", "numbers"},
+		{dSnowflake, dPostgres, "SELECT * FROM TABLE(GENERATOR(ROWCOUNT => 3))", "GENERATOR"},
+		{dSnowflake, dPostgres, "SELECT SEQ4() FROM TABLE(GENERATOR(ROWCOUNT => 3))", "SEQ4"},
+		{dSnowflake, dOracle, "SELECT SEQ8() FROM TABLE(GENERATOR(ROWCOUNT => 3))", "SEQ8"},
+	} {
+		wantRefusal(t, tc.sql, tc.from, tc.to, tc.why)
+	}
+}

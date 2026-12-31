@@ -335,6 +335,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
+		if from != to && rowSourcesNeeded(words, from) {
+			translateRowSources(stmt, from, to, i, &refused)
+		}
 		if words.has(wordQualify) && lowerQualify(from, to) {
 			translateQualify(stmt, from, to, i, &refused)
 		}

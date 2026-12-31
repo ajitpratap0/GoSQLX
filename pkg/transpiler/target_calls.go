@@ -80,10 +80,9 @@ var callHomes = sync.OnceValue(func() map[string]callHome {
 		"BOOL_OR":  {in: []keywords.SQLDialect{dPostgres, dClickHouse}, hint: "aggregate a CASE of 1 and 0 with MAX()"},
 		"EVERY":    {in: []keywords.SQLDialect{dPostgres}, hint: "aggregate a CASE of 1 and 0 with MIN()"},
 
-		"GENERATE_SERIES": {in: []keywords.SQLDialect{dPostgres}, hint: "generate the rows with a recursive CTE"},
-		"SETVAL":          {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
-		"NEXTVAL":         {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
-		"CURRVAL":         {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
+		"SETVAL":  {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
+		"NEXTVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
+		"CURRVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
 
 		"AES_ENCRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},
 		"AES_DECRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},

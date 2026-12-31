@@ -183,7 +183,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
     - **Safety** (5 rules): L011-L015 (DELETE/UPDATE without WHERE, DROP without IF EXISTS, TRUNCATE, SELECT INTO OUTFILE)
     - **Performance** (8 rules): L016-L023 (SELECT *, full scans, leading wildcards, NOT IN with NULL, and more)
     - **Naming** (7 rules): L024-L030 (table aliases, reserved keywords, implicit INSERT columns, UNION vs UNION ALL, and more)
-  - **Auto-fix Support**: 5 of the 30 rules (L001, L002, L003, L007, L010) support automatic fixes
+  - **Auto-fix Support**: 9 of the 30 rules (L001, L002, L003, L006, L007, L008, L009, L010, L021) support automatic fixes
   - **Integration** — `gosqlx.Lint` and `gosqlx lint --profile full` use `rules.FullRules` (L001-L030). The CLI defaults to the same ten style rules as MCP `lint_sql`.
 
 - **pkg/compatibility**: Compatibility layer for API evolution
@@ -1273,10 +1273,10 @@ The linter ships 30 rules (L001-L030). Each rule declares its ID, name, descript
 | Category | Rules | Auto-fix |
 |----------|-------|----------|
 | Whitespace (6) | L001 Trailing Whitespace, L002 Mixed Indentation, L003 Consecutive Blank Lines, L004 Indentation Depth, L005 Long Lines, L010 Redundant Whitespace | L001, L002, L003, L010 |
-| Style (3) | L006 Column Alignment, L008 Comma Placement, L009 Aliasing Consistency | none |
+| Style (3) | L006 Column Alignment, L008 Comma Placement, L009 Aliasing Consistency | L006, L008, L009 (with `as: explicit`) |
 | Keywords (1) | L007 Keyword Case Consistency | L007 |
 | Safety (5) | L011 Delete Without WHERE, L012 Update Without WHERE, L013 Drop Without IF EXISTS, L014 Truncate Table, L015 Select Into Outfile | none |
-| Performance (8) | L016 Select Star, L017 Missing WHERE on Full Scan, L018 Leading Wildcard LIKE, L019 NOT IN With NULL Risk, L020 Correlated Subquery in SELECT, L021 OR Instead of IN, L022 Function on Indexed Column, L023 Implicit Cross Join | none |
+| Performance (8) | L016 Select Star, L017 Missing WHERE on Full Scan, L018 Leading Wildcard LIKE, L019 NOT IN With NULL Risk, L020 Correlated Subquery in SELECT, L021 OR Instead of IN, L022 Function on Indexed Column, L023 Implicit Cross Join | L021 |
 | Naming (7) | L024 Table Alias Required, L025 Reserved Keyword Identifier, L026 Implicit Column List in INSERT, L027 UNION Instead of UNION ALL, L028 Missing ORDER BY with LIMIT, L029 Subquery Can Be JOIN, L030 Distinct on Many Columns | none |
 
 Whitespace rules inspect the source text, while most safety, performance and naming rules walk the AST.

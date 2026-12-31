@@ -656,10 +656,10 @@ cause a non-zero exit status.
 | L003 | Consecutive Blank Lines | Yes | Detects multiple blank lines |
 | L004 | Indentation Depth | No | Warns on excessive nesting (>4 levels) |
 | L005 | Line Length | No | Warns on long lines |
-| L006 | Column Alignment | No | Checks SELECT column alignment |
+| L006 | Column Alignment | Yes | Checks SELECT column alignment |
 | L007 | Keyword Case | Yes | Enforces uppercase/lowercase keywords |
-| L008 | Comma Placement | No | Trailing vs leading comma style |
-| L009 | Aliasing Consistency | No | Detects mixed table aliasing |
+| L008 | Comma Placement | Yes | Trailing vs leading comma style |
+| L009 | Aliasing Consistency | With `as: explicit` | Detects mixed table aliasing |
 | L010 | Redundant Whitespace | Yes | Finds multiple consecutive spaces |
 
 See [Linting Rules](LINTING_RULES.md) for complete rule documentation.

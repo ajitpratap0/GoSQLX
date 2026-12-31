@@ -239,10 +239,10 @@ All 30 rules are listed below. The [Linting Rules reference](../LINTING_RULES.md
 | **L003** | Consecutive Blank Lines | `whitespace` | Yes | warning |
 | **L004** | Indentation Depth | `whitespace` | No | warning |
 | **L005** | Long Lines | `whitespace` | No | info |
-| **L006** | Column Alignment | `style` | No | info |
+| **L006** | Column Alignment | `style` | Yes | info |
 | **L007** | Keyword Case Consistency | `keywords` | Yes | warning |
-| **L008** | Comma Placement | `style` | No | info |
-| **L009** | Aliasing Consistency | `style` | No | warning |
+| **L008** | Comma Placement | `style` | Yes | info |
+| **L009** | Aliasing Consistency | `style` | With `as: explicit` | warning |
 | **L010** | Redundant Whitespace | `whitespace` | Yes | info |
 | **L011** | Delete Without WHERE | `safety` | No | error |
 | **L012** | Update Without WHERE | `safety` | No | error |
@@ -254,7 +254,7 @@ All 30 rules are listed below. The [Linting Rules reference](../LINTING_RULES.md
 | **L018** | Leading Wildcard LIKE | `performance` | No | warning |
 | **L019** | NOT IN With NULL Risk | `performance` | No | warning |
 | **L020** | Correlated Subquery in SELECT | `performance` | No | warning |
-| **L021** | OR Instead of IN | `performance` | No | warning |
+| **L021** | OR Instead of IN | `performance` | Yes | warning |
 | **L022** | Function on Indexed Column | `performance` | No | warning |
 | **L023** | Implicit Cross Join | `performance` | No | warning |
 | **L024** | Table Alias Required | `naming` | No | warning |

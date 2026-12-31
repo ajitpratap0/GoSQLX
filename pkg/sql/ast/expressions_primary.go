@@ -73,7 +73,7 @@ func (k KeywordArgument) Children() []Node {
 
 // keywordArgumentKeywords lists the keywords a KeywordArgument may carry.
 var keywordArgumentKeywords = []string{
-	"DIMENSIONS", "METRICS", "FACTS", "WHERE",
+	"DIMENSIONS", "METRICS", "FACTS", "WHERE", "OLD", "NEW",
 	"VARIADIC", "ABSENT ON NULL", "WITH UNIQUE", "WITHOUT UNIQUE",
 	"CHANGES", "FORCESEEK", "PASSING", "PASSING BY VALUE", "RETURNING CONTENT", "NULL ON EMPTY", "ONLY",
 	"FROM", "FOR", "IN", "PLACING", "USING", "AS",

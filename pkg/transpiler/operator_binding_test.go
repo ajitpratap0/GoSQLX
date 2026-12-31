@@ -42,3 +42,13 @@ func TestOperatorBindingArithmetic(t *testing.T) {
 	bindingOutput(t, dOracle, dPostgres, "SELECT 1||2-3 FROM dual", "SELECT (1 || 2) - 3")
 	bindingOutput(t, dPostgres, dOracle, "SELECT 1||2-3 FROM dual", "SELECT 1 || (2 - 3) FROM dual")
 }
+
+func TestOperatorBindingOracle(t *testing.T) {
+	for _, tail := range []string{"NOT NULL", "DEFAULT 0", "INVISIBLE"} {
+		bindingRefusal(t, dOracle, "ALTER TABLE t MODIFY c "+tail, "MODIFY without a data type")
+	}
+	for _, word := range []string{"OLD", "NEW"} {
+		bindingRefusal(t, dOracle, "UPDATE t SET c = 2 RETURNING "+word+" c INTO :v", "RETURNING "+word)
+	}
+	bindingRefusal(t, dOracle, "SELECT * FROM t SUBPARTITION (p)", "SUBPARTITION")
+}

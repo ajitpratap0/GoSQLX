@@ -94,3 +94,47 @@ func TestOperatorBindingArithmetic(t *testing.T) {
 		t.Fatal(s.SQL())
 	}
 }
+
+func bindingReject(t *testing.T, d keywords.SQLDialect, sql string) {
+	t.Helper()
+	if tree, err := parseIn(d, sql); err == nil {
+		defer ast.ReleaseAST(tree)
+		t.Errorf("%s accepted %s", d, sql)
+	}
+}
+
+func TestOperatorBindingOracle(t *testing.T) {
+	for _, tc := range []struct{ tail, kind string }{{"NOT NULL", "NOT NULL"}, {"DEFAULT 0", "DEFAULT"}, {"INVISIBLE", "INVISIBLE"}} {
+		sql := "ALTER TABLE t MODIFY c " + tc.tail
+		op := bindingStatement(t, "oracle", sql).(*ast.AlterStatement).Operation.(*ast.AlterTableOperation)
+		def := op.ColumnDef
+		if def.Type != "" || len(def.Constraints) != 1 || def.Constraints[0].Type != tc.kind {
+			t.Fatalf("%s: %+v", sql, def)
+		}
+		for _, d := range []keywords.SQLDialect{"postgresql", "mysql", "mariadb"} {
+			bindingReject(t, d, sql)
+		}
+	}
+	for _, word := range []string{"OLD", "NEW"} {
+		sql := "UPDATE t SET c = 2 RETURNING " + word + " c INTO :v"
+		u := bindingStatement(t, "oracle", sql).(*ast.UpdateStatement)
+		k := u.Returning[0].(*ast.KeywordArgument)
+		if k.Keyword != word || k.Value.(*ast.Identifier).Name != "c" || len(u.Extras.ReturningInto) != 1 || u.SQL() != sql {
+			t.Fatal(u.SQL())
+		}
+		pg := bindingStatement(t, "postgresql", "UPDATE t SET c = 2 RETURNING "+word+" c").(*ast.UpdateStatement)
+		if a, ok := pg.Returning[0].(*ast.AliasedExpression); !ok || a.Alias != "c" {
+			t.Fatal(pg.SQL())
+		}
+	}
+	const sql = "SELECT * FROM t SUBPARTITION (p)"
+	ref := bindingSelect(t, "oracle", sql).From[0]
+	if ref.Alias != "" || ref.Modifiers == nil || !ref.Modifiers.Subpartition || ref.Modifiers.Partitions[0] != "p" {
+		t.Fatalf("%+v", ref)
+	}
+	// SUBPARTITION is a valid alias with a column alias list in PostgreSQL.
+	if ref := bindingSelect(t, "postgresql", sql).From[0]; ref.Alias != "SUBPARTITION" {
+		t.Fatalf("%+v", ref)
+	}
+	bindingReject(t, "oracle", "SELECT * FROM t SUBPARTITION (p,q)")
+}

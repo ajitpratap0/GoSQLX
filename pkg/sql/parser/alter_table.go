@@ -333,7 +333,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
 		p.advance()
 		for {
-			def, err := p.parseColumnDef()
+			def, err := p.parseAlterDefinition(op.Type)
 			if err != nil {
 				return err
 			}
@@ -812,7 +812,7 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 	}
 	// A full column definition: ALTER COLUMN c INT NOT NULL, MODIFY c INT.
 	p.currentPos, p.currentToken = start, startTok
-	def, err := p.parseColumnDef()
+	def, err := p.parseAlterDefinition(typ)
 	if err != nil {
 		return nil, err
 	}

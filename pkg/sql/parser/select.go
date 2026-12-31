@@ -785,7 +785,12 @@ func (p *Parser) pushSelectColumns(projection bool) error {
 			continue
 		}
 
-		if projection && p.startsSelectEquals() {
+		if !projection && p.startsReturningImage() {
+			var err error
+			if expr, err = p.parseReturningImage(); err != nil {
+				return err
+			}
+		} else if projection && p.startsSelectEquals() {
 			var err error
 			if expr, err = p.parseSelectEquals(); err != nil {
 				return err

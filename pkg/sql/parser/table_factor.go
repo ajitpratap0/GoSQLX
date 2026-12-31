@@ -380,7 +380,11 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 		}
 		tableModifiers(ref).WithSchema = cols
 	}
-	if (p.isMySQLFamily() || p.IsOracle()) && p.isType(models.TokenTypePartition) &&
+	if p.startsSubpartition() {
+		if err := p.parseSubpartition(ref); err != nil {
+			return err
+		}
+	} else if (p.isMySQLFamily() || p.IsOracle()) && p.isType(models.TokenTypePartition) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
 		p.advance() // Consume PARTITION
 		names, err := p.parseParenthesizedWordList("partition name")

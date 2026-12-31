@@ -1077,6 +1077,25 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // portable expressions. Check them before variable and parameter rewrites.
 func bindingSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch x := n.(type) {
+	case *ast.TableReference:
+		if x.Modifiers != nil && x.Modifiers.Subpartition && to != dOracle {
+			return "Oracle SUBPARTITION"
+		}
+	case *ast.KeywordArgument:
+		if (x.Keyword == "OLD" || x.Keyword == "NEW") && to != dOracle {
+			return "Oracle RETURNING " + x.Keyword
+		}
+	case *ast.AlterTableOperation:
+		if x.Type == ast.ModifyColumn && to != dOracle {
+			if x.ColumnDef != nil && x.ColumnDef.Type == "" {
+				return "Oracle MODIFY without a data type"
+			}
+			for _, def := range x.ColumnDefs {
+				if def != nil && def.Type == "" {
+					return "Oracle MODIFY without a data type"
+				}
+			}
+		}
 	case *ast.AssignmentExpression:
 		if x.SelectEquals && to != dSQLServer {
 			return "SQL Server SELECT variable assignment"

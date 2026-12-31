@@ -109,7 +109,6 @@ func TestSchemaDates(t *testing.T) {
 	}
 	wantWithSchema(t, arithmeticSchema, "SELECT ordered_on + 1 - ordered_on FROM orders", dPostgres, dMySQL, "SELECT DATEDIFF(DATE_ADD(ordered_on, INTERVAL 1 DAY), ordered_on) FROM orders")
 	const diff = "SELECT ordered_on - ordered_on FROM orders"
-	wantWithSchema(t, arithmeticSchema, diff, dOracle, dMySQL, diff)
 	wantWithSchema(t, arithmeticSchema, diff, dPostgres, dBigQuery, "SELECT DATE_DIFF(ordered_on, ordered_on, DAY) FROM orders")
 }
 
@@ -120,6 +119,8 @@ func TestSchemaRefusals(t *testing.T) {
 	}{
 		{dBigQuery, dMySQL, "SELECT ordered_on - ordered_on FROM orders", "ordered_on - ordered_on"},
 		{dPostgres, dMySQL, "SELECT ordered_on - created_at FROM orders JOIN users ON TRUE", "ordered_on - created_at"},
+		{dOracle, dMySQL, "SELECT ordered_on - ordered_on FROM orders", "timestamp difference ordered_on - ordered_on"},
+		{dPostgres, dSQLite, "SELECT MAX(created_at) - MIN(created_at) FROM users", "timestamp difference MAX(created_at) - MIN(created_at)"},
 		{dMySQL, dPostgres, "SELECT ordered_on + qty FROM orders", "mysql date arithmetic +"},
 		{dSQLite, dPostgres, "SELECT amount / 3 FROM orders", "sqlite decimal division amount / 3"},
 		{dClickHouse, dMySQL, "SELECT qty / amount FROM orders", "clickhouse decimal division qty / amount"},

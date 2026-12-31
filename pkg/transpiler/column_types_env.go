@@ -39,6 +39,8 @@ const (
 
 func (k columnKind) whole() bool { return k == wholeKind || k == bigintKind }
 
+func (k columnKind) number() bool { return k >= wholeKind && k <= floatKind }
+
 type typedColumn struct {
 	name string
 	kind columnKind
@@ -54,9 +56,11 @@ type columnTypesEnv struct {
 	tree       *ast.AST
 	ddl        []ast.Statement
 	arithmetic bool
+	defined    bool // a CREATE TABLE or CREATE VIEW was read
 }
 
 func readColumnTypes(sql string, from keywords.SQLDialect) (*columnTypesEnv, error) {
+	sql = withoutPsqlLines(sql, from)
 	tree, err := parser.ParseWithDialectKeepingExecutableComments(sql, from)
 	if err != nil && !emptyinput.HoldsNoStatements(sql, from) {
 		return nil, fmt.Errorf("schema: %w", err)
@@ -68,6 +72,12 @@ func readColumnTypes(sql string, from keywords.SQLDialect) (*columnTypesEnv, err
 				env.ddl = append(env.ddl, stmt)
 			}
 		}
+	}
+	if !env.defined {
+		if tree != nil {
+			ast.ReleaseAST(tree)
+		}
+		return nil, errNoTables
 	}
 	return env, nil
 }
@@ -82,68 +92,6 @@ func (env *columnTypesEnv) before(stmt ast.Statement, script []ast.Statement) []
 
 func (env *columnTypesEnv) column(c *ast.ColumnDef) typedColumn {
 	return typedColumn{strings.ToLower(c.Name), declaredKind(c.Type, env.from)}
-}
-
-// define reads source types before any target rules can rename them.
-func (env *columnTypesEnv) define(stmt ast.Statement) bool {
-	switch s := stmt.(type) {
-	case *ast.CreateTableStatement:
-		var cols columns
-		for i := range s.Columns {
-			cols = append(cols, env.column(&s.Columns[i]))
-		}
-		env.tables[strings.ToLower(s.Name)] = cols
-	case *ast.CreateIndexStatement:
-		return s.Unique
-	case *ast.AlterStatement:
-		if s.Type != ast.AlterTypeTable {
-			return false
-		}
-		name := strings.ToLower(s.Name)
-		ops := s.Operations
-		if len(ops) == 0 {
-			ops = []ast.AlterOperation{s.Operation}
-		}
-		for _, op := range ops {
-			if a, ok := op.(*ast.AlterTableOperation); ok {
-				env.tables[name] = env.alter(env.tables[name], a)
-			}
-		}
-	default:
-		return false
-	}
-	return true
-}
-
-func (env *columnTypesEnv) alter(cols columns, op *ast.AlterTableOperation) columns {
-	if cols == nil {
-		return nil
-	}
-	switch op.Type {
-	case ast.AddColumn:
-		if len(op.ColumnDefs) > 0 {
-			for _, c := range op.ColumnDefs {
-				cols = append(cols, env.column(c))
-			}
-		} else if op.ColumnDef != nil {
-			cols = append(cols, env.column(op.ColumnDef))
-		}
-	case ast.DropColumn:
-		drop := func(id *ast.Ident) {
-			cols = slices.DeleteFunc(cols, func(c typedColumn) bool { return strings.EqualFold(c.name, id.Name) })
-		}
-		drop(op.ColumnName)
-		for _, id := range op.ExtraNames {
-			drop(id)
-		}
-	case ast.RenameColumn:
-		for i, c := range cols {
-			if strings.EqualFold(c.name, op.ColumnName.Name) {
-				cols[i].name = strings.ToLower(op.NewColumnName.Name)
-			}
-		}
-	}
-	return cols
 }
 
 func declaredKind(typ string, from keywords.SQLDialect) columnKind {
@@ -261,6 +209,17 @@ type statementTypes struct {
 	kinds    map[ast.Expression]columnKind
 	queries  map[*ast.SelectStatement]columns
 	operands map[*ast.BinaryExpression][2]columnKind
+	casts    map[*ast.CastExpression]struct{} // casts of a fraction to a whole number
+}
+
+func newStatementTypes(env *columnTypesEnv) *statementTypes {
+	return &statementTypes{
+		columnTypesEnv: env,
+		kinds:          make(map[ast.Expression]columnKind),
+		queries:        make(map[*ast.SelectStatement]columns),
+		operands:       make(map[*ast.BinaryExpression][2]columnKind),
+		casts:          make(map[*ast.CastExpression]struct{}),
+	}
 }
 
 func (s *columnScope) lookup(id *ast.Identifier) columnKind {
@@ -304,7 +263,7 @@ func (s *columnScope) table(name string) columns {
 			return cols
 		}
 	}
-	return s.tables[name]
+	return s.tables[s.tableKey(name)]
 }
 
 func (s *columnScope) bind(ref *ast.TableReference) {
@@ -444,9 +403,13 @@ func (outer *columnScope) query(stmt ast.Statement) columns {
 			}
 			if x.CustomOp == nil && !x.Not && (x.Operator == "/" || x.Operator == "+" || x.Operator == "-") {
 				l, r := s.kind(x.Left), s.kind(x.Right)
-				if l != unknownKind && r != unknownKind && (x.Operator == "/" || l == dateKind || r == dateKind) {
+				if l != unknownKind && r != unknownKind && (x.Operator == "/" || l == dateKind || r == dateKind || l == datetimeKind && r == datetimeKind) {
 					s.operands[x] = [2]columnKind{l, r}
 				}
+			}
+		case *ast.CastExpression:
+			if k := s.kind(x.Expr); (k == decimalKind || k == floatKind) && declaredKind(x.Type, s.from).whole() {
+				s.casts[x] = struct{}{}
 			}
 		}
 		return true
@@ -525,6 +488,8 @@ func (s *columnScope) infer(e ast.Expression) columnKind {
 			return dateKind
 		}
 		return declaredKind(x.TypeName, s.from)
+	case *ast.ExtractExpression:
+		return s.extractKind(x.Field)
 	case *ast.CastExpression:
 		if !x.TypeAsString {
 			return declaredKind(x.Type, s.from)
@@ -566,9 +531,9 @@ func (s *columnScope) common(args []ast.Expression) columnKind {
 			return unknownKind
 		case k == unknownKind:
 			k = next
-		case k == decimalSumKind && next == decimalKind, k == decimalKind && next == decimalSumKind:
-			k = decimalKind
-		case k.whole() && next.whole():
+		case k.whole() && next.whole(), k.number() && next.number() && s.from != dSQLite:
+			// The kinds are in the order of numeric type precedence. SQLite
+			// keeps the type of each value.
 			k = max(k, next)
 		case k != next:
 			return unknownKind
@@ -586,7 +551,16 @@ func (s *columnScope) binary(op string, l, r columnKind) columnKind {
 			return dateKind
 		}
 	}
-	if l < wholeKind || l > floatKind || r < wholeKind || r > floatKind {
+	switch op {
+	case "=", "<>", "!=", "<", ">", "<=", ">=", "<=>", "AND", "OR", "XOR":
+		// https://dev.mysql.com/doc/refman/8.4/en/comparison-operators.html
+		// https://www.sqlite.org/datatype3.html#boolean_datatype
+		if mysqlFamily(s.from) || s.from == dSQLite {
+			return wholeKind
+		}
+		return unknownKind
+	}
+	if !l.number() || !r.number() {
 		return unknownKind
 	}
 	switch op {
@@ -613,6 +587,9 @@ func (s *columnScope) binary(op string, l, r columnKind) columnKind {
 func (s *columnScope) call(f *ast.FunctionCall) columnKind {
 	args := f.Arguments
 	name := strings.ToUpper(f.Name)
+	if k := s.numberCall(name, args); k != unknownKind {
+		return k
+	}
 	switch name {
 	// https://www.postgresql.org/docs/current/functions-window.html
 	// https://www.postgresql.org/docs/current/functions-aggregate.html
@@ -632,8 +609,17 @@ func (s *columnScope) call(f *ast.FunctionCall) columnKind {
 		}
 	// These calls supply a type only if every non-null result agrees.
 	// https://www.postgresql.org/docs/current/functions-conditional.html
-	case "COALESCE", "NULLIF":
+	case "COALESCE", "GREATEST", "LEAST":
 		return s.common(args)
+	case "IFNULL":
+		if s.from == dSQLite || mysqlFamily(s.from) {
+			return s.common(args)
+		}
+	case "NULLIF":
+		// The second value is only compared.
+		if len(args) == 2 {
+			return s.kind(args[0])
+		}
 	case "MIN", "MAX":
 		if len(args) == 1 {
 			return s.kind(args[0])

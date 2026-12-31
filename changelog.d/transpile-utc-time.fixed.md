@@ -1,0 +1,1 @@
+- `transpile` writes the current UTC time of MySQL (`UTC_TIMESTAMP()`, `UTC_DATE()`, `UTC_TIME()`), SQL Server (`GETUTCDATE()`, `SYSUTCDATETIME()`) and Oracle (`SYS_EXTRACT_UTC(SYSTIMESTAMP)`) in the target's form, and `NOW(6)` as `CURRENT_TIMESTAMP(6)`. They were copied to engines that do not have them.

@@ -31,7 +31,10 @@ func TestFindWords(t *testing.T) {
 					t.Errorf("findWords(%q) misses %q", sql, w)
 				}
 			}
-			if cut := w[:len(w)-1]; findWords(cut).has(bit) || findWords(cut+" "+w[len(w)-1:]).has(bit) {
+			// "year(" and "year (" share a constant.
+			cut := w[:len(w)-1]
+			spaced := cut + " " + w[len(w)-1:]
+			if findWords(cut).has(bit) || findWords(spaced).has(bit) && !strings.Contains(words, spaced) {
 				t.Errorf("findWords finds %q in part of it", w)
 			}
 		}

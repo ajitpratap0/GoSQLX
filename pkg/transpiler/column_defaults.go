@@ -20,12 +20,18 @@ func parenthesizeDefaults(stmt ast.Statement, to keywords.SQLDialect) {
 		bare = postgresBareDefault
 	case dMySQL, dMariaDB:
 		bare = mysqlBareDefault
+	case dSQLite:
+		// https://www.sqlite.org/syntax/column-constraint.html
+		bare = func(e ast.Expression) bool {
+			u, ok := e.(*ast.UnaryExpression)
+			return !ok || u.Operator != ast.Not
+		}
 	default:
 		return
 	}
 	column := func(c *ast.ColumnDef) {
 		for i := range c.Constraints {
-			if k := &c.Constraints[i]; k.Default != nil && !bare(k.Default) {
+			if k := &c.Constraints[i]; k.Default != nil && (!bare(k.Default) || to == dMySQL && expressionDefault(c.Type, k.Default)) {
 				k.Default = paren(k.Default)
 			}
 		}
@@ -99,4 +105,24 @@ func mysqlBareDefault(e ast.Expression) bool {
 		return true
 	}
 	return false
+}
+
+// expressionDefault reports a value of a TEXT, BLOB or JSON column, which
+// MySQL reads as an expression default only (error 1101). NULL is allowed.
+// https://dev.mysql.com/doc/refman/8.4/en/data-type-defaults.html
+func expressionDefault(typ string, e ast.Expression) bool {
+	switch word, _ := typeName(strings.ToUpper(typ)); word {
+	case "TEXT", "TINYTEXT", "MEDIUMTEXT", "LONGTEXT", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "JSON":
+	default:
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.ParenthesizedExpression:
+		return false
+	case *ast.LiteralValue:
+		return x.Type != "null"
+	case *ast.Identifier:
+		return !strings.EqualFold(x.Name, "NULL")
+	}
+	return true
 }

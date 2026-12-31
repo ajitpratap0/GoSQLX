@@ -35,7 +35,7 @@ func TestTranspileDateArithmeticOperands(t *testing.T) {
 		{name: "date plus time literal", from: dPostgres, to: dSQLServer,
 			sql: "SELECT DATE '2026-01-01' + TIME '10:00'", want: "SELECT CAST('2026-01-01' AS DATE) + CAST('10:00' AS TIME)"},
 		{name: "mysql family current date", from: dMySQL, to: dMariaDB,
-			sql: "SELECT CURDATE() + 1", want: "SELECT CURRENT_DATE + 1"},
+			sql: "SELECT CURDATE() + 1", want: "SELECT CURDATE() + 1"},
 	})
 }
 

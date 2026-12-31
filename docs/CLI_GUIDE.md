@@ -1634,7 +1634,8 @@ without one is refused, and the error's `Hint` says what to change.
 | `DATEDIFF`, `dateDiff` | The target's difference with the source's rule: SQL Server, Snowflake and ClickHouse count the boundaries passed, MySQL and MariaDB calendar days |
 | `DATE_TRUNC`, `TRUNC(d, 'MM')`, `toStartOfMonth()`, `toMonday()`, `date(d, 'start of month')` | The target's truncation, or an equal expression for MySQL, MariaDB, SQLite and SQL Server |
 | `DATE_FORMAT`, `TO_CHAR`, `strftime`, `formatDateTime`, `CONVERT` with styles 23, 112, 120, 121 and 126 | The target's format codes. A code without an equal one is refused |
-| `EXTRACT`, `DATEPART`, `YEAR()`, `toYear()` | The target's field, with the source's rule for week numbers |
+| `EXTRACT`, `DATEPART`, `YEAR()`, `DAYOFWEEK()`, `WEEKDAY()`, `toYear()` | The target's field, with the source's first day of the week and rule for week numbers. MySQL `WEEK(d)` without a mode and `EXTRACT(WEEK ...)` are refused outside MySQL and MariaDB; `WEEK(d, 3)` is the ISO week. PostgreSQL fields such as `CENTURY`, `JULIAN` and `TIMEZONE` are refused |
+| `UTC_TIMESTAMP()`, `UTC_DATE()`, `UTC_TIME()`, `GETUTCDATE()`, `SYSUTCDATETIME()`, `SYS_EXTRACT_UTC(SYSTIMESTAMP)`, `NOW(n)` | The target's current time in UTC, or current time with that precision |
 | `STRING_AGG`, `GROUP_CONCAT`, `LISTAGG`, `groupConcat` | The target's text aggregate with its order, separator and window |
 | `QUALIFY`, `DISTINCT ON`, `LIMIT n BY` | A window function in a subquery for a target without the clause. `SELECT *` is refused, because the subquery would show the helper column |
 | `TOP n WITH TIES`, `FETCH ... WITH TIES`, `TOP n PERCENT`, `FETCH ... PERCENT` | The target's clause, else a filter on `RANK()` or `ROW_NUMBER()`. The columns must be listed and the query sorted |
@@ -1762,7 +1763,11 @@ key that names no column of the derived table.
 are integers. Without column types `transpile` can only rewrite a division whose
 operands show their type, so `a / b` is copied. `--schema` gives it the types:
 a SQL file in the source dialect with the `CREATE TABLE` statements, for example
-a schema dump. `ALTER TABLE` and `CREATE UNIQUE INDEX` in the file are read too.
+a schema dump. `ALTER TABLE`, `DROP TABLE`, renames, `CREATE VIEW` and
+`CREATE UNIQUE INDEX` in the file are read too. The output of `pg_dump`, with or
+without its data, works as it is. `public.nums` and `nums` are the same table, as
+are `dbo.nums` in SQL Server and `main.nums` in SQLite. A file without a
+`CREATE TABLE` or `CREATE VIEW` statement is an error.
 With the flag, so are the tables that the translated script creates itself.
 
 ```bash
@@ -1786,13 +1791,19 @@ In Go, pass the same text to `gosqlx.TranspileWithOptions` as
   from ClickHouse or SQLite to another engine is refused.
 - **Dates**: `d + 7`, `d - 1` and `d1 - d2` on `DATE` columns become
   `DATE_ADD`, `DATEADD`, `DATEDIFF` and the like. MySQL and MariaDB read a date
-  in arithmetic as a number, so that is refused for other targets.
+  in arithmetic as a number, so that is refused for other targets. The
+  difference of two timestamps is an interval in PostgreSQL, Redshift and Oracle,
+  and is refused for the engines that would return a number.
+- **Casts to an integer.** SQL Server, SQLite and ClickHouse cut the fraction off
+  and the others round, so `CAST(price AS INT)` gets a `TRUNC` or a `ROUND`.
 - **Upserts**: `ON DUPLICATE KEY UPDATE` and `ON CONFLICT` without a target use
   the primary and unique keys of the table.
 
 A column that the schema does not list, or whose type is not known, is treated
 as it is without a schema. The declared type is trusted: a SQLite `INT` column can
-hold `7.5`, and such a row then gives a different result.
+hold `7.5`, and such a row then gives a different result. In SQLite the same
+holds for a value that mixes whole numbers and floats, such as
+`CASE WHEN a > 1 THEN qty ELSE weight END`.
 Division was compared on PostgreSQL 17, MySQL 8.4, MariaDB 11, ClickHouse and
 SQLite. SQL Server, Oracle, Snowflake, BigQuery and Redshift output follows
 their documentation and was not run.
@@ -1843,7 +1854,7 @@ function.
 | Construct | Results by engine | Portable form |
 |---|---|---|
 | Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite, Redshift (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
-| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). Only casts to MySQL and MariaDB are rewritten, because PostgreSQL's rounding depends on the operand's type | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
+| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). A cast whose operand shows a fraction (a literal, a decimal cast, an exact division), or whose column type comes from `--schema`, is rewritten with `TRUNC(x)` or `ROUND(x, 0)`; any other is copied, except to MySQL and MariaDB | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
 | `GROUP_CONCAT` result length | MySQL cuts the result at `group_concat_max_len` bytes (1024 by default) and MariaDB at 1 MB, with a warning; SQLite, PostgreSQL `STRING_AGG` and Oracle `LISTAGG` do not cut it (SQL Server and Oracle raise an error past 8000 / 4000 bytes for non-`MAX` types) | `SET SESSION group_concat_max_len = ...` before the query on MySQL and MariaDB |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `LEFT JOIN` and `NOT IN` with NULL to and from ClickHouse | ClickHouse fills the columns of a row without a match with `0` or `''`, unless `join_use_nulls = 1` is set, and `NOT IN` ignores a NULL in the list | Set `join_use_nulls = 1`; add `IS NOT NULL` to the subquery of a `NOT IN` |

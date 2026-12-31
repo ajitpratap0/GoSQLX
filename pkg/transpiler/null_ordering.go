@@ -130,6 +130,7 @@ func translateNullOrdering(stmt ast.Statement, from, to keywords.SQLDialect) (as
 type nullOrderWalk struct {
 	from, to keywords.SQLDialect
 	caseKey  bool
+	alignKey bool // the CASE key sorts in the direction of the key after it
 	seen     map[uintptr]struct{}
 	// setFirst maps the SELECT (or QueryTail) holding the ORDER BY of a whole
 	// set operation to the first SELECT of that operation, whose select list
@@ -301,10 +302,15 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 			// the CASE key.
 			f.Over.FrameClause = nil
 		}
+		// MySQL sorts GROUP_CONCAT by the direction of a constant key instead
+		// of the direction of the key after it, and k IS NULL is constant for a
+		// NOT NULL column. Give the CASE key the direction of its own key.
+		w.alignKey = w.to == dMySQL && f.Over == nil
 		f.OrderBy = w.items(f.OrderBy, nil)
 		if !nullsIgnoredWithinGroup(f.Name) && (!w.caseKey || stringAggregate(f.Name)) {
 			f.WithinGroup = w.items(f.WithinGroup, nil)
 		}
+		w.alignKey = false
 		return
 	case windowSpecType:
 		if s := v.Addr().Interface().(*ast.WindowSpec); w.caseKey && offsetRange(s.FrameClause) {

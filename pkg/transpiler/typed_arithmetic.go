@@ -16,19 +16,21 @@ func (env *columnTypesEnv) translate(stmt ast.Statement, to keywords.SQLDialect)
 		return nil
 	}
 	defer env.define(stmt)
-	types := &statementTypes{
-		columnTypesEnv: env,
-		kinds:          make(map[ast.Expression]columnKind),
-		queries:        make(map[*ast.SelectStatement]columns),
-		operands:       make(map[*ast.BinaryExpression][2]columnKind),
-	}
+	types := newStatementTypes(env)
 	root := columnScope{statementTypes: types}
 	root.query(stmt)
-	if len(types.operands) == 0 {
+	casts := len(types.casts) > 0 && rules.IntegerCastDiffers(env.from, to)
+	if len(types.operands) == 0 && !casts {
 		return nil
 	}
 	var found []*UnsupportedConstructError
 	err := rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		if c, ok := e.(*ast.CastExpression); ok && casts {
+			if _, fraction := types.casts[c]; fraction {
+				rules.WholeOperand(c, env.from, to)
+			}
+			return e, nil
+		}
 		b, ok := e.(*ast.BinaryExpression)
 		if !ok {
 			return e, nil
@@ -90,6 +92,11 @@ func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.S
 			return rules.PromoteDividend(b), nil
 		}
 	}
+	if to == dSQLite && from != dSQLite && l.number() && r.number() && (l == floatKind) != (r == floatKind) {
+		// A CASE or COALESCE of a whole number and a float has the type of
+		// each value in SQLite.
+		return rules.PromoteDividend(b), nil
+	}
 	if !exactNumber(l) || !exactNumber(r) || l.whole() && r.whole() {
 		return b, nil
 	}
@@ -118,6 +125,14 @@ func exactNumber(k columnKind) bool {
 }
 
 func typedDateArithmetic(b *ast.BinaryExpression, l, r columnKind, from, to keywords.SQLDialect) (ast.Expression, *UnsupportedConstructError) {
+	if l == datetimeKind && r == datetimeKind {
+		// PostgreSQL and Redshift give an interval, Oracle a number of days.
+		// MySQL and SQLite subtract the numbers they read from the text.
+		if b.Operator == "-" && from != to && (from == dOracle || (from == dPostgres || from == dRedshift) && (mysqlFamily(to) || to == dSQLite)) {
+			return b, &UnsupportedConstructError{Construct: "timestamp difference " + b.SQL(), Pos: b.Pos, Target: to, Hint: "use the target's date difference function with the unit you need"}
+		}
+		return b, nil
+	}
 	if l != dateKind && r != dateKind {
 		return b, nil
 	}

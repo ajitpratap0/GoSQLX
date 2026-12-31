@@ -45,7 +45,7 @@ func smallFunction(name string, from keywords.SQLDialect) bool {
 	case "SYS_EXTRACT_UTC", "FROM_TZ", "NEW_TIME", "TZ_OFFSET":
 		return from == dOracle
 	}
-	return false
+	return fieldFunction(name, from)
 }
 
 func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDialect) (ast.Expression, error) {
@@ -67,6 +67,9 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 				a[i] = &ast.LiteralValue{Type: "null"}
 			}
 		}
+	}
+	if fieldFunction(name, from) {
+		return translateField(f, name, from, to)
 	}
 	switch name {
 	case "NVL2":

@@ -45,6 +45,8 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		plainTable = true
 	}
 	joins := nullSafeJoins(stmt, joinComparisons)
+	// MySQL and MariaDB read date arithmetic and formats the same way.
+	family := mysqlFamily(from) && mysqlFamily(to)
 	return rewriteCalls(stmt, to, &pending, func(e ast.Expression) (ast.Expression, error) {
 		if out, err := sourceOperator(e, from, to, joins); out != nil || err != nil {
 			return out, err
@@ -56,6 +58,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 				}
 			}
 			translateLike(b, from, to)
+			if family {
+				return b, nil
+			}
 			return translateDateBinary(b, from, to)
 		}
 		if x, ok := e.(*ast.CastExpression); ok && x.Try && from == dSQLServer && to != dGeneric {
@@ -138,8 +143,14 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 				return translateNow(f, to)
 			}
 		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "DATE_FORMAT":
+			if family {
+				return f, nil
+			}
 			return translateDateFormat(f, name, from, to)
 		case "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "GETUTCDATE", "SYSUTCDATETIME", "GETDATE", "NOW":
+			if family {
+				return f, nil
+			}
 			return translateDateCall(f, name, from, to)
 		case "MD5", "SHA1", "SHA":
 			return translateHash(f, name, from, to), nil

@@ -134,7 +134,8 @@ func TranspileWithOptions(sql string, from, to keywords.SQLDialect, opts Options
 		return "", err
 	}
 	defer ast.ReleaseAST(env.tree)
-	env.arithmetic = strings.ContainsAny(sql, "/+-")
+	env.arithmetic = strings.ContainsAny(sql, "/+-") ||
+		rules.IntegerCastDiffers(f, t) && (containsFold(sql, "cast") || strings.Contains(sql, "::"))
 	return transpileWithSchema(sql, f, t, true, env)
 }
 

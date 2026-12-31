@@ -70,7 +70,7 @@ func TestEntryPointsReserveFirst(t *testing.T) {
 		{"../../pkg/sql/parser/recovery.go", "Parser", "parseWithRecovery"},
 		{"../../pkg/sql/parser/validate.go", "", "ParseBytesWithTokens"},
 		{"../../pkg/gosqlx/analyze.go", "", "Analyze"},
-		{"../../pkg/linter/linter.go", "Linter", "LintString"},
+		{"../../pkg/linter/linter.go", "Linter", "lint"},
 		{"../../pkg/lsp/dialect.go", "", "parseWithRecoveryForDialect"},
 	}
 	for _, entry := range entries {

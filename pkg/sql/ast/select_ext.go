@@ -54,6 +54,7 @@ type GroupByModifiers struct {
 // reads them must allow Extras to be nil.
 type SelectExtras struct {
 	GroupByModifiers GroupByModifiers // GROUP BY ALL, WITH ROLLUP / CUBE / TOTALS
+	LocalSettings    bool             // SETTINGS on a nested or INSERT source query
 	OrderSiblings    bool             // Oracle ORDER SIBLINGS BY
 	// Parens counts the parentheses written around the SELECT before its
 	// ORDER BY / LIMIT / OFFSET / FETCH, as in "(SELECT a FROM t) ORDER BY

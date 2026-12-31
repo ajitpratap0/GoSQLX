@@ -203,7 +203,8 @@ type InsertDialectFields struct {
 	ReturningAliases []ReturningAlias
 	// TableFunction is the ClickHouse INSERT INTO FUNCTION f(...) target;
 	// TableName is empty when it is set.
-	TableFunction *FunctionCall
+	TableFunction       *FunctionCall
+	FunctionPartitionBy Expression // PARTITION BY for a ClickHouse table-function target
 	// Settings is the ClickHouse INSERT ... SETTINGS name = value list.
 	Settings []QuerySetting
 	// DataFormat is the ClickHouse FORMAT name of the inserted data
@@ -289,6 +290,7 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 	}
 	if d.TableFunction != nil {
 		children = append(children, d.TableFunction)
+		children = appendExprChild(children, d.FunctionPartitionBy)
 	}
 	if d.OutputInto != nil {
 		children = append(children, d.OutputInto)

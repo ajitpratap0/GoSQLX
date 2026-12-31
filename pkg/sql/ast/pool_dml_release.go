@@ -81,6 +81,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	}
 	if d.TableFunction != nil {
 		releaseExpression(d.TableFunction, mode)
+		releaseExpression(d.FunctionPartitionBy, mode)
 	}
 	releaseExpression(d.Infile, mode)
 	releaseExpression(d.Compression, mode)

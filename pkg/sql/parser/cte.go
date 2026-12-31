@@ -347,7 +347,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	} else if p.isType(models.TokenTypeSelect) {
 		// For SELECT statements, use parseSelectWithSetOperations to support UNION, EXCEPT, INTERSECT
 		p.advance() // Consume SELECT
-		stmt, err = p.parseSelectWithSetOperations()
+		stmt, err = p.finishNestedQuerySettings(p.parseSelectWithSetOperations())
 	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) || p.isFromQueryStart() {
 		// VALUES body or a parenthesized query expression:
 		// WITH c AS (VALUES (1), (2)), WITH c AS ((SELECT 1) UNION SELECT 2)

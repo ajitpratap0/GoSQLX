@@ -91,7 +91,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("0123456789nivpcds", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -117,7 +117,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 6:
 			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
 		case 8:
-			return strings.EqualFold(word, "describe")
+			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "settings")
 		}
 		return false
 	}
@@ -248,6 +248,8 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.SelectStatement:
+		return clickHouseSelectSettingsSyntax(s)
 	case *ast.JoinClause:
 		if s.Type == "PASTE" {
 			return "ClickHouse PASTE JOIN"
@@ -273,6 +275,14 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			}
 		}
 	case *ast.InsertStatement:
+		if s.Extras != nil {
+			if s.Extras.FunctionPartitionBy != nil {
+				return "INSERT INTO FUNCTION PARTITION BY"
+			}
+			if name := clickHouseMapSettingsSyntax(s.Extras.Settings); name != "" {
+				return name
+			}
+		}
 		if s.Extras != nil && s.Extras.Infile != nil {
 			return "INSERT FROM INFILE"
 		}
@@ -280,8 +290,13 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			if _, ok := col.(*ast.StarExpression); ok {
 				return "INSERT (* EXCEPT)"
 			}
-			if id, ok := col.(*ast.Identifier); ok && id.Name == "*" && id.Quotes == 0 {
-				return "INSERT (*)"
+			if id, ok := col.(*ast.Identifier); ok {
+				if id.Table != "" {
+					return "dotted ClickHouse INSERT column"
+				}
+				if id.Name == "*" && id.Quotes == 0 {
+					return "INSERT (*)"
+				}
 			}
 		}
 	case *ast.CreateTableStatement:

@@ -281,7 +281,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeWith:
-		stmt, err := p.parseWithStatement()
+		stmt, err := p.finishNestedQuerySettings(p.parseWithStatement())
 		if err != nil {
 			return nil, err
 		}
@@ -298,13 +298,13 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return nil, p.expectedError("SELECT statement in derived table")
 	case models.TokenTypeSelect:
 		p.advance() // Consume SELECT
-		return p.parseSelectWithSetOperations()
+		return p.finishNestedQuerySettings(p.parseSelectWithSetOperations())
 	case models.TokenTypeLParen:
 		q, err := p.parseParenthesizedQuery(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return p.parseSetOperationChain(q, true)
+		return p.finishNestedQuerySettings(p.parseSetOperationChain(q, true))
 	case models.TokenTypeValues:
 		v, err := p.parseValuesQuery()
 		if err != nil {

@@ -185,6 +185,10 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 		sb.WriteString(f.kw("FUNCTION"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(insertExtras(i).TableFunction))
+		if part := insertExtras(i).FunctionPartitionBy; part != nil {
+			sb.WriteString(f.kw(" PARTITION BY "))
+			sb.WriteString(f.exprSQL(part))
+		}
 		return
 	}
 	sb.WriteString(ast.QuoteQualifiedNameDots(i.TableName, f.nq(insertExtras(i).TableNameQuote), i.TableNameDots()))

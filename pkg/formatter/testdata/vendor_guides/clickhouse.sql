@@ -151,3 +151,13 @@ SELECT * FROM a PASTE JOIN b
 SELECT * FROM a PASTE JOIN b JOIN c ON b.id=c.id
 INSERT INTO t FROM INFILE 'f.csv.gz' COMPRESSION 'gzip' FORMAT CSV
 INSERT INTO t (*) VALUES (1)
+SELECT * FROM (SELECT 1 SETTINGS max_threads = 1)
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t (c0.c1, n.a) VALUES (1, 2)
+INSERT INTO FUNCTION file('a.csv') PARTITION BY x SELECT 1 AS x
+SELECT 1 SETTINGS additional_table_filters = {'t': 'a = 1'}
+SELECT (SELECT 1 SETTINGS max_threads = 1, max_block_size = 16)
+WITH c AS (SELECT 1 SETTINGS max_threads = 1) SELECT * FROM c
+INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c SETTINGS max_threads = 1
+SELECT * FROM (SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1)
+INSERT INTO FUNCTION file('p_{_partition_id}.csv', 'CSV') PARTITION BY (a, b) VALUES (1, 2)

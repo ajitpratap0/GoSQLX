@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -87,6 +88,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.EnsureExtras().TableFunction = fn
+		if p.isType(models.TokenTypePartition) {
+			if err := p.parseInsertFunctionPartition(stmt); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		// Parse table name (supports schema.table qualification and double-quoted identifiers)
 		from, noted := p.currentPos, p.hasLostDelimiter
@@ -404,7 +410,7 @@ func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 			return nil, p.expectedError("=")
 		}
 		p.advance() // Consume =
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, err
 		}
@@ -661,7 +667,8 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+		if next := p.peekTypeAt(1); next == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse ||
+			p.IsPostgreSQL() && (next == models.TokenTypePeriod || next == models.TokenTypeLBracket) {
 			col, err := p.parseAssignmentColumn()
 			if err != nil {
 				return nil, err

@@ -1,0 +1,29 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package transpiler
+
+import "testing"
+
+func TestClickHouseQuerySettingsAndInsertTargetRefusals(t *testing.T) {
+	for _, tt := range []struct{ sql, form string }{
+		{"SELECT * FROM (SELECT 1 SETTINGS max_threads = 1)", "ClickHouse query SETTINGS"},
+		{"INSERT INTO t SELECT 1 SETTINGS max_threads = 1", "ClickHouse query SETTINGS"},
+		{"SELECT 1 SETTINGS additional_table_filters = {'t': 'a = 1'}", "SETTINGS map literal"},
+		{"INSERT INTO t (c0.c1, n.a) VALUES (1, 2)", "dotted ClickHouse INSERT column"},
+		{"INSERT INTO FUNCTION file('a.csv') PARTITION BY x SELECT 1 AS x", "INSERT INTO FUNCTION PARTITION BY"},
+	} {
+		wantRefusal(t, tt.sql, dClickHouse, dPostgres, tt.form)
+	}
+}

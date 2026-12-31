@@ -78,7 +78,7 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 		}
 		p.advance()
 
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse SETTINGS value for %s: %v", name, err),

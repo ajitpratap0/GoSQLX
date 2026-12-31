@@ -580,12 +580,12 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 	}
 	if p.isType(models.TokenTypeWith) {
 		// WITH statement handles its own token consumption
-		return p.parseWithStatement()
+		return p.finishNestedQuerySettings(p.parseWithStatement())
 	}
 
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
-		return p.parseSelectWithSetOperations()
+		return p.finishNestedQuerySettings(p.parseSelectWithSetOperations())
 	}
 
 	if p.isFromQueryStart() {

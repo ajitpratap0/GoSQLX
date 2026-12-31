@@ -34,6 +34,7 @@ func TestSnowflakeRedshiftNamedRefusals(t *testing.T) {
 		{"snowflake", "SELECT {* EXCLUDE a} FROM t", "object"},
 		{"snowflake", "SELECT OBJECT_CONSTRUCT(* EXCLUDE a) FROM t", "OBJECT_CONSTRUCT"},
 		{"snowflake", "SELECT TRANSFORM(arr, x INT -> x + 1) FROM t", "lambda"},
+		{"snowflake", "SELECT REDUCE(arr, 0, (acc INT, x INT) -> acc + x) FROM t", "lambda"},
 		{"snowflake", "SELECT * FROM db..t", "database..table"},
 		{"snowflake", "CREATE OR ALTER TABLE t (a INT)", "OR ALTER"},
 		{"snowflake", "CREATE TABLE t USING TEMPLATE (SELECT * FROM src)", "USING TEMPLATE"},

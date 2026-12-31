@@ -15,6 +15,7 @@
 package parser_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -150,6 +151,53 @@ func TestRedshiftStructuredForms(t *testing.T) {
 	warehouseTree[*ast.UseStatement](t, rs, "USE db")
 	warehouseTree[*ast.CancelStatement](t, rs, "CANCEL 123")
 	warehouseTree[*ast.CreateGroupStatement](t, rs, "CREATE GROUP g WITH USER u")
+}
+
+// TestSnowflakeTypedLambdaLists covers parameter lists with types, which keep
+// their parentheses, and lists that only look like one.
+func TestSnowflakeTypedLambdaLists(t *testing.T) {
+	const sf = keywords.DialectSnowflake
+	for sql, types := range map[string][]string{
+		"SELECT REDUCE(a, 0, (acc INT, x INT) -> acc + x) FROM t":                          {"acc INT", "x INT"},
+		"SELECT REDUCE(a, 0, (acc INT, x) -> acc + x) FROM t":                              {"acc INT"},
+		"SELECT REDUCE(a, 0, (acc, x INT) -> acc + x) FROM t":                              {"x INT"},
+		"SELECT REDUCE(a, 0, (acc NUMBER(10,2), \"X y\" VARIANT) -> acc + \"X y\") FROM t": {"acc NUMBER(10,2)", "\"X y\" VARIANT"},
+		"SELECT TRANSFORM(a, (x INT) -> x + 1) FROM t":                                     {"x INT"},
+		"SELECT FILTER(a, (x INT) -> x > 1) FROM t":                                        {"x INT"},
+	} {
+		s := warehouseTree[*ast.SelectStatement](t, sf, sql)
+		var got []string
+		ast.Inspect(s, func(n ast.Node) bool {
+			if p, ok := n.(*ast.LambdaParameter); ok {
+				got = append(got, p.SQL())
+			}
+			return true
+		})
+		if !slices.Equal(got, types) {
+			t.Errorf("%s: typed parameters %q, want %q", sql, got, types)
+		}
+		if out := s.SQL(); out != sql {
+			t.Errorf("SQL() = %s, want %s", out, sql)
+		}
+	}
+	for _, sql := range []string{
+		"SELECT (a b) FROM t",
+		"SELECT (a INT, x INT) FROM t",
+		"SELECT (a INT, x INT",
+		"SELECT (a INT,",
+		"SELECT (a INT, 1) -> a",
+		"SELECT (a INT, x + 1) -> a",
+		"SELECT (t.a INT) -> 1",
+		"SELECT (a + 1 INT) -> 1",
+	} {
+		_, err := parser.ParseWithDialect(sql, sf)
+		if err == nil || !strings.Contains(err.Error(), "expected )") {
+			t.Errorf("%s: error %v, want the missing parenthesis", sql, err)
+		}
+	}
+	if _, err := parser.ParseWithDialect("SELECT f((a INT, x INT) -> a) FROM t", keywords.DialectClickHouse); err == nil {
+		t.Error("ClickHouse accepted types in a lambda's parameter list")
+	}
 }
 
 func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {

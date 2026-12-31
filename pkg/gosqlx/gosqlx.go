@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -597,6 +598,9 @@ type FormatOptions struct {
 	//
 	// Default: false
 	Parameters bool
+
+	// Jinja preserves Jinja and dbt constructs while formatting SQL.
+	Jinja bool
 }
 
 // hostSyntax is the notation read besides the dialect.
@@ -686,6 +690,9 @@ func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDi
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
+	if options.Jinja {
+		return jinja.Format(sql, func(masked string) (string, error) { return formatSQLMasked(masked, options, dialect, true) })
+	}
 	return formatSQLMasked(sql, options, dialect, true)
 }
 

@@ -27,6 +27,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	pkgerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -55,6 +56,7 @@ type ValidatorOptions struct {
 	Quiet     bool
 	ShowStats bool
 	Dialect   string
+	Jinja     bool
 	// HostSyntax is read besides Dialect (--params).
 	HostSyntax  models.HostSyntax
 	StrictMode  bool
@@ -305,12 +307,33 @@ func (v *Validator) validateData(name string, data []byte) (result output.FileVa
 		return result
 	}
 
-	empty, unchecked, wholeErr := v.checkSQL(string(data), 0, 0)
+	if v.Opts.Jinja {
+		t, err := jinja.Parse(string(data))
+		if err != nil {
+			result.Error = err
+			return result
+		}
+		base := result
+		err = t.Resolve(func(s string) error {
+			result = v.validateSQL(base, s)
+			return result.Error
+		})
+		if err != nil {
+			result = base
+			result.Error = err
+		}
+		return result
+	}
+	return v.validateSQL(result, string(data))
+}
+
+func (v *Validator) validateSQL(result output.FileValidationResult, sql string) output.FileValidationResult {
+	empty, unchecked, wholeErr := v.checkSQL(sql, 0, 0)
 	if empty || wholeErr == nil {
 		return v.accept(result, unchecked)
 	}
 
-	if ok, unchecked, stmtErr := v.checkStatements(string(data)); ok {
+	if ok, unchecked, stmtErr := v.checkStatements(sql); ok {
 		return v.accept(result, unchecked)
 	} else if stmtErr != nil && isTokenLimitError(wholeErr) {
 		// The whole-file error only says the file is too big to read at once.

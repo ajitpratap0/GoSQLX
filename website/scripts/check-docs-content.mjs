@@ -84,7 +84,7 @@ const LINE_RULES = [
       if (!m) return false;
       return [...m[1].matchAll(/(?:^|\s)(--[a-z][a-z-]*)/g)].some((f) => !REAL_LINT_FLAGS.has(f[1]));
     },
-    hint: 'gosqlx lint only has --recursive, --pattern, --auto-fix, --max-length, --fail-on-warn, --security, --dialect, --params and the global --verbose, --output, --format',
+    hint: 'gosqlx lint only has --recursive, --pattern, --auto-fix, --max-length, --fail-on-warn, --security, --dialect, --params, --jinja and the global --verbose, --output, --format',
     fenced: true,
   },
   {

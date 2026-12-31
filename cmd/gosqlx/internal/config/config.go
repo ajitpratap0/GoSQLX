@@ -128,6 +128,7 @@ type ValidationConfig struct {
 	Dialect    string         `yaml:"dialect"`
 	StrictMode bool           `yaml:"strict_mode"`
 	Params     bool           `yaml:"params"`
+	Jinja      bool           `yaml:"jinja"`
 	Recursive  bool           `yaml:"recursive"`
 	Pattern    string         `yaml:"pattern"`
 	Security   SecurityConfig `yaml:"security"`
@@ -599,6 +600,7 @@ func (c *Config) Merge(other *Config) {
 	}
 	c.Validation.StrictMode = other.Validation.StrictMode
 	c.Validation.Params = other.Validation.Params
+	c.Validation.Jinja = other.Validation.Jinja
 	c.Validation.Recursive = other.Validation.Recursive
 
 	// Output settings

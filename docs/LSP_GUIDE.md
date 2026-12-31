@@ -26,6 +26,7 @@ The GoSQLX Language Server Protocol (LSP) implementation provides real-time SQL 
 - **Hover Documentation**: Inline help for 70+ SQL keywords
 - **Document Formatting**: Intelligent SQL formatting with configurable options
 - **Document Symbols**: Navigation through SQL statements
+- **Go to Definition, Find References and Rename**: For tables, views, table aliases and common table expressions in the open file
 - **Signature Help**: Function parameter documentation for 15+ SQL functions
 - **Code Actions**: Quick fixes for common SQL issues
 - **Semantic Tokens**: Dialect-aware syntax highlighting powered by `pkg/highlight`
@@ -200,6 +201,45 @@ Quick fixes for common issues:
 - Add missing semicolon
 - Keyword case conversion
 
+### 9. Go to Definition, Find References and Rename
+
+`textDocument/definition`, `textDocument/references` and `textDocument/rename`
+(with `textDocument/prepareRename`) work on the names in the open file:
+
+| Name | Definition |
+|------|------------|
+| Table or view | Its `CREATE` statement, when the file has one |
+| Table alias | Where the `FROM`, `JOIN`, `UPDATE`, `DELETE`, `INSERT` or `MERGE` gives the alias |
+| Common table expression | Its name in the `WITH` clause |
+
+```sql
+WITH recent AS (SELECT * FROM orders)
+SELECT r.id FROM recent r WHERE r.total > 100;
+```
+
+With the cursor on `r.id`, go to definition jumps to the alias after `recent`,
+find references lists the alias and both uses, and renaming it changes all
+three. The table `orders` has no `CREATE` in this file, so it has references but
+no definition.
+
+Names follow the rules of the configured dialect: scopes of subqueries and
+`WITH` clauses, letter case, and quoting. A common table expression named like
+a table hides that table only where the expression is visible. Quoted names keep
+their quotes when they are renamed.
+
+Rename checks the result before it changes anything. It is refused, with a
+message that says why, when:
+- the new name is a reserved word or not a valid name and is not quoted
+- the new name is already used, or a reference would name something else
+- the file has a possible use of the name that the server cannot be sure about,
+  for example inside a procedure body. The message gives the line.
+- the renamed SQL would have a syntax error that the file does not have now
+
+Limits:
+- Only the open file is searched. Renaming a table does not change other files
+  or the database.
+- Columns and column aliases (`SELECT total AS t`) are not covered.
+
 ### Semantic Tokens
 
 `textDocument/semanticTokens/full` is powered by `pkg/highlight`, the same
@@ -262,6 +302,7 @@ What the dialect changes:
 | Diagnostics | Documents are tokenized and parsed with the dialect's rules, so MySQL `LIMIT 5, 10` is valid under `mysql` but reported under `postgresql`, and `ILIKE` is reported under `mysql` |
 | Formatting | Dialect-specific SQL is parsed and reformatted instead of falling back to whitespace-only formatting |
 | Document symbols | Statements that only the dialect accepts appear in the outline |
+| Definition, references and rename | Letter case, quoting and reserved words follow the dialect |
 | Completion | The dialect's own keywords (for example MySQL `ZEROFILL`) are offered after the standard keywords |
 | Hover | The dialect's own keywords show a short "MySQL-specific keyword" note |
 | Semantic tokens | Keywords, quoting and literals are classified for the dialect (for example `"x"` is a string under `mysql`) |
@@ -532,6 +573,9 @@ Using eglot:
     "hoverProvider": true,
     "documentFormattingProvider": true,
     "documentSymbolProvider": true,
+    "definitionProvider": true,
+    "referencesProvider": true,
+    "renameProvider": {"prepareProvider": true},
     "signatureHelpProvider": {
       "triggerCharacters": ["(", ","]
     },

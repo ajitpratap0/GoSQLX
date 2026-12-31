@@ -163,7 +163,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
 - **pkg/lsp**: Language Server Protocol implementation
   - **Architecture**: Server → Handler → Documents
   - **server.go**: JSON-RPC 2.0 message handling over stdio
-  - **handler.go**: Request/notification dispatcher (8 methods: initialize, hover, completion, formatting, documentSymbol, signatureHelp, codeAction, shutdown)
+  - **handler.go**: Request/notification dispatcher (13 methods: initialize, hover, completion, formatting, documentSymbol, signatureHelp, codeAction, semanticTokens/full, definition, references, prepareRename, rename, shutdown)
   - **documents.go**: Document manager with incremental sync
   - **protocol.go**: LSP type definitions (requests, responses, diagnostics)
   - **Features**: Rate limiting (100 req/sec), content limits (10MB messages, 5MB documents), UTF-8 safe position handling
@@ -1033,7 +1033,7 @@ type Server struct {
 - SQL formatting
 - Diagnostic generation from parser errors
 
-**Supported LSP Methods (8 requests + 4 notifications):**
+**Supported LSP Methods (13 requests + 7 notifications):**
 
 **Requests (expect response):**
 1. `initialize` - Server capabilities negotiation
@@ -1044,6 +1044,11 @@ type Server struct {
 6. `textDocument/documentSymbol` - Statement outline for navigation
 7. `textDocument/signatureHelp` - Function signature hints (15+ functions)
 8. `textDocument/codeAction` - Quick fixes (add semicolon, uppercase keywords)
+9. `textDocument/semanticTokens/full` - Syntax highlighting
+10. `textDocument/definition` - Where a table, view, alias or common table expression is defined
+11. `textDocument/references` - Every use of that name in the document
+12. `textDocument/prepareRename` - The range a rename would change
+13. `textDocument/rename` - Checked rename in the document
 
 **Notifications (no response):**
 1. `initialized` - Client initialization complete
@@ -1052,6 +1057,7 @@ type Server struct {
 4. `textDocument/didChange` - Document content changed (incremental sync)
 5. `textDocument/didClose` - Document closed
 6. `textDocument/didSave` - Document saved
+7. `workspace/didChangeConfiguration` - Settings changed, such as the dialect
 
 **Completion Features:**
 - **Keywords**: 100+ SQL keywords (SELECT, FROM, WHERE, JOIN, etc.)

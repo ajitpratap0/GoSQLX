@@ -62,6 +62,14 @@ Document Symbol (textDocument/documentSymbol):
   - Hierarchical structure for complex queries
   - Quick jump to specific statements
 
+Navigation and Rename (textDocument/definition, textDocument/references,
+textDocument/prepareRename, textDocument/rename):
+  - Tables, views, table aliases and common table expressions in one document
+  - Scopes, letter case and quoting follow the configured dialect
+  - A rename is resolved again before it is returned, and refused with a
+    message when it is not safe
+  - Columns, column aliases and other files are not covered
+
 Signature Help (textDocument/signatureHelp):
   - Parameter hints for 20+ SQL functions
   - Active parameter highlighting
@@ -76,7 +84,7 @@ Code Actions (textDocument/codeAction):
 
 SQL Dialect (initializationOptions.dialect, workspace/didChangeConfiguration):
   - One dialect drives diagnostics, formatting, document symbols, completion,
-    hover and semantic tokens
+    hover, semantic tokens, definition, references and rename
   - Set at initialize with {"dialect": "mysql"} or changed at runtime with
     settings {"gosqlx": {"dialect": "mysql"}}
   - The default, generic, keeps the dialect-less parsing pipeline
@@ -563,6 +571,7 @@ Code Intelligence:
   - completion request/response
   - formatting request/response
   - documentSymbol request/response
+  - definition, references, prepareRename and rename request/response
   - signatureHelp request/response
   - codeAction request/response
 

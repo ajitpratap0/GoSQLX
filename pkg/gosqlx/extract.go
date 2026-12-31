@@ -59,6 +59,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -508,13 +509,17 @@ type routineName struct {
 }
 
 type routineBinding struct {
-	key    routineName
-	record bool
+	key      routineName
+	previous int
+	record   bool
 }
 
 type routineScope struct {
 	bindings []routineBinding
 	inline   [8]routineBinding
+	// index points to the innermost binding. Entries are one-based so
+	// that zero represents an absent name.
+	index    map[routineName]int
 	postgres bool
 	plpgsql  bool
 }
@@ -542,15 +547,75 @@ func (s *routineScope) bind(names []string, flags ast.RoutineNameFlags, qualifie
 			name = pgRoutineName(name, flag&ast.RoutineNameQuoted != 0)
 		}
 		b := routineBinding{key: routineName{name: name}, record: flag&ast.RoutineNameRecord != 0}
-		s.bindings = append(s.bindings, b)
+		s.push(b)
 		if qualifier != "" {
 			b.key.qualifier = qualifier
-			s.bindings = append(s.bindings, b)
+			s.push(b)
 		}
 	}
 }
 
+// foldRoutineRune chooses a representative for strings.EqualFold's Unicode
+// equivalence classes. Use the lower-case representative for ASCII so the
+// common case can look up the original string.
+func foldRoutineRune(r rune) rune {
+	if r > unicode.MaxASCII {
+		next := unicode.SimpleFold(r)
+		for next > r {
+			next = unicode.SimpleFold(next)
+		}
+		r = next
+	}
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A')
+	}
+	return r
+}
+
+func (s *routineScope) indexKey(key routineName) routineName {
+	if !s.postgres {
+		key.name = strings.Map(foldRoutineRune, key.name)
+	}
+	return key
+}
+
+func (s *routineScope) indexBinding(b *routineBinding, position int) {
+	b.key = s.indexKey(b.key)
+	b.previous = s.index[b.key]
+	s.index[b.key] = position
+}
+
+func (s *routineScope) push(b routineBinding) {
+	if s.index == nil && len(s.bindings) == len(s.inline) {
+		s.index = make(map[routineName]int, 2*len(s.inline))
+		for i := range s.bindings {
+			s.indexBinding(&s.bindings[i], i+1)
+		}
+	}
+	if s.index != nil {
+		s.indexBinding(&b, len(s.bindings)+1)
+	}
+	s.bindings = append(s.bindings, b)
+}
+
+func (s *routineScope) restore(mark int) {
+	if s.index != nil {
+		for i := len(s.bindings) - 1; i >= mark; i-- {
+			b := s.bindings[i]
+			if b.previous == 0 {
+				delete(s.index, b.key)
+			} else {
+				s.index[b.key] = b.previous
+			}
+		}
+	}
+	s.bindings = s.bindings[:mark]
+}
+
 func (s *routineScope) lookup(key routineName) int {
+	if s.index != nil {
+		return s.index[s.indexKey(key)] - 1
+	}
 	for i := len(s.bindings) - 1; i >= 0; i-- {
 		k := s.bindings[i].key
 		if s.postgres && k == key || !s.postgres && strings.EqualFold(k.name, key.name) {
@@ -1399,7 +1464,7 @@ func (c *metadataCollector) collectRoutineIteration(n *ast.ProcedureStatement, a
 	for i := range n.Parts {
 		c.collectFromNode(&n.Parts[i], aliases)
 	}
-	s.bindings = s.bindings[:mark]
+	s.restore(mark)
 }
 
 func (c *metadataCollector) collectProcedure(n *ast.ProcedureStatement, aliases nameList) {
@@ -1416,7 +1481,7 @@ func (c *metadataCollector) collectProcedure(n *ast.ProcedureStatement, aliases 
 	mark := len(s.bindings)
 	s.bind(n.Names, n.NameFlags, label)
 	c.walkChildren(n, aliases, nil)
-	s.bindings = s.bindings[:mark]
+	s.restore(mark)
 }
 
 // collectFromOtherNode handles the statement and clause nodes of the generic

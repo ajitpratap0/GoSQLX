@@ -19,6 +19,13 @@ func checkRoutineColumns(t *testing.T, dialect keywords.SQLDialect, sql string, 
 		t.Fatal(err)
 	}
 	defer ast.ReleaseAST(tree)
+	if len(tree.Statements) != 1 {
+		t.Fatalf("got %d statements, want one routine", len(tree.Statements))
+	}
+	routine, ok := tree.Statements[0].(*ast.UtilityStatement)
+	if !ok || routine.Body == nil || len(routine.Body.Statements) == 0 {
+		t.Fatal("routine body was not decoded")
+	}
 	var wantSimple []string
 	for _, name := range want {
 		wantSimple = append(wantSimple, name.Name)

@@ -111,12 +111,15 @@ func isTSQLBlock(stmt Statement) bool {
 }
 
 // isTSQLLaidOut reports whether TSQLBlockLayout lays stmt out over several
-// lines: a typed block (see isTSQLBlock), IF chain or WHILE.
+// lines: a typed block (see isTSQLBlock), IF chain, WHILE, or CREATE / ALTER
+// PROCEDURE or FUNCTION.
 func isTSQLLaidOut(stmt Statement) bool {
 	switch c := stmt.(type) {
 	case *IfStatement:
 		return c != nil && c.hasBranch()
 	case *WhileStatement:
+		return c != nil
+	case *CreateRoutineStatement:
 		return c != nil
 	}
 	return isTSQLBlock(stmt)
@@ -127,6 +130,10 @@ func isTSQLLaidOut(stmt Statement) bool {
 func writeTSQLLaidOut(buf *bytes.Buffer, s Statement, lay *tsqlLayout, depth int) {
 	if isTSQLBlock(s) {
 		writeTSQLBlock(buf, s, lay, depth)
+		return
+	}
+	if r, ok := s.(*CreateRoutineStatement); ok {
+		writeTSQLRoutine(buf, r, lay, depth)
 		return
 	}
 	writeTSQLConditional(buf, s, lay, depth)
@@ -185,8 +192,8 @@ func (l *tsqlLayout) keyword(depth int, text string) {
 }
 
 // TSQLBlockLayout returns the SQL() text of a typed T-SQL BEGIN ... END
-// block, BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH pair, IF chain or
-// WHILE, rendering it once, and the lines of a layout that puts each
+// block, BEGIN TRY ... END TRY BEGIN CATCH ... END CATCH pair, IF chain,
+// WHILE, or procedure or function definition, rendering it once, and the lines of a layout that puts each
 // keyword, IF / ELSE IF / ELSE / WHILE header and body statement on its own
 // line, nested ones deeper (a BEGIN ... END body at its header's depth):
 //
@@ -258,6 +265,9 @@ func tsqlBlockLines(s Statement) int {
 		n += 4
 		body(b.Try)
 		body(b.Catch)
+	case *CreateRoutineStatement:
+		n += 2
+		body(b.Body)
 	}
 	return n
 }
@@ -304,15 +314,10 @@ func isTSQLLabel(stmt Statement) bool {
 	return false
 }
 
-// writeTSQLBody writes the statements of a block body. open marks the
-// statements the source did not end with ';' (BlockStatement.Unterminated):
-// their ';' is left out.
-func writeTSQLBody(buf *bytes.Buffer, body []Statement, open *StatementMarks) {
-	writeTSQLBodyIn(buf, body, open, nil, 0)
-}
-
-// writeTSQLBodyIn is writeTSQLBody recording the lines of the statements at
-// depth in lay unless lay is nil.
+// writeTSQLBodyIn writes the statements of a block or routine body. open
+// marks the statements the source did not end with ';'
+// (BlockStatement.Unterminated): their ';' is left out. The lines of the
+// statements at depth are recorded in lay unless lay is nil.
 func writeTSQLBodyIn(buf *bytes.Buffer, body []Statement, open *StatementMarks, lay *tsqlLayout, depth int) {
 	for i, stmt := range body {
 		buf.WriteByte(' ')
@@ -756,6 +761,9 @@ func (s *PrintStatement) SQL() string {
 func (s *ReturnStatement) SQL() string {
 	if s == nil {
 		return ""
+	}
+	if s.Query != nil {
+		return "RETURN " + stmtSQL(s.Query)
 	}
 	if s.Value == nil {
 		return "RETURN"

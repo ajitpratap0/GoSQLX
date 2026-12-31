@@ -38,6 +38,8 @@ func TestValidateInputReportsUncheckedProceduralCode(t *testing.T) {
 		{"invalid statement in TRY block", "sqlserver", "BEGIN TRY SELEC 1 END TRY BEGIN CATCH END CATCH", 1, 1},
 		{"T-SQL CREATE PROC", "sqlserver", "CREATE PROC p AS SELEC 1", 1, 1},
 		{"T-SQL ALTER PROCEDURE", "sqlserver", "ALTER PROCEDURE p AS BEGIN SELEC 1 END", 1, 1},
+		{"T-SQL ALTER PROC", "sqlserver", "ALTER PROC p AS SELEC 1", 1, 1},
+		{"T-SQL procedure that parses", "sqlserver", "CREATE PROC p AS SELECT 1; RETURN 0", 0, 0},
 		{"T-SQL ALTER FUNCTION", "sqlserver", "ALTER FUNCTION f() RETURNS INT AS BEGIN RETURN SELEC 1 END", 1, 1},
 		{"T-SQL ALTER TRIGGER", "sqlserver", "ALTER TRIGGER t ON x AFTER INSERT AS SELEC 1", 1, 1},
 		{"plain select", "postgresql", "SELECT 1", 0, 0},

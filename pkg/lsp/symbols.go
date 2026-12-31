@@ -364,7 +364,8 @@ func (r *symbolTable) batch(start, end int) {
 			continue
 		}
 		privilegeList := (verb == "GRANT" || verb == "DENY" || verb == "REVOKE") && r.is(i-1, "GRANT", "DENY", "REVOKE", ",")
-		clause := r.is(i-1, "FOR", "THEN", "DO", "UNION", "EXCEPT", "INTERSECT", "ALL", "AS", "KEY", "OR") ||
+		clause := r.is(i-1, "FOR", "THEN", "DO", "UNION", "EXCEPT", "INTERSECT", "ALL", "KEY", "OR") ||
+			r.is(i-1, "AS") && w != "RETURN" || // AS RETURN starts the body of an inline function
 			r.is(i-1, "ON") && r.is(i, "UPDATE", "DELETE") || w == "SET" && (verb == "MERGE" || verb == "UPDATE")
 		if trigger || privilegeList || clause {
 			continue

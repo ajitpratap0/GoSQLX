@@ -157,8 +157,9 @@ func bodyLines(s string) []string {
 	return nil
 }
 
-// TestIssue1049_ProceduralBodyLayout: a procedure body the parser keeps as
-// written is laid out over its source lines, with or without comments in it.
+// TestIssue1049_ProceduralBodyLayout: a procedure body is laid out over its
+// source lines, with or without comments in it, whether the parser keeps it as
+// written or types it (T-SQL).
 func TestIssue1049_ProceduralBodyLayout(t *testing.T) {
 	cases := []struct{ name, dialect, sql, comment, anchor string }{
 		{"tsql", "sqlserver", tsqlProc1049, " -- step", "SET NOCOUNT ON;"},
@@ -199,8 +200,12 @@ func TestIssue1049_ProceduralBodyLayout(t *testing.T) {
 					if want[i] == "/" || strings.HasPrefix(want[i], "END") {
 						break
 					}
+					indent := len(want[i]) - len(strings.TrimLeft(want[i], " "))
+					if tc.name == "tsql" && strings.HasSuffix(p.name, "/upper") {
+						indent *= 2 // a typed body follows IndentSize: 4
+					}
 					if !strings.EqualFold(strings.TrimSpace(got[i]), strings.TrimSpace(want[i])) ||
-						len(got[i])-len(strings.TrimLeft(got[i], " ")) != len(want[i])-len(strings.TrimLeft(want[i], " ")) {
+						len(got[i])-len(strings.TrimLeft(got[i], " ")) != indent {
 						t.Fatalf("body line %d = %q, want %q\noutput:\n%s", i, got[i], want[i], out)
 					}
 				}

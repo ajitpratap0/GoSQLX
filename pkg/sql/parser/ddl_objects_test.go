@@ -312,7 +312,7 @@ func TestDDLObjects_VerbatimObjects(t *testing.T) {
 		{keywords.DialectOracle, "DROP USER u CASCADE", "DROP USER"},
 		{keywords.DialectMySQL, "DROP FUNCTION IF EXISTS f", "DROP FUNCTION"},
 		{keywords.DialectOracle, "DROP PUBLIC SYNONYM e", "DROP PUBLIC SYNONYM"},
-		{keywords.DialectSQLServer, "CREATE OR ALTER PROCEDURE p AS SELECT 1", "CREATE PROCEDURE"},
+		{keywords.DialectSQLServer, "CREATE LOGIN l WITH PASSWORD = 'x'", "CREATE LOGIN"},
 		{keywords.DialectSnowflake, "DROP SCHEMA s", "DROP SCHEMA"},
 	}
 	for _, tt := range tests {

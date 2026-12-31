@@ -25,12 +25,15 @@ func TestIssue1049_MergeKeepsTerminator(t *testing.T) {
 		merge + "\nGO\nSELECT 1;\n" + merge + "\nGO\n",
 		"-- note\n" + merge + " -- done",
 		merge + "\nGO\n" + merge + " /* c */\nGO",
-		// Statements kept as written that end with a MERGE.
+		// Compound statements and routines that end with a MERGE.
 		"IF 1 = 1 " + merge,
 		"WHILE 1 = 0 " + merge,
 		"IF 1 = 1 SELECT 1 ELSE " + merge,
-		"CREATE PROCEDURE p AS IF 1 = 1 " + merge + "\nGO",
-		"CREATE PROCEDURE p AS\nIF 1 = 1\n  " + merge + "\nGO\nSELECT 1",
+		// Without AS before the alias: the fingerprint keeps that AS in a CREATE
+		// statement, and the renderer leaves it out, as it does in a trigger.
+		"CREATE PROCEDURE p AS IF 1 = 1 " + strings.Replace(merge, "t AS tgt", "t tgt", 1) + "\nGO",
+		"CREATE PROCEDURE p AS\nIF 1 = 1\n  " + strings.Replace(merge, "t AS tgt", "t tgt", 1) + "\nGO\nSELECT 1",
+		"CREATE PROCEDURE p AS\nSELECT 1;\n" + strings.Replace(merge, "t AS tgt", "t tgt", 1),
 	}
 	for _, in := range inputs {
 		for _, p := range formatPaths1049() {

@@ -5,6 +5,7 @@ package parser
 
 import (
 	"errors"
+	"math"
 	"strings"
 
 	sqlerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -20,12 +21,31 @@ func (p *Parser) parseTSQLTryCatch() (ast.Statement, bool, error) {
 	return p.parseTSQLContainer(true)
 }
 
+// semicolonBlockCloses reports whether the T-SQL block that BEGIN; opens at
+// start has an END.
+func (p *Parser) semicolonBlockCloses(start int) bool {
+	if int(p.openBlockWork) > openBlockWorkPasses*len(p.tokens) {
+		return false
+	}
+	_, err := p.utilityStatementEnd()
+	p.seek(start)
+	if err != nil {
+		p.openBlockWork = int32(min(int(p.openBlockWork)+len(p.tokens)-start, math.MaxInt32))
+	}
+	return err == nil
+}
+
 func (p *Parser) parseTSQLContainer(tryCatch bool) (ast.Statement, bool, error) {
 	start, pos := p.currentPos, p.currentLocation()
 	if start+1 < len(p.tokens) && p.tokens[start+1].Token.Type == models.TokenTypeSemicolon {
-		// BEGIN; is a statement of its own, as it was before blocks were
-		// typed; a later END does not close it.
-		return p.parseVerbatimStatement("BEGIN")
+		// BEGIN; opens a block like BEGIN. Without an END it is kept as a
+		// statement of its own, as it was before blocks were typed.
+		// openBlockWork bounds the scans of a script with many of those, as in
+		// utilityStatementEnd.
+		if !p.tsqlNestActive() && !p.semicolonBlockCloses(start) {
+			p.advance()
+			return &ast.UtilityStatement{Kind: "BEGIN", Text: p.renderTokenRange(start, start+1), Pos: pos}, true, nil
+		}
 	}
 	err := p.enterRecursion()
 	defer p.leaveRecursion()

@@ -256,6 +256,13 @@ func sourceSpelling(n Node, reset bool) bool {
 				x.TryUnterminated, x.CatchUnterminated = StatementMarks{}, StatementMarks{}
 			}
 		}
+	case *CreateRoutineStatement:
+		if x != nil && x.BodyUnterminated.Any() {
+			found = true
+			if reset {
+				x.BodyUnterminated = StatementMarks{}
+			}
+		}
 	case *CreateTriggerStatement:
 		if x != nil && x.BodyUnterminated.Any() {
 			found = true

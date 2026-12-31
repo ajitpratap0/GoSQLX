@@ -1,0 +1,1 @@
+- A syntax error at the end of the input names that position instead of line 0, column 0.

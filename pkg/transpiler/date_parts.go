@@ -158,6 +158,11 @@ func datePartsCall(f *ast.FunctionCall, name string, from, to keywords.SQLDialec
 					out = fieldText(out, to)
 				}
 				if out != nil {
+					if name == "DATEPART" && to == dPostgres {
+						// DATEPART is an integer, EXTRACT a numeric, which
+						// changes a division.
+						out = castAs(out, "INTEGER")
+					}
 					return out, nil
 				}
 			}

@@ -23,6 +23,7 @@ import (
 // Only regenerate with the production files overlaid from untouched 81454df6 (origin/main at the v1.19.0 merge).
 // The ordinary test compares against that independent legacy-parser oracle.
 // edge/26 and edge/27 (BEGIN; opens a block) differ from it on purpose and were edited in.
+// edge/18 names the end of the input as the position of its error.
 var updateTSQLS3Parity = flag.Bool("update-tsql-s3-parity", false, "record untouched origin/main T-SQL conditional parity")
 
 type tsqlS3Input struct{ name, sql string }

@@ -4,21 +4,33 @@
 package transpiler
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
-// translate computes types in source order, then replaces children before
-// parents. The ordinary rules still handle expressions without column types.
-func (env *columnTypesEnv) translate(stmt ast.Statement, to keywords.SQLDialect) error {
+// read returns the types in stmt, which must still be as the source wrote it: a
+// call of the target, such as CAST(strftime('%Y', d) AS INTEGER) for a numeric
+// EXTRACT, has another type. It is nil when no type is needed.
+func (env *columnTypesEnv) read(stmt ast.Statement) *statementTypes {
 	if !env.arithmetic {
 		return nil
 	}
-	defer env.define(stmt)
 	types := newStatementTypes(env)
 	root := columnScope{statementTypes: types}
 	root.query(stmt)
+	env.define(stmt)
+	return types
+}
+
+// translate replaces children before parents. The ordinary rules still handle
+// expressions without column types.
+func (env *columnTypesEnv) translate(stmt ast.Statement, types *statementTypes, to keywords.SQLDialect) error {
+	if types == nil {
+		return nil
+	}
 	casts := len(types.casts) > 0 && rules.IntegerCastDiffers(env.from, to)
 	if len(types.operands) == 0 && !casts {
 		return nil
@@ -90,7 +102,13 @@ func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.S
 			}
 		} else if rules.SlashExact(from) && rules.SlashTruncates(to) {
 			return rules.PromoteDividend(b), nil
+		} else if rules.SlashTruncates(from) && rules.SlashTruncates(to) && from != to {
+			b.Left, b.Right = wholeCall(b.Left, to), wholeCall(b.Right, to)
+			return b, nil
 		}
+	}
+	if from == dSQLite && rules.SlashTruncates(to) && to != dSQLite && (isRealMod(b.Left) || isRealMod(b.Right)) {
+		return rules.PromoteDividend(b), nil
 	}
 	if to == dSQLite && from != dSQLite && l.number() && r.number() && (l == floatKind) != (r == floatKind) {
 		// A CASE or COALESCE of a whole number and a float has the type of
@@ -116,6 +134,30 @@ func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.S
 		return rules.PromoteDividend(b), nil
 	}
 	return b, nil
+}
+
+// wholeCall casts a call that is a whole number in the source and a fraction in
+// the target, where it would make the division exact.
+// https://www.sqlite.org/lang_mathfunc.html#mod
+// https://www.postgresql.org/docs/current/functions-math.html
+// https://docs.aws.amazon.com/redshift/latest/dg/r_SIGN.html
+func wholeCall(e ast.Expression, to keywords.SQLDialect) ast.Expression {
+	f, ok := withoutParens(e).(*ast.FunctionCall)
+	if !ok || f.NameQuote != 0 {
+		return e
+	}
+	name := strings.ToUpper(f.Name)
+	if to == dSQLite && name == "MOD" || (to == dPostgres || to == dRedshift) && name == "SIGN" {
+		return castAs(f, "INTEGER")
+	}
+	return e
+}
+
+// isRealMod reports whether e is SQLite's MOD(), which gives 1.0 for whole
+// numbers too.
+func isRealMod(e ast.Expression) bool {
+	f, ok := withoutParens(e).(*ast.FunctionCall)
+	return ok && f.NameQuote == 0 && strings.EqualFold(f.Name, "MOD")
 }
 
 // exactNumber reports whether k is a whole or decimal number, not a floating

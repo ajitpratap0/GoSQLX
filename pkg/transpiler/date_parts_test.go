@@ -39,8 +39,8 @@ func TestCalendarFields(t *testing.T) {
 	for _, tc := range []dateCase{
 		{dOracle, dPostgres, "ADD_MONTHS(TRUNC(x, 'MM'), 1)", "DATE_TRUNC('month', x) + INTERVAL '1 MONTH'"},
 		{dOracle, dSQLite, "ADD_MONTHS(TRUNC(x, 'YYYY'), -2)", "datetime(datetime(x, 'start of year'), '-2 months')"},
-		{dSQLServer, dPostgres, "DATEPART(yy,x), DATEPART(m,x), DATEPART(d,x), DATEPART(hh,x), DATEPART(mi,x), DATEPART(ss,x)", "EXTRACT(YEAR FROM x), EXTRACT(MONTH FROM x), EXTRACT(DAY FROM x), EXTRACT(HOUR FROM x), EXTRACT(MINUTE FROM x), FLOOR(EXTRACT(SECOND FROM x))"},
-		{dSQLServer, dPostgres, "DATEPART(dayofyear,x), DATEPART(iso_week,x), DATEPART(q,x)", "EXTRACT(DOY FROM x), EXTRACT(WEEK FROM x), EXTRACT(QUARTER FROM x)"},
+		{dSQLServer, dPostgres, "DATEPART(yy,x), DATEPART(m,x), DATEPART(d,x), DATEPART(hh,x), DATEPART(mi,x), DATEPART(ss,x)", "CAST(EXTRACT(YEAR FROM x) AS INTEGER), CAST(EXTRACT(MONTH FROM x) AS INTEGER), CAST(EXTRACT(DAY FROM x) AS INTEGER), CAST(EXTRACT(HOUR FROM x) AS INTEGER), CAST(EXTRACT(MINUTE FROM x) AS INTEGER), CAST(FLOOR(EXTRACT(SECOND FROM x)) AS INTEGER)"},
+		{dSQLServer, dPostgres, "DATEPART(dayofyear,x), DATEPART(iso_week,x), DATEPART(q,x)", "CAST(EXTRACT(DOY FROM x) AS INTEGER), CAST(EXTRACT(WEEK FROM x) AS INTEGER), CAST(EXTRACT(QUARTER FROM x) AS INTEGER)"},
 		{dSQLServer, dPostgres, "DATENAME(year,x)", "CAST(EXTRACT(YEAR FROM x) AS VARCHAR(12))"},
 		{dSQLServer, dOracle, "DATEPART(iso_week,x)", "TO_NUMBER(TO_CHAR(x, 'IW'))"},
 		{dSQLServer, dMySQL, "DATEPART(iso_week,x)", "WEEK(x, 3)"},

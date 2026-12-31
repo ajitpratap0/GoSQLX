@@ -490,6 +490,8 @@ func (s *columnScope) infer(e ast.Expression) columnKind {
 		return declaredKind(x.TypeName, s.from)
 	case *ast.ExtractExpression:
 		return s.extractKind(x.Field)
+	case *ast.PositionExpression:
+		return wholeKind
 	case *ast.CastExpression:
 		if !x.TypeAsString {
 			return declaredKind(x.Type, s.from)
@@ -564,7 +566,7 @@ func (s *columnScope) binary(op string, l, r columnKind) columnKind {
 		return unknownKind
 	}
 	switch op {
-	case "+", "-", "*", "%":
+	case "+", "-", "*", "%", "MOD":
 		return max(l, r)
 	case "/":
 		if l.whole() && r.whole() && rules.SlashTruncates(s.from) {
@@ -612,8 +614,74 @@ func (s *columnScope) call(f *ast.FunctionCall) columnKind {
 	case "COALESCE", "GREATEST", "LEAST":
 		return s.common(args)
 	case "IFNULL":
-		if s.from == dSQLite || mysqlFamily(s.from) {
+		// https://docs.snowflake.com/en/sql-reference/functions/ifnull
+		switch s.from {
+		case dSQLite, dMySQL, dMariaDB, dSnowflake, dBigQuery, dClickHouse:
 			return s.common(args)
+		}
+	case "NVL":
+		// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/NVL.html
+		// https://docs.aws.amazon.com/redshift/latest/dg/r_NVL_function.html
+		switch s.from {
+		case dOracle, dRedshift, dSnowflake, dMariaDB:
+			return s.common(args)
+		}
+	case "ISNULL":
+		// The result has the type of the first value.
+		// https://learn.microsoft.com/en-us/sql/t-sql/functions/isnull-transact-sql
+		if s.from == dSQLServer && len(args) == 2 {
+			return s.kind(args[0])
+		}
+		// https://dev.mysql.com/doc/refman/8.4/en/comparison-operators.html#function_isnull
+		if mysqlFamily(s.from) {
+			return wholeKind
+		}
+	case "IF", "IIF", "IFF":
+		// https://dev.mysql.com/doc/refman/8.4/en/flow-control-functions.html#function_if
+		// https://learn.microsoft.com/en-us/sql/t-sql/functions/logical-functions-iif-transact-sql
+		// https://www.sqlite.org/lang_corefunc.html#iif
+		if len(args) == 3 {
+			return s.common(args[1:])
+		}
+	case "DIV0":
+		// https://docs.snowflake.com/en/sql-reference/functions/div0
+		if s.from == dSnowflake {
+			return decimalKind
+		}
+	case "NVL2":
+		// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/NVL2.html
+		if len(args) == 3 {
+			return s.common(args[1:])
+		}
+	case "CHOOSE":
+		// https://learn.microsoft.com/en-us/sql/t-sql/functions/logical-functions-choose-transact-sql
+		if s.from == dSQLServer && len(args) > 1 {
+			return s.common(args[1:])
+		}
+	case "DECODE", "MULTIIF":
+		// DECODE(x, search, result, ..., default) and multiIf(cond, then, ..., else).
+		// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/DECODE.html
+		// https://clickhouse.com/docs/sql-reference/functions/conditional-functions#multiif
+		first := 1
+		if name == "DECODE" {
+			first = 2
+		}
+		var results []ast.Expression
+		for i := first; i < len(args); i += 2 {
+			results = append(results, args[i])
+		}
+		if len(args) > first && (len(args)-first)%2 == 0 {
+			results = append(results, args[len(args)-1])
+		}
+		return s.common(results)
+	case "DATE", "CURDATE", "LAST_DAY":
+		// https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html
+		if mysqlFamily(s.from) {
+			return dateKind
+		}
+	case "TODATE":
+		if s.from == dClickHouse {
+			return dateKind
 		}
 	case "NULLIF":
 		// The second value is only compared.
@@ -623,6 +691,9 @@ func (s *columnScope) call(f *ast.FunctionCall) columnKind {
 	case "MIN", "MAX":
 		if len(args) == 1 {
 			return s.kind(args[0])
+		}
+		if s.from == dSQLite && len(args) > 1 { // the scalar form
+			return s.common(args)
 		}
 	case "AVG", "SUM":
 		if len(args) != 1 {

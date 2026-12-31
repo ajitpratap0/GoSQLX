@@ -170,3 +170,8 @@ UPDATE parts p SET p.v = 'x' WHERE p.id > 1 ORDER BY p.id DESC LIMIT 4
 ? SELECT id, v FROM parts ORDER BY id
 SELECT u.id, x.amount FROM users u LEFT JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ON TRUE ORDER BY u.id
 SELECT o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id
+SELECT id, YEAR(created_at) / 7, MONTH(created_at) / 5, DAY(created_at) / 4 FROM users ORDER BY id
+SELECT id, HOUR(created_at) / 5, MINUTE(created_at) / 4, SECOND(created_at) / 8, QUARTER(created_at) / 2 FROM users ORDER BY id
+SELECT id, DATEDIFF('2026-03-10', ordered_on) / 4, EXTRACT(MONTH FROM ordered_on) / 4 FROM orders ORDER BY id
+SELECT id, DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at), WEEK(created_at, 3) FROM users ORDER BY id
+SELECT YEAR('2026-01-15'), DAYOFMONTH('2026-01-15 10:20:30'), HOUR('2026-01-15 10:20:30'), WEEKDAY('2026-01-15')

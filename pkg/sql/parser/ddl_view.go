@@ -186,35 +186,25 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		return stmt, nil
 	}
 
-	// Parse optional WITH CHECK OPTION [CONSTRAINT name]
+	// WITH [CASCADED | LOCAL] CHECK OPTION [CONSTRAINT name]
 	if p.isType(models.TokenTypeWith) {
 		p.advance() // Consume WITH
-		if p.isType(models.TokenTypeCheck) {
-			p.advance() // Consume CHECK
-			if p.isTokenMatch("OPTION") {
-				p.advance() // Consume OPTION
-				stmt.WithOption = "CHECK OPTION"
-				if err := p.parseViewConstraintName(stmt); err != nil {
-					return nil, err
-				}
-			}
-		} else if p.isTokenMatch("CASCADED") {
-			p.advance() // Consume CASCADED
-			if p.isType(models.TokenTypeCheck) {
-				p.advance() // Consume CHECK
-				if p.isTokenMatch("OPTION") {
-					p.advance() // Consume OPTION
-					stmt.WithOption = "CASCADED CHECK OPTION"
-				}
-			}
-		} else if p.isTokenMatch("LOCAL") {
-			p.advance() // Consume LOCAL
-			if p.isType(models.TokenTypeCheck) {
-				p.advance() // Consume CHECK
-				if p.isTokenMatch("OPTION") {
-					p.advance() // Consume OPTION
-					stmt.WithOption = "LOCAL CHECK OPTION"
-				}
+		scope := ""
+		if p.isTokenMatch("CASCADED") || p.isTokenMatch("LOCAL") {
+			scope = strings.ToUpper(p.currentToken.Token.Value) + " "
+			p.advance()
+		}
+		if !p.matchType(models.TokenTypeCheck) {
+			return nil, p.expectedError("CHECK OPTION after WITH")
+		}
+		if !p.isTokenMatch("OPTION") {
+			return nil, p.expectedError("OPTION after CHECK")
+		}
+		p.advance() // Consume OPTION
+		stmt.WithOption = scope + "CHECK OPTION"
+		if scope == "" {
+			if err := p.parseViewConstraintName(stmt); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -499,6 +489,8 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 			p.advance() // Consume DATA
 			withData := true
 			stmt.WithData = &withData
+		} else {
+			return nil, p.expectedError("DATA or NO DATA after WITH")
 		}
 	}
 
@@ -564,6 +556,8 @@ func (p *Parser) parseRefreshStatement() (*ast.RefreshMaterializedViewStatement,
 			p.advance() // Consume DATA
 			withData := true
 			stmt.WithData = &withData
+		} else {
+			return nil, p.expectedError("DATA or NO DATA after WITH")
 		}
 	}
 

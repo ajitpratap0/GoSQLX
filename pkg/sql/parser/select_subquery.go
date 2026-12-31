@@ -536,8 +536,8 @@ func (p *Parser) parseTableHints() ([]string, error) {
 			p.advance()
 		}
 	}
-	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(") after table hints")
+	if len(hints) == 0 {
+		return nil, p.expectedError("table hint inside WITH (...)")
 	}
 	p.advance() // Consume )
 	return hints, nil

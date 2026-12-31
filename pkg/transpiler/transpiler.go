@@ -343,6 +343,10 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
+		var types *statementTypes
+		if env != nil && from != to {
+			types = env.read(stmt)
+		}
 		if rowForms.rownum {
 			translateRownum(stmt, to, i, &refused)
 		}
@@ -406,7 +410,7 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 			}
 		}
 		if env != nil && from != to {
-			if err := env.translate(stmt, to); err != nil {
+			if err := env.translate(stmt, types, to); err != nil {
 				refused.add(i, err)
 				continue
 			}

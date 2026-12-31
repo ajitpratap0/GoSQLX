@@ -35,6 +35,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	p.advance() // Consume (
 
+	if p.IsSQLServer() && equalsUpper(funcName, "CHANGETABLE") && p.isUnquotedWord("CHANGES") && (p.peekTypeAt(2) == models.TokenTypeComma || p.peekTypeAt(2) == models.TokenTypePeriod) && p.isOptionNameToken(1) {
+		return p.parseChangeTable(funcName)
+	}
 	// Parse function arguments
 	var arguments []ast.Expression
 	var distinct bool
@@ -67,7 +70,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		arguments = args
-	} else if !p.isType(models.TokenTypeRParen) {
+	} else if !p.isType(models.TokenTypeRParen) && !(p.isWord("RETURNING") && p.postgresEmptyConstructor(funcName)) {
 		// Arguments are collected on the parser's scratch stack and copied once
 		// into the call's co-allocated storage (see newFunctionCall). Every
 		// error return in the loop drops the stack back to argBase first: a
@@ -121,6 +124,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			var arg ast.Expression
 			var err error
 			pushed := false
+			if len(p.currentToken.Token.Value) == len("VARIADIC") && p.IsPostgreSQL() && p.isWord("VARIADIC") && p.postgresVariadicAhead() {
+				if err := p.pushPostgresVariadic(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+				break // VARIADIC must be the final argument.
+			}
 			if p.dialectTyped == dialect.BigQuery && p.isBigQueryRelationArg() {
 				// BigQuery ML.PREDICT(MODEL m, TABLE t): a model or table
 				// named as an argument.
@@ -142,7 +152,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				return nil, p.expectedError(", or )")
 			}
 			if quirky && p.isBareSubqueryArg(funcName) {
-				// Oracle CURSOR(SELECT ...) / MULTISET(SELECT ...): the query is
+				// Oracle CURSOR/MULTISET and ClickHouse view: the query is
 				// the argument, with no parentheses of its own.
 				pos := p.currentLocation()
 				sub, err := p.parseSubquery()
@@ -175,6 +185,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 					p.exprDrop(argBase)
 					return nil, err
 				}
+			} else if quirky && p.IsSQLServer() && equalsUpper(funcName, "VECTOR_SEARCH") && p.isVectorArgument() {
+				if arg, err = p.parseVectorArgument(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
 			} else if quirky && p.isOpenRowsetBulk(funcName) {
 				// SQL Server OPENROWSET(BULK 'path', options): BULK introduces
 				// the file name.
@@ -188,6 +203,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			} else if arg, err = p.parseExpression(); err != nil {
 				p.exprDrop(argBase)
 				return nil, err
+			}
+			if p.IsSnowflake() && !pushed {
+				if arg, err = p.snowflakeArgTail(funcName, arg); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
 			}
 			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
@@ -218,11 +239,14 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			} else if p.isWord("SEPARATOR") {
 				// MySQL GROUP_CONCAT SEPARATOR clause; parsed below.
 				break
+			} else if len(p.exprScratch) == argBase+1 && p.IsOracle() && equalsUpper(funcName, "XMLQUERY") && (p.isUnquotedWord("PASSING") || p.isUnquotedWord("RETURNING")) {
+				p.exprDrop(argBase)
+				return p.parseOracleXMLQuery(funcName, arg)
 			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
 				// JSON_VALUE(doc, path RETURNING type ...); parsed below.
 				break
-			} else if p.isBigQueryAggregateClause() {
-				// BigQuery IGNORE NULLS / HAVING MAX / LIMIT; parsed below.
+			} else if p.isBigQueryAggregateClause() || p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName) {
+				// BigQuery aggregate clauses or MariaDB LIMIT, parsed below.
 				break
 			} else if quirky && p.isClauseArgument(funcName) {
 				// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
@@ -335,8 +359,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				break // Let SEPARATOR be handled below
 			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
 				break // Let the JSON clauses be handled below
-			} else if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
-				break // BigQuery ARRAY_AGG(x ORDER BY y LIMIT n)
+			} else if p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)) {
+				break // BigQuery or MariaDB aggregate LIMIT
 			} else {
 				return nil, p.expectedError(", or )")
 			}
@@ -364,7 +388,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		if funcCall == nil {
 			funcCall = &ast.FunctionCall{Arguments: arguments}
 		}
-		if err := p.parseJSONTailInto(funcCall); err != nil {
+		var err error
+		if p.IsPostgreSQL() && postgresConstructor(funcName) {
+			err = p.postgresConstructorOptions(funcName, funcCall)
+		} else {
+			err = p.parseJSONTailInto(funcCall)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -378,6 +408,15 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		separator = sep
+	}
+
+	if p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName) {
+		if funcCall == nil {
+			funcCall = &ast.FunctionCall{Arguments: arguments}
+		}
+		if err := p.parseMariaAggregateLimit(funcCall.EnsureExtras()); err != nil {
+			return nil, err
+		}
 	}
 
 	// Expect closing parenthesis
@@ -563,6 +602,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		funcCall.Over = windowSpec
 	}
 
+	if p.IsSnowflake() && equalsUpper(funcName, "FILTER") && len(funcCall.Arguments) > 1 {
+		if lambda, ok := funcCall.Arguments[1].(*ast.BinaryExpression); ok && lambda.Lambda {
+			if _, typed := lambda.Left.(*ast.LambdaParameter); typed {
+				funcCall.EnsureExtras().BareName = true
+			}
+		}
+	}
 	return funcCall, nil
 }
 
@@ -878,8 +924,11 @@ func (p *Parser) isOpenRowsetBulk(funcName string) bool {
 }
 
 // isBareSubqueryArg reports whether the current token starts the query that
-// is the argument of an Oracle CURSOR(...) or MULTISET(...) call.
+// is the argument of Oracle CURSOR/MULTISET or ClickHouse view.
 func (p *Parser) isBareSubqueryArg(funcName string) bool {
+	if p.IsClickHouse() && equalsUpper(funcName, "VIEW") {
+		return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith)
+	}
 	if !p.IsOracle() || !p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith) {
 		return false
 	}
@@ -931,7 +980,7 @@ func (p *Parser) parseJSONObjectArg() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos}, nil
+	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos, FormatJSON: p.IsOracle() && p.takeWords("FORMAT", "JSON")}, nil
 }
 
 // isXMLNamedArgFunc reports whether funcName is an SQL/XML constructor whose
@@ -941,12 +990,14 @@ func isXMLNamedArgFunc(funcName string) bool {
 }
 
 // hasQuirkyArgs reports whether funcName is one of the functions whose
-// arguments have syntax of their own: CURSOR, MULTISET, XMLTABLE, XMLFOREST,
+// arguments have syntax of their own: VIEW, CURSOR, MULTISET, XMLTABLE, XMLFOREST,
 // XMLELEMENT, OPENROWSET, JSON_TABLE, JSON_OBJECT, XMLATTRIBUTES and
 // JSON_OBJECTAGG. It
 // looks at the name length first so ordinary calls pay almost nothing.
 func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
+	case 4:
+		return equalsUpper(funcName, "VIEW")
 	case 6:
 		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:
@@ -959,7 +1010,7 @@ func hasQuirkyArgs(funcName string) bool {
 	case 11:
 		return equalsUpper(funcName, "JSON_OBJECT")
 	case 13:
-		return equalsUpper(funcName, "XMLATTRIBUTES")
+		return equalsUpper(funcName, "XMLATTRIBUTES") || equalsUpper(funcName, "VECTOR_SEARCH")
 	case 14:
 		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_TRANSFORM")
 	}

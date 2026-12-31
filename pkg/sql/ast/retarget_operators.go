@@ -430,6 +430,12 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
 		}
 	case *ObjectLiteral:
+		if x != nil && x.JSON {
+			if r.to != "oracle" {
+				return nil, fmt.Errorf("the Oracle JSON constructor {...} has no equivalent in %s", r.target())
+			}
+			return nil, nil
+		}
 		if x != nil && r.to != "snowflake" {
 			return nil, fmt.Errorf("the Snowflake object constant {...} has no equivalent in %s", r.target())
 		}

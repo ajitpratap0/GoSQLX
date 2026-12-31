@@ -53,7 +53,7 @@ func (p *Parser) parseExpression() (ast.Expression, error) {
 	p.depth++
 	if p.depth > MaxRecursionDepth {
 		return p.failExpression(mark, goerrors.RecursionDepthLimitError(
-			p.depth,
+			int(p.depth),
 			MaxRecursionDepth,
 			p.currentLocation(),
 			"",
@@ -170,7 +170,7 @@ func (p *Parser) enterRecursion() error {
 	p.depth++
 	if p.depth > MaxRecursionDepth {
 		return goerrors.RecursionDepthLimitError(
-			p.depth,
+			int(p.depth),
 			MaxRecursionDepth,
 			p.currentLocation(),
 			"",
@@ -448,6 +448,9 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 			// ->> is not an expression operator where -> is the lambda
 			// arrow (Snowflake's ->> is the statement-level flow operator).
 			if p.isType(models.TokenTypeLongArrow) {
+				if p.IsSnowflake() && p.peekTypeAt(1) == models.TokenTypeSelect {
+					return left, nil
+				}
 				return nil, goerrors.UnsupportedFeatureError(
 					"the ->> operator is not supported in "+p.dialect,
 					p.currentLocation(),

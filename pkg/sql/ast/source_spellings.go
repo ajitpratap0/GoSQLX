@@ -286,9 +286,9 @@ func joinsSpelling(joins []JoinClause, reset bool) bool {
 }
 
 func joinSpelling(j *JoinClause, reset bool) bool {
-	found := j.CloseParens != 0 || j.StrictnessAfter
+	found := j.CloseParens != 0 || j.StrictnessAfter || j.Outer
 	if found && reset {
-		j.CloseParens, j.StrictnessAfter = 0, false
+		j.CloseParens, j.StrictnessAfter, j.Outer = 0, false, false
 	}
 	found = tableReferenceSpelling(&j.Left, reset) || found
 	return tableReferenceSpelling(&j.Right, reset) || found

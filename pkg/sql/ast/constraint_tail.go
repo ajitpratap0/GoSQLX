@@ -130,6 +130,7 @@ var (
 		"ENABLE", "DISABLE", "VALIDATE", "NOVALIDATE", "RELY", "NORELY", "ENFORCED", "NOT",
 	}
 	indexOptionNames = []string{
+		"M", "DISTANCE",
 		"COMMENT", "VISIBLE", "INVISIBLE", "WITH PARSER", "KEY_BLOCK_SIZE",
 		"ENGINE_ATTRIBUTE", "SECONDARY_ENGINE_ATTRIBUTE",
 	}
@@ -212,6 +213,14 @@ func writeIndexOption(buf *bytes.Buffer, o *ConstraintIndexOption) {
 	case "WITH PARSER":
 		if isShowWord(o.Value) {
 			buf.WriteString(" WITH PARSER " + o.Value)
+		}
+	case "M":
+		if isDigits(o.Value) {
+			buf.WriteString(" M = " + o.Value)
+		}
+	case "DISTANCE":
+		if strings.EqualFold(o.Value, "cosine") || strings.EqualFold(o.Value, "euclidean") {
+			buf.WriteString(" DISTANCE = " + o.Value)
 		}
 	case "KEY_BLOCK_SIZE":
 		if isDigits(o.Value) {

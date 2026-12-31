@@ -64,6 +64,12 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 // caller owns, so CREATE TABLE can parse straight into its column list
 // without a heap object per column.
 func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
+	return p.parseColumnOrAttribute(colDef, false)
+}
+
+// In an Oracle object table the type already defines its attributes.
+// The optional list following OF type supplies constraints on those names.
+func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) error {
 	name := p.parseColumnName()
 	if name == nil {
 		return goerrors.ExpectedTokenError(
@@ -78,7 +84,7 @@ func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
 	// arguments and array suffixes; see parseColumnType. SQLite, ClickHouse and
 	// SQL Server columns may omit it.
 	dataTypeStr := ""
-	if !p.columnTypeOmitted() {
+	if !attribute && !p.columnTypeOmitted() {
 		var err error
 		dataTypeStr, err = p.parseColumnType()
 		if err != nil {
@@ -205,6 +211,9 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 // parseColumnConstraintKind parses the constraint itself into constraint,
 // without its characteristics (see parseConstraintTail).
 func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
+	if p.IsSnowflake() && p.snowflakeColumnPolicyStart() {
+		return true, p.snowflakeColumnPolicy(constraint)
+	}
 	// PRIMARY KEY
 	if p.isType(models.TokenTypePrimary) {
 		p.advance() // Consume PRIMARY
@@ -253,6 +262,10 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
+		if kw := p.postgresNullTreatment(); kw != "" {
+			constraint.Keyword = kw
+			return true, nil
+		}
 		constraint.Keyword = p.parseClusterKeyword()
 		return true, nil
 	}
@@ -283,8 +296,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 			}
 		}
 
-		// Parse default value - can be a literal, function call, or expression in parentheses
-		expr, err := p.parseExpression()
+		expr, err := p.parseColumnDefault()
 		if err != nil {
 			return false, err
 		}
@@ -400,6 +412,13 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 			p.advance() // Consume ON
 			p.advance() // Consume DELETE
 			r.OnDelete = p.parseReferentialAction()
+			if p.IsPostgreSQL() && (r.OnDelete == "SET NULL" || r.OnDelete == "SET DEFAULT") && p.isType(models.TokenTypeLParen) {
+				var err error
+				r.DeleteColumns, r.DeleteColumnQuotes, err = p.parseConstraintColumnListQuoted()
+				if err != nil {
+					return err
+				}
+			}
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE

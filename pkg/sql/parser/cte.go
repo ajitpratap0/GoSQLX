@@ -49,10 +49,18 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		}
 	}
 
+	withClause := &ast.WithClause{Recursive: recursive, Declarations: declarations, Pos: withPos}
+	prefixOnly := false
+	if p.IsSQLServer() && !recursive && p.peekTypeAt(1) == models.TokenTypeLParen && p.isSQLServerWithPrefix() {
+		if err := p.parseSQLServerWith(withClause); err != nil {
+			return nil, err
+		}
+		prefixOnly = !p.matchType(models.TokenTypeComma)
+	}
 	// Parse Common Table Expressions
 	ctes := []*ast.CommonTableExpr{}
 
-	for declarations == "" || !p.startsMainStatementAfterWith() {
+	for !prefixOnly && (declarations == "" || !p.startsMainStatementAfterWith()) {
 		cte, err := p.parseCommonTableExpr()
 		if err != nil {
 			return nil, goerrors.InvalidCTEError(
@@ -71,13 +79,7 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		break
 	}
 
-	// Create WITH clause
-	withClause := &ast.WithClause{
-		Recursive:    recursive,
-		CTEs:         ctes,
-		Declarations: declarations,
-		Pos:          withPos,
-	}
+	withClause.CTEs = ctes
 
 	// A parenthesized query after the WITH clause: WITH c AS (...) (A UNION B)
 	// INTERSECT C. The clause scopes over the whole query expression.

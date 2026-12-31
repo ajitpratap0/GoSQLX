@@ -262,6 +262,20 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderCreateTable(v, opts)
 	case *ast.SetOperation:
 		return renderSetOperation(v, opts)
+	case *ast.RedshiftPolicyStatement:
+		return renderStyled(v, opts)
+	case *ast.DatashareStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateGroupStatement:
+		return renderStyled(v, opts)
+	case *ast.CancelStatement:
+		return renderStyled(v, opts)
+	case *ast.FlowStatement:
+		return renderStyled(v, opts)
+	case *ast.CommentStatement:
+		return renderStyled(v, opts)
+	case *ast.AnonymousProcedureStatement:
+		return renderStyled(v, opts)
 	case *ast.PipeQuery:
 		return renderPipeQuery(v, opts)
 	case *ast.AlterTableStatement: //nolint:staticcheck // AlterTableStatement kept for backward compatibility
@@ -298,6 +312,28 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderUnsupported(v, opts)
 	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 		return renderTSQLBlock(v, opts)
+	case *ast.CreateTableFunctionStatement:
+		return renderStyled(v, opts)
+	case *ast.ModelOptionsStatement:
+		return renderStyled(v, opts)
+	case *ast.UndropSchemaStatement:
+		return renderStyled(v, opts)
+	case *ast.SignalStatement:
+		return renderStyled(v, opts)
+	case *ast.GetDiagnosticsStatement:
+		return renderStyled(v, opts)
+	case *ast.CloneStatement:
+		return renderStyled(v, opts)
+	case *ast.ImportTableStatement:
+		return renderStyled(v, opts)
+	case *ast.AlterInstanceStatement:
+		return renderStyled(v, opts)
+	case *ast.SymmetricKeyStatement:
+		return renderStyled(v, opts)
+	case *ast.SendStatement:
+		return renderStyled(v, opts)
+	case *ast.ReceiveStatement:
+		return renderStyled(v, opts)
 	case *ast.CopyIntoStatement:
 		return renderStyled(v, opts)
 	case *ast.CreateTriggerStatement:
@@ -403,6 +439,20 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 	sb.WriteString(f.kw("SELECT"))
 	sb.WriteString(" ")
 
+	if mode := s.Privacy.String(); mode != "" {
+		sb.WriteString(f.kw("WITH " + mode))
+		if len(s.Settings) > 0 {
+			sb.WriteString(f.kw(" OPTIONS ("))
+			for i := range s.Settings {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString(s.Settings[i].SQL())
+			}
+			sb.WriteByte(')')
+		}
+		sb.WriteByte(' ')
+	}
 	if len(s.DistinctOnColumns) > 0 {
 		sb.WriteString(f.kw("DISTINCT ON"))
 		sb.WriteString(" (")
@@ -558,6 +608,16 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 	}
 
 	writeInsertHead(sb, f, i)
+	if hints := insertExtras(i).TableHints; len(hints) > 0 {
+		sb.WriteString(f.kw(" WITH ("))
+		for i, h := range hints {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(ast.TableHintSQL(h, f.kw))
+		}
+		sb.WriteByte(')')
+	}
 
 	// MySQL INSERT ... SET form: Columns[k] = Values[0][k].
 	setForm := i.SetSyntax && i.Query == nil && len(i.Columns) > 0 &&
@@ -618,6 +678,9 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 
 	if i.OnConflict != nil {
 		sb.WriteString(onConflictSQL(i.OnConflict, f))
+		for _, oc := range insertExtras(i).MoreConflicts {
+			sb.WriteString(onConflictSQL(oc, f))
+		}
 	}
 
 	if i.OnDuplicateKey != nil && len(i.OnDuplicateKey.Updates) > 0 {
@@ -668,6 +731,10 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	upds := make([]string, len(u.Assignments))
 	for i, upd := range u.Assignments {
+		if w, ok := upd.Value.(*ast.WriteExpression); ok {
+			upds[i] = ast.ColumnRefSQL(upd.Column) + w.SQL()
+			continue
+		}
 		op, value := ast.SplitAssignment(upd.Value)
 		upds[i] = ast.ColumnRefSQL(upd.Column) + " " + op + " " + f.exprSQL(value)
 	}
@@ -693,7 +760,7 @@ func renderUpdate(u *ast.UpdateStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatExpression(u.Where, opts))
 	}
 	writeDMLOrderLimit(sb, f, x)
-	writeReturning(sb, f, u.Returning, x.ReturningInto)
+	writeReturning(sb, f, u.Returning, x.ReturningInto, x.ReturningAliases)
 
 	if opts.AddSemicolon {
 		sb.WriteString(";")
@@ -724,6 +791,10 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 	}
 	writeDMLTargets(sb, f, x, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
+	if x.IndexedBy != "" {
+		sb.WriteString(f.kw(" INDEXED BY "))
+		sb.WriteString(ast.QuoteTableAliasWith(x.IndexedBy, f.nq(x.IndexQuote)))
+	}
 	var history ast.DeleteHistoryOptions
 	if x.History != nil {
 		history = *x.History
@@ -782,7 +853,7 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatExpression(d.Where, opts))
 	}
 	writeDMLOrderLimit(sb, f, x)
-	writeReturning(sb, f, d.Returning, x.ReturningInto)
+	writeReturning(sb, f, d.Returning, x.ReturningInto, x.ReturningAliases)
 
 	if opts.AddSemicolon {
 		sb.WriteString(";")
@@ -1063,7 +1134,9 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
-	sb.WriteString(f.kw("MERGE INTO"))
+	sb.WriteString(f.kw("MERGE "))
+	writeDMLTop(sb, f, m.Top)
+	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
 	sb.WriteString(tableRefSQL(&m.TargetTable, f))
 	if m.TargetAlias != "" {
@@ -1094,6 +1167,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 	sb.WriteString(" ")
 	sb.WriteString(f.exprSQL(m.OnCondition))
 
+	if m.RemoveDuplicates {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("REMOVE DUPLICATES"))
+	}
 	for _, when := range m.WhenClauses {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("WHEN"))
@@ -1122,6 +1199,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 
 		if when.Action != nil {
 			sb.WriteString(" ")
+			if a := when.Action; a.AllColumns && a.By == "NAME" && (a.ActionType == "UPDATE" || a.ActionType == "INSERT") {
+				sb.WriteString(f.kw(a.ActionType + " ALL BY NAME"))
+				continue
+			}
 			switch when.Action.ActionType {
 			case "UPDATE":
 				sb.WriteString(f.kw("UPDATE"))
@@ -1348,6 +1429,9 @@ func renderWith(w *ast.WithClause, f *nodeFormatter) string {
 		sb.WriteString(f.kw("RECURSIVE"))
 		sb.WriteString(" ")
 	}
+	if w.Prefix != nil {
+		sb.WriteString(w.SQLServerPrefix(f.kw))
+	}
 	if w.Declarations != "" {
 		sb.WriteString(w.Declarations)
 		if len(w.CTEs) > 0 {
@@ -1435,7 +1519,11 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	var sb strings.Builder
 	if g := ast.TableRefJoinGroup(t); g != nil {
-		sb.WriteString("(")
+		if g.ODBC {
+			sb.WriteString(f.kw("{ OJ "))
+		} else {
+			sb.WriteString("(")
+		}
 		sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(g.Joins)))
 		for i := range g.Tables {
 			if i > 0 {
@@ -1449,7 +1537,11 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			}
 			sb.WriteString(joinSQL(&g.Joins[i], f))
 		}
-		sb.WriteString(")")
+		if g.ODBC {
+			sb.WriteString(" }")
+		} else {
+			sb.WriteString(")")
+		}
 		return sb.String()
 	}
 	if t.Lateral {
@@ -1490,7 +1582,14 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(f.kw("ONLY"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+		if m.UnpivotObject {
+			sb.WriteString(f.kw("UNPIVOT "))
+		}
+		if m.FlowResult && ast.ValidFlowResult(t.Name) {
+			sb.WriteString(t.Name)
+		} else {
+			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+		}
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))
 	}
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
@@ -1596,6 +1695,10 @@ func joinSQL(j *ast.JoinClause, f *nodeFormatter) string {
 			sb.WriteString(f.exprSQL(u))
 		}
 		sb.WriteString(")")
+		if m := j.Right.ColumnAliases; m != nil && m.UsingAlias != "" {
+			sb.WriteString(f.kw(" AS "))
+			sb.WriteString(ast.QuoteTableAliasWith(m.UsingAlias, f.nq(m.UsingAliasQuote)))
+		}
 	} else if j.Condition != nil {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("ON"))
@@ -1658,6 +1761,9 @@ func fetchSQL(fc *ast.FetchClause, f *nodeFormatter) string {
 		fmt.Fprintf(&sb, " %s %d %s", f.kw("OFFSET"), *fc.OffsetValue, f.kw("ROWS"))
 	}
 	fetchType := ast.FetchTypeText(fc.FetchType)
+	if fc.Approx {
+		fetchType = "APPROX " + fetchType
+	}
 	fmt.Fprintf(&sb, " %s %s", f.kw("FETCH"), f.kw(fetchType))
 	if fc.FetchValue != nil {
 		fmt.Fprintf(&sb, " %d", *fc.FetchValue)

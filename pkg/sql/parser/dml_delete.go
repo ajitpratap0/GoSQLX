@@ -64,6 +64,11 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		if _, err := p.parseDMLTargets(&stmt.TableName, &stmt.Alias, &q, &x, p.isMySQLFamily(), nil); err != nil {
 			return nil, err
 		}
+		if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
+			if err := p.sqliteDeleteIndex(&x); err != nil {
+				return nil, err
+			}
+		}
 		// MySQL names several targets only in the USING form; without it
 		// DELETE FROM t1, t2 WHERE ... is a syntax error.
 		if p.isMySQLFamily() && len(x.Tables) > 0 && stmt.TableName != "" && !p.isType(models.TokenTypeUsing) {
@@ -144,7 +149,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 
 	// Parse RETURNING clause if present (PostgreSQL, SQLite, MariaDB, Oracle INTO)
 	if p.isReturningKeyword() {
-		stmt.Returning, x.ReturningInto, err = p.parseReturningClause()
+		stmt.Returning, x.ReturningInto, err = p.parseReturningClause(&x.ReturningAliases)
 		if err != nil {
 			return nil, err
 		}

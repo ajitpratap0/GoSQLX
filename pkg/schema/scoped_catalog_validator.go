@@ -444,7 +444,7 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 		}
 		c.query(ref.Subquery, parent)
 		c.incomplete("derived table columns")
-	case ref.Name == "" || ref.TableFunc != nil || ref.Stage || n > 2:
+	case ref.Name == "" || ref.TableFunc != nil || ref.Stage || ref.IsFlowResult() || n > 2:
 		c.incomplete("unsupported FROM source")
 		// Keep the exposed name even when the catalog cannot resolve the
 		// prefix. Parts returns at most three components, starting at the left.

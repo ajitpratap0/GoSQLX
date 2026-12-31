@@ -338,56 +338,42 @@ func (t *Template) dropInserted(out string, before, after []span) (string, []spa
 // as they were. Other quotes or escapes, as in 'x' for "x" or $$x$$, would be
 // wrong when the construct stands for text with a quote or a backslash.
 func (t *Template) keepLiterals(out string, spans []span) (string, []span, error) {
-	found := make([]bool, len(t.parts))
-	missing := 0
-	for i, p := range t.parts {
-		found[i] = p.role != text
-		if !found[i] {
-			missing++
-		}
-	}
-	if missing == 0 || out == t.sql {
+	held := slices.IndexFunc(t.parts, func(p part) bool { return p.role == text })
+	if held < 0 || out == t.sql {
 		return out, spans, nil
 	}
 	before := make([]span, len(t.masks))
 	for i, m := range t.masks {
 		before[i] = m.span
 	}
-	type edit struct{ old, new span }
-	var edits []edit
-	for _, escapes := range []bool{false, true} {
-		from, to := literals(t.sql, before, escapes), literals(out, spans, escapes)
-		for i := range t.parts {
-			a, b := from[i], to[i]
-			if found[i] || a.end == 0 || b.end == 0 || !sameToken(a.text, b.text) || !samePrefix(t.sql[:a.start], out[:b.start]) {
+	// What a backslash means depends on the dialect. One reading has to fit
+	// every construct: a wrong one can find a literal that starts at the
+	// closing quote of another. The first is the reading of Parse.
+	for _, escapes := range [][2]bool{{true, true}, {true, false}, {false, false}} {
+		from, to := literals(t.sql, before, escapes[0]), literals(out, spans, escapes[1])
+		var b strings.Builder
+		cursor, fits := 0, true
+		for i := held; i < len(t.parts) && fits; i++ {
+			old, kept := to[i], from[i]
+			if t.parts[i].role != text || old.end != 0 && old.end == cursor {
 				continue
 			}
-			found[i] = true
-			if n := len(edits); n == 0 || edits[n-1].old != b.span {
-				edits = append(edits, edit{b.span, a.span})
+			fits = kept.end > 0 && old.end > 0 && sameToken(kept.text, old.text) &&
+				samePrefix(t.sql[:kept.start], out[:old.start])
+			if fits {
+				b.WriteString(out[cursor:old.start])
+				b.WriteString(t.sql[kept.start:kept.end])
+				cursor = old.end
 			}
 		}
-	}
-	for i := range found {
-		if !found[i] {
-			return "", nil, fmt.Errorf("literal around Jinja construct %d changed", i+1)
+		if fits {
+			b.WriteString(out[cursor:])
+			out = b.String()
+			spans, err := t.locate(out)
+			return out, spans, err
 		}
 	}
-	slices.SortFunc(edits, func(a, b edit) int { return a.old.start - b.old.start })
-	var b strings.Builder
-	cursor := 0
-	for _, e := range edits {
-		if e.old.start < cursor {
-			return "", nil, errors.New("literals around Jinja constructs overlap")
-		}
-		b.WriteString(out[cursor:e.old.start])
-		b.WriteString(t.sql[e.new.start:e.new.end])
-		cursor = e.old.end
-	}
-	b.WriteString(out[cursor:])
-	out = b.String()
-	spans, err := t.locate(out)
-	return out, spans, err
+	return "", nil, errors.New("a literal around a Jinja construct changed")
 }
 
 type literal struct {

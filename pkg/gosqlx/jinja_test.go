@@ -171,6 +171,9 @@ func TestJinjaRequotedNeighbor(t *testing.T) {
 		// What a construct stands for can hold a quote or a backslash, so the
 		// literal around it keeps its quotes and escapes.
 		{"bigquery", "SELECT \"it's {{ x }}\", \"b\" FROM t", "SELECT \"it's {{ x }}\", 'b' FROM t"},
+		{"mysql", "SELECT '\\'{{ x }}', '\\'{{ x }}', 1, '\\'{{ x }}' FROM t", "SELECT '\\'{{ x }}', '\\'{{ x }}', 1, '\\'{{ x }}' FROM t"},
+		{"bigquery", "SELECT '{{ x }}\\'', '{{ x }}\\'', 1, '{{ x }}\\'' FROM t", "SELECT '{{ x }}\\'', '{{ x }}\\'', 1, '{{ x }}\\'' FROM t"},
+		{"postgresql", "SELECT $$a\\$$, $$\\{{ x }}\\$$ FROM t", "SELECT 'a\\', $$\\{{ x }}\\$$ FROM t"},
 		{"snowflake", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t", "SELECT $$it's {{ x }}\\d$$, 'a' FROM t"},
 		{"postgresql", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t", "SELECT $a$ {{ x }}{{ y }} {{ z }}$a$ FROM t"},
 		{"oracle", "SELECT q'{a'b {{ x }}}' FROM t", "SELECT q'{a'b {{ x }}}' FROM t"},

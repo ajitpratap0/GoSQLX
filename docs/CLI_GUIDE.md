@@ -1033,6 +1033,7 @@ from every source.
 |------|------|---------|-------------|
 | `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
+| `--schema` | string | none | File with the `CREATE TABLE` statements of the source, read for column types and unique keys (see [Translating with a schema](#translating-with-a-schema)) |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
 Both flags also accept the aliases listed under
@@ -1754,6 +1755,47 @@ key; a `SELECT DISTINCT` sorted as a derived table (SQL Server, or an
 expression key for MySQL) whose select list has an unnamed expression, such as
 `SELECT DISTINCT a + 1 FROM t ORDER BY a + 1` (name it: `a + 1 AS b`); and a
 key that names no column of the derived table.
+
+#### Translating with a schema
+
+`a / b` drops the fraction in PostgreSQL and keeps it in MySQL when both columns
+are integers. Without column types `transpile` can only rewrite a division whose
+operands show their type, so `a / b` is copied. `--schema` gives it the types:
+a SQL file in the source dialect with the `CREATE TABLE` statements, for example
+a schema dump. `ALTER TABLE` and `CREATE UNIQUE INDEX` in the file are read too.
+With the flag, so are the tables that the translated script creates itself.
+
+```bash
+echo "CREATE TABLE nums (a INT, b INT)" > schema.sql
+
+gosqlx transpile --schema schema.sql --from postgres --to mysql "SELECT a / b FROM nums"
+# SELECT a DIV b FROM nums
+
+gosqlx transpile --schema schema.sql --from mysql --to postgres "SELECT a / b FROM nums"
+# SELECT a * 1.0 / b FROM nums
+```
+
+In Go, pass the same text to `gosqlx.TranspileWithOptions` as
+`gosqlx.TranspileOptions{Schema: schema}`. The schema changes these translations:
+
+- **Division of integers**, also through joins, derived tables, CTEs and
+  aggregates such as `SUM(qty) / COUNT(*)`.
+- **Division of decimals.** ClickHouse cuts the result to the scale of the
+  dividend, and SQLite stores `10.00` in a `NUMERIC` column as an integer, so
+  `10.00 / 4` is 2 there. Both targets get `amount * 1.0 / n`. The same division
+  from ClickHouse or SQLite to another engine is refused.
+- **Dates**: `d + 7`, `d - 1` and `d1 - d2` on `DATE` columns become
+  `DATE_ADD`, `DATEADD`, `DATEDIFF` and the like. MySQL and MariaDB read a date
+  in arithmetic as a number, so that is refused for other targets.
+- **Upserts**: `ON DUPLICATE KEY UPDATE` and `ON CONFLICT` without a target use
+  the primary and unique keys of the table.
+
+A column that the schema does not list, or whose type is not known, is treated
+as it is without a schema. The declared type is trusted: a SQLite `INT` column can
+hold `7.5`, and such a row then gives a different result.
+Division was compared on PostgreSQL 17, MySQL 8.4, MariaDB 11, ClickHouse and
+SQLite. SQL Server, Oracle, Snowflake, BigQuery and Redshift output follows
+their documentation and was not run.
 
 #### Semantic differences transpile does not translate
 

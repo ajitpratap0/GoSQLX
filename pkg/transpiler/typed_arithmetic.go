@@ -1,0 +1,167 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler
+
+import (
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
+)
+
+// translate computes types in source order, then replaces children before
+// parents. The ordinary rules still handle expressions without column types.
+func (env *columnTypesEnv) translate(stmt ast.Statement, to keywords.SQLDialect) error {
+	if !env.arithmetic {
+		return nil
+	}
+	defer env.define(stmt)
+	types := &statementTypes{
+		columnTypesEnv: env,
+		kinds:          make(map[ast.Expression]columnKind),
+		queries:        make(map[*ast.SelectStatement]columns),
+		operands:       make(map[*ast.BinaryExpression][2]columnKind),
+	}
+	root := columnScope{statementTypes: types}
+	root.query(stmt)
+	if len(types.operands) == 0 {
+		return nil
+	}
+	var found []*UnsupportedConstructError
+	err := rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		b, ok := e.(*ast.BinaryExpression)
+		if !ok {
+			return e, nil
+		}
+		pair, known := types.operands[b]
+		if !known {
+			return e, nil
+		}
+		l, r := pair[0], pair[1]
+		switch b.Operator {
+		case "/":
+			out, err := typedDivision(b, l, r, env.from, to)
+			if err != nil {
+				found = append(found, err)
+			}
+			return out, nil
+		case "+", "-":
+			out, err := typedDateArithmetic(b, l, r, env.from, to)
+			if err != nil {
+				found = append(found, err)
+			}
+			return out, nil
+		}
+		return e, nil
+	})
+	if err != nil {
+		return err
+	}
+	return allFound(found)
+}
+
+func typedDivision(b *ast.BinaryExpression, l, r columnKind, from, to keywords.SQLDialect) (ast.Expression, *UnsupportedConstructError) {
+	// An exact SUM over whole inputs may become an integer SUM on the target.
+	// https://dev.mysql.com/doc/refman/8.4/en/aggregate-functions.html#function_sum
+	// https://www.postgresql.org/docs/current/functions-aggregate.html
+	// https://learn.microsoft.com/en-us/sql/t-sql/functions/sum-transact-sql
+	// https://docs.aws.amazon.com/redshift/latest/dg/r_SUM.html
+	// https://www.sqlite.org/lang_aggfunc.html
+	if rules.SlashTruncates(to) && (l == decimalSumKind && (r.whole() || r == decimalSumKind) || r == decimalSumKind && l.whole()) {
+		return rules.PromoteDividend(b), nil
+	}
+	if l.whole() && r.whole() {
+		// https://www.postgresql.org/docs/current/functions-math.html
+		// https://learn.microsoft.com/en-us/sql/t-sql/language-elements/divide-transact-sql
+		// https://docs.aws.amazon.com/redshift/latest/dg/r_numeric_computations201.html
+		// https://www.sqlite.org/lang_expr.html#operators_and_parse_affecting_attributes
+		// https://dev.mysql.com/doc/refman/8.4/en/arithmetic-functions.html
+		// https://mariadb.com/docs/server/reference/sql-structure/operators/arithmetic-operators/division-operator
+		// https://clickhouse.com/docs/sql-reference/functions/arithmetic-functions
+		// https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#arithmetic_operators
+		// https://docs.snowflake.com/en/sql-reference/operators-arithmetic
+		// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Arithmetic-Operators.html
+		if rules.SlashTruncates(from) && rules.SlashExact(to) {
+			// Leave literal and cast quotients to the plan so TRUNC is applied once.
+			if !rules.IsIntSlash(b) {
+				return rules.TruncatedSlash(b, to), nil
+			}
+		} else if rules.SlashExact(from) && rules.SlashTruncates(to) {
+			return rules.PromoteDividend(b), nil
+		}
+	}
+	if !exactNumber(l) || !exactNumber(r) || l.whole() && r.whole() {
+		return b, nil
+	}
+	// SQLite stores 10.00 as an integer in a NUMERIC column, so 10.00 / 4 is 2
+	// there and 7.50 / 4 is 1.875. ClickHouse cuts a decimal quotient to the
+	// scale of the dividend. Multiplying by a real first keeps the fraction in
+	// both; as a source, neither has an equal elsewhere.
+	// https://www.sqlite.org/datatype3.html#operators
+	// https://clickhouse.com/docs/sql-reference/data-types/decimal#operations-and-result-type
+	switch from {
+	case dSQLite:
+		return b, &UnsupportedConstructError{Construct: "sqlite decimal division " + b.SQL(), Pos: b.Pos, Target: to, Hint: "SQLite divides stored whole values as integers; write amount * 1.0 / n to keep the fraction"}
+	case dClickHouse:
+		return b, &UnsupportedConstructError{Construct: "clickhouse decimal division " + b.SQL(), Pos: b.Pos, Target: to, Hint: "ClickHouse cuts the result to the scale of the dividend; write amount * 1.0 / n to keep the fraction"}
+	}
+	if to == dSQLite || to == dClickHouse {
+		return rules.PromoteDividend(b), nil
+	}
+	return b, nil
+}
+
+// exactNumber reports whether k is a whole or decimal number, not a floating
+// point one.
+func exactNumber(k columnKind) bool {
+	return k.whole() || k == decimalKind || k == decimalSumKind
+}
+
+func typedDateArithmetic(b *ast.BinaryExpression, l, r columnKind, from, to keywords.SQLDialect) (ast.Expression, *UnsupportedConstructError) {
+	if l != dateKind && r != dateKind {
+		return b, nil
+	}
+	// MySQL and MariaDB coerce dates to numbers in ordinary arithmetic.
+	// https://dev.mysql.com/doc/refman/8.4/en/type-conversion.html
+	// https://mariadb.com/docs/server/reference/sql-functions/string-functions/type-conversion
+	if mysqlFamily(from) && !mysqlFamily(to) {
+		return b, &UnsupportedConstructError{Construct: string(from) + " date arithmetic " + b.Operator, Pos: b.Pos, Target: to, Hint: "write the numeric conversion of the date explicitly"}
+	}
+	// Calendar day offsets and differences require date-only operands.
+	// https://www.postgresql.org/docs/current/functions-datetime.html
+	// https://docs.snowflake.com/en/sql-reference/functions/datediff
+	// https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#date_arithmetics_operators
+	// https://clickhouse.com/docs/sql-reference/functions/arithmetic-functions
+	// https://docs.aws.amazon.com/redshift/latest/dg/r_Dateparts_for_datetime_functions.html
+	if !rules.DateAddsDays(from) {
+		return b, nil
+	}
+	// BigQuery subtracts two dates to produce an interval. DATE_DIFF counts days.
+	// https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#datetime_subtraction
+	// https://cloud.google.com/bigquery/docs/reference/standard-sql/date_functions#date_diff
+	if l == dateKind && r == dateKind && b.Operator == "-" {
+		if from == dBigQuery {
+			return b, &UnsupportedConstructError{Construct: b.SQL(), Pos: b.Pos, Target: to, Hint: "use DATE_DIFF for a count of days or construct the target interval explicitly"}
+		}
+		if to == dBigQuery {
+			return &ast.FunctionCall{Name: "DATE_DIFF", Arguments: []ast.Expression{b.Left, b.Right, &ast.Identifier{Name: "DAY"}}, Pos: b.Pos}, nil
+		}
+	}
+	if !mysqlFamily(to) && to != dSQLServer && to != dSQLite {
+		return b, nil
+	}
+	// https://dev.mysql.com/doc/refman/8.4/en/date-and-time-functions.html
+	// https://mariadb.com/docs/server/reference/sql-functions/date-time-functions/date_add
+	// https://learn.microsoft.com/en-us/sql/t-sql/functions/dateadd-transact-sql
+	// https://learn.microsoft.com/en-us/sql/t-sql/functions/datediff-transact-sql
+	// https://www.sqlite.org/lang_datefunc.html
+	switch {
+	case l == dateKind && r == dateKind && b.Operator == "-":
+		return rules.DateDiff(b.Left, b.Right, to), nil
+	case l == dateKind && r.whole():
+		return rules.AddDays(b.Left, b.Right, b.Operator == "-", to), nil
+	case r == dateKind && l.whole() && b.Operator == "+":
+		return rules.AddDays(b.Right, b.Left, false, to), nil
+	}
+	return b, &UnsupportedConstructError{Construct: b.SQL(), Pos: b.Pos, Target: to, Hint: "use an explicit date function with the intended unit and time precision"}
+}

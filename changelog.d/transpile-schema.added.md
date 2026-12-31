@@ -1,0 +1,3 @@
+- `gosqlx transpile --schema FILE` and `gosqlx.TranspileWithOptions` read the `CREATE TABLE` statements of the source, so column types decide how a division is translated.
+  - `a / b` on integer columns, `SUM(qty) / COUNT(*)` and decimal divisions return the same values on PostgreSQL, MySQL, MariaDB, SQLite and ClickHouse, or are refused.
+  - `d + 7` and `d1 - d2` on `DATE` columns are translated, and upserts use the unique keys of the table.

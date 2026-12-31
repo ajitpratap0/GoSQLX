@@ -113,6 +113,11 @@ type RewriteRule func(stmt ast.Statement) error
 // Dialect names are resolved with keywords.ResolveDialect (any casing, plus
 // the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
+	return TranspileWithOptions(sql, from, to, Options{})
+}
+
+// TranspileWithOptions uses source schema information when it is supplied.
+func TranspileWithOptions(sql string, from, to keywords.SQLDialect, opts Options) (string, error) {
 	f, err := keywords.ResolveDialect(string(from))
 	if err != nil {
 		return "", fmt.Errorf("transpile: source dialect: %w", err)
@@ -121,10 +126,23 @@ func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("transpile: target dialect: %w", err)
 	}
-	return transpile(sql, f, t, true)
+	if opts.Schema == "" {
+		return transpile(sql, f, t, true)
+	}
+	env, err := readColumnTypes(opts.Schema, f)
+	if err != nil {
+		return "", err
+	}
+	defer ast.ReleaseAST(env.tree)
+	env.arithmetic = strings.ContainsAny(sql, "/+-")
+	return transpileWithSchema(sql, f, t, true, env)
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {
+	return transpileWithSchema(sql, from, to, prefilter, nil)
+}
+
+func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter bool, env *columnTypesEnv) (string, error) {
 	// Use ParseWithDialect so the tokenizer and parser understand dialect-
 	// specific syntax (e.g. MySQL backtick identifiers, PG ILIKE, etc.).
 	//
@@ -356,6 +374,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
+		if env != nil && from != to {
+			if err := env.translate(stmt, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
 		rowForms.rewrite(stmt, sql, from, to, i, &refused)
 		if words.has(wordQualify) && lowerQualify(from, to) {
 			translateQualify(stmt, from, to, i, &refused)
@@ -373,7 +397,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// them another way (upsert.go).
 		if from != to {
 			var err error
-			if stmt, err = translateUpsert(stmt, tree.Statements[:i], from, to); err != nil {
+			before := tree.Statements[:i]
+			if env != nil {
+				before = env.before(stmt, before)
+			}
+			if stmt, err = translateUpsert(stmt, before, from, to); err != nil {
 				refused.add(i, err)
 			}
 			stmt = translateDML(stmt, from, to, i, &refused)

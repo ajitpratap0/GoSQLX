@@ -108,9 +108,10 @@ const maxSourceWords = 128
 type wordTable struct {
 	first [1 << 10]uint8
 	words [maxSourceWords]struct {
-		text string
-		set  wordSet
-		more bool // the next word is in the same group
+		text  string
+		set   wordSet
+		third byte // the third byte with bit 0x20 set, 0 without one
+		more  bool // the next word is in the same group
 	}
 }
 
@@ -126,6 +127,9 @@ var wordStarts = func() (t wordTable) {
 			for w := range strings.SplitSeq(words, "|") {
 				if letterPair(w[0], w[1]) == pair {
 					t.words[n].text, t.words[n].set, t.words[n].more = w, 1<<k, true
+					if len(w) > 2 {
+						t.words[n].third = w[2] | 0x20
+					}
 					n++
 				}
 			}
@@ -147,9 +151,13 @@ func findWords(sql string) wordSet {
 		if k == 0 {
 			continue
 		}
+		var third byte
+		if i+1 < len(sql) {
+			third = sql[i+1] | 0x20
+		}
 		for ; ; k++ {
 			w := &wordStarts.words[k-1]
-			if found&w.set == 0 && hasPrefixFold(sql[i-1:], w.text) {
+			if (w.third == third || w.third == 0) && found&w.set == 0 && hasPrefixFold(sql[i-1:], w.text) {
 				found |= w.set
 			}
 			if !w.more {

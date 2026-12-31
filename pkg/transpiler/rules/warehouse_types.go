@@ -64,7 +64,7 @@ func warehouseType(typ string, from, to keywords.SQLDialect, cast bool) (string,
 		name = strings.Replace(strings.Replace(name, "[", "", 1), "]", "", 1)
 	}
 	if from == keywords.DialectClickHouse {
-		name = unwrapClickHouse(name)
+		name = UnwrapClickHouse(name)
 	}
 	k := warehouseKindOf(name, from, cast)
 	if k.kind == kindUnknown {
@@ -102,9 +102,9 @@ func warehouseType(typ string, from, to keywords.SQLDialect, cast bool) (string,
 	return out, nil
 }
 
-// unwrapClickHouse drops Nullable and LowCardinality: a column of the target
+// UnwrapClickHouse drops Nullable and LowCardinality: a column of the target
 // takes NULL by default and has no dictionary encoding to ask for.
-func unwrapClickHouse(t string) string {
+func UnwrapClickHouse(t string) string {
 	for {
 		i := strings.IndexByte(t, '(')
 		if i < 0 || !strings.HasSuffix(t, ")") ||

@@ -121,7 +121,7 @@ func (p *Parser) parseDuckDBFromFirst() (ast.Statement, error) {
 			return nil, err
 		}
 		name, from = ref.Name, []ast.TableReference{ref}
-	} else if name, from, joins, err = p.parseFromClause(nil); err != nil {
+	} else if name, from, joins, err = p.parseFromClause(nil, true); err != nil {
 		return nil, err
 	}
 	if p.isType(models.TokenTypeSelect) {
@@ -224,11 +224,9 @@ func (p *Parser) parseDuckDBPivot() (ast.Statement, error) {
 		}
 	}
 	if p.isQueryTailStart() {
-		tail := &ast.SetOperation{}
-		if err := p.parseQueryTail(tail); err != nil {
+		if err := p.parseQueryTail(&stmt.Tail); err != nil {
 			return nil, err
 		}
-		stmt.Tail = tail.Tail
 	}
 	return stmt, nil
 }
@@ -277,28 +275,23 @@ func (p *Parser) parseDuckDBPivotOnValues() (ast.Expression, error) {
 	return in, nil
 }
 
-// isDuckDBPivotValueList reports whether the current tokens are "column IN ("
-// or "(column, ...) IN (" with a list of values rather than a query.
+// isDuckDBPivotValueList recognizes an identifier, call or parenthesized
+// expression followed by IN (values). An unparenthesized unary or binary
+// expression uses the ordinary IN grammar, which disallows value aliases.
 func (p *Parser) isDuckDBPivotValueList() bool {
 	n := 0
-	if p.isType(models.TokenTypeLParen) {
-		for depth := 0; ; n++ {
-			switch p.peekTypeAt(n) {
-			case models.TokenTypeLParen:
-				depth++
-			case models.TokenTypeRParen:
-				depth--
-			case models.TokenTypeEOF, models.TokenTypeUnknown:
-				return false
-			}
-			if depth == 0 {
-				n++
-				break
-			}
+	if !p.isType(models.TokenTypeLParen) {
+		if !p.isIdentifier() && !p.isWordToken() {
+			return false
 		}
-	} else {
 		for n++; p.peekTypeAt(n) == models.TokenTypePeriod; {
 			n += 2
+		}
+	}
+	if p.peekTypeAt(n) == models.TokenTypeLParen {
+		n = p.skipParenGroupAt(n)
+		if n < 0 {
+			return false
 		}
 	}
 	return p.peekTypeAt(n) == models.TokenTypeIn && p.peekTypeAt(n+1) == models.TokenTypeLParen &&
@@ -373,6 +366,19 @@ func (p *Parser) parseDuckDBPrefixedTable(parse func() (ast.TableReference, erro
 	return ref, nil
 }
 
+// atDuckDBListEnd recognizes a trailing comma after a GROUP BY or ORDER BY
+// item only at a clause or query boundary. A second comma is never a boundary.
+func (p *Parser) atDuckDBListEnd() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen,
+		models.TokenTypeHaving, models.TokenTypeOrder, models.TokenTypeLimit,
+		models.TokenTypeOffset, models.TokenTypeFetch, models.TokenTypeUnion,
+		models.TokenTypeExcept, models.TokenTypeIntersect:
+		return true
+	}
+	return p.isUnquotedWord("QUALIFY") || p.isUnquotedWord("WINDOW") || p.isUsingSample()
+}
+
 // atDuckDBSelectListEnd reports whether the current token ends a select list,
 // after which DuckDB allows a trailing comma.
 func (p *Parser) atDuckDBSelectListEnd() bool {
@@ -392,15 +398,11 @@ func (p *Parser) atDuckDBSelectListEnd() bool {
 // wildcard with its modifiers and an optional pattern, and an alias before
 // ("total: a + b") or after the expression.
 func (p *Parser) parseDuckDBSelectItem() (ast.Expression, error) {
+	var prefix *ast.AliasedExpression
 	if p.isAliasPrefix() {
-		alias, quote := p.currentToken.Token.Value, p.currentNameQuote()
+		prefix = &ast.AliasedExpression{Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote(), AliasFirst: true}
 		p.advance() // Consume the alias
 		p.advance() // Consume :
-		expr, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		return &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: quote, AliasFirst: true}, nil
 	}
 	expr, err := p.parseExpression()
 	if err != nil {
@@ -418,6 +420,10 @@ func (p *Parser) parseDuckDBSelectItem() (ast.Expression, error) {
 		if kind != suffixNone {
 			expr = next
 		}
+	}
+	if prefix != nil {
+		prefix.Expr = expr
+		return prefix, nil
 	}
 	if p.isType(models.TokenTypeComma) {
 		return expr, nil
@@ -452,9 +458,10 @@ func (p *Parser) parseDuckDBStarModifiers(star ast.Expression) (ast.Expression, 
 		se.ExcludeKeyword = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance() // Consume EXCLUDE / EXCEPT
 		err := p.parseDuckDBItems(func() error {
+			from := p.currentPos
 			name, err := p.parseDuckDBColumnName()
 			if err == nil {
-				se.Exclude = append(se.Exclude, name)
+				se.AddExclude(name, p.starColumnDots(from, name))
 			}
 			return err
 		})
@@ -470,10 +477,27 @@ func (p *Parser) parseDuckDBStarModifiers(star ast.Expression) (ast.Expression, 
 				return err
 			}
 			name, err := p.parseDuckDBAsName()
-			if err == nil {
-				se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: name})
+			if err != nil {
+				return err
 			}
-			return err
+			if p.isType(models.TokenTypePeriod) {
+				var parts []string
+				for p.isType(models.TokenTypePeriod) {
+					parts = append(parts, name)
+					p.advance() // Consume .
+					if !p.isAliasAfterAS() {
+						return p.expectedError("column name after .")
+					}
+					name = p.currentToken.Token.Value
+					p.advance()
+				}
+				for len(se.ReplaceQualifiers) < len(se.Replace) {
+					se.ReplaceQualifiers = append(se.ReplaceQualifiers, nil)
+				}
+				se.ReplaceQualifiers = append(se.ReplaceQualifiers, parts)
+			}
+			se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: name})
+			return nil
 		})
 		if err != nil {
 			return nil, err
@@ -482,13 +506,15 @@ func (p *Parser) parseDuckDBStarModifiers(star ast.Expression) (ast.Expression, 
 	if p.isUnquotedWord("RENAME") && p.isStarModifierStart() {
 		p.advance() // Consume RENAME
 		err := p.parseDuckDBItems(func() error {
+			from := p.currentPos
 			column, err := p.parseDuckDBColumnName()
 			if err != nil {
 				return err
 			}
+			dots := p.starColumnDots(from, column)
 			name, err := p.parseDuckDBAsName()
 			if err == nil {
-				se.Rename = append(se.Rename, ast.StarRename{Column: column, Alias: name})
+				se.Rename = append(se.Rename, ast.StarRename{Column: column, ColumnDots: dots, Alias: name})
 			}
 			return err
 		})
@@ -554,6 +580,28 @@ func (p *Parser) parseDuckDBAsName() (string, error) {
 	name := p.currentToken.Token.Value
 	p.advance()
 	return name, nil
+}
+
+func (p *Parser) duckDBJoinAliasStart() bool {
+	return p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword() &&
+		!p.isQualifyKeyword() && !p.isWindowClauseKeyword() && !p.isPivotKeyword() && !p.isUnpivotKeyword()
+}
+
+// parseDuckDBJoinAlias keeps the alias on the joined relation, including
+// when it is the right operand of another join.
+func (p *Parser) parseDuckDBJoinAlias(tables []ast.TableReference, joins []ast.JoinClause) (ast.TableReference, error) {
+	ref := ast.TableReference{Modifiers: &ast.TableModifiers{Group: &ast.JoinGroup{Tables: tables, Joins: joins}}}
+	if p.isType(models.TokenTypeAs) {
+		ref.AliasAS = p.aliasKeepsAS()
+		p.advance()
+	}
+	if !p.isTableAliasToken() {
+		return ref, p.expectedError("alias after joined table")
+	}
+	ref.Alias, ref.AliasQuote = p.currentToken.Token.Value, p.currentNameQuote()
+	p.advance()
+	err := p.parseTableColumnAliases(&ref)
+	return ref, err
 }
 
 // isUsingSample reports whether the current tokens are USING SAMPLE.

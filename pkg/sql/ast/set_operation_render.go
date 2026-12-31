@@ -117,8 +117,8 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 		}
 		first = op.Left
 	}
-	sel, ok := first.(*SelectStatement)
-	if !ok || sel == nil || sel.With == nil {
+	with := leadingWith(first)
+	if with == nil {
 		return nil, s
 	}
 	// Levels of the left spine, outermost first.
@@ -151,7 +151,7 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 	if !needs {
 		return nil, s
 	}
-	return sel.With, withoutLeadingWith(spine, sel)
+	return with, withoutLeadingWith(spine, first)
 }
 
 // HoistParensWith returns the WITH clause of the first SELECT of s together
@@ -173,18 +173,32 @@ func HoistParensWith(s *SetOperation) (*WithClause, *SetOperation) {
 		spine = append(spine, op)
 		first = op.Left
 	}
-	sel, ok := first.(*SelectStatement)
-	if !ok || sel == nil || sel.With == nil {
+	with := leadingWith(first)
+	if with == nil {
 		return nil, s
 	}
-	return sel.With, withoutLeadingWith(spine, sel)
+	return with, withoutLeadingWith(spine, first)
+}
+
+func leadingWith(first Statement) *WithClause {
+	switch q := first.(type) {
+	case *SelectStatement:
+		if q != nil {
+			return q.With
+		}
+	case *PivotStatement:
+		if q != nil {
+			return q.With
+		}
+	}
+	return nil
 }
 
 // withoutLeadingWith copies the levels of the left spine of a set operation
-// (outermost first) and sel, its first SELECT, and returns the copy of the
-// outermost level with sel's WITH clause removed. The copies share all other
+// (outermost first) and its first operand, and returns the copy of the
+// outermost level with its leading WITH clause removed. The copies share all other
 // nodes.
-func withoutLeadingWith(spine []*SetOperation, sel *SelectStatement) *SetOperation {
+func withoutLeadingWith(spine []*SetOperation, first Statement) *SetOperation {
 	copies := make([]SetOperation, len(spine))
 	for i, level := range spine {
 		copies[i] = *level
@@ -192,9 +206,17 @@ func withoutLeadingWith(spine []*SetOperation, sel *SelectStatement) *SetOperati
 			copies[i-1].Left = &copies[i]
 		}
 	}
-	bare := *sel
-	bare.With = nil
-	copies[len(copies)-1].Left = &bare
+	last := &copies[len(copies)-1]
+	switch q := first.(type) {
+	case *SelectStatement:
+		bare := *q
+		bare.With = nil
+		last.Left = &bare
+	case *PivotStatement:
+		bare := *q
+		bare.With = nil
+		last.Left = &bare
+	}
 	return &copies[0]
 }
 

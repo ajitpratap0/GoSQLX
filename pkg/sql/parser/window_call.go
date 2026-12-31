@@ -259,6 +259,9 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		switch {
 		case p.isType(models.TokenTypeComma):
 			p.advance()
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				return list, nil
+			}
 			continue
 		case p.isType(models.TokenTypeRParen):
 		case withinGroup:

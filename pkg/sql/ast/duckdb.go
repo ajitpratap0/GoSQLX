@@ -127,6 +127,13 @@ func (b *BinaryExpression) writeLambda(buf *bytes.Buffer) {
 	writeExpr(buf, b.Right)
 }
 
+// DuckDBFileSQL quotes a file reference as a standard string literal.
+// Backslashes in the path are ordinary characters.
+func DuckDBFileSQL(path string) string {
+	lit := LiteralValue{Value: path, Type: "string", extras: &LiteralExtras{RawBackslash: true}}
+	return lit.SQL()
+}
+
 // DuckDBSelect holds the parts of a SELECT that only DuckDB has.
 type DuckDBSelect struct {
 	// NoSelect records a FromFirst query without a SELECT clause, which
@@ -173,6 +180,10 @@ func (s *SelectStatement) EnsureDuckDB() *DuckDBSelect {
 type PivotStatement struct {
 	// With is the WITH clause before the statement.
 	With *WithClause
+	// Parens enclose the body before Tail. OuterParens also enclose Tail.
+	// WithBeforeParens keeps an outer WITH outside both.
+	Parens, OuterParens int32
+	WithBeforeParens    bool
 	// Unpivot is set for UNPIVOT.
 	Unpivot bool
 	// LongKeyword records the synonym PIVOT_WIDER, or PIVOT_LONGER for
@@ -256,9 +267,15 @@ func (s *PivotStatement) writeSQL(buf *bytes.Buffer) {
 	if s == nil {
 		return
 	}
+	if !s.WithBeforeParens {
+		writeRepeated(buf, '(', s.Parens+s.OuterParens)
+	}
 	if s.With != nil {
 		s.With.writeSQL(buf)
 		buf.WriteByte(' ')
+	}
+	if s.WithBeforeParens {
+		writeRepeated(buf, '(', s.Parens+s.OuterParens)
 	}
 	buf.WriteString(s.Keyword())
 	buf.WriteByte(' ')
@@ -290,7 +307,9 @@ func (s *PivotStatement) writeSQL(buf *bytes.Buffer) {
 			c.writeSQL(buf)
 		}
 	}
+	writeRepeated(buf, ')', s.Parens)
 	writeQueryTail(buf, s.Tail)
+	writeRepeated(buf, ')', s.OuterParens)
 }
 
 // CTEUsingKey is the USING KEY clause of a DuckDB recursive CTE: later rows

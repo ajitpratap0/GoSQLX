@@ -58,6 +58,9 @@ func (p *Parser) parseGroupingExpressionList(keyword string) ([]ast.Expression, 
 			return nil, p.expectedError(", or ) in " + keyword)
 		}
 		p.advance() // Consume comma
+		if p.duckDB() && p.isType(models.TokenTypeRParen) {
+			break
+		}
 	}
 	p.advance() // Consume )
 
@@ -152,6 +155,9 @@ func (p *Parser) parseGroupingSets() (*ast.GroupingSetsExpression, error) {
 						return nil, p.expectedError(", or ) in grouping set")
 					}
 					p.advance() // Consume comma
+					if p.duckDB() && p.isType(models.TokenTypeRParen) {
+						break
+					}
 				}
 			}
 			p.advance() // Consume )
@@ -193,6 +199,9 @@ func (p *Parser) parseGroupingSets() (*ast.GroupingSetsExpression, error) {
 			return nil, p.expectedError(", or ) in GROUPING SETS")
 		}
 		p.advance() // Consume comma
+		if p.duckDB() && p.isType(models.TokenTypeRParen) {
+			break
+		}
 	}
 	p.advance() // Consume )
 

@@ -62,7 +62,7 @@ func (p *Parser) parseFromQuery() (ast.Statement, error) {
 	}
 	q := &ast.PipeQuery{Pos: p.currentLocation()}
 	var err error
-	if _, q.From, q.Joins, err = p.parseFromClause(nil); err != nil {
+	if _, q.From, q.Joins, err = p.parseFromClause(nil, false); err != nil {
 		return nil, err
 	}
 	if p.isType(models.TokenTypeSelect) {
@@ -84,7 +84,7 @@ type fromFirstClause struct {
 func (p *Parser) parseFromFirstSelect() (ast.Statement, error) {
 	from := &fromFirstClause{}
 	var err error
-	if from.tableName, from.tables, from.joins, err = p.parseFromClause(nil); err != nil {
+	if from.tableName, from.tables, from.joins, err = p.parseFromClause(nil, false); err != nil {
 		return nil, err
 	}
 	if !p.isType(models.TokenTypeSelect) {

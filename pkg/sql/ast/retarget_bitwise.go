@@ -44,7 +44,8 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 	}
 	switch op {
 	case "->", "->>":
-		if lambdaTarget(target) {
+		// DuckDB accepts both JSON access and lambdas in call arguments.
+		if lambdaTarget(target) && target != "duckdb" {
 			return formRefuse, ""
 		}
 	case "#":

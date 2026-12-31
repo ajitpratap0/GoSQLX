@@ -131,6 +131,9 @@ type DialectTable struct {
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
 	File bool
+	// SourceColumns belongs to the table alias before a DuckDB PIVOT or
+	// UNPIVOT. TableReference.ColumnAliases belongs to the result.
+	SourceColumns *ColumnAliasList
 }
 
 var noDialectTable DialectTable

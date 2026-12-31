@@ -1436,8 +1436,13 @@ func (a *ArraySliceExpression) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('[')
 	writeExpr(buf, a.Start)
 	buf.WriteByte(':')
-	if a.End == nil && a.OpenEnd {
-		buf.WriteByte('-')
+	if a.End == nil {
+		if a.OpenEnd {
+			buf.WriteByte('-')
+		} else if a.Step != nil {
+			// Adjacent colons would be read as the cast operator.
+			buf.WriteByte(' ')
+		}
 	}
 	writeExpr(buf, a.End)
 	if a.Step != nil {
@@ -2649,14 +2654,12 @@ func tableRefSQL(t *TableReference) string {
 }
 
 func writeTableRef(buf *bytes.Buffer, t *TableReference) {
-	if g := t.joinGroup(); g != nil {
-		writeJoinGroup(buf, g)
-		return
-	}
 	if t.Lateral {
 		buf.WriteString("LATERAL ")
 	}
-	if t.Subquery != nil {
+	if g := t.joinGroup(); g != nil {
+		writeJoinGroup(buf, g)
+	} else if t.Subquery != nil {
 		buf.WriteByte('(')
 		t.Subquery.writeSQL(buf)
 		buf.WriteByte(')')
@@ -2688,7 +2691,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		writeStmt(buf, d.Query)
 		buf.WriteByte(')')
 	} else if d.File {
-		writeStringLiteral(buf, t.Name)
+		buf.WriteString(DuckDBFileSQL(t.Name))
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
@@ -2711,9 +2714,8 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
 		writeTableColumnAliases(buf, t)
-	} else if alias, q := tableRefSourceAlias(t); alias != "" {
-		buf.WriteByte(' ')
-		writeTableAliasQ(buf, alias, q)
+	} else {
+		buf.WriteString(TableRefSourceAliasSQL(t))
 	}
 	writeTableRefPostAlias(buf, t, identityKeyword)
 	// Parser order: table hints, then PIVOT/UNPIVOT, then its AS alias (#604).

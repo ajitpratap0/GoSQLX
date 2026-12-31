@@ -104,3 +104,17 @@ select * from s, select 1
 pivot s on -q in ('Q1' as x) using sum(a)
 pivot s on q || r in ('Q1' as x) using sum(a)
 select q in ('Q1' as x) from s
+
+# Empty items before the end of a list
+SELECT x FROM t GROUP BY x,, y
+SELECT x FROM t ORDER BY , x
+SELECT x FROM t ORDER BY x,, y
+SELECT sum(x) OVER (ORDER BY x,,) FROM t
+SELECT sum(x) OVER (ORDER BY x, ROWS UNBOUNDED PRECEDING) FROM t
+SELECT DISTINCT ON (x,,) x FROM t
+SELECT x FROM t GROUP BY ROLLUP (x,,)
+SELECT list_transform(l, lambda ,: x)
+SELECT [x FOR , IN l]
+SELECT * REPLACE (9 AS t.) FROM t
+SELECT * FROM (a POSITIONAL JOIN b) AS
+SELECT x IN (1 AS a) FROM t

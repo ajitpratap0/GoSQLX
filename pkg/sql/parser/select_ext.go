@@ -277,11 +277,10 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				}
 			}
 			parenthesized := p.isType(models.TokenTypeLParen)
-			cols, err := p.parseStarColumnList()
-			if err != nil {
+			if err := p.parseStarColumnList(se); err != nil {
 				return nil, err
 			}
-			se.Exclude = append(se.Exclude, cols...)
+
 			if p.dialect == string(keywords.DialectRedshift) {
 				// The list may be bare (EXCLUDE a, b) and ends the whole
 				// select list.
@@ -290,10 +289,9 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 						return nil, p.expectedError("FROM after the EXCLUDE column list")
 					}
 					p.advance()
-					if cols, err = p.parseStarColumnList(); err != nil {
+					if err := p.parseStarColumnList(se); err != nil {
 						return nil, err
 					}
-					se.Exclude = append(se.Exclude, cols...)
 				}
 			}
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
@@ -356,8 +354,10 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("column name in RENAME")
 				}
+				from := p.currentPos
 				col := p.currentToken.Token.Value
 				p.advance()
+				dots := p.starColumnDots(from, col)
 				if !p.isType(models.TokenTypeAs) {
 					return nil, p.expectedError("AS in RENAME item")
 				}
@@ -365,7 +365,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("new column name in RENAME")
 				}
-				se.Rename = append(se.Rename, ast.StarRename{Column: col, Alias: p.currentToken.Token.Value})
+				se.Rename = append(se.Rename, ast.StarRename{Column: col, ColumnDots: dots, Alias: p.currentToken.Token.Value})
 				p.advance()
 				if !paren || !p.isType(models.TokenTypeComma) {
 					break
@@ -383,44 +383,65 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	return se, nil
 }
 
+// starColumnDots treats each name token (including DuckDB string aliases)
+// as one part. Only periods between tokens separate parts.
+func (p *Parser) starColumnDots(from int, name string) ast.NameDots {
+	if !strings.Contains(name, ".") {
+		return 0
+	}
+	var d ast.NameDots
+	for i := from; i < p.currentPos; i += 2 {
+		var ok bool
+		d, ok = d.AppendPart(strings.Count(p.tokens[i].Token.Value, "."), true)
+		if !ok {
+			p.noteLostDelimiterAt(p.tokens[from].Start)
+			return 0
+		}
+	}
+	return d
+}
+
 // parseStarColumnList parses "col" or "(col, ...)" after EXCLUDE / EXCEPT.
-func (p *Parser) parseStarColumnList() ([]string, error) {
+func (p *Parser) parseStarColumnList(se *ast.StarExpression) error {
 	if !p.isType(models.TokenTypeLParen) {
 		if !p.isIdentifier() {
-			return nil, p.expectedError("column name")
+			return p.expectedError("column name")
 		}
+		from := p.currentPos
 		name := p.currentToken.Token.Value
 		p.advance()
-		return []string{name}, nil
+		se.AddExclude(name, p.starColumnDots(from, name))
+		return nil
 	}
 	p.advance() // (
-	var cols []string
+
 	for {
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
-			return nil, p.expectedError("column name")
+			return p.expectedError("column name")
 		}
+		from := p.currentPos
 		name := p.currentToken.Token.Value
 		p.advance()
 		// Qualified names (t.col) are kept whole.
 		for p.isType(models.TokenTypePeriod) {
 			p.advance()
 			if !p.isIdentifier() && !p.isNonReservedKeyword() {
-				return nil, p.expectedError("column name after .")
+				return p.expectedError("column name after .")
 			}
 			name += "." + p.currentToken.Token.Value
 			p.advance()
 		}
-		cols = append(cols, name)
+		se.AddExclude(name, p.starColumnDots(from, name))
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}
 		p.advance()
 	}
 	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(")")
+		return p.expectedError(")")
 	}
 	p.advance()
-	return cols, nil
+	return nil
 }
 
 // supportsSelectInto reports whether SELECT ... INTO is accepted.

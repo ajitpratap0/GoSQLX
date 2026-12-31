@@ -192,6 +192,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	if funcCall == nil {
 		funcCall = &ast.FunctionCall{Arguments: arguments}
 	}
+	if p.duckDB() {
+		for _, arg := range funcCall.Arguments {
+			markDuckDBLambda(arg)
+		}
+	}
 	funcCall.Name = funcName
 	funcCall.Distinct = distinct
 	funcCall.OrderBy = orderByExprs
@@ -347,6 +352,9 @@ func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
 
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
+				if p.duckDB() && (p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeOrder)) {
+					break
+				}
 			} else {
 				break
 			}
@@ -395,6 +403,9 @@ func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
 
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break
+				}
 			} else {
 				break
 			}

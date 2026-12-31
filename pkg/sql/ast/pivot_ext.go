@@ -152,7 +152,11 @@ func TableRefSourceAliasSQLWith(t *TableReference, nq func(NameQuote) NameQuote)
 	if nq != nil {
 		q = nq(q)
 	}
-	return " " + QuoteTableAliasWith(alias, q)
+	out := " " + QuoteTableAliasWith(alias, q)
+	if cols := t.modifiersRO().dialectTable().SourceColumns; cols != nil {
+		out += TableColumnAliasesSQLWith(&TableReference{ColumnAliases: cols}, nq)
+	}
+	return out
 }
 
 func tableRefSourceAlias(t *TableReference) (string, NameQuote) {

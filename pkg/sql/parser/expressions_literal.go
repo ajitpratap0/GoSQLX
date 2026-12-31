@@ -1137,6 +1137,11 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
 	if p.isType(models.TokenTypePeriod) {
+		if p.duckDB() && p.duckDBLambdaMethod() {
+			// l.list_transform(x -> ...) has a receiver, unlike a
+			// schema-qualified function such as main.list_transform(l, ...).
+			return p.parseDuckDBField(ident)
+		}
 		if p.clickHouseJSONAccess() {
 			return p.parseClickHouseJSONAccess(ident)
 		}

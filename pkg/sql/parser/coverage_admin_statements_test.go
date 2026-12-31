@@ -144,3 +144,27 @@ func TestRedshiftAdministrativeTree(t *testing.T) {
 	}
 	assertAdministrativeRejection(t, keywords.DialectPostgreSQL, desc)
 }
+
+func TestPostgreSQLAdministrativeStatements(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind string
+		unchecked bool
+	}{
+		{"DROP OWNED BY u, SESSION_USER CASCADE", "DROP OWNED", false},
+		{"CREATE GROUP g WITH NOLOGIN", "CREATE GROUP", false},
+		{"ALTER PUBLICATION p DROP TABLE t", "ALTER PUBLICATION", false},
+		{"ALTER SUBSCRIPTION s DISABLE", "ALTER SUBSCRIPTION", false},
+		{"ALTER FOREIGN TABLE f DROP COLUMN IF EXISTS c RESTRICT", "ALTER FOREIGN TABLE", false},
+		{"ALTER TEXT SEARCH CONFIGURATION c ALTER MAPPING REPLACE simple WITH english_stem", "ALTER TEXT SEARCH CONFIGURATION", false},
+		{"ALTER USER MAPPING FOR CURRENT_USER SERVER s OPTIONS (SET a 'b', DROP c)", "ALTER USER MAPPING", false},
+		{"ALTER EVENT TRIGGER t ENABLE ALWAYS", "ALTER EVENT TRIGGER", false},
+		{"DECLARE c SCROLL CURSOR WITH HOLD FOR SELECT id FROM t", "DECLARE", false},
+		{"CREATE DEFAULT CONVERSION c FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8", "CREATE DEFAULT CONVERSION", false},
+		{"ALTER PUBLICATION p nonsense", "ALTER PUBLICATION", true},
+		{"ALTER USER MAPPING FOR u SERVER s OPTIONS (SET a)", "ALTER USER MAPPING", true},
+	} {
+		assertAdministrativeUtility(t, keywords.DialectPostgreSQL, tc.sql, tc.kind, tc.unchecked)
+		assertAdministrativeRejection(t, keywords.DialectSQLite, tc.sql)
+	}
+	assertAdministrativeUtility(t, keywords.DialectRedshift, "DECLARE c CURSOR FOR SELECT 1", "DECLARE", false)
+}

@@ -47,6 +47,9 @@ func (p *Parser) administrativeDDLKind(verb, word string, i int) (string, bool) 
 	if kind := p.redshiftAdministrativeKind(verb, word, i); kind != "" {
 		return kind, p.dialectTyped == dialect.Redshift
 	}
+	if kind := p.postgresAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.PostgreSQL
+	}
 	return "", false
 }
 

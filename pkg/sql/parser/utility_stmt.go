@@ -463,9 +463,11 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return p.parseGrammarStatement(word, p.vacuumEnd)
 	case "LISTEN", "UNLISTEN", "NOTIFY":
 		return p.parseGrammarStatement(word, p.listenEnd)
+	case "DECLARE":
+		return p.parseCursorDeclaration()
 	case "LOCK", "UNLOCK", "KILL", "FLUSH", "OPTIMIZE",
 		"CHECK", "REPAIR", "CHECKSUM", "PREPARE",
-		"EXECUTE", "DEALLOCATE", "DECLARE", "RENAME", "REINDEX",
+		"EXECUTE", "DEALLOCATE", "RENAME", "REINDEX",
 		"CLUSTER", "CHECKPOINT", "DISCARD", "RESET", "XA", "BACKUP", "FLASHBACK",
 		"PURGE", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
 		"INSTALL", "UNINSTALL":

@@ -173,6 +173,15 @@ func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect
 		switch u.Kind {
 		case "ALTER GROUP":
 			return nil
+		case "CREATE GROUP":
+			if plain, _ := plainObject(u.Text); plain {
+				return nil
+			}
+		case "DECLARE":
+			words := sqlWords(u.Text)
+			if len(words) >= 5 && words[2] == "CURSOR" && words[3] == "FOR" {
+				return nil
+			}
 		case "DROP GROUP":
 			if from == dRedshift {
 				return nil

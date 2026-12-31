@@ -45,3 +45,9 @@ func TestRedshiftAdministrativeRefusal(t *testing.T) {
 		t.Errorf("shared ALTER GROUP -> %q, %v", out, err)
 	}
 }
+
+func TestPostgreSQLAdministrativeRefusal(t *testing.T) {
+	assertAdministrativeRefusal(t, dPostgres, "DROP OWNED BY u", "DROP OWNED", dRedshift, dSQLServer, dGeneric)
+	assertAdministrativeRefusal(t, dPostgres, "ALTER PUBLICATION p ADD TABLE t", "ALTER PUBLICATION", dRedshift, dSnowflake, dGeneric)
+	assertAdministrativeRefusal(t, dPostgres, "DECLARE c CURSOR WITH HOLD FOR SELECT 1", "DECLARE", dRedshift, dSQLite)
+}

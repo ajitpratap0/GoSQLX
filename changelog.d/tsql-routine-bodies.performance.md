@@ -1,0 +1,1 @@
+- Parsing allocates less: SQL Server scripts build qualified names such as `dbo.orders` in shared chunks, and `CREATE TABLE` sizes its column list once. Lint rules L022 and L029 reuse their walk state. The SQL Server benchmark corpus lints with about 11% fewer allocations.

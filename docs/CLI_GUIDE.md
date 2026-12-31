@@ -191,7 +191,7 @@ gosqlx validate --output-format json query.sql > results.json
 BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
 PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
 (reported at the `WITH` keyword; the query after them is checked), and the statements GoSQLX cannot parse inside T-SQL
-blocks are accepted as verbatim text, so syntax errors inside them are not
+blocks, procedures, functions and triggers are accepted as verbatim text, so syntax errors inside them are not
 reported. `validate` keeps exit code 0 but says so:
 
 ```

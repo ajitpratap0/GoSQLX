@@ -75,7 +75,7 @@ func (p *Parser) utilityWordMax(i, limit int) string {
 		return v // already upper case, as strings.ToUpper would return it
 	}
 	if !p.IsSQLServer() {
-		return upperASCIIWord(v)
+		return upperASCIIWord(v, nil)
 	}
 	// The memo lives in tsqlNestState, allocated here on the first
 	// lower-case word of a SQL Server parse even when it has no blocks; it
@@ -100,7 +100,7 @@ const maxUpperWordLen = maxReplicationWordLen
 func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
 	if i >= len(n.words) {
 		if i >= maxTSQLWords {
-			return upperASCIIWord(v)
+			return upperASCIIWord(v, nil)
 		}
 		n.growWords(i+1, tokens)
 	}
@@ -109,7 +109,7 @@ func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
 	if w := n.words[i]; upperOf(w, v) {
 		return w
 	}
-	w := upperASCIIWord(v)
+	w := upperASCIIWord(v, &n.strs)
 	n.words[i] = w
 	return w
 }
@@ -134,8 +134,8 @@ func upperOf(upper, v string) bool {
 // upperASCIIWord is strings.ToUpper for a word of ASCII letters and '_'. The
 // word is upper-cased into a stack buffer and looked up in
 // utilityWordIntern, which does not allocate; only words that are not
-// keywords allocate their upper-case copy.
-func upperASCIIWord(v string) string {
+// keywords allocate their upper-case copy, in arena unless it is nil.
+func upperASCIIWord(v string, arena *textArena) string {
 	var buf [maxUpperWordLen]byte
 	if len(v) > len(buf) {
 		return strings.ToUpper(v)
@@ -150,6 +150,9 @@ func upperASCIIWord(v string) string {
 	}
 	if w, ok := utilityWordIntern()[string(b)]; ok {
 		return w
+	}
+	if arena != nil {
+		return arena.copy(b)
 	}
 	return string(b)
 }
@@ -1316,6 +1319,9 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 	blk := p.newBlockScan()
 	cases := 0       // open CASE expressions outside any block
 	grantee := false // a GRANT / REVOKE / DENY statement reached TO / FROM
+	// openBody: a T-SQL procedure or trigger body without BEGIN ... END, which
+	// the ';' between its statements do not end.
+	openBody := blocks && policy == implicitNone && p.tsqlOpenRoutineBody(start)
 	i := start
 	for ; i < len(p.tokens); i++ {
 		if i > start {
@@ -1381,7 +1387,14 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 			}
 		case models.TokenTypeSemicolon:
 			if depth == 0 && blk.depth == 0 {
-				return i, false, nil
+				if !openBody {
+					return i, false, nil
+				}
+				last, batchEnds := p.semicolonRun(i)
+				if batchEnds {
+					return i, false, nil
+				}
+				i = last
 			}
 		case models.TokenTypeEOF:
 			if depth != 0 {

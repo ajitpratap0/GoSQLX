@@ -54,8 +54,8 @@ func RequiresTerminator(stmt ast.Statement, dialect string) bool {
 		return isOracleDialect(dialect) && isPLSQLUnitKind(s.Kind)
 	case *ast.MergeStatement:
 		return s != nil && isSQLServerTerminatorDialect(dialect)
-	case *ast.IfStatement, *ast.WhileStatement:
-		// A typed IF/ELSE or WHILE whose last body is a MERGE needs the
+	case *ast.IfStatement, *ast.WhileStatement, *ast.CreateRoutineStatement:
+		// A typed IF/ELSE, WHILE or routine whose last body is a MERGE needs the
 		// ";", as it did when it parsed to a verbatim UtilityStatement; the
 		// check reads the statement as it is rendered.
 		return isSQLServerTerminatorDialect(dialect) && endsWithMerge(stmtSQL(stmt), dialect)
@@ -113,7 +113,7 @@ func terminatedIn(stmt ast.Statement, dialect string, script bool) bool {
 }
 
 // scriptTerminated reports whether stmt is a MERGE, or a statement kept as
-// written or a typed IF/ELSE or WHILE that ends with one, in any dialect. In output that separates
+// written or a typed IF/ELSE, WHILE or routine that ends with one, in any dialect. In output that separates
 // several statements, such a statement keeps its ";" also when it is the
 // last one: the output is a script, and a script may be run on SQL Server,
 // which rejects a MERGE without it (error 10713), while every engine that
@@ -127,7 +127,7 @@ func scriptTerminated(stmt ast.Statement, dialect string) bool {
 		return s != nil
 	case *ast.UtilityStatement:
 		return s != nil && endsWithMerge(s.Text, dialect)
-	case *ast.IfStatement, *ast.WhileStatement:
+	case *ast.IfStatement, *ast.WhileStatement, *ast.CreateRoutineStatement:
 		return endsWithMerge(stmtSQL(stmt), dialect)
 	}
 	return false

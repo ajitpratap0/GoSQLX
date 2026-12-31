@@ -148,7 +148,7 @@ func TestParser_NestedStatementBodyEnds(t *testing.T) {
 		// SQL Server keeps its own rules: a routine body runs to the end of
 		// the batch.
 		{"tsql procedure runs to batch end", keywords.DialectSQLServer, "CREATE PROCEDURE p AS SELECT 1\nSELECT 2",
-			"[Utility(CREATE PROCEDURE)]"},
+			"[CreateRoutine]"},
 	})
 }
 

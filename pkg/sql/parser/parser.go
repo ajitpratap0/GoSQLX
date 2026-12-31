@@ -503,7 +503,7 @@ type Parser struct {
 	target namequote.Engine
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
-	// hidden token's source line. See limitTokenView.
+	// hidden token's source line. See enterTokenView.
 	viewEnd, viewEndLine int32
 	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
 	// (a missing or unmatched END). Block fallback never swallows it.

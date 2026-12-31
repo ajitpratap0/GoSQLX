@@ -263,7 +263,18 @@ func (s *SelectStatement) HasClausesAfterWindow() bool {
 
 // EnsureMySQL returns s.Extras.MySQL, allocating it when it is absent.
 func (s *SelectStatement) EnsureMySQL() *MySQLSelect {
-	x := s.EnsureExtras()
+	if s.Extras == nil {
+		// One allocation for both: ROWS EXAMINED and PROCEDURE are most often
+		// the only extra clause of a SELECT.
+		both := &struct {
+			extras SelectExtras
+			mysql  MySQLSelect
+		}{}
+		both.extras.MySQL = &both.mysql
+		s.Extras = &both.extras
+		return s.Extras.MySQL
+	}
+	x := s.Extras
 	if x.MySQL == nil {
 		x.MySQL = &MySQLSelect{}
 	}

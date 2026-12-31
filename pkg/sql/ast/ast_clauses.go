@@ -1148,6 +1148,7 @@ func (p PivotClause) TokenLiteral() string { return "PIVOT" }
 func (p PivotClause) Children() []Node {
 	var nodes []Node
 	if p.AggregateFunction != nil {
+		nodes = make([]Node, 0, 1+len(p.ExtraAggregates))
 		nodes = append(nodes, p.AggregateFunction)
 	}
 	for _, a := range p.ExtraAggregates {

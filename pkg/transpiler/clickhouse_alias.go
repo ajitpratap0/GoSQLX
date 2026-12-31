@@ -77,7 +77,14 @@ func resolveClickHouseAliases(stmt ast.Statement, to keywords.SQLDialect) error 
 	}
 	v := reflect.ValueOf(stmt)
 	r := aliasResolver{to: to}
-	return r.walk(v, reflplan.Of(v.Type()))
+	if err := r.walk(v, reflplan.Of(v.Type())); err != nil {
+		if e, ok := err.(*UnsupportedConstructError); ok {
+			r.found = append(r.found, e)
+		} else {
+			return err
+		}
+	}
+	return allFound(r.found)
 }
 
 var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
@@ -88,8 +95,9 @@ var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
 // without select-list aliases; done keeps a SELECT reachable twice from
 // being resolved twice.
 type aliasResolver struct {
-	to   keywords.SQLDialect
-	done []*ast.SelectStatement
+	to    keywords.SQLDialect
+	done  []*ast.SelectStatement
+	found []*UnsupportedConstructError
 }
 
 func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
@@ -114,7 +122,11 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 			return nil
 		}
 		s, ok := v.Interface().(*ast.SelectStatement)
-		if !ok || !hasAliasedColumn(s) || slices.Contains(r.done, s) {
+		if !ok || slices.Contains(r.done, s) {
+			return nil
+		}
+		r.selectForms(s)
+		if !hasAliasedColumn(s) {
 			return nil
 		}
 		r.done = append(r.done, s)

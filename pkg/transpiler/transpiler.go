@@ -226,6 +226,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
 	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	outerMarkers := from == dOracle && from != to && hasOuterMarker(sql)
 	oracleClocks := from == dOracle && to == dRedshift && (containsFold(sql, "sysdate") || containsFold(sql, "systimestamp"))
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
@@ -338,6 +339,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 				continue
 			}
+		}
+		if outerMarkers {
+			translateOracleJoins(stmt, to, i, &refused)
 		}
 		if from != to && sequencesNeeded(words, from, sql) {
 			translateSequences(stmt, sql, from, to, i, &refused)

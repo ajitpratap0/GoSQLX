@@ -16,6 +16,7 @@ package performance
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -182,14 +183,23 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	return v, nil
 }
 
+// functionOnColWalks reuses the walk state: Check runs once per rule and file, and most
+// files are a single short statement.
+var functionOnColWalks = sync.Pool{New: func() any { return new(functionOnColWalk) }}
+
 // Check walks the AST looking for function-on-column patterns in WHERE clauses.
 func (r *FunctionOnColumnRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.AST == nil {
 		return nil, nil
 	}
-	w := &functionOnColWalk{rule: r}
+	w, _ := functionOnColWalks.Get().(*functionOnColWalk)
+	*w = functionOnColWalk{rule: r}
 	w.child = functionOnColVisitor{w: w}
 	w.filter = functionOnColVisitor{w: w, inWhere: true}
+	defer func() {
+		*w = functionOnColWalk{} // keep neither the rule nor the violations
+		functionOnColWalks.Put(w)
+	}()
 	for _, stmt := range ctx.AST.Statements {
 		if err := ast.Walk(&w.child, stmt); err != nil {
 			return nil, err

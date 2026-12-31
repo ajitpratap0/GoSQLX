@@ -55,7 +55,7 @@ var uncheckedProceduralKinds = map[string]bool{
 	"CREATE EVENT": true, "CREATE PACKAGE": true, "CREATE PACKAGE BODY": true,
 	"CREATE TYPE BODY": true, "CREATE PROC": true, "CREATE TASK": true,
 	"ALTER PROCEDURE": true, "ALTER FUNCTION": true, "ALTER TRIGGER": true,
-	"ALTER EVENT": true,
+	"ALTER EVENT": true, "ALTER PROC": true,
 }
 
 // UncheckedKindUnknown is the Kind reported for an unchecked statement whose

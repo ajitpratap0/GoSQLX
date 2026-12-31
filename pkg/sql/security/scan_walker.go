@@ -193,7 +193,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		// they parsed to a verbatim UtilityStatement, so findings do not
 		// change. A hand-built block without text is walked instead.
 		//
-		// The same holds for TRY ... CATCH, IF and WHILE below. The text is
+		// The same holds for TRY ... CATCH, IF, WHILE and routines below. The text is
 		// the source as parsed and is not updated when the tree is edited:
 		// code that edits one of these statements, or anything inside it,
 		// must render the tree and parse the result again before scanning.
@@ -232,6 +232,11 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			return false
 		}
 	case *ast.WhileStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
+	case *ast.CreateRoutineStatement:
 		if n.Text != "" {
 			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false

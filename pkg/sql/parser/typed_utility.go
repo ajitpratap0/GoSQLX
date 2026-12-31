@@ -12,7 +12,8 @@ import (
 
 // This file types statements the parser used to keep only as verbatim
 // UtilityStatement text (#1047): Snowflake COPY INTO and CREATE TASK,
-// CREATE TRIGGER, Oracle CREATE MATERIALIZED VIEW LOG and ALTER ... COMPILE.
+// CREATE TRIGGER, SQL Server CREATE / ALTER PROCEDURE and FUNCTION, Oracle
+// CREATE MATERIALIZED VIEW LOG and ALTER ... COMPILE.
 //
 // The verbatim scan stays authoritative: it decides, as before, whether the
 // statement is accepted and where it ends. Only then is the same token range
@@ -36,11 +37,11 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 		return nil, nil
 	}
 	saved := p.snapshotState()
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	p.seek(start)
 	stmt, ok := decode()
 	ok = ok && stmt != nil && p.currentPos == end
-	restore()
+	p.leaveTokenView(&view)
 	p.restoreState(saved)
 	p.seek(end)
 	if cerr := p.contextErr(); cerr != nil || !ok {
@@ -53,6 +54,9 @@ func (p *Parser) typedVerbatim(u *ast.UtilityStatement, start, end int) (ast.Sta
 	switch s := stmt.(type) {
 	case *ast.CopyIntoStatement:
 		s.StmtSpan = span
+	case *ast.CreateRoutineStatement:
+		s.StmtSpan, s.Text = span, u.Text
+		return s, nil
 	case *ast.CreateTriggerStatement:
 		s.StmtSpan = span
 	case *ast.CreateTaskStatement:
@@ -91,6 +95,10 @@ func (p *Parser) typedVerbatimDecoder(kind string) func() (ast.Statement, bool) 
 			p.IsOracle() || p.IsSQLite() {
 			return p.decodeCreateTrigger
 		}
+	case "CREATE PROCEDURE", "CREATE PROC", "CREATE FUNCTION", "ALTER PROC":
+		if p.typesTSQLRoutines() {
+			return p.decodeCreateRoutine
+		}
 	case "CREATE MATERIALIZED VIEW LOG":
 		if p.IsOracle() {
 			return p.decodeCreateMViewLog
@@ -98,6 +106,9 @@ func (p *Parser) typedVerbatimDecoder(kind string) func() (ast.Statement, bool) 
 	case "ALTER PACKAGE", "ALTER PROCEDURE", "ALTER FUNCTION", "ALTER TRIGGER", "ALTER TYPE":
 		if p.IsOracle() {
 			return p.decodeAlterCompile
+		}
+		if (kind == "ALTER PROCEDURE" || kind == "ALTER FUNCTION") && p.typesTSQLRoutines() {
+			return p.decodeCreateRoutine
 		}
 	}
 	return nil
@@ -323,10 +334,10 @@ func (p *Parser) decodeStatementTo(end int) (ast.Statement, bool) {
 		return nil, false
 	}
 	saved := p.snapshotState()
-	restore := p.limitTokenView(end)
+	view := p.enterTokenView(end)
 	stmt, err := p.parseStatement()
 	ok := err == nil && stmt != nil && p.currentPos == end
-	restore()
+	p.leaveTokenView(&view)
 	if !ok {
 		if stmt != nil {
 			p.releaseStatements([]ast.Statement{stmt})

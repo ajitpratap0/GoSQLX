@@ -18,7 +18,8 @@ import (
 // parser state or syntax errors. A cancelled parse must still stop.
 func (p *Parser) tsqlTypedLeaf(kind, text string, start, end int) (ast.Statement, error) {
 	switch kind {
-	case "DECLARE", "SET", "PRINT", "RETURN", "THROW", "RAISERROR", "WAITFOR", "EXEC", "EXECUTE":
+	case "DECLARE", "SET", "PRINT", "RETURN", "THROW", "RAISERROR", "WAITFOR", "EXEC", "EXECUTE",
+		"BREAK", "CONTINUE":
 	default:
 		return nil, nil
 	}
@@ -29,6 +30,17 @@ func (p *Parser) tsqlTypedLeaf(kind, text string, start, end int) (ast.Statement
 	// expression children there would change the stored fingerprint.
 	if p.legacyShapes && p.names == namesStable {
 		return nil, nil
+	}
+	if kind == "BREAK" || kind == "CONTINUE" {
+		// The word is the whole statement; anything after it stays verbatim.
+		if end != start+1 {
+			return nil, nil
+		}
+		span := ast.StmtSpan{Pos: p.tokens[start].Start, End: p.tokens[start].End}
+		if kind == "BREAK" {
+			return &ast.BreakStatement{StmtSpan: span, Text: text}, nil
+		}
+		return &ast.ContinueStatement{StmtSpan: span, Text: text}, nil
 	}
 	saved, cursor := p.snapshotState(), p.currentPos
 	names := p.names

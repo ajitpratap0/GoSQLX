@@ -15,7 +15,7 @@ import (
 // permits data changes inside WITH. Other targets keep the existing refusal.
 // https://www.postgresql.org/docs/current/queries-with.html#QUERIES-WITH-MODIFYING
 func translateDML(stmt ast.Statement, from, to keywords.SQLDialect, index int, refused *refusals) ast.Statement {
-	if to == dGeneric || to == "" || sameFamily(from, to) {
+	if to == dGeneric || to == "" || from == to || mysqlFamily(from) && mysqlFamily(to) {
 		return stmt
 	}
 	if with := writeWith(stmt); with != nil {

@@ -318,6 +318,10 @@ func (r *routineParser) mysqlFor(s *ast.ProcedureStatement) bool {
 		}
 		break
 	}
+	return r.rangeUpperOperand(s)
+}
+
+func (r *routineParser) rangeUpperOperand(s *ast.ProcedureStatement) bool {
 	if !r.matchType(models.TokenTypePeriod) {
 		// Like enterTokenView, replace a token only in writable parser
 		// storage. The caller's tokens and the outer rendering stay intact.

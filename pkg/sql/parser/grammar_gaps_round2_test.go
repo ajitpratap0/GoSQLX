@@ -78,8 +78,8 @@ func TestGrammarGapsRound2Kinds(t *testing.T) {
 		{keywords.DialectBigQuery, `RETURN`, "RETURN", false},
 		{keywords.DialectMariaDB, `LOOP SELECT 1; END LOOP`, "LOOP", false},
 		{keywords.DialectMariaDB, `CASE WHEN 1 THEN SELECT 1; END CASE`, "CASE", false},
-		{keywords.DialectMariaDB, `CREATE PACKAGE BODY pkg AS FUNCTION f RETURN INT AS BEGIN RETURN 1; END; END`, "CREATE PACKAGE BODY", true},
-		{keywords.DialectOracle, `<<a>> DECLARE x NUMBER; BEGIN NULL; END a`, "DECLARE", true},
+		{keywords.DialectMariaDB, `CREATE PACKAGE BODY pkg AS FUNCTION f RETURN INT AS BEGIN RETURN 1; END; END`, "CREATE PACKAGE BODY", false},
+		{keywords.DialectOracle, `<<a>> DECLARE x NUMBER; BEGIN NULL; END a`, "DECLARE", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.sql, func(t *testing.T) {

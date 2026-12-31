@@ -40,8 +40,8 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		{"T-SQL block with verbatim WAITFOR leaf", "sqlserver", "BEGIN WAITFOR (RECEIVE 1); SELECT 1; END", []string{"WAITFOR"}},
 		{"MySQL routine", "mysql", "CREATE PROCEDURE p() BEGIN SELEC 1; END", []string{ast.UncheckedKindUnknown}},
 		{"MySQL view is not procedural", "mysql", "CREATE ALGORITHM = MERGE VIEW v AS SELECT 1", nil},
-		{"PL/SQL anonymous block", "oracle", "BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", []string{"BEGIN"}},
-		{"PL/SQL DECLARE block", "oracle", "DECLARE x NUMBER; BEGIN x := 1; END;", []string{"DECLARE"}},
+		{"PL/SQL anonymous block", "oracle", "BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", []string{"SELECT"}},
+		{"PL/SQL DECLARE block", "oracle", "DECLARE x NUMBER; BEGIN x := 1; END;", nil},
 		{"ordinary select in oracle", "oracle", "SELECT 1 FROM dual", nil},
 		// WITH FUNCTION / PROCEDURE declarations are kept as verbatim text
 		// and not parsed (#1051); the query after them is parsed.
@@ -51,7 +51,7 @@ func TestUncheckedStatementsFromParser(t *testing.T) {
 		{"Oracle CTE named function is not procedural", "oracle", "WITH function AS (SELECT 1 a FROM dual) SELECT a FROM function", nil},
 		// A typed trigger (#1047) reports its verbatim body with the body's
 		// own kind; a fully typed body is checked and not reported.
-		{"Oracle trigger body", "oracle", "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN :NEW.id := 1; END;", []string{"BEGIN"}},
+		{"Oracle trigger body", "oracle", "CREATE OR REPLACE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW BEGIN :NEW.id := 1; END;", nil},
 		{"MySQL trigger SET body", "mysql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW SET NEW.a = 1", nil},
 		{"PostgreSQL trigger is typed", "postgresql", "CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f()", nil},
 		{"SQLite trigger is typed", "sqlite", "CREATE TRIGGER trg AFTER INSERT ON t BEGIN UPDATE u SET n = n + 1; END", nil},

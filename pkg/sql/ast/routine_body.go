@@ -6,11 +6,14 @@ package ast
 import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
 // RoutineBody is the analysis tree of a verbatim statement. Names holds
-// the parameters visible throughout the body.
+// the names visible throughout the body. Package declarations and
+// initialization surround the member routines in Statements.
 type RoutineBody struct {
-	Language   string
-	Names      []string
-	Statements []Statement
+	Language       string
+	Names          []string
+	Declarations   *ProcedurePart `json:"Declarations,omitempty"`
+	Statements     []Statement
+	Initialization *ProcedurePart `json:"Initialization,omitempty"`
 }
 
 // ProcedureStatement is a procedural construct within a RoutineBody.
@@ -34,7 +37,11 @@ type ProcedurePart struct {
 }
 
 func (RoutineBody) TokenLiteral() string { return "BODY" }
-func (b RoutineBody) Children() []Node   { return procedureChildren(nil, b.Statements) }
+func (b RoutineBody) Children() []Node {
+	nodes := appendTSQLChild(nil, b.Declarations)
+	nodes = procedureChildren(nodes, b.Statements)
+	return appendTSQLChild(nodes, b.Initialization)
+}
 
 func (*ProcedureStatement) statementNode()        {}
 func (s ProcedureStatement) TokenLiteral() string { return s.Kind }

@@ -501,6 +501,8 @@ type Parser struct {
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
+	// plsqlBody enables PL/SQL operands only during routine analysis.
+	plsqlBody bool
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See enterTokenView.

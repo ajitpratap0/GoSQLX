@@ -1087,6 +1087,12 @@ func (p *Parser) mariaDBBodyBadToken(start, end int, oracle bool) int {
 			return start
 		}
 	}
+	return p.mariaDBBodyStatementsBadToken(start, end, oracle)
+}
+
+// Check the statements without applying the anonymous-block entry rules.
+// A stored program can begin with BEGIN in both SQL modes.
+func (p *Parser) mariaDBBodyStatementsBadToken(start, end int, oracle bool) int {
 	var caseStack []bool // true: a CASE statement, false: a CASE expression
 	atStart, needStmt, inDeclare := true, false, false
 	for i := start; i < end; i++ {

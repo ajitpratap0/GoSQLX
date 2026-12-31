@@ -71,8 +71,8 @@ func TestRoutineWalkConsumers(t *testing.T) {
 		}
 		defer ast.ReleaseAST(tree)
 		findings := security.NewScanner().Scan(tree).Findings
-		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 3 {
-			t.Errorf("%s: expected one time-based finding on line 3, got %+v", header, findings)
+		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 1 {
+			t.Errorf("%s: expected one time-based finding at the routine text location on line 1, got %+v", header, findings)
 		}
 	}
 }

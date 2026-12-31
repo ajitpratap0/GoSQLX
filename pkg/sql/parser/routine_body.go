@@ -33,6 +33,19 @@ func (p *Parser) decodeRoutineBody(u *ast.UtilityStatement, start, end int, deco
 	// the block scanner's recovery budget for subsequent statements.
 	saved := p.snapshotState()
 	noted, lost, work := p.hasLostDelimiter, p.lostDelimiter, p.openBlockWork
+	// Model-token callers may omit the trailing EOF. Give the view an
+	// actual boundary token in writable storage in that case too.
+	if end == len(p.tokens) {
+		tokens, lent := p.tokens, p.lent
+		p.tokens = make([]models.TokenWithSpan, end+1)
+		copy(p.tokens, tokens)
+		p.tokens[end].Start, p.tokens[end].End = tokens[end-1].End, tokens[end-1].End
+		p.lent = true
+		defer func() {
+			p.tokens, p.lent = tokens, lent
+			p.seek(end)
+		}()
+	}
 	view := p.enterTokenView(end)
 	defer func() {
 		p.leaveTokenView(&view)
@@ -46,7 +59,7 @@ func (p *Parser) decodeRoutineBody(u *ast.UtilityStatement, start, end int, deco
 	if decode(&r, b) && p.currentPos == end {
 		u.Body = b
 	} else {
-		p.releaseStatements(b.Statements)
+		p.releaseStatements([]ast.Statement{&ast.UtilityStatement{Body: b}})
 	}
 }
 

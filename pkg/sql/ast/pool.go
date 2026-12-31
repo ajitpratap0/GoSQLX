@@ -621,6 +621,14 @@ func releaseStatements(stmts []Statement, mode releaseMode) {
 	}
 }
 
+func releaseProcedurePart(part *ProcedurePart, mode releaseMode) {
+	if part != nil {
+		releaseExpression(part.Condition, mode)
+		releaseStatements(part.Statements, mode)
+		*part = ProcedurePart{}
+	}
+}
+
 // releaseStatement returns a single Statement to its pool.
 // This is the central dispatch used by both ReleaseAST and ReleaseStatements
 // (mode releaseDrawn) and by PutCreateView/MaterializedViewStatement
@@ -635,7 +643,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		if s != nil && s.Body != nil {
 			body := s.Body
 			s.Body = nil
+			releaseProcedurePart(body.Declarations, mode)
 			releaseStatements(body.Statements, mode)
+			releaseProcedurePart(body.Initialization, mode)
 			*body = RoutineBody{}
 		}
 	case *ProcedureStatement:
@@ -647,10 +657,7 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 			}
 			releaseStatement(old.Query, mode)
 			for i := range old.Parts {
-				part := old.Parts[i]
-				old.Parts[i] = ProcedurePart{}
-				releaseExpression(part.Condition, mode)
-				releaseStatements(part.Statements, mode)
+				releaseProcedurePart(&old.Parts[i], mode)
 			}
 		}
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:

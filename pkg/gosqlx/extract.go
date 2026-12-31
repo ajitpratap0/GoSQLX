@@ -364,6 +364,7 @@ func parseQualifiedTableName(name string) QualifiedName {
 type metadataCollector struct {
 	visits           int
 	want             extractKind
+	plsql            bool
 	tables           smallSet[string]
 	tablesQualified  smallSet[QualifiedName]
 	columns          smallSet[string]
@@ -1132,6 +1133,27 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	c.collectFromOtherNode(node, aliases)
 }
 
+// A PL/SQL loop index is visible in the loop body or FORALL DML. The
+// bounds and cursor query are evaluated in the enclosing scope.
+func (c *metadataCollector) collectPLSQLIteration(n *ast.ProcedureStatement, aliases nameList) {
+	for _, expr := range n.Exprs {
+		c.collectFromNode(expr, aliases)
+	}
+	if n.Kind == "FOR" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	scope, scoped := c.bindRoutineNames(n.Names)
+	if n.Kind == "FORALL" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	for i := range n.Parts {
+		c.collectFromNode(&n.Parts[i], aliases)
+	}
+	if scoped {
+		c.release(scope)
+	}
+}
+
 // collectFromOtherNode handles the statement and clause nodes of the generic
 // walk, then visits the node's children.
 func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList) {
@@ -1145,7 +1167,19 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	switch n := node.(type) {
 	case *ast.RoutineBody:
 		scope, scoped = c.bindRoutineNames(n.Names)
+		wasPLSQL := c.plsql
+		c.plsql = n.Language == "PL/SQL"
+		c.walkChildren(n, aliases, nil)
+		c.plsql = wasPLSQL
+		if scoped {
+			c.release(scope)
+		}
+		return
 	case *ast.ProcedureStatement:
+		if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") {
+			c.collectPLSQLIteration(n, aliases)
+			return
+		}
 		scope, scoped = c.bindRoutineNames(n.Names)
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {

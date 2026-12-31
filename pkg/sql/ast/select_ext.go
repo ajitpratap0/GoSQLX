@@ -347,6 +347,8 @@ type SelectInto struct {
 	TableKeyword bool
 	// Targets are the variables of Kind VARIABLES.
 	Targets []Expression
+	// BulkCollect marks the PL/SQL BULK COLLECT INTO variant.
+	BulkCollect bool `json:"BulkCollect,omitempty"`
 	// File is the file name (a string literal) of Kind OUTFILE / DUMPFILE.
 	File Expression
 	// CharacterSet is the OUTFILE CHARACTER SET name.
@@ -719,6 +721,9 @@ func TopNeedsParens(t *TopClause) bool {
 func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 	if in == nil {
 		return
+	}
+	if in.BulkCollect {
+		buf.WriteString(" BULK COLLECT")
 	}
 	buf.WriteString(" INTO ")
 	switch in.Kind {

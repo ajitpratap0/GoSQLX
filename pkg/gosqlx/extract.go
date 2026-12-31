@@ -365,6 +365,7 @@ type metadataCollector struct {
 	visits           int
 	want             extractKind
 	plsql            bool
+	tsqlRoutine      bool
 	tables           smallSet[string]
 	tablesQualified  smallSet[QualifiedName]
 	columns          smallSet[string]
@@ -549,6 +550,11 @@ func (c *metadataCollector) addTableMarked(name string, q ast.NameQuote, d ast.N
 	if name == "" {
 		return
 	}
+	// An unqualified, bare @name in a T-SQL routine denotes a table
+	// variable, including table-valued parameters and return variables.
+	if c.tsqlRoutine && name[0] == '@' && !q.Part(0) && strings.IndexByte(name, '.') < 0 {
+		return
+	}
 	if c.want&extractTables != 0 {
 		c.tables.add(name)
 	}
@@ -656,6 +662,8 @@ var niladicNames = newFoldSet(
 // is an ordinary column name.
 var connectByNames = newFoldSet("LEVEL", "CONNECT_BY_ISLEAF", "CONNECT_BY_ISCYCLE")
 
+var tsqlSystemVariables = newFoldSet("@@ROWCOUNT", "@@FETCH_STATUS", "@@VERSION", "@@SPID", "@@IDENTITY", "@@TRANCOUNT")
+
 // foldSet is a set of ASCII names matched case-insensitively. Lookups fold the
 // candidate into a stack buffer, so they do not allocate and cost one map
 // probe instead of a string comparison per member.
@@ -711,6 +719,12 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 		return
 	}
 	table, name := id.Table, id.Name
+	// Bare T-SQL variables can carry the mark for a name that must stay
+	// unquoted on rendering. Only a delimited part is a column here.
+	if strings.HasPrefix(name, "@@") && table == "" && !id.Quoted && id.QuoteStyle == 0 &&
+		!id.Quotes.HasParts() && tsqlSystemVariables.has(name) {
+		return
+	}
 	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 {
 		switch {
 		case isDigits(name):
@@ -1264,6 +1278,12 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
+	case *ast.CreateRoutineStatement:
+		wasTSQL := c.tsqlRoutine
+		c.tsqlRoutine = true
+		c.walkChildren(n, aliases, nil)
+		c.tsqlRoutine = wasTSQL
+		return
 	case *ast.RoutineBody:
 		scope, scoped = c.bindRoutineNames(n.Names)
 		if implicit := implicitRoutineNames(n.Language); implicit != nil {

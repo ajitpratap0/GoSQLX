@@ -312,7 +312,9 @@ type SQLServerTableSource struct {
 	HintsBeforeAlias bool
 	// Method is an XML nodes() call on a local variable.
 	Method *FieldAccessExpression
-	// Schema is the column list of OPENROWSET(BULK ...) WITH (...).
+	// Predict supplies a model and input table to SQL Server PREDICT.
+	Predict *SQLServerPredict
+	// Schema is the column list of OPENROWSET(BULK ...) or PREDICT WITH (...).
 	Schema []SQLServerRowsetColumn
 }
 
@@ -403,6 +405,9 @@ func (x *SQLServerTableSource) children(nodes []Node) []Node {
 	if x.Method != nil {
 		nodes = append(nodes, x.Method)
 	}
+	if x.Predict != nil {
+		nodes = append(nodes, x.Predict)
+	}
 	for i := range x.Schema {
 		nodes = append(nodes, &x.Schema[i])
 	}
@@ -412,6 +417,10 @@ func (x *SQLServerTableSource) children(nodes []Node) []Node {
 func (x *SQLServerTableSource) release(mode releaseMode) {
 	if x.Method != nil {
 		releaseExpression(x.Method, mode)
+	}
+	if x.Predict != nil {
+		releaseExpression(x.Predict.Model, mode)
+		releaseTableReference(&x.Predict.Data, mode)
 	}
 	for i := range x.Schema {
 		c := &x.Schema[i]
@@ -457,6 +466,47 @@ func (x *SQLServerTableSource) writeRowsetSchema(buf *bytes.Buffer, st DDLStyle)
 			buf.WriteByte(' ')
 			st.writeExpr(buf, c.Path)
 		}
+	}
+	buf.WriteByte(')')
+}
+
+// SQLServerPredict is a PREDICT table source. Its WITH schema is kept
+// alongside the call in SQLServerTableSource.
+type SQLServerPredict struct {
+	Model Expression
+	Data  TableReference
+	ONNX  bool
+}
+
+func (p *SQLServerPredict) TokenLiteral() string { return "PREDICT" }
+func (p *SQLServerPredict) Children() []Node {
+	if p.Model != nil {
+		return []Node{p.Model, &p.Data}
+	}
+	return []Node{&p.Data}
+}
+
+// PredictSQL renders the call, with tableSQL used to style the DATA table.
+func (p *SQLServerPredict) PredictSQL(st DDLStyle, tableSQL func(*TableReference) string) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	p.writeSQL(buf, st, tableSQL)
+	return buf.String()
+}
+
+func (p *SQLServerPredict) writeSQL(buf *bytes.Buffer, st DDLStyle, tableSQL func(*TableReference) string) {
+	buf.WriteString(st.kw("PREDICT(MODEL"))
+	buf.WriteString(" = ")
+	st.writeExpr(buf, p.Model)
+	buf.WriteString(st.kw(", DATA"))
+	buf.WriteString(" = ")
+	if tableSQL == nil {
+		writeTableRef(buf, &p.Data)
+	} else {
+		buf.WriteString(tableSQL(&p.Data))
+	}
+	if p.ONNX {
+		buf.WriteString(st.kw(", RUNTIME = ONNX"))
 	}
 	buf.WriteByte(')')
 }

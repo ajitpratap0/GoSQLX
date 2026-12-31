@@ -73,6 +73,7 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"SELECT @a += 1",
 		"SELECT * FROM OPENROWSET(BULK 'https://x/y.csv', FORMAT = 'CSV', PARSER_VERSION = '2.0') WITH (region varchar(100), n int 2) AS r",
 		"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))",
+		"SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -239,6 +240,22 @@ func TestCoverageSQLServerShortestPath(t *testing.T) {
 		!h.Reverse || h.Edge.Name != "e1" || h.To.Alias.Name != "n3" || !m.Patterns[1].EqualLast.Last ||
 		len(m.Children()) != 6 {
 		t.Fatalf("unexpected shortest path: %+v", p)
+	}
+	first := sqlOf(t, s)
+	if again := sqlOf(t, parseOne(t, d, first)); first != again {
+		t.Fatalf("SQL round trip: %q became %q", first, again)
+	}
+}
+
+func TestCoverageSQLServerPredict(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	s := parseOne(t, d, "SELECT * FROM PREDICT(MODEL = (SELECT model FROM dbo.models), DATA = dbo.t AS d, RUNTIME = ONNX) WITH (s float) AS p").(*ast.SelectStatement)
+	r := &s.From[0]
+	x := r.SQLServerSource()
+	if x.Predict.Model == nil || x.Predict.Data.Name != "dbo.t" || x.Predict.Data.Alias != "d" ||
+		!x.Predict.Data.AliasAS || !x.Predict.ONNX || r.Alias != "p" || len(x.Schema) != 1 ||
+		x.Schema[0].Name.Name != "s" || !slices.Contains(r.Children(), ast.Node(x.Predict)) {
+		t.Fatalf("unexpected PREDICT rowset: %+v", x)
 	}
 	first := sqlOf(t, s)
 	if again := sqlOf(t, parseOne(t, d, first)); first != again {

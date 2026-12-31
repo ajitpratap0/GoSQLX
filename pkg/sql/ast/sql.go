@@ -2689,8 +2689,12 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte(')')
 	} else if d.File {
 		writeStringLiteral(buf, t.Name)
-	} else if d.SQLServer != nil && d.SQLServer.Method != nil {
-		writeExpr(buf, d.SQLServer.Method)
+	} else if x := d.SQLServer; x != nil && (x.Method != nil || x.Predict != nil) {
+		if x.Method != nil {
+			writeExpr(buf, x.Method)
+		} else {
+			x.Predict.writeSQL(buf, DDLStyle{}, nil)
+		}
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")

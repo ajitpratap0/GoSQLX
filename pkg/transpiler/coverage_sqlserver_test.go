@@ -39,6 +39,7 @@ func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
 		{"SELECT T.c.query('.') FROM @x.nodes('/Root/row') AS T(c)", "XML nodes()"},
 		{"SELECT * FROM OPENROWSET(BULK 'file.csv', FORMAT = 'CSV') WITH (region varchar(100), n int 2) AS r", "OPENROWSET WITH"},
 		{"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))", "SHORTEST_PATH"},
+		{"SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p", "PREDICT"},
 
 		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
 		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},

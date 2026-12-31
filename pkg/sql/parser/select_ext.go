@@ -1321,6 +1321,10 @@ func (p *Parser) parseApplyFunctionCall(joinType string, ref *ast.TableReference
 		!p.isType(models.TokenTypeLParen) || p.supportsTableFunction() {
 		return nil
 	}
+	if p.dialectTyped == dialect.SQLServer && ref.NameQuote == 0 &&
+		(equalsUpper(ref.Name, "PREDICT") || equalsUpper(ref.Name, "OPENROWSET")) {
+		return nil // the following table-function parser owns these rowsets
+	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
 		return err

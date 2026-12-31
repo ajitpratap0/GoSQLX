@@ -1170,6 +1170,8 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 					return "SQL Server table hint " + r.TableHints[0] + " before table alias"
 				case x.Method != nil:
 					return "SQL Server XML nodes() rowset"
+				case x.Predict != nil:
+					return "SQL Server PREDICT"
 				case len(x.Schema) > 0:
 					return "SQL Server OPENROWSET WITH column schema"
 				}

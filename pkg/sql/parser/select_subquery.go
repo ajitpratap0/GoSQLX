@@ -485,6 +485,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}
+	if p.dialectTyped == dialect.SQLServer && ref.NameQuote == 0 && equalsUpper(ref.Name, "PREDICT") && p.wordAt(1) == "MODEL" && p.peekTypeAt(2) == models.TokenTypeEq {
+		return p.parseSQLServerPredict(ref)
+	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
 		return err

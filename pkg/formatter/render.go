@@ -1649,8 +1649,12 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(")")
 	} else if d.File {
 		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
-	} else if d.SQLServer != nil && d.SQLServer.Method != nil {
-		sb.WriteString(f.exprSQL(d.SQLServer.Method))
+	} else if x := d.SQLServer; x != nil && (x.Method != nil || x.Predict != nil) {
+		if x.Method != nil {
+			sb.WriteString(f.exprSQL(x.Method))
+		} else {
+			sb.WriteString(x.Predict.PredictSQL(f.ddlStyle(), func(r *ast.TableReference) string { return tableRefSQL(r, f) }))
+		}
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

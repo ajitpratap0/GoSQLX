@@ -10,6 +10,12 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+// Keep the established single-name d.1 representation. A chain cannot
+// be represented as a qualified name: each dot is a separate selection.
+func (p *Parser) tupleChainAhead() bool {
+	return (strings.Contains(p.peekAt(1).Token.Value, ".") || p.peekTypeAt(2) == models.TokenTypePeriod) && p.isTupleElementAccess()
+}
+
 func (p *Parser) parseClickHouseValueAccess(base ast.Expression) (ast.Expression, error) {
 	if p.peekTypeAt(1) == models.TokenTypeNumber {
 		return p.parseTupleFields(base, true)

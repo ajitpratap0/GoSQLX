@@ -29,7 +29,7 @@ func (p *Parser) clickHouseValueAccess() bool {
 //go:noinline
 func (p *Parser) clickHouseValueAhead() bool {
 	next := p.peekTypeAt(1)
-	return next == models.TokenTypeColon || next == models.TokenTypeCaret || next == models.TokenTypeNumber && p.isTupleElementAccess()
+	return next == models.TokenTypeColon || next == models.TokenTypeCaret || next == models.TokenTypeNumber && p.tupleChainAhead()
 }
 
 // isClickHouseFloatWord reports whether the current token is the float

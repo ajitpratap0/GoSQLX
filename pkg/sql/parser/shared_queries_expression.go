@@ -15,7 +15,7 @@ import (
 func (p *Parser) sharedFieldBase(expr ast.Expression) bool {
 	switch x := expr.(type) {
 	case *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:
-		return p.dialectTyped == dialect.PostgreSQL || p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.ClickHouse
+		return p.dialectTyped.SubscriptField()
 	case *ast.FieldAccessExpression:
 		return p.dialectTyped == dialect.Snowflake
 	case *ast.LiteralValue:

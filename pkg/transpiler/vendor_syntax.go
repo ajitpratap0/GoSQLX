@@ -44,29 +44,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == to {
 		return false
 	}
-	src, dst := dialect.Dialect(from), dialect.Dialect(to)
-	if (src == dialect.SQLite || src == dialect.Snowflake) && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "like") {
-		return true
-	}
-	if src == dialect.Redshift && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array") {
-		return true
-	}
-	if src == dialect.Snowflake && strings.IndexByte(sql, '$') >= 0 && strings.IndexByte(sql, '.') >= 0 {
-		return true
-	}
-	if (src == dialect.PostgreSQL || src == dialect.Snowflake || src == dialect.BigQuery || src == dialect.ClickHouse) && strings.IndexByte(sql, ']') >= 0 && strings.IndexByte(sql, '.') >= 0 {
-		return true
-	}
-	if src.WrappedExists() && (!dst.WrappedExists() || src.WrappedArrayQuery() && !dst.WrappedArrayQuery()) && hasWrappedQuery(sql) {
-		return true
-	}
-	if (src == dialect.Oracle || src == dialect.Snowflake) && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot") {
-		return true
-	}
-	if src.JoinAlias() && !dst.JoinAlias() && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "join") {
-		return true
-	}
-	if src.ODBCEscapes() && !dst.ODBCEscapes() && strings.IndexByte(sql, '{') >= 0 {
+	if sharedSyntaxNeeded(sql, dialect.Dialect(from), dialect.Dialect(to)) {
 		return true
 	}
 	if from != dBigQuery && from != dClickHouse {
@@ -120,7 +98,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcdaox", vendorFirstClickHouse)
+	mark("0123456789nivpcd", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -136,15 +114,13 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.IndexByte(word, '_') > 0 // 1_000
 		}
 		switch len(word) {
-		case 2:
-			return strings.EqualFold(word, "or")
 		case 3:
-			return strings.EqualFold(word, "and") || strings.EqualFold(word, "not") || strings.EqualFold(word, "xor") || strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
+			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
 			// DESC is mostly a sort order: the caller looks at the statement.
 			return strings.EqualFold(word, "view")
 		case 5:
-			return strings.EqualFold(word, "array") || strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
+			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
 			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
 		case 8:
@@ -562,17 +538,111 @@ func (w *hazardWalk) vendorCall(f *ast.FunctionCall) string {
 	return ""
 }
 
-// hasWrappedQuery screens for two opening parentheses, allowing trivia
-// between them. Comments are rare and can simply trigger the full walk.
-func hasWrappedQuery(sql string) bool {
-	for {
-		i := strings.IndexByte(sql, '(')
-		if i < 0 {
+// sharedSyntaxNeeded screens by punctuation first. Looking at the word
+// before an opening parenthesis avoids a second walk for ordinary JOINs
+// with aggregates and for infix AND and OR in ClickHouse.
+func sharedSyntaxNeeded(sql string, from, to dialect.Dialect) bool {
+	switch from {
+	case dialect.SQLServer:
+		return !to.ODBCEscapes() && strings.IndexByte(sql, '{') >= 0
+	case dialect.MySQL, dialect.MariaDB:
+		if !to.ODBCEscapes() && strings.IndexByte(sql, '{') >= 0 {
+			return true
+		}
+		if to.WrappedExists() {
 			return false
 		}
-		sql = strings.TrimLeft(sql[i+1:], " \t\r\n\v\f")
-		if len(sql) > 0 && (sql[0] == '(' || sql[0] == '/' || sql[0] == '-' || sql[0] == '#' || sql[0] >= utf8.RuneSelf) {
+	case dialect.Oracle:
+		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot")
+	case dialect.Redshift:
+		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array")
+	case dialect.Snowflake:
+		if strings.IndexByte(sql, '$') >= 0 && strings.IndexByte(sql, '.') >= 0 {
+			return true
+		}
+		if strings.IndexByte(sql, '(') >= 0 && (containsFold(sql, "like") || containsFold(sql, "pivot")) {
+			return true
+		}
+	case dialect.SQLite:
+		if strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "like") {
+			return true
+		}
+	case dialect.PostgreSQL, dialect.BigQuery, dialect.ClickHouse:
+	default:
+		return false
+	}
+	if from.SubscriptField() && !to.SubscriptField() && strings.IndexByte(sql, ']') >= 0 && strings.IndexByte(sql, '.') >= 0 {
+		return true
+	}
+	alias := from.JoinAlias() && !to.JoinAlias()
+	wrap := from.WrappedExists() && !to.WrappedExists() || from.WrappedArrayQuery() && !to.WrappedArrayQuery()
+	if !alias && !wrap && from != dialect.ClickHouse {
+		return false
+	}
+	for start := 0; start < len(sql); {
+		n := strings.IndexByte(sql[start:], '(')
+		if n < 0 {
+			break
+		}
+		i := start + n
+		start = i + 1
+		if wrap {
+			j := start
+			for j < len(sql) && sql[j] == ' ' {
+				j++
+			}
+			if j < len(sql) && (sql[j] == '(' || sql[j] == '/' || sql[j] == '-' || sql[j] == '#' || sql[j] <= ' ' || sql[j] >= utf8.RuneSelf) {
+				return true
+			}
+		}
+		if !alias && from != dialect.ClickHouse {
+			continue
+		}
+		j := i
+		for j > 0 && sql[j-1] == ' ' {
+			j--
+		}
+		if j == 0 {
+			continue
+		}
+		// Comments and non-ASCII spaces may obscure the preceding word.
+		c := sql[j-1]
+		if c == '/' || c >= '\x80' || c <= ' ' {
+			return true
+		}
+		if alias && (c == ',' || j >= 4 && (strings.EqualFold(sql[j-4:j], "FROM") || strings.EqualFold(sql[j-4:j], "JOIN"))) {
+			return true
+		}
+		if from == dialect.ClickHouse && clickHouseCallBefore(sql[:j]) {
 			return true
 		}
 	}
+	return false
+}
+
+func clickHouseCallBefore(s string) bool {
+	i := len(s)
+	for i > 0 && vendorBytes[s[i-1]]&vendorWordByte != 0 {
+		i--
+	}
+	word := s[i:]
+	switch len(word) {
+	case 2:
+		if !strings.EqualFold(word, "OR") {
+			return false
+		}
+	case 3:
+		if strings.EqualFold(word, "NOT") || strings.EqualFold(word, "XOR") {
+			return true
+		}
+		if !strings.EqualFold(word, "AND") {
+			return false
+		}
+	case 5:
+		return strings.EqualFold(word, "ARRAY")
+	default:
+		return false
+	}
+	// A right parenthesis followed by AND or OR ends the left operand.
+	return !strings.HasSuffix(strings.TrimRight(s[:i], " "), ")")
 }

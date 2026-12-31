@@ -1093,12 +1093,8 @@ func sharedQuerySyntax(n ast.Node, from, to dialect.Dialect) string {
 		if s.Bare && s.AfterPosition() && to != dialect.Snowflake {
 			return "Snowflake positional column field"
 		}
-		if s.AfterSubscript() {
-			switch to {
-			case dialect.PostgreSQL, dialect.Snowflake, dialect.ClickHouse, dialect.BigQuery, dialect.Redshift, dialect.DuckDB:
-			default:
-				return "field after array subscript"
-			}
+		if s.AfterSubscript() && !to.SubscriptField() {
+			return "field after array subscript"
 		}
 	case *ast.TableReference:
 		if s.Pivot != nil && len(s.Pivot.Columns) > 0 {

@@ -44,3 +44,28 @@ func TestSharedQueryAliasTranslation(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedQueryScreen(t *testing.T) {
+	for _, tc := range []struct {
+		d    keywords.SQLDialect
+		sql  string
+		want bool
+	}{
+		{dPostgres, "SELECT count(*) AS n FROM a JOIN b USING (id)", false},
+		{dClickHouse, "SELECT sum(a) FROM t WHERE a AND b IN (1,2) OR (x > 0)", false},
+		{dPostgres, "SELECT * FROM /* comment */ (a JOIN b USING (id)) j", true},
+		{dPostgres, "SELECT * FROM t JOIN (a JOIN b USING (id)) j ON true", true},
+		{dPostgres, "SELECT * FROM t, (a JOIN b USING (id)) j", true},
+		{dClickHouse, "SELECT And (a,b)", true},
+		{dClickHouse, "SELECT Or(a,b)", true},
+		{dClickHouse, "SELECT Not(a)", true},
+		{dClickHouse, "SELECT XOR(a,b)", true},
+		{dClickHouse, "SELECT ARRAY(a,b)", true},
+		{dBigQuery, "SELECT ARRAY( (SELECT 1))", true},
+		{dMySQL, "SELECT EXISTS( /* x */ (SELECT 1))", true},
+	} {
+		if got := vendorSyntaxNeeded(tc.sql, tc.d, dSQLServer); got != tc.want {
+			t.Errorf("%s: screen=%v want %v", tc.sql, got, tc.want)
+		}
+	}
+}

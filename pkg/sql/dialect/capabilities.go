@@ -592,3 +592,12 @@ func (d Dialect) WrappedExists() bool {
 
 // WrappedArrayQuery permits ARRAY((SELECT ...)).
 func (d Dialect) WrappedArrayQuery() bool { return d == BigQuery || d == PostgreSQL || d == DuckDB }
+
+// SubscriptField permits selecting a named field after an array index.
+func (d Dialect) SubscriptField() bool {
+	switch d {
+	case PostgreSQL, Snowflake, ClickHouse, BigQuery, Redshift, DuckDB:
+		return true
+	}
+	return false
+}

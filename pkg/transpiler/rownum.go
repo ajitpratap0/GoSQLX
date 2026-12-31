@@ -244,7 +244,7 @@ func isRownum(e ast.Expression) bool {
 	return id.Table == "" && id.QuoteStyle == 0 && !id.Quoted && strings.EqualFold(id.Name, "ROWNUM")
 }
 
-// decimalInt returns the value of a decimal integer literal.
+// decimalInt returns the value of a decimal integer literal that fits an int.
 func decimalInt(e ast.Expression) (int64, bool) {
 	l, ok := e.(*ast.LiteralValue)
 	if !ok || l == nil || l.Type != "int" {
@@ -259,7 +259,7 @@ func decimalInt(e ast.Expression) (int64, bool) {
 			return 0, false
 		}
 	}
-	n, err := strconv.ParseInt(s, 10, 64)
+	n, err := strconv.ParseInt(s, 10, strconv.IntSize)
 	return n, err == nil
 }
 

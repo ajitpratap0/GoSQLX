@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 )
 
 // --- test fixtures -----------------------------------------------------------
@@ -127,9 +128,14 @@ func TestLoad_Invalid(t *testing.T) {
 }
 
 func TestLoad_UnknownTopLevelField(t *testing.T) {
-	_, err := Load(filepath.Join("testdata", "unknown_field.yml"))
-	if err == nil {
-		t.Fatal("expected error for unknown top-level field, got nil")
+	// The gosqlx command warns about unknown keys of the same file, so this
+	// is a warning here too.
+	cfg, err := Load(filepath.Join("testdata", "unknown_field.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "line 2: field rulez") {
+		t.Errorf("warnings = %q, want one naming rulez and its line", cfg.Warnings)
 	}
 }
 
@@ -431,4 +437,126 @@ func ids(rs []linter.Rule) []string {
 		out = append(out, r.ID())
 	}
 	return out
+}
+
+func parseText(t *testing.T, yml string) *Config {
+	t.Helper()
+	cfg, err := parse([]byte(yml), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestBuiltinRules_ProfileAndEnabled(t *testing.T) {
+	core := rules.DefaultCoreConfig()
+	cfg := parseText(t, "rules:\n  L001: {enabled: false}\n  L011: {enabled: true}\n  L016: {severity: error}\n")
+	if got, want := strings.Join(ids(cfg.BuiltinRules(false, core)), " "), "L002 L003 L004 L005 L010 L006 L008 L009 L007 L011"; got != want {
+		t.Errorf("core = %s, want %s", got, want)
+	}
+	full := cfg.BuiltinRules(true, core)
+	if len(full) != 29 {
+		t.Errorf("full has %d rules, want 29", len(full))
+	}
+	for _, r := range full {
+		if r.ID() == "L016" && r.Severity() != linter.SeverityError {
+			t.Errorf("L016 severity = %s", r.Severity())
+		}
+	}
+	var none *Config
+	if got := len(none.BuiltinRules(false, core)); got != 10 {
+		t.Errorf("nil config runs %d rules, want 10", got)
+	}
+	if got := strings.Join(ids(cfg.Select([]string{"L016", "L001", "X"}, core)), " "); got != "L016 L001" {
+		t.Errorf("Select = %s", got)
+	}
+}
+
+func TestParamsChangeFindings(t *testing.T) {
+	for _, tc := range []struct{ params, sql, rule string }{
+		{"L003: {params: {max_consecutive: 2}}", "SELECT 1;\n\n\nSELECT 2", "L003"},
+		{"L004: {params: {max_depth: 9}}", "SELECT\n" + strings.Repeat(" ", 20) + "1", "L004"},
+		{"L004: {params: {indent_size: 8}}", "SELECT\n" + strings.Repeat(" ", 20) + "1", "L004"},
+		{"L005: {params: {max_length: 120}}", "SELECT '" + strings.Repeat("x", 100) + "'", "L005"},
+		{"L007: {params: {case: lower}}", "SELECT 1", ""},
+		{"L008: {params: {style: leading}}", "SELECT a\n     , b", "L008"},
+	} {
+		has := func(cfg *Config) bool {
+			l := linter.New(cfg.BuiltinRules(false, rules.DefaultCoreConfig())...)
+			for _, v := range l.LintString(tc.sql, "q").Violations {
+				if v.Rule == tc.params[:4] {
+					return true
+				}
+			}
+			return false
+		}
+		// Every case but lower-case keywords is reported by default and not
+		// with the parameter.
+		if before, after := has(nil), has(parseText(t, "rules:\n  "+tc.params)); before == after || before != (tc.rule != "") {
+			t.Errorf("%s: reported %v by default, %v with it", tc.params, before, after)
+		}
+	}
+}
+
+func TestLoad_BadParamsAreErrors(t *testing.T) {
+	for _, p := range []string{
+		"L005: {params: {max_length: wide}}", "L005: {params: {max_length: 0}}",
+		"L007: {params: {case: Upper}}", "L008: {params: {style: 3}}",
+	} {
+		if _, err := parse([]byte("rules:\n  "+p), "x.yml"); err == nil || !strings.Contains(err.Error(), "rules."+p[:4]+".params") {
+			t.Errorf("%s: err = %v, want one naming the rule", p, err)
+		}
+	}
+}
+
+func TestParse_WarnsAboutWhatHasNoEffect(t *testing.T) {
+	cfg := parseText(t, "rules:\n  L005: {params: {max_lenght: 9}}\n  L016: {params: {a: 1}, sev: x}\nformat: {indent: 4}\nvalidate: {dialect: mysql}\n")
+	got := strings.Join(cfg.Warnings, "\n")
+	for _, want := range []string{"sev", `rule L005: unknown parameter "max_lenght" (valid: max_length)`, `rule L016: unknown parameter "a" (valid: none)`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("warnings lack %q:\n%s", want, got)
+		}
+	}
+	if len(cfg.Warnings) != 3 {
+		t.Errorf("%d warnings, want 3:\n%s", len(cfg.Warnings), got)
+	}
+}
+
+func TestShouldIgnore_RelativeToConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &Config{Ignore: []string{"migrations/*.sql"}, Path: filepath.Join(dir, DefaultFilename)}
+	for path, want := range map[string]bool{
+		filepath.Join(dir, "migrations", "a.sql"):       true,
+		filepath.Join(dir, "a.sql"):                     false,
+		filepath.Join(dir, "..", "migrations", "a.sql"): false,
+	} {
+		if got := cfg.ShouldIgnore(path); got != want {
+			t.Errorf("ShouldIgnore(%s) = %v", path, got)
+		}
+	}
+}
+
+func TestFind_Order(t *testing.T) {
+	home, dir, env := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "x.yml")
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv(EnvPath, "")
+	write := func(path string) string {
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	inHome := write(filepath.Join(home, DefaultFilename))
+	if got := Find(dir); got != inHome {
+		t.Errorf("Find = %q, want the home file", got)
+	}
+	inDir := write(filepath.Join(dir, DefaultFilename))
+	if got := Find(dir); got != inDir {
+		t.Errorf("Find = %q, want the project file", got)
+	}
+	t.Setenv(EnvPath, env)
+	if got := Find(dir); got != env {
+		t.Errorf("Find = %q, want the file GOSQLX_CONFIG names", got)
+	}
 }

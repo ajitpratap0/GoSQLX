@@ -169,6 +169,11 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 //
 // Returns the fixed content with consistent space-based indentation, and nil error.
 func (r *MixedIndentationRule) Fix(content string, violations []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *MixedIndentationRule) FixLines(content string, include func(line int) bool) (string, error) {
 	kept, ok := findLiterals(content, nil, r.dialect)
 	if !ok {
 		return content, nil
@@ -179,7 +184,7 @@ func (r *MixedIndentationRule) Fix(content string, violations []linter.Violation
 	for i, line := range lines {
 		lineStart := next
 		next += len(line) + 1
-		if kept.inside(lineStart) {
+		if kept.inside(lineStart) || !include(i+1) {
 			continue
 		}
 		// Replace tabs with 4 spaces in leading whitespace only

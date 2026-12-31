@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -28,6 +29,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -66,6 +68,14 @@ The default core profile checks ten style rules (L001-L010):
 Use --profile full for all 30 rules (L001-L030), including safety,
 performance and naming. Both profiles use --max-length for L005.
 The separate --security scanner is opt-in for either profile.
+
+Lint settings in .gosqlx.yml apply to either profile: rules (enabled, severity
+and params for each rule), ignore (files to skip) and default_severity. A rule
+with "enabled: true" runs even when the profile does not include it.
+
+A comment silences findings: "-- gosqlx:ignore L016" at the end of a line or on
+the line above, "-- gosqlx:ignore-file L016" for the whole file. Without a rule
+ID it silences every rule.
 
 Examples:
   gosqlx lint query.sql                # Lint single file
@@ -126,9 +136,11 @@ func lintRun(cmd *cobra.Command, args []string) error {
 		defer func() { lintDialect = saved }()
 	}
 
+	l := createLinter(cmd, cfg.LintSettings())
+
 	// Handle stdin input
 	if ShouldReadFromStdin(args) {
-		return lintFromStdin(cmd)
+		return lintFromStdin(cmd, l)
 	}
 
 	// Validate that we have file arguments if not using stdin
@@ -139,11 +151,9 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	// If single argument that looks like inline SQL (not a file), lint it directly
 	if len(args) == 1 {
 		if _, statErr := os.Stat(args[0]); statErr != nil && looksLikeSQL(args[0]) {
-			return lintInlineSQL(cmd, args[0])
+			return lintInlineSQL(cmd, l, args[0])
 		}
 	}
-
-	l := createLinter()
 
 	// Expand quoted globs and directories, then process each file. Files go
 	// through the same access checks (extension, size, regular file) as in
@@ -157,7 +167,14 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	}
 	maxFileSize := cfg.Validation.Security.MaxFileSize
 	var result linter.Result
-	addResult := func(fr linter.FileResult) {
+	ignored := 0
+	lintPath := func(path string, read func(string, int64) ([]byte, error)) {
+		if cfg.LintSettings().ShouldIgnore(path) {
+			ignored++
+			return
+		}
+		content, err := read(path, maxFileSize)
+		fr := lintContent(l, path, content, err)
 		result.Files = append(result.Files, fr)
 		result.TotalFiles++
 		result.TotalViolations += len(fr.Violations)
@@ -173,14 +190,12 @@ func lintRun(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				for _, file := range files {
-					content, err := validate.ReadFileLimit(file, maxFileSize)
-					addResult(lintContent(l, file, content, err))
+					lintPath(file, validate.ReadFileLimit)
 				}
 				continue
 			}
 		}
-		content, err := validate.ReadInputFile(path, maxFileSize)
-		addResult(lintContent(l, path, content, err))
+		lintPath(path, validate.ReadInputFile)
 	}
 
 	// Use a buffer to capture output when writing to file
@@ -193,6 +208,9 @@ func lintRun(cmd *cobra.Command, args []string) error {
 	// Display results
 	output := linter.FormatResult(result)
 	fmt.Fprint(outWriter, output)
+	if ignored > 0 {
+		fmt.Fprintf(outWriter, "Skipped by the ignore setting: %d file(s)\n", ignored)
+	}
 
 	// Apply auto-fix if requested
 	if lintAutoFix && result.TotalViolations > 0 {
@@ -212,7 +230,7 @@ func lintRun(cmd *cobra.Command, args []string) error {
 				continue
 			}
 
-			fixed := applyLintFixes(l, string(content), fileResult.Violations)
+			fixed := applyLintFixes(cmd, l, string(content), fileResult.Filename)
 			if fixed != string(content) {
 				// Get original file permissions
 				fileInfo, statErr := os.Stat(fileResult.Filename)
@@ -343,7 +361,7 @@ func lintContent(l *linter.Linter, path string, content []byte, readErr error) l
 }
 
 // lintFromStdin handles linting from stdin input
-func lintFromStdin(cmd *cobra.Command) error {
+func lintFromStdin(cmd *cobra.Command, l *linter.Linter) error {
 	// Read from stdin
 	content, err := ReadFromStdin()
 	if err != nil {
@@ -354,9 +372,6 @@ func lintFromStdin(cmd *cobra.Command) error {
 	if err := ValidateStdinInput(content); err != nil {
 		return fmt.Errorf("stdin validation failed: %w", err)
 	}
-
-	// Create linter
-	l := createLinter()
 
 	// Lint the content
 	result := l.LintString(string(content), "stdin")
@@ -392,7 +407,7 @@ func lintFromStdin(cmd *cobra.Command) error {
 	// in the fixed text.
 	if lintAutoFix {
 		fmt.Fprintln(outWriter, "\nAuto-fixed output:")
-		fixed := applyLintFixes(l, string(content), result.Violations)
+		fixed := applyLintFixes(cmd, l, string(content), "stdin")
 		fmt.Fprintln(outWriter, fixed)
 		if fixed != string(content) {
 			result = l.LintString(fixed, "stdin")
@@ -404,22 +419,14 @@ func lintFromStdin(cmd *cobra.Command) error {
 	return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
 }
 
-// Some fixers scan the entire input. Only run them for their own fixable findings.
-func applyLintFixes(l *linter.Linter, sql string, violations []linter.Violation) string {
-	byRule := make(map[string][]linter.Violation)
-	for _, v := range violations {
-		if v.CanAutoFix {
-			byRule[v.Rule] = append(byRule[v.Rule], v)
-		}
+// applyLintFixes returns sql with the auto-fixable findings corrected. A rule
+// that fails is reported and leaves the text to the other rules.
+func applyLintFixes(cmd *cobra.Command, l *linter.Linter, sql, name string) string {
+	fixed, err := l.Fix(sql)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Error fixing %s: %v\n", name, err)
 	}
-	for _, rule := range l.Rules() {
-		if findings := byRule[rule.ID()]; len(findings) > 0 && rule.CanAutoFix() {
-			if fixed, err := rule.Fix(sql, findings); err == nil {
-				sql = fixed
-			}
-		}
-	}
-	return sql
+	return fixed
 }
 
 // finishLintText completes a lint of SQL given as text (stdin or inline):
@@ -442,8 +449,7 @@ func finishLintText(cmd *cobra.Command, buf *bytes.Buffer, w io.Writer, sql, nam
 }
 
 // lintInlineSQL lints inline SQL passed as a command argument
-func lintInlineSQL(cmd *cobra.Command, sql string) error {
-	l := createLinter()
+func lintInlineSQL(cmd *cobra.Command, l *linter.Linter, sql string) error {
 	result := l.LintString(sql, "inline")
 
 	var outputBuf bytes.Buffer
@@ -516,15 +522,18 @@ func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
 	return result.TotalCount
 }
 
-// createLinter applies the same line limit and dialect to either profile.
-func createLinter() *linter.Linter {
-	cfg := rules.DefaultCoreConfig()
-	cfg.MaxLineLength = lintMaxLength
-	build := rules.CoreRules
-	if lintProfile == "full" {
-		build = rules.FullRules
+// createLinter builds the rules of the chosen profile with the lint settings of
+// .gosqlx.yml. An explicit --max-length overrides the file's max_length.
+func createLinter(cmd *cobra.Command, settings *lintconfig.Config) *linter.Linter {
+	core := rules.DefaultCoreConfig()
+	core.MaxLineLength = lintMaxLength
+	if entry := settings.Rules["L005"]; cmd.Flags().Changed("max-length") && entry.Params != nil {
+		entry.Params = maps.Clone(entry.Params)
+		delete(entry.Params, "max_length")
+		settings.Rules = maps.Clone(settings.Rules)
+		settings.Rules["L005"] = entry
 	}
-	l := linter.New(build(cfg)...)
+	l := linter.New(settings.BuiltinRules(lintProfile == "full", core)...)
 	if lintDialect != "" {
 		l.SetDialect(sqlkeywords.SQLDialect(lintDialect))
 	}

@@ -972,12 +972,15 @@ type IndexColumn struct {
 	// double-quoted identifier (COLLATE "C"); it is re-quoted on output
 	// because PostgreSQL folds a bare C to c.
 	CollateQuoted bool
-	Direction     string // ASC, DESC
-	NullsLast     bool
+	// PrefixLength is the number of leading characters or bytes indexed
+	// by a MySQL or MariaDB key part. Zero means the entire column.
+	PrefixLength uint32
+	Direction    string // ASC, DESC
+	NullsLast    bool
 	// NullsFirst is NULLS FIRST.
 	NullsFirst bool
 	// Expr is the indexed expression when it is not a plain column
-	// (lower(email), (a + b), email(10)); it is written instead of Column.
+	// (lower(email), (a + b)); it is written instead of Column.
 	Expr Expression
 	// OpClass is the PostgreSQL operator class (jsonb_path_ops).
 	OpClass string

@@ -974,6 +974,11 @@ func writeIndexColumn(buf *bytes.Buffer, col *IndexColumn, st DDLStyle) {
 		}
 	} else {
 		writeTableAliasQ(buf, col.Column, st.nq(col.ColumnQuote))
+		if col.PrefixLength != 0 {
+			buf.WriteByte('(')
+			writeInt(buf, int64(col.PrefixLength))
+			buf.WriteByte(')')
+		}
 	}
 	if col.Collate != "" {
 		buf.WriteByte(' ')

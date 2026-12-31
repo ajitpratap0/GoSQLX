@@ -64,3 +64,12 @@ func TestOperatorBindingTuple(t *testing.T) {
 	bindingRefusal(t, dClickHouse, "SELECT p.1.2 FROM t", "tuple field .1")
 	bindingRefusal(t, dClickHouse, "SELECT a[1].1 FROM t", "tuple field .1")
 }
+
+func TestOperatorBindingIndex(t *testing.T) {
+	const sql = "CREATE INDEX i ON t (email(4))"
+	for _, d := range []keywords.SQLDialect{dMySQL, dMariaDB} {
+		bindingRefusal(t, d, sql, "index column prefix length")
+	}
+	bindingOutput(t, dMySQL, dMariaDB, sql, sql)
+	bindingOutput(t, dMariaDB, dMySQL, sql, sql)
+}

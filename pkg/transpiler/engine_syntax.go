@@ -1077,6 +1077,10 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // portable expressions. Check them before variable and parameter rewrites.
 func bindingSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch x := n.(type) {
+	case *ast.IndexColumn:
+		if x.PrefixLength != 0 && !mysqlFamily(to) {
+			return "index column prefix length"
+		}
 	case *ast.TableReference:
 		if x.Modifiers != nil && x.Modifiers.Subpartition && to != dOracle {
 			return "Oracle SUBPARTITION"

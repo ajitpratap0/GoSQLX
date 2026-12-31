@@ -40,6 +40,9 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if mysqlFamily(from) && !mysqlFamily(to) {
+		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "index")
+	}
 	if from == dOracle && from != to {
 		return containsFold(sql, "modify") || containsFold(sql, "returning") || containsFold(sql, "subpartition")
 	}

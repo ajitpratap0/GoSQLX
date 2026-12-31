@@ -213,3 +213,21 @@ func TestOperatorBindingCommaJoin(t *testing.T) {
 		t.Fatalf("%+v", s.Joins)
 	}
 }
+
+func TestOperatorBindingIndex(t *testing.T) {
+	const sql = "CREATE INDEX i ON t (email(4))"
+	for _, d := range []keywords.SQLDialect{"mysql", "mariadb"} {
+		s := bindingStatement(t, d, sql).(*ast.CreateIndexStatement)
+		c := s.Columns[0]
+		if c.Column != "email" || c.PrefixLength != 4 || c.Expr != nil || s.SQL() != sql {
+			t.Fatalf("%s: %+v", s.SQL(), c)
+		}
+		bindingReject(t, d, "CREATE INDEX i ON t (email(0))")
+	}
+	for _, d := range []keywords.SQLDialect{"postgresql", "sqlite", "oracle"} {
+		c := bindingStatement(t, d, sql).(*ast.CreateIndexStatement).Columns[0]
+		if _, ok := c.Expr.(*ast.FunctionCall); !ok || c.PrefixLength != 0 {
+			t.Fatalf("%s: %+v", d, c)
+		}
+	}
+}

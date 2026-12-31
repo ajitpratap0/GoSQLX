@@ -257,7 +257,11 @@ func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.Ta
 // expression, then [COLLATE c] [opclass] [ASC | DESC] [NULLS FIRST | LAST].
 func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 	col := ast.IndexColumn{}
-	if p.isIdentifier() && p.isIndexElementEnd(1) {
+	if p.startsPrefixLength() {
+		if err := p.parseIndexPrefix(&col); err != nil {
+			return col, err
+		}
+	} else if p.isIdentifier() && p.isIndexElementEnd(1) {
 		col.Column = p.currentToken.Token.Value
 		col.ColumnQuote = p.aliasNameQuote()
 		p.advance()

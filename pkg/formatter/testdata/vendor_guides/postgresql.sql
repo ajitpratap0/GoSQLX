@@ -190,3 +190,4 @@ SELECT a ~~* 'y', a !~~ b, a !~~* b FROM t
 SELECT p ?-| q, p ?|| q, p ?# q FROM t
 SELECT "normalize"(a), "left"(a, 1) FROM t
 SELECT "greatest"(a, b), "nullif"(a, b), "xmlconcat"(a) FROM t
+SELECT "overlay"(a), "xmlparse"(a), "treat"(a), "position"(a), "out"(a), "none"(a) FROM t

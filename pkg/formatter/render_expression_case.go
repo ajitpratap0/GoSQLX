@@ -393,9 +393,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Ilike = c.expr(v.Ilike)
 		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
+		copy.ExcludeMarks = nil
 		copy.Exclude = make([]string, len(v.Exclude))
 		for i, name := range v.Exclude {
-			copy.Exclude[i] = c.slot(ast.QuoteQualifiedName(name))
+			q, d := v.ExcludeNameMarks(i)
+			copy.Exclude[i] = c.slot(ast.QuoteQualifiedNameDots(name, q, d))
 		}
 		copy.Replace = make([]*ast.AliasedExpression, len(v.Replace))
 		for i, item := range v.Replace {

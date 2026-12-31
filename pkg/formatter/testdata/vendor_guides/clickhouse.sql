@@ -173,3 +173,12 @@ CREATE TABLE t (a UInt8) ENGINE = MergeTree() ORDER BY a
 CREATE TABLE t (a UInt8) ENGINE = Distributed('cluster', currentDatabase(), t, rand())
 CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory
 CREATE TABLE a (x UInt8) ENGINE = MergeTree() ORDER BY x PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE c (x UInt8) ENGINE = Memory
+SELECT * APPLY (sum) EXCEPT (`a.b`, `字段`) FROM t
+SELECT * REPLACE (a + 1 AS `a.b`) EXCEPT (b) FROM t
+CREATE MATERIALIZED VIEW mv ENGINE = ReplicatedMergeTree('/a/' || currentDatabase(), 'r') ORDER BY a AS SELECT a FROM t
+DROP TABLE a PARALLEL WITH DROP TABLE b
+CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TEMPORARY TABLE b (x UInt8) ENGINE = Memory
+SELECT * FROM x AS ASOF CROSS JOIN y AS GLOBAL
+SELECT * FROM t AS settings CROSS JOIN u AS format
+CREATE TABLE t (`projection` UInt8, `index` UInt8, `constraint` UInt8, `primary` Int32) ENGINE = Memory
+CREATE TABLE join_tbl (k UInt64, v String) ENGINE = Join(ANY, LEFT, k)

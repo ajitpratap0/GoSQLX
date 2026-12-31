@@ -105,7 +105,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		if p.isType(models.TokenTypeTable) {
 			show.ShowType = "CREATE TABLE"
 			p.advance() // Consume TABLE
-			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -113,7 +113,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		} else {
 			show.ShowType = "CREATE " + strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
-			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "object name")
 			}
@@ -124,7 +124,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -135,7 +135,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -190,7 +190,7 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 
 	var quote ast.NameQuote
 	var dots ast.NameDots
-	name, err := p.parseUtilityName(&quote, &dots)
+	name, err := p.parseMarkedName(&quote, &dots)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}

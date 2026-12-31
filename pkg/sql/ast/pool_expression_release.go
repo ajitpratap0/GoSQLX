@@ -400,6 +400,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				// even an empty one, denotes a ClickHouse parameter list.
 				args := e.Arguments
 				clear(args)
+				clear(e.Parameters)
 				*e = FunctionCall{Arguments: args[:0]}
 				functionCallPool.Put(e)
 			}
@@ -793,6 +794,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			clear(e.Apply)
 			e.Apply = e.Apply[:0]
 			e.ApplyBare = 0
+			e.ExcludeMarks = nil
 
 		case *LambdaParameter:
 			if e.Name != nil {

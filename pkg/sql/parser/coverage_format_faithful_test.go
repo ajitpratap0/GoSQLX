@@ -29,7 +29,7 @@ func TestFaithfulOperators(t *testing.T) {
 		if !ok || b.Operator != op || !strings.Contains(tree.SQL(), op) {
 			t.Errorf("%s: %#v -> %s", sql, b, tree.SQL())
 		}
-		if op == "~~" || op == "?-" {
+		if op == "~~" || op == "!~~" || op == "?-" {
 			rejectFaithful(t, sql, "mysql", "sqlserver", "clickhouse", "sqlite", "generic")
 		}
 	}
@@ -86,6 +86,8 @@ func TestFaithfulClickHouseExpressions(t *testing.T) {
 			t.Errorf("%s -> %s", query, out)
 		}
 	}
+	rejectFaithful(t, "SELECT * REPLACE (x+1 AS x) EXCEPT (y) FROM t", "bigquery")
+	rejectFaithful(t, "SELECT * REPLACE (x+1 AS x) EXCLUDE (y) FROM t", "snowflake")
 	const modifiers = "SELECT * REPLACE (a + 1 AS a) EXCEPT (b) APPLY (sum) FROM t"
 	tree = parseWith(t, modifiers, "clickhouse")
 	outer := tree.Statements[0].(*ast.SelectStatement).Columns[0].(*ast.StarExpression)
@@ -132,6 +134,7 @@ func TestFaithfulParallelWith(t *testing.T) {
 		t.Error(s.SQL())
 	}
 	rejectFaithful(t, sql, "mysql", "mariadb", "postgresql", "sqlite", "sqlserver", "generic", "oracle")
+	rejectFaithful(t, first+" PARALLEL WITH SELECT 1", "clickhouse")
 	rejectFaithful(t, first+" PARALLEL WITH", "clickhouse")
 	rejectFaithful(t, first+" PARALLEL WITH ; CREATE TABLE b (x UInt8)", "clickhouse")
 }
@@ -169,6 +172,16 @@ func TestFaithfulSRID(t *testing.T) {
 	for _, v := range []string{"0x", "0b2", "0xF;DROP", "2e3", "1.2"} {
 		if ast.ValidSRIDLiteral(v) {
 			t.Errorf("accepted invalid SRID %q", v)
+		}
+	}
+}
+
+func TestFaithfulStarNames(t *testing.T) {
+	const sql = "SELECT * APPLY (sum) EXCEPT (x, `a.b`, `字段`) FROM t"
+	tree := parseWith(t, sql, "clickhouse")
+	for _, out := range formatterOutputs(tree) {
+		if !strings.EqualFold(strings.TrimSuffix(strings.Join(strings.Fields(out), " "), ";"), sql) {
+			t.Errorf("%s -> %s", sql, out)
 		}
 	}
 }

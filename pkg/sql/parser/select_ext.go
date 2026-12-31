@@ -245,7 +245,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	}
 	se := &ast.StarExpression{Star: star}
 	for p.isStarModifierStart() {
-		if p.IsClickHouse() && p.newStarStage(se) {
+		if p.newStarStage(se) {
 			return p.nextStarStage(se)
 		}
 		switch {
@@ -280,11 +280,9 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				}
 			}
 			parenthesized := p.isType(models.TokenTypeLParen)
-			cols, err := p.parseStarColumnList()
-			if err != nil {
+			if err := p.parseStarColumnList(se); err != nil {
 				return nil, err
 			}
-			se.Exclude = append(se.Exclude, cols...)
 			if p.dialect == string(keywords.DialectRedshift) {
 				// The list may be bare (EXCLUDE a, b) and ends the whole
 				// select list.
@@ -293,10 +291,9 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 						return nil, p.expectedError("FROM after the EXCLUDE column list")
 					}
 					p.advance()
-					if cols, err = p.parseStarColumnList(); err != nil {
+					if err := p.parseStarColumnList(se); err != nil {
 						return nil, err
 					}
-					se.Exclude = append(se.Exclude, cols...)
 				}
 			}
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
@@ -384,46 +381,6 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		}
 	}
 	return se, nil
-}
-
-// parseStarColumnList parses "col" or "(col, ...)" after EXCLUDE / EXCEPT.
-func (p *Parser) parseStarColumnList() ([]string, error) {
-	if !p.isType(models.TokenTypeLParen) {
-		if !p.isIdentifier() {
-			return nil, p.expectedError("column name")
-		}
-		name := p.currentToken.Token.Value
-		p.advance()
-		return []string{name}, nil
-	}
-	p.advance() // (
-	var cols []string
-	for {
-		if !p.isIdentifier() && !p.isNonReservedKeyword() {
-			return nil, p.expectedError("column name")
-		}
-		name := p.currentToken.Token.Value
-		p.advance()
-		// Qualified names (t.col) are kept whole.
-		for p.isType(models.TokenTypePeriod) {
-			p.advance()
-			if !p.isIdentifier() && !p.isNonReservedKeyword() {
-				return nil, p.expectedError("column name after .")
-			}
-			name += "." + p.currentToken.Token.Value
-			p.advance()
-		}
-		cols = append(cols, name)
-		if !p.isType(models.TokenTypeComma) {
-			break
-		}
-		p.advance()
-	}
-	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(")")
-	}
-	p.advance()
-	return cols, nil
 }
 
 // supportsSelectInto reports whether SELECT ... INTO is accepted.

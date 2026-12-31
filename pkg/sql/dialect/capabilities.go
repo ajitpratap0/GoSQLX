@@ -196,6 +196,10 @@ func Parse(s string) Dialect {
 // identifier, or the empty string for Unknown.
 func (d Dialect) String() string { return string(d) }
 
+// SupportsParallelWith reports whether independent DDL statements may run
+// as one PARALLEL WITH query. Keep this rare check out of the cached flags.
+func (d Dialect) SupportsParallelWith() bool { return d == ClickHouse }
+
 // IsValid reports whether d is a recognised dialect (not Unknown).
 func (d Dialect) IsValid() bool {
 	switch d {
@@ -224,9 +228,6 @@ type Capabilities struct {
 
 	// SupportsArrayJoin indicates ARRAY JOIN clause support (ClickHouse).
 	SupportsArrayJoin bool
-
-	// SupportsParallelWith allows independent DDL statements joined by PARALLEL WITH.
-	SupportsParallelWith bool
 
 	// SupportsPrewhere indicates PREWHERE clause support (ClickHouse).
 	SupportsPrewhere bool
@@ -474,7 +475,6 @@ func (d Dialect) Capabilities() Capabilities {
 			SupportsTop:                   true, // SELECT TOP n
 			SupportsILike:                 true,
 			SupportsArrayJoin:             true,
-			SupportsParallelWith:          true,
 			SupportsPrewhere:              true,
 			SupportsSample:                true,
 			SupportsLimitOffset:           true,

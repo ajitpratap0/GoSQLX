@@ -48,7 +48,7 @@ func (p *Parser) tableAliasKeepsAS() bool {
 	if p.aliasKeepsAS() {
 		return true
 	}
-	return p.names != namesStable && namequote.TableAliasNeedsAS(p.currentToken.Token.Value, keywords.SQLDialect(p.dialectTyped))
+	return p.names != namesStable && namequote.TableAliasNeedsAS(p.currentToken.Token.Value, keywords.SQLDialect(p.dialectTyped)) && !p.currentNameQuote().HasParts()
 }
 
 // A missing SQL Server catalog or schema has no delimiters. Record the
@@ -63,8 +63,9 @@ func (p *Parser) omittedNamePart(q ast.NameQuote) ast.NameQuote {
 	return 0
 }
 
-// SHOW and DESCRIBE store the name separately from its delimiter marks.
-func (p *Parser) parseUtilityName(quote *ast.NameQuote, dots *ast.NameDots) (string, error) {
+// parseMarkedName reads a qualified name and records the delimiters and
+// interior dots for callers that store its parts in a single string.
+func (p *Parser) parseMarkedName(quote *ast.NameQuote, dots *ast.NameDots) (string, error) {
 	from, noted := p.currentPos, p.hasLostDelimiter
 	name, q, err := p.parseQualifiedNameOpts(false, false, false)
 	*quote = q
@@ -90,15 +91,20 @@ func (p *Parser) newStarStage(s *ast.StarExpression) bool {
 	case p.isUnquotedWord("APPLY"):
 		return len(s.Apply) >= 64 // ApplyBare marks 64 items per node.
 	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
-		return len(s.Apply)+len(s.Replace) > 0
-	case p.isType(models.TokenTypeExcept):
-		return len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
+		return len(s.Rename)+len(s.Apply)+len(s.Replace) > 0
+	case p.isUnquotedWord("RENAME"):
+		return len(s.Rename) > 0
+	case p.isType(models.TokenTypeExcept), p.isType(models.TokenTypeExclude), p.isUnquotedWord("EXCLUDE"):
+		return len(s.Rename) > 0 || len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
 	default:
-		return s.Ilike != nil || len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
+		return s.Ilike != nil || len(s.Rename)+len(s.Apply)+len(s.Replace) > 0 || s.ExcludeKeyword != ""
 	}
 }
 
 func (p *Parser) nextStarStage(star *ast.StarExpression) (ast.Expression, error) {
+	if p.dialectTyped != dialect.ClickHouse {
+		return nil, p.expectedError("wildcard modifiers in dialect order")
+	}
 	err := p.enterRecursion()
 	defer p.leaveRecursion()
 	if err != nil {
@@ -118,7 +124,7 @@ func (p *Parser) parseEngineArguments(opt *ast.TableOption) error {
 		p.names = namesKeepAll
 	}
 	p.advance() // (
-	args, err := p.parseMemberArgs(false)
+	args, err := p.engineArgumentList()
 	p.names = saved
 	if err != nil {
 		return err
@@ -131,23 +137,26 @@ func (p *Parser) parseEngineArguments(opt *ast.TableOption) error {
 }
 
 func (p *Parser) parallelWithAhead() bool {
-	return p.isUnquotedWord("PARALLEL") && p.peekTypeAt(1) == models.TokenTypeWith && p.Capabilities().SupportsParallelWith
+	return p.isUnquotedWord("PARALLEL") && p.peekTypeAt(1) == models.TokenTypeWith
 }
 
 // parseParallelWith runs at script level, so a semicolon always ends the
 // group and additional branches don't recurse through the statement parser.
 func (p *Parser) parseParallelWith(first ast.Statement) (ast.Statement, error) {
 	s := &ast.ParallelWithStatement{Statements: []ast.Statement{first}}
-	for p.parallelWithAhead() {
-		if _, ok := s.Statements[len(s.Statements)-1].(*ast.CreateTableStatement); !ok {
+	for {
+		if !parallelDDL(s.Statements[len(s.Statements)-1]) {
 			p.releaseStatements(s.Statements)
-			return nil, p.expectedError("CREATE TABLE before PARALLEL WITH")
+			return nil, p.expectedError("DDL statement in PARALLEL WITH")
+		}
+		if !p.parallelWithAhead() {
+			break
 		}
 		p.advance()
 		p.advance()
-		if !p.isType(models.TokenTypeCreate) || p.peekTypeAt(1) != models.TokenTypeTable {
+		if p.atEnd() || p.isType(models.TokenTypeSemicolon) {
 			p.releaseStatements(s.Statements)
-			return nil, p.expectedError("CREATE TABLE after PARALLEL WITH")
+			return nil, p.expectedError("DDL statement after PARALLEL WITH")
 		}
 		next, err := p.parseStatement()
 		if err != nil {
@@ -157,4 +166,81 @@ func (p *Parser) parseParallelWith(first ast.Statement) (ast.Statement, error) {
 		s.Statements = append(s.Statements, next)
 	}
 	return s, nil
+}
+
+// parseStarColumnList reads col or (col, ...) after EXCLUDE / EXCEPT.
+// A delimited part can itself contain dots, including in a qualified name.
+func (p *Parser) parseStarColumnList(s *ast.StarExpression) error {
+	paren := p.matchType(models.TokenTypeLParen)
+	for {
+		if !paren && !p.isIdentifier() {
+			return p.expectedError("column name")
+		}
+		var q ast.NameQuote
+		var dots ast.NameDots
+		n, err := p.parseMarkedName(&q, &dots)
+		if err != nil {
+			return err
+		}
+		if q != 0 || dots != 0 {
+			if s.ExcludeMarks == nil {
+				s.ExcludeMarks = &ast.StarExcludeMarks{}
+			}
+			m := s.ExcludeMarks
+			m.Quotes = nameQuoteList(m.Quotes, len(s.Exclude), q)
+			if dots != 0 {
+				for len(m.Dots) < len(s.Exclude) {
+					m.Dots = append(m.Dots, 0)
+				}
+				m.Dots = append(m.Dots, dots)
+			}
+		}
+		s.Exclude = append(s.Exclude, n)
+		if !paren {
+			return nil
+		}
+		if !p.matchType(models.TokenTypeComma) {
+			break
+		}
+	}
+	if !p.matchType(models.TokenTypeRParen) {
+		return p.expectedError(")")
+	}
+	return nil
+}
+
+// Limit branches to typed ClickHouse DDL. A statement producing a result
+// set must not be absorbed into a DDL group.
+func parallelDDL(stmt ast.Statement) bool {
+	switch stmt.(type) {
+	case *ast.CreateTableStatement, *ast.CreateViewStatement, *ast.CreateMaterializedViewStatement,
+		*ast.DropStatement, *ast.TruncateStatement, *ast.AlterStatement:
+		return true
+	}
+	return false
+}
+
+// Engine arguments can also be unquoted mode words, as in Join(ANY, LEFT, k).
+// A word used in an expression still goes through the expression parser.
+func (p *Parser) engineArgumentList() ([]ast.Expression, error) {
+	if p.isType(models.TokenTypeRParen) {
+		return nil, nil
+	}
+	var args []ast.Expression
+	for {
+		if (p.peekTypeAt(1) == models.TokenTypeComma || p.peekTypeAt(1) == models.TokenTypeRParen) &&
+			p.isAnyType(models.TokenTypeAny, models.TokenTypeAll, models.TokenTypeLeft, models.TokenTypeRight, models.TokenTypeFull, models.TokenTypeInner) {
+			args = append(args, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: p.currentLocation()})
+			p.advance()
+		} else {
+			arg, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, arg)
+		}
+		if !p.matchType(models.TokenTypeComma) {
+			return args, nil
+		}
+	}
 }

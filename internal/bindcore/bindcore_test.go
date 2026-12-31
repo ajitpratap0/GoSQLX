@@ -71,6 +71,20 @@ func TestLineage(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Lineage =\n%+v\nwant\n%+v", got, want)
 	}
+	for _, sql := range []string{
+		"WITH u AS (SELECT name AS n FROM users) SELECT n FROM u",
+		"SELECT n FROM (SELECT name FROM users) AS d(n)",
+		"SELECT upper(name) FROM users WHERE id > 1",
+	} {
+		got, err := Lineage(sql, ddl, "")
+		if err != nil || !got.Complete || len(got.Outputs) != 1 ||
+			!reflect.DeepEqual(got.Outputs[0].Inputs, []Column{{Schema: "default", Table: "users", Column: "name"}}) {
+			t.Errorf("%s: %+v, %v", sql, got, err)
+		}
+	}
+	if got, err := Lineage("SELECT * FROM users", ddl, ""); err != nil || len(got.Outputs) != 2 || got.Outputs[1].Name != "name" {
+		t.Errorf("wildcard: %+v, %v", got, err)
+	}
 	if got, err := Lineage("DELETE FROM users", ddl, ""); err != nil || got.Complete || len(got.Issues) == 0 {
 		t.Errorf("DELETE: %+v, %v", got, err)
 	}

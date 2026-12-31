@@ -249,8 +249,10 @@ for column in trace.outputs:
 # total ['default.orders.total']
 ```
 
-`lineage()` can't trace every query. Check `complete`, or `resolved` of an
-output, before you use `inputs`; `issues` says what stopped it.
+`lineage()` follows `WITH` queries, subqueries, `UNION` and wildcards. Columns
+that only choose rows, as in `WHERE` and `ON`, are not listed. It can't trace
+every query, so check `complete`, or `resolved` of an output, before you use
+`inputs`; `issues` says what stopped it.
 
 ### Transpiling
 

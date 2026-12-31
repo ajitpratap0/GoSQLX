@@ -1131,12 +1131,15 @@ def check_schema(
 def lineage(
     sql: str, schema: str, *, dialect: Optional[str] = None
 ) -> LineageResult:
-    """Find the table columns behind each result column of one ``SELECT``.
+    """Find the table columns behind each result column of one query.
+
+    ``WITH`` queries, subqueries, ``UNION`` and wildcards are followed. Columns
+    that only choose rows, as in ``WHERE`` and ``ON``, are not listed.
 
     A column without a schema name belongs to the schema ``"default"``.
 
     Args:
-        sql: One SELECT statement.
+        sql: One query.
         schema: ``CREATE TABLE`` statements, as for :func:`check_schema`.
         dialect: Optional SQL dialect name (see :func:`dialects`).
 

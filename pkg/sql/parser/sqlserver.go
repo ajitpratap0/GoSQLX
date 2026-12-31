@@ -435,6 +435,12 @@ func (p *Parser) parseSQLServerCommand() (ast.Statement, error) {
 		}
 		return nil, nil
 	}
+	if p.isUnquotedWord("BEGIN") && p.conversationTimerHeadAt(p.currentPos) {
+		if !p.IsSQLServer() {
+			return nil, p.expectedError("SQL Server BEGIN CONVERSATION TIMER")
+		}
+		return p.parseSQLServerConversationTimer()
+	}
 	if p.IsSQLServer() {
 		switch {
 		case p.isUnquotedWord("SEND") && p.peekValueIs(1, "ON"):

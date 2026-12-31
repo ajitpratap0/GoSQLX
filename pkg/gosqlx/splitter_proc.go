@@ -643,6 +643,9 @@ func (s *procState) beginIsBlock(src string, j int) bool {
 		"between", "like", "ilike", "then", "when", "else", "collate", "over",
 		"isnull", "notnull", "to", "by":
 		return false
+	case "conversation":
+		w2, _, _ := peekWordWithHash(src, end, hashComments)
+		return !s.tsql || !strings.EqualFold(w2, "timer")
 	case "not":
 		// BEGIN NOT ATOMIC (MariaDB) is a block; BEGIN NOT DEFERRABLE (PG)
 		// is a transaction.

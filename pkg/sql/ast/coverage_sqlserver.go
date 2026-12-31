@@ -274,6 +274,11 @@ func writeSQLServerMask(buf *bytes.Buffer, expr Expression, st DDLStyle) {
 	buf.WriteByte(')')
 }
 
+// SQLServerDropIndexes holds the tables and options for a DROP INDEX list.
+type SQLServerDropIndexes struct {
+	Targets []SQLServerDropIndexTarget
+}
+
 // SQLServerDropIndexTarget supplies the table and options for a DROP INDEX
 // entry. The index names are stored in DropStatement.Names at the same index.
 type SQLServerDropIndexTarget struct {
@@ -287,10 +292,10 @@ func writeSQLServerDropIndexTargets(buf *bytes.Buffer, d *DropStatement, st DDLS
 			buf.WriteString(", ")
 		}
 		writeQualifiedNameDots(buf, name, st.nq(nameQuoteAt(d.NameQuotes, i)), d.NameDots(i))
-		if i >= len(d.SQLServerIndexes) {
+		if i >= len(d.SQLServerIndexes.Targets) {
 			continue
 		}
-		x := &d.SQLServerIndexes[i]
+		x := &d.SQLServerIndexes.Targets[i]
 		if x.Table.Name != "" {
 			buf.WriteString(st.kw(" ON "))
 			writeQualifiedNameDots(buf, x.Table.Name, st.nq(x.Table.Quote), x.Table.NameDots())
@@ -572,4 +577,41 @@ func sqlServerSpatialTessellation(k string) string {
 	default:
 		return ""
 	}
+}
+
+// ConversationTimerStatement starts a SQL Server Service Broker timer.
+type ConversationTimerStatement struct {
+	StmtSpan
+	Conversation Expression
+	Timeout      Expression
+}
+
+func (s *ConversationTimerStatement) statementNode()      {}
+func (s ConversationTimerStatement) TokenLiteral() string { return "BEGIN CONVERSATION TIMER" }
+func (s ConversationTimerStatement) Children() []Node {
+	return nodifyExpressions([]Expression{s.Conversation, s.Timeout})
+}
+
+func (s *ConversationTimerStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }
+
+// RenderSQL writes the timer statement with the caller's formatting style.
+func (s *ConversationTimerStatement) RenderSQL(st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	s.writeTimerSQL(buf, st)
+	return buf.String()
+}
+
+func (s *ConversationTimerStatement) writeSQL(buf *bytes.Buffer) {
+	s.writeTimerSQL(buf, DDLStyle{})
+}
+
+func (s *ConversationTimerStatement) writeTimerSQL(buf *bytes.Buffer, st DDLStyle) {
+	st.writeKw(buf, "BEGIN CONVERSATION TIMER ")
+	buf.WriteByte('(')
+	st.writeExpr(buf, s.Conversation)
+	buf.WriteByte(')')
+	st.writeKw(buf, " TIMEOUT ")
+	buf.WriteString("= ")
+	st.writeExpr(buf, s.Timeout)
 }

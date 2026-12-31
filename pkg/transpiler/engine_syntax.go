@@ -85,19 +85,21 @@ const (
 	engineSQLServerSelectAssignment
 	engineSQLServerGraphMatch
 	engineOutputInto
+	engineConversationTimer
 )
 
 var engineNodes = map[reflect.Type]engineNode{
-	reflect.TypeFor[ast.ColumnConstraint]():          engineColumnConstraint,
-	reflect.TypeFor[ast.TableConstraint]():           engineTableConstraint,
-	reflect.TypeFor[ast.PartitionDefinition]():       enginePartitionDefinition,
-	reflect.TypeFor[ast.InsertStatement]():           engineInsert,
-	reflect.TypeFor[ast.KeywordArgument]():           engineKeywordArgument,
-	reflect.TypeFor[ast.DMLTargetFields]():           engineDMLTarget,
-	reflect.TypeFor[ast.SelectInto]():                engineSelectInto,
-	reflect.TypeFor[ast.SQLServerSelectAssignment](): engineSQLServerSelectAssignment,
-	reflect.TypeFor[ast.SQLServerGraphMatch]():       engineSQLServerGraphMatch,
-	reflect.TypeFor[ast.OutputInto]():                engineOutputInto,
+	reflect.TypeFor[ast.ColumnConstraint]():           engineColumnConstraint,
+	reflect.TypeFor[ast.TableConstraint]():            engineTableConstraint,
+	reflect.TypeFor[ast.PartitionDefinition]():        enginePartitionDefinition,
+	reflect.TypeFor[ast.InsertStatement]():            engineInsert,
+	reflect.TypeFor[ast.KeywordArgument]():            engineKeywordArgument,
+	reflect.TypeFor[ast.DMLTargetFields]():            engineDMLTarget,
+	reflect.TypeFor[ast.SelectInto]():                 engineSelectInto,
+	reflect.TypeFor[ast.SQLServerSelectAssignment]():  engineSQLServerSelectAssignment,
+	reflect.TypeFor[ast.SQLServerGraphMatch]():        engineSQLServerGraphMatch,
+	reflect.TypeFor[ast.OutputInto]():                 engineOutputInto,
+	reflect.TypeFor[ast.ConversationTimerStatement](): engineConversationTimer,
 
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
@@ -1142,8 +1144,8 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			}
 		}
 	case engineDrop:
-		if s := addr[ast.DropStatement](v); s != nil && len(s.SQLServerIndexes) > 0 {
-			for _, index := range s.SQLServerIndexes {
+		if s := addr[ast.DropStatement](v); s != nil && s.SQLServerIndexes != nil {
+			for _, index := range s.SQLServerIndexes.Targets {
 				if len(index.Options) > 0 {
 					return "SQL Server DROP INDEX WITH (" + index.Options[0].Name + ")"
 				}
@@ -1192,6 +1194,8 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 				return "SQL Server SPATIAL INDEX"
 			}
 		}
+	case engineConversationTimer:
+		return "SQL Server BEGIN CONVERSATION TIMER"
 	case engineOutputInto:
 		if o := addr[ast.OutputInto](v); o != nil && o.Following != nil {
 			return "SQL Server OUTPUT INTO followed by OUTPUT"

@@ -23,6 +23,8 @@ import (
 func (p *Parser) parseSQLServerDropIndexes(stmt *ast.DropStatement) error {
 	table := ast.ObjectName{Name: stmt.OnTable, Quote: stmt.OnTableQuote}
 	table.SetNameDots(stmt.OnTableDots())
+	x := &ast.SQLServerDropIndexes{}
+	stmt.SQLServerIndexes = x
 	for {
 		target := ast.SQLServerDropIndexTarget{Table: table}
 		if table.Name != "" && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
@@ -33,7 +35,7 @@ func (p *Parser) parseSQLServerDropIndexes(stmt *ast.DropStatement) error {
 				return err
 			}
 		}
-		stmt.SQLServerIndexes = append(stmt.SQLServerIndexes, target)
+		x.Targets = append(x.Targets, target)
 		if !p.matchType(models.TokenTypeComma) {
 			return nil
 		}

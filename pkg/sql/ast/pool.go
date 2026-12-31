@@ -685,6 +685,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		// Name and Protector are inline identifiers.
 		releaseExpression(s.Owner, mode)
 		releaseExpression(s.Password, mode)
+	case *ConversationTimerStatement:
+		releaseExpression(s.Conversation, mode)
+		releaseExpression(s.Timeout, mode)
 	case *SendStatement:
 		releaseExpression(s.Conversation, mode)
 		releaseExpression(s.MessageType, mode)
@@ -954,10 +957,12 @@ func releaseDropStatement(stmt *DropStatement, mode releaseMode) {
 	if stmt == nil {
 		return
 	}
-	for _, target := range stmt.SQLServerIndexes {
-		for _, opt := range target.Options {
-			if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
-				releaseExpression(opt.Placement.PartitionColumn, mode)
+	if x := stmt.SQLServerIndexes; x != nil {
+		for _, target := range x.Targets {
+			for _, opt := range target.Options {
+				if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
+					releaseExpression(opt.Placement.PartitionColumn, mode)
+				}
 			}
 		}
 	}

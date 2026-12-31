@@ -335,6 +335,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderStyled(v, opts)
 	case *ast.ReceiveStatement:
 		return renderStyled(v, opts)
+	case *ast.ConversationTimerStatement:
+		return renderStyled(v, opts)
 	case *ast.CopyIntoStatement:
 		return renderStyled(v, opts)
 	case *ast.CreateTriggerStatement:

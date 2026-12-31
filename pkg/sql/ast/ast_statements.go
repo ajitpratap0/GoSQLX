@@ -1097,9 +1097,12 @@ type DropStatement struct {
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
 func (d DropStatement) Children() []Node {
+	if d.SQLServerIndexes == nil {
+		return nil
+	}
 	var out []Node
-	for i := range d.SQLServerIndexes {
-		x := &d.SQLServerIndexes[i]
+	for i := range d.SQLServerIndexes.Targets {
+		x := &d.SQLServerIndexes.Targets[i]
 		if x.Table.Name != "" {
 			out = append(out, &x.Table)
 		}

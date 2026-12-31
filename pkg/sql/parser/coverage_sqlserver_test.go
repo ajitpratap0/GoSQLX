@@ -77,6 +77,7 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"DELETE t OUTPUT deleted.a INTO @x (a) OUTPUT deleted.b",
 		"CREATE PRIMARY XML INDEX px ON t (x)",
 		"CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (0, 0, 500, 200))",
+		"BEGIN CONVERSATION TIMER (@h) TIMEOUT = 120",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -165,9 +166,9 @@ func TestCoverageSQLServerAlterAndDropOptions(t *testing.T) {
 		t.Fatalf("unexpected ADD COLUMN definition: %+v", def.ColumnDef)
 	}
 	drop := parseOne(t, d, "DROP INDEX IF EXISTS i ON t WITH (ONLINE = ON, MOVE TO ps(c)), j ON dbo.u").(*ast.DropStatement)
-	if !drop.IfExists || !slices.Equal(drop.Names, []string{"i", "j"}) || len(drop.SQLServerIndexes) != 2 ||
-		len(drop.SQLServerIndexes[0].Options) != 2 || drop.SQLServerIndexes[0].Options[1].Placement.PartitionColumn.Name != "c" ||
-		drop.SQLServerIndexes[1].Table.Name != "dbo.u" {
+	if !drop.IfExists || !slices.Equal(drop.Names, []string{"i", "j"}) || len(drop.SQLServerIndexes.Targets) != 2 ||
+		len(drop.SQLServerIndexes.Targets[0].Options) != 2 || drop.SQLServerIndexes.Targets[0].Options[1].Placement.PartitionColumn.Name != "c" ||
+		drop.SQLServerIndexes.Targets[1].Table.Name != "dbo.u" {
 		t.Fatalf("unexpected DROP INDEX targets: %+v", drop.SQLServerIndexes)
 	}
 	if first := sqlOf(t, drop); sqlOf(t, parseOne(t, d, first)) != first {
@@ -299,5 +300,26 @@ func TestCoverageSQLServerSpecialIndexes(t *testing.T) {
 		if again := sqlOf(t, parseOne(t, d, first)); first != again {
 			t.Fatalf("SQL round trip: %q became %q", first, again)
 		}
+	}
+}
+
+func TestCoverageSQLServerConversationTimer(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	const sql = "BEGIN CONVERSATION TIMER (@conversation) TIMEOUT = @seconds"
+	timer := parseOne(t, d, sql).(*ast.ConversationTimerStatement)
+	if timer.Conversation.TokenLiteral() != "@conversation" || timer.Timeout.TokenLiteral() != "@seconds" ||
+		len(timer.Children()) != 2 || sqlOf(t, timer) != sql {
+		t.Fatalf("unexpected conversation timer: %+v", timer)
+	}
+	if parts := gosqlx.SplitStatements(sql+"; SELECT 1;", string(d)); len(parts) != 2 {
+		t.Fatalf("timer swallowed the following statement: %v", parts)
+	}
+	tree, err := gosqlx.ParseWithDialect("BEGIN\n"+sql+";\nSELECT 1;\nEND;", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ast.ReleaseAST(tree)
+	if len(tree.Statements) != 1 || len(tree.UncheckedStatements()) != 0 {
+		t.Fatalf("timer block was not fully parsed: %+v", tree)
 	}
 }

@@ -315,7 +315,7 @@ type DropExtras struct {
 	OnTableQuote NameQuote
 	onTableDots  NameDots
 	// SQLServerIndexes supplies per-index options for DROP INDEX.
-	SQLServerIndexes []SQLServerDropIndexTarget
+	SQLServerIndexes *SQLServerDropIndexes
 	// OnCluster is the ClickHouse ON CLUSTER name.
 	OnCluster string
 	// Purge is Oracle PURGE.

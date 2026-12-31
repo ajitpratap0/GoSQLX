@@ -1236,7 +1236,7 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}
-	if len(d.SQLServerIndexes) > 0 {
+	if d.SQLServerIndexes != nil {
 		writeSQLServerDropIndexTargets(buf, d, st)
 		return
 	}

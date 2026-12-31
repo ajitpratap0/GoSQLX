@@ -162,7 +162,7 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 		return arg, nil
 	}
 	if p.isWord("FORMAT") && p.jsonFormatAllowed(funcName) {
-		return p.jsonArgumentFormat(funcName,arg)
+		return p.jsonArgumentFormat(funcName, arg)
 	}
 	if p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 		// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
@@ -250,7 +250,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
-			item.ExplicitAsc = p.duckDB()
+			item.ExplicitAsc = p.duckDB() || equalsUpper(funcName, "JSON_ARRAYAGG")
 			p.advance() // Consume ASC
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false

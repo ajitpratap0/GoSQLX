@@ -84,6 +84,7 @@ var aliasCheckTypes = []any{
 	(*ClauseArgument)(nil),
 	(*JSONBehavior)(nil),
 	(*JSONFormat)(nil),
+	(*JSONClauses)(nil),
 	(*JSONTable)(nil),
 	(*JSONTableColumn)(nil),
 	(*LogErrorsClause)(nil),

@@ -112,25 +112,25 @@ type FunctionExtras struct {
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
 	Approximate bool
 	LimitComma  bool // MariaDB aggregate LIMIT offset, count
-	JSONClauses
-	// TypeArgs is the BigQuery type argument list written between a
-	// constructor's name and its arguments, STRUCT<x INT64, y STRING>(1, 'a'),
-	// from "<" to the closing ">". Empty when absent.
-	TypeArgs string
 	// BareName writes Name as is, without quoting it when it is a reserved
 	// word: the BigQuery subscript index arr[OFFSET(i)] names OFFSET, which
 	// no other position accepts unquoted.
 	BareName bool
-	// NullsInside is the BigQuery IGNORE NULLS / RESPECT NULLS written inside
-	// an aggregate's parentheses, after the arguments:
-	// ARRAY_AGG(x IGNORE NULLS). Other values are not written.
-	NullsInside string
 	// NullsAfterOrder marks a NullsInside written after the ORDER BY of the
 	// call, its place in DuckDB: first(x ORDER BY y IGNORE NULLS).
 	NullsAfterOrder bool
 	// FilterBare marks a Filter written without WHERE, as DuckDB allows:
 	// count(*) FILTER (a > 1).
 	FilterBare bool
+	JSONClauses
+	// TypeArgs is the BigQuery type argument list written between a
+	// constructor's name and its arguments, STRUCT<x INT64, y STRING>(1, 'a'),
+	// from "<" to the closing ">". Empty when absent.
+	TypeArgs string
+	// NullsInside is the BigQuery IGNORE NULLS / RESPECT NULLS written inside
+	// an aggregate's parentheses, after the arguments:
+	// ARRAY_AGG(x IGNORE NULLS). Other values are not written.
+	NullsInside string
 	// HavingKind (MAX or MIN) and Having are the BigQuery
 	// ANY_VALUE(x HAVING MAX y) clause; Having is nil when absent.
 	HavingKind string

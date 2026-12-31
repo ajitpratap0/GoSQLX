@@ -95,14 +95,10 @@ func (p *Parser) jsonFormatAllowed(name string) bool {
 	return p.dialectTyped.SupportsJSONPassing() && jsonFunctionArgs(name) && !equalsUpper(name, "JSON_TRANSFORM") && (!equalsUpper(name, "JSON") || p.IsPostgreSQL())
 }
 
-func (p *Parser) parseJSONFormat(value ast.Expression) (ast.Expression, error) {
+func (p *Parser) parseJSONFormat(value ast.Expression) (*ast.JSONFormat, error) {
 	pos := p.currentLocation()
 	if !p.takeWords("FORMAT", "JSON") {
 		return nil, p.expectedError("FORMAT JSON")
-	}
-	if entry, ok := value.(*ast.JSONObjectEntry); ok && !p.isWord("ENCODING") {
-		entry.FormatJSON = true
-		return entry, nil
 	}
 	f := &ast.JSONFormat{Value: value, Pos: pos}
 	if p.IsPostgreSQL() && p.takeWords("ENCODING") {
@@ -212,7 +208,10 @@ func (p *Parser) jsonConstructorClauses(name string, f *ast.FunctionCall, c *ast
 func (p *Parser) jsonUnique(c *ast.JSONClauses) bool {
 	pos := p.currentLocation()
 	word := p.wordAt(0)
-	if (word != "WITH" && word != "WITHOUT") || !p.IsPostgreSQL() && p.wordAt(2) != "KEYS" || !p.takeWords(word, "UNIQUE") {
+	if word != "WITH" && word != "WITHOUT" {
+		return false
+	}
+	if !p.IsPostgreSQL() && p.wordAt(2) != "KEYS" || !p.takeWords(word, "UNIQUE") {
 		return false
 	}
 	kw := word + " UNIQUE"
@@ -315,13 +314,14 @@ func (p *Parser) jsonWrapperQuotes(c *ast.JSONClauses) {
 func (p *Parser) jsonBehaviors(name string, c *ast.JSONClauses) error {
 	empty, onError := false, false
 	for {
-		b := &ast.JSONBehavior{Action: p.wordAt(0), Pos: p.currentLocation()}
-		switch b.Action {
+		action := p.wordAt(0)
+		switch action {
 		case "NULL", "ERROR", "DEFAULT", "EMPTY", "TRUE", "FALSE", "UNKNOWN", "ABSENT":
-			p.advance()
 		default:
 			return nil
 		}
+		b := &ast.JSONBehavior{Action: action, Pos: p.currentLocation()}
+		p.advance()
 		if b.Action == "DEFAULT" {
 			v, err := p.parseExpression()
 			if err != nil {
@@ -359,6 +359,8 @@ func (p *Parser) jsonBehaviors(name string, c *ast.JSONClauses) error {
 	}
 }
 
+// jsonActionAllowed checks each behavior against the function (or the
+// corresponding kind of JSON_TABLE column), not just its dialect.
 func (p *Parser) jsonActionAllowed(name string, b *ast.JSONBehavior) bool {
 	if jsonConstructor(name) {
 		return b.Target == "NULL" && (b.Action == "ABSENT" || b.Action == "NULL")
@@ -382,6 +384,18 @@ func (p *Parser) jsonActionAllowed(name string, b *ast.JSONBehavior) bool {
 }
 
 func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expression, error) {
+	if entry, ok := arg.(*ast.JSONObjectEntry); ok {
+		format, err := p.parseJSONFormat(entry.Value)
+		if err != nil {
+			return nil, err
+		}
+		if format.Encoding == "" {
+			entry.FormatJSON = true
+		} else {
+			entry.Value = format
+		}
+		return entry, nil
+	}
 	value, err := p.parseJSONFormat(arg)
 	if err != nil {
 		return nil, err
@@ -392,13 +406,6 @@ func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expres
 			return nil, p.expectedError("comma before JSON path")
 		}
 	case "JSON_OBJECT", "JSON_OBJECTAGG":
-		if entry, ok := arg.(*ast.JSONObjectEntry); ok {
-			if format, ok := value.(*ast.JSONFormat); ok {
-				format.Value = entry.Value
-				entry.Value = format
-			}
-			return entry, nil
-		}
 		return nil, p.expectedError("name/value pair before FORMAT JSON")
 	}
 	return value, nil
@@ -589,4 +596,9 @@ func (p *Parser) openJSONCollation(col *ast.OpenJSONColumn) error {
 	col.CollationQuote = p.currentNameQuote()
 	p.advance()
 	return nil
+}
+
+// Preserve the explicit AS on the PostgreSQL JSON_TABLE row source.
+func (p *Parser) keepJSONAlias(f *ast.FunctionCall) bool {
+	return p.IsPostgreSQL() && equalsUpper(f.Name, "JSON_TABLE")
 }

@@ -29,6 +29,9 @@ type JSONClauses struct {
 	Tail    []Expression
 }
 
+func (*JSONClauses) TokenLiteral() string { return "JSON" }
+func (c *JSONClauses) Children() []Node   { return c.appendChildren(nil) }
+
 func (c *JSONClauses) appendChildren(dst []Node) []Node {
 	return appendExprChildren(appendExprChildren(dst, c.Passing), c.Tail)
 }

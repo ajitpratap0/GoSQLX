@@ -19,7 +19,8 @@ permissions:
 
 concurrency:
   group: engines-${{ github.ref }}
-  cancel-in-progress: true
+  # Not on main: a run started by hand must not cancel the nightly one.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -54,7 +55,7 @@ jobs:
     name: Nightly issue
     needs: check
     # Also when the check could not run: a silent stop would look like a pass.
-    if: always() && github.event_name == 'schedule' && needs.check.result == 'failure'
+    if: always() && github.event_name == 'schedule' && needs.check.result != 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

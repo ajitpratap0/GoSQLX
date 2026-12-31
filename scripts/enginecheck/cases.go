@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-// testCase is one statement of cases/<source>.sql.
+// testCase is one statement of cases/<source>.txt.
 type testCase struct {
 	source string
 	sql    string
@@ -77,12 +77,12 @@ func hasOrderBy(sql string) bool {
 	return false
 }
 
-// loadCases reads cases/<source>.sql: one statement on each line. A line that
+// loadCases reads cases/<source>.txt: one statement on each line. A line that
 // starts with "= " is the PostgreSQL query with the expected rows of the
 // statement above it, "? " the query that reads what that statement wrote, and
-// "-- " a comment.
+// "-- " a comment. The files are not SQL scripts, so they are not named .sql.
 func loadCases(dir string) ([]testCase, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	files, err := filepath.Glob(filepath.Join(dir, "*.txt"))
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +96,7 @@ func loadCases(dir string) ([]testCase, error) {
 		if err != nil {
 			return nil, err
 		}
-		source := strings.TrimSuffix(filepath.Base(file), ".sql")
+		source := strings.TrimSuffix(filepath.Base(file), ".txt")
 		first := len(cases)
 		for n, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)

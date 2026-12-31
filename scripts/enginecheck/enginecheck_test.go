@@ -58,11 +58,11 @@ func TestCoversReportsBothSides(t *testing.T) {
 
 func TestLoadCases(t *testing.T) {
 	for _, tc := range []struct{ name, file, text, want string }{
-		{"valid", "oracle.sql", "-- note\nDELETE FROM t\n= DELETE FROM t\n? SELECT 1\n", ""},
-		{"no expected query", "oracle.sql", "SELECT 1\n", "needs an expected query"},
-		{"check without statement", "mysql.sql", "? SELECT 1\n", "mysql.sql:1: no statement above"},
-		{"duplicate", "mysql.sql", "SELECT 1\nSELECT 1\n", "mysql.sql:2: this statement is already"},
-		{"tab", "mysql.sql", "SELECT\t1\n", "can't contain a tab"},
+		{"valid", "oracle.txt", "-- note\nDELETE FROM t\n= DELETE FROM t\n? SELECT 1\n", ""},
+		{"no expected query", "oracle.txt", "SELECT 1\n", "needs an expected query"},
+		{"check without statement", "mysql.txt", "? SELECT 1\n", "mysql.txt:1: no statement above"},
+		{"duplicate", "mysql.txt", "SELECT 1\nSELECT 1\n", "mysql.txt:2: this statement is already"},
+		{"tab", "mysql.txt", "SELECT\t1\n", "can't contain a tab"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

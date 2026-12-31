@@ -4,7 +4,7 @@
 // Command enginecheck runs translated SQL on real databases and compares the
 // rows with those of the original statement.
 //
-// Every statement in cases/<source>.sql runs on its own database, is translated
+// Every statement in cases/<source>.txt runs on its own database, is translated
 // with transpiler.Transpile to each target, and the translation runs there on
 // the same data. Each result is one of:
 //

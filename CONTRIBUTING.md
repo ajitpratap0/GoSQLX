@@ -347,7 +347,7 @@ minute after the images are downloaded.
 
 - The check fails when a result is worse than `scripts/enginecheck/baseline.tsv`.
   From best to worst: `same`, `refused`, `failed`, `different`.
-- When you change `pkg/transpiler`, add a statement to `cases/<source>.sql` and
+- When you change `pkg/transpiler`, add a statement to `cases/<source>.txt` and
   run `task engines:update`. Explain each changed line of the baseline in the PR.
 - SQL Server, Oracle, Snowflake, BigQuery and Redshift do not run here. Their
   statements are sources only, and the line after each (`= `) is a PostgreSQL

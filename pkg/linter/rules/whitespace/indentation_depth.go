@@ -162,3 +162,18 @@ func (r *IndentationDepthRule) Fix(content string, violations []linter.Violation
 	// No auto-fix available for indentation depth
 	return content, nil
 }
+
+// ParamNames implements linter.Configurable.
+func (r *IndentationDepthRule) ParamNames() []string { return []string{"max_depth", "indent_size"} }
+
+// WithParams implements linter.Configurable.
+func (r *IndentationDepthRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.IntParam(params, "max_depth", &c.maxDepth); err != nil {
+		return nil, err
+	}
+	if err := linter.IntParam(params, "indent_size", &c.indentSize); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}

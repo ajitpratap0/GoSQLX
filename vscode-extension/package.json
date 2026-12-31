@@ -133,7 +133,7 @@
           "enum": ["off", "core", "full"],
           "default": "off",
           "scope": "window",
-          "description": "SQL diagnostics for all open documents. Use off for syntax only, core for L001-L010 or full for L001-L030."
+          "description": "SQL diagnostics for all open documents. Use off for syntax only, core for L001-L010 or full for L001-L030. The rules and ignore settings in the workspace's .gosqlx.yml apply."
         },
         "gosqlx.dialect": {
           "type": "string",

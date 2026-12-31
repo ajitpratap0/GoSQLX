@@ -1300,7 +1300,7 @@ fmt.Printf("%d violation(s) across %d file(s)\n", dirResult.TotalViolations, dir
 
 ### Configuration File Support
 
-The `pkg/linter/config` package loads a `.gosqlx.yml` file to enable or disable rules, override severities and ignore files:
+The `pkg/linter/config` package loads the lint settings of a `.gosqlx.yml` file, the ones `gosqlx lint` and the editors use. They enable or disable rules, override severities, set parameters and ignore files:
 
 ```yaml
 # .gosqlx.yml
@@ -1315,7 +1315,7 @@ ignore:
 default_severity: warning
 ```
 
-Apply it to a rule set programmatically:
+Apply it to a rule set programmatically. `cfg.BuiltinRules(true, rules.DefaultCoreConfig())` returns the built-in rules with the settings applied:
 
 ```go
 import (
@@ -1331,7 +1331,7 @@ func LintWithConfig(allRules []linter.Rule) (*linter.Linter, error) {
         return nil, err
     }
 
-    rules := cfg.Apply(allRules) // drops disabled rules, applies severity overrides
+    rules := cfg.Apply(allRules) // drops disabled rules, applies severities and params
     return linter.NewWithIgnore(cfg, rules...), nil
 }
 ```

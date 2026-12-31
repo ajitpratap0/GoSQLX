@@ -132,6 +132,11 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 //
 // Returns the fixed content with all trailing whitespace removed, and nil error.
 func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *TrailingWhitespaceRule) FixLines(content string, include func(line int) bool) (string, error) {
 	kept, ok := findLiterals(content, nil, r.dialect)
 	if !ok {
 		return content, nil
@@ -142,7 +147,7 @@ func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violati
 	for i, line := range lines {
 		lineStart := next
 		next += len(line) + 1
-		if trimmed := strings.TrimRight(line, " \t"); !kept.inside(lineStart + len(trimmed)) {
+		if trimmed := strings.TrimRight(line, " \t"); include(i+1) && !kept.inside(lineStart+len(trimmed)) {
 			lines[i] = trimmed
 		}
 	}

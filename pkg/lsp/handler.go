@@ -161,11 +161,15 @@ type Handler struct {
 //
 // Returns a fully initialized Handler ready to process LSP requests.
 func NewHandler(server *Server) *Handler {
+	files := &lintConfigFiles{warn: func(message string) {
+		server.Logger().Print(message)
+		server.SendNotification("window/showMessage", ShowMessageParams{Type: MessageWarning, Message: message})
+	}}
 	return &Handler{
 		server:         server,
 		keywords:       keywords.New(keywords.DialectGeneric, true),
 		debounceTimers: make(map[string]*time.Timer),
-		settings:       diagnosticSettings{dialect: keywords.DialectGeneric, profile: "off"},
+		settings:       diagnosticSettings{dialect: keywords.DialectGeneric, profile: "off", files: files},
 	}
 }
 
@@ -218,6 +222,8 @@ func (h *Handler) HandleNotification(method string, params json.RawMessage) {
 		h.handleDidSave(params)
 	case "workspace/didChangeConfiguration":
 		h.handleDidChangeConfiguration(params)
+	case "workspace/didChangeWatchedFiles":
+		h.handleDidChangeWatchedFiles(params)
 	}
 }
 
@@ -229,6 +235,7 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	}
 
 	h.server.Logger().Printf("Initialize request from client, rootURI: %s", initParams.RootURI)
+	h.settings.files.setFolders(&initParams)
 	initDialect, dialectErr := dialectFromInitOptions(initParams.InitializationOptions)
 	h.setDialect(initDialect)
 	h.configure("", initParams.InitializationOptions)

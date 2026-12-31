@@ -109,20 +109,19 @@
 //
 //	sql := "select  *  from  users"  // Multiple spaces, lowercase keywords
 //
-//	// Lint to find violations
-//	result := l.LintString(sql, "query.sql")
-//
-//	// Apply auto-fixes for rules that support it
-//	fixedSQL := sql
-//	for _, rule := range l.Rules() {
-//	    if rule.CanAutoFix() {
-//	        violations := filterViolationsByRule(result.Violations, rule.ID())
-//	        if len(violations) > 0 {
-//	            fixedSQL, _ = rule.Fix(fixedSQL, violations)
-//	        }
-//	    }
-//	}
+//	fixedSQL, err := l.Fix(sql)
 //	// Result: "SELECT * FROM users" (uppercase keywords, single spaces)
+//
+// # Ignore Comments
+//
+// A comment silences findings on its line, or on the next line of SQL when it
+// stands alone. Without rule IDs it silences every rule:
+//
+//	SELECT * FROM events; -- gosqlx:ignore L016
+//	-- gosqlx:ignore L016, L024 -- the export needs every column
+//	-- gosqlx:ignore-file L005
+//
+// FileResult.Suppressed counts the silenced findings. Fix leaves them alone.
 //
 // # Custom Rules
 //
@@ -286,24 +285,18 @@
 //	gosqlx lint query.sql
 //
 //	# Lint with auto-fix
-//	gosqlx lint --fix query.sql
+//	gosqlx lint --auto-fix query.sql
 //
 //	# Lint entire directory
 //	gosqlx lint --recursive /path/to/sql/files
 //
-//	# Configure via .gosqlx.yml
-//	linter:
-//	  rules:
-//	    - id: L001
-//	      enabled: true
-//	    - id: L007
-//	      enabled: true
-//	      config:
-//	        case_style: upper
-//	    - id: L005
-//	      enabled: true
-//	      config:
-//	        max_length: 120
+//	# Configure via .gosqlx.yml (see pkg/linter/config)
+//	rules:
+//	  L001:
+//	    enabled: false
+//	  L005:
+//	    params:
+//	      max_length: 120
 //
 // # Performance Characteristics
 //

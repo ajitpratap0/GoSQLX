@@ -54,6 +54,7 @@ format:
 validate:
   dialect: <string>             # SQL dialect
   strict_mode: <bool>           # Enable strict validation
+  params: <bool>                # Read ?, :name, %s and %(name)s in every dialect
   recursive: <bool>             # Recursively process directories
   pattern: <string>             # File pattern for recursive processing
   security:
@@ -101,6 +102,7 @@ GoSQLX searches for configuration files in this order:
 |--------|---------|------|---------|
 | `validate.dialect` | `postgresql` | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse |
 | `validate.strict_mode` | `false` | bool | - |
+| `validate.params` | `false` | bool | - |
 | `validate.recursive` | `false` | bool | - |
 | `validate.pattern` | `*.sql` | string | Any glob pattern |
 | `validate.security.max_file_size` | `10485760` | int | Bytes (10 MiB maximum) |
@@ -191,6 +193,15 @@ Fail (exit 1) when procedural code was accepted but not fully checked, the same 
 ```yaml
 validate:
   strict_mode: true
+```
+
+#### `validate.params`
+
+Read the parameters that applications write in their SQL (`?`, `:name`, `%s`, `%(name)s`) in every dialect and keep them as written. `validate`, `format`, `lint`, `parse`, `analyze` and `watch` apply it; `--params` and `--params=false` override it for one run. See [Application Parameters](CLI_GUIDE.md#application-parameters).
+
+```yaml
+validate:
+  params: true
 ```
 
 #### `validate.recursive`

@@ -95,12 +95,15 @@ type FormatConfig struct {
 // Fields:
 //   - Dialect: SQL dialect for validation (any name from keywords.DialectNames())
 //   - StrictMode: Enable strict validation rules (default: false)
+//   - Params: Read application parameters (?, :name, %s, %(name)s) in every
+//     dialect; every command that parses SQL applies it (default: false)
 //   - Recursive: Recursively process directories (default: false)
 //   - Pattern: File pattern for recursive processing (default: "*.sql")
 //   - Security: Security-related limits (file size, etc.)
 type ValidationConfig struct {
 	Dialect    string         `yaml:"dialect"`
 	StrictMode bool           `yaml:"strict_mode"`
+	Params     bool           `yaml:"params"`
 	Recursive  bool           `yaml:"recursive"`
 	Pattern    string         `yaml:"pattern"`
 	Security   SecurityConfig `yaml:"security"`
@@ -581,6 +584,7 @@ func (c *Config) Merge(other *Config) {
 		c.Validation.Pattern = other.Validation.Pattern
 	}
 	c.Validation.StrictMode = other.Validation.StrictMode
+	c.Validation.Params = other.Validation.Params
 	c.Validation.Recursive = other.Validation.Recursive
 
 	// Output settings

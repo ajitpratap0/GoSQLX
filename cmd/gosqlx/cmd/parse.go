@@ -101,6 +101,9 @@ func parseRun(cmd *cobra.Command, args []string) error {
 		Verbose:    verbose,
 		Dialect:    parseDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create parser with injectable output writers
 	out, finish := outputSink(cmd)
@@ -163,6 +166,9 @@ func parseFromStdin(cmd *cobra.Command) error {
 		Verbose:    verbose,
 		Dialect:    parseDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create parser
 	out, finish := outputSink(cmd)
@@ -193,4 +199,5 @@ func init() {
 	parseCmd.Flags().BoolVar(&parseShowTokens, "tokens", false, "show tokenization output")
 	parseCmd.Flags().BoolVar(&parseTreeView, "tree", false, "show tree visualization")
 	parseCmd.Flags().StringVar(&parseDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(parseCmd)
 }

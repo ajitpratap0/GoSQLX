@@ -26,6 +26,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -589,6 +590,22 @@ type FormatOptions struct {
 	// Line-breaking support is planned for a future release. The value is
 	// still accepted to avoid breaking existing callers that set it.
 	SingleLineLimit int
+
+	// Parameters reads the parameters that applications write (?, :name, %s,
+	// %(name)s) in every dialect and keeps them as they are. See
+	// WithParameters.
+	//
+	// Default: false
+	Parameters bool
+}
+
+// hostSyntax is the notation read besides the dialect.
+func (o FormatOptions) hostSyntax() models.HostSyntax {
+	var h models.HostSyntax
+	if o.Parameters {
+		h |= models.HostParameters
+	}
+	return h
 }
 
 // DefaultFormatOptions returns a FormatOptions value with sensible defaults.
@@ -679,7 +696,7 @@ func formatMasked(sql string, options FormatOptions, dialect keywords.SQLDialect
 	if !masked {
 		return "", false
 	}
-	m, ok := execmask.Mask(sql, dialect)
+	m, ok := execmask.Mask(sql, dialect, options.hostSyntax())
 	if !ok {
 		return "", false
 	}
@@ -702,6 +719,8 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if dialect != "" {
 		tkz.SetDialect(dialect)
 	}
+	host := options.hostSyntax()
+	tkz.SetHostSyntax(host)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -753,6 +772,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		Dialect:          string(dialect),
 		// The SQL was parsed in this dialect: format it as written.
 		SourceDialect: string(dialect),
+		HostSyntax:    host,
 	}
 
 	if len(comments) == 0 {
@@ -762,7 +782,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+		return formatter.RestoreSourceCaseWithSyntax(out, tokens, string(dialect), host), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -785,7 +805,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		stmts[i] = formatter.RestoreUnicodeIdentifiers(parsedAST, i, stmts[i], localOpts.Dialect)
 		stmts[i] = formatter.EnsureStatementTerminator(stmt, stmts[i], localOpts.AddSemicolon)
 	}
-	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
+	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), HostSyntax: host, Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
 		VerbatimLines: astOpts.NewlinePerClause, Source: sql}
 	if options.AddSemicolon {
 		layout.Terminator = "" // non-batch statements already end with ';'
@@ -794,7 +814,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+	return formatter.RestoreSourceCaseWithSyntax(out, tokens, string(dialect), host), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning

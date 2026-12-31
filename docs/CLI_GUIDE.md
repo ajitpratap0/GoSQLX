@@ -21,6 +21,7 @@ The GoSQLX Command Line Interface (CLI) provides high-performance SQL parsing, v
   - [config](#gosqlx-config---configuration-management)
   - [completion](#gosqlx-completion---shell-autocompletion)
 - [Global Flags](#global-flags)
+- [Application Parameters](#application-parameters)
 - [Dialect Names and Aliases](#dialect-names-and-aliases)
 - [Configuration](#configuration)
 - [Input Methods](#input-methods)
@@ -105,6 +106,7 @@ gosqlx validate [file...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse) |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
@@ -241,6 +243,7 @@ gosqlx format [file...] [flags]
 |------|------|---------|-------------|
 | `-i, --in-place` | bool | false | Edit files in place (not supported with stdin) |
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--indent` | int | 2 | Indentation size in spaces (0-8) |
 | `--uppercase` | bool | true | Uppercase SQL keywords |
 | `--no-uppercase` | bool | false | Write all keywords, including keyword operators and built-in function keywords, in lower case (cannot be combined with `--uppercase`) |
@@ -458,6 +461,7 @@ gosqlx parse [file|query] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--ast` | bool | false | Show detailed AST structure |
 | `--tokens` | bool | false | Show tokenization output |
 | `--tree` | bool | false | Show tree visualization |
@@ -538,6 +542,7 @@ gosqlx analyze [file|query] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--security` | bool | false | Focus on security vulnerability analysis |
 | `--performance` | bool | false | Focus on performance optimization analysis |
 | `--complexity` | bool | false | Focus on complexity metrics |
@@ -636,6 +641,7 @@ gosqlx lint [file...] [flags]
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
@@ -1740,6 +1746,7 @@ gosqlx watch [file|dir...] [flags]
 |------|------|---------|-------------|
 | `--mode` | string | validate | `validate` or `format`; any other value is an error |
 | `--dialect` | string | `validate.dialect`, else postgresql | SQL dialect used to parse (and format) files |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--debounce` | int | 300 | Delay in milliseconds before a change event is handled |
 | `--clear` | bool | false | Clear the screen when a change is handled |
 | `--watch-verbose` | bool | false | List the watched files and print watcher errors |
@@ -1897,6 +1904,41 @@ Available for all commands:
 that cannot honour them reject them instead of ignoring them.
 
 ---
+
+## Application Parameters
+
+SQL in application code holds parameters that a driver fills in later. No
+database accepts all of the notations, so by default each dialect reads only its
+own (`?` in MySQL and SQLite, `:name` in Oracle, `$1` everywhere).
+
+`--params` makes `validate`, `format`, `lint`, `parse`, `analyze` and `watch` read
+the common notations in every dialect, next to the dialect's own:
+
+| Notation | Used by |
+|----------|---------|
+| `?`, `?1` | JDBC, ODBC, `database/sql` with MySQL and SQLite, `mysql2` |
+| `:name`, `:1` | SQLAlchemy, JPA, Rails, PDO, Dapper with Oracle |
+| `%s` (also `%b`, `%t`) | psycopg, MySQLdb, PyMySQL |
+| `%(name)s` | psycopg, MySQLdb, PyMySQL |
+
+```bash
+gosqlx format --params --dialect postgresql query.sql
+gosqlx lint --params "SELECT id FROM users WHERE id = %(id)s"
+```
+
+Set `validate.params: true` in `.gosqlx.yml` to make it the default.
+
+- Formatting keeps every parameter as written.
+- A character that already has a meaning where it stands keeps it: `a % b`,
+  `data ? 'key'`, `a[1:n]` and `x::int` read as before.
+- A parameter can stand for a list (`IN %s`, `IN :ids`), for all rows
+  (`VALUES %s`) and for an interval (`INTERVAL %s`).
+- `%%` is the modulo operator, as the drivers that use `%s` require it.
+- A parameter stands for a value. One in the place of a table or column name
+  (`FROM %s`) is still a syntax error.
+
+In Go, use `gosqlx.WithParameters()` with `ParseTree` and `LintWithOptions`, and
+`FormatOptions.Parameters` with `Format` and `FormatWithDialect`.
 
 ## Dialect Names and Aliases
 

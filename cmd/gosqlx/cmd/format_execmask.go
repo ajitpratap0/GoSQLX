@@ -16,7 +16,7 @@ func (f *Formatter) formatMaskedUnit(sql string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	m, ok := execmask.Mask(sql, d)
+	m, ok := execmask.Mask(sql, d, f.Opts.HostSyntax)
 	if !ok {
 		return "", false
 	}

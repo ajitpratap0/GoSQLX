@@ -49,6 +49,8 @@ type FormatterOptions struct {
 	// it is Dialect, the SQL is formatted as written; otherwise it is
 	// rewritten for Dialect.
 	SourceDialect string
+	// HostSyntax is the notation the SQL was tokenized with besides Dialect.
+	HostSyntax models.HostSyntax
 }
 
 // NewSQLFormatter creates a formatter that renders through pkg/formatter with
@@ -79,6 +81,7 @@ func NewSQLFormatter(opts FormatterOptions) *SQLFormatter {
 	style.AddSemicolon = false
 	style.Dialect = opts.Dialect
 	style.SourceDialect = opts.SourceDialect
+	style.HostSyntax = opts.HostSyntax
 	return &SQLFormatter{style: style, compact: opts.Compact}
 }
 
@@ -141,7 +144,7 @@ func (f *SQLFormatter) formatStatements(astObj *ast.AST) ([]string, error) {
 
 func (f *SQLFormatter) layout() pkgformatter.CommentLayout {
 	if f.compact {
-		return pkgformatter.CommentLayout{Terminator: ";", Gap: " ", Dialect: f.style.Dialect}
+		return pkgformatter.CommentLayout{Terminator: ";", Gap: " ", Dialect: f.style.Dialect, HostSyntax: f.style.HostSyntax}
 	}
-	return pkgformatter.CommentLayout{Terminator: ";", Gap: "\n\n", Dialect: f.style.Dialect, VerbatimLines: true}
+	return pkgformatter.CommentLayout{Terminator: ";", Gap: "\n\n", Dialect: f.style.Dialect, HostSyntax: f.style.HostSyntax, VerbatimLines: true}
 }

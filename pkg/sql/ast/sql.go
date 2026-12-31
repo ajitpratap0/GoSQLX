@@ -1226,7 +1226,9 @@ func (i *IntervalExpression) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("INTERVAL ")
 	if i.ValueExpr != nil {
 		writeExpr(buf, i.ValueExpr)
-		writeIntervalUnit(buf, i.Unit)
+		if i.Unit != "" {
+			writeIntervalUnit(buf, i.Unit)
+		}
 		return
 	}
 	writeStringLiteral(buf, i.Value)
@@ -1701,7 +1703,9 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {
 			buf.WriteString(" VALUES ")
-			if i.extrasRO().ValuesRow {
+			if i.extrasRO().ValuesParam && len(i.Values) == 1 {
+				writeExprList(buf, i.Values[0])
+			} else if i.extrasRO().ValuesRow {
 				writeRowConstructorRows(buf, i.Values)
 			} else {
 				writeValueRows(buf, i.Values)

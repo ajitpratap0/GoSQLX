@@ -84,6 +84,10 @@ type ValidationSchema struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
 	} `yaml:"strict_mode"`
+	Params struct {
+		Default bool   `yaml:"default"`
+		Desc    string `yaml:"description"`
+	} `yaml:"params"`
 	Recursive struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
@@ -184,6 +188,13 @@ func GetSchema() *ConfigSchema {
 			}{
 				Default: false,
 				Desc:    "Enable strict validation mode",
+			},
+			Params: struct {
+				Default bool   `yaml:"default"`
+				Desc    string `yaml:"description"`
+			}{
+				Default: false,
+				Desc:    "Read application parameters (?, :name, %s, %(name)s) in every dialect",
 			},
 			Recursive: struct {
 				Default bool   `yaml:"default"`

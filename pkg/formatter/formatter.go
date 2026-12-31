@@ -110,6 +110,9 @@ type Options struct {
 	Uppercase  bool   // uppercase SQL keywords
 	Compact    bool   // single-line output
 	Dialect    string // target SQL dialect (empty = generic)
+	// HostSyntax is read in addition to the dialect: the parameters that
+	// applications write (models.HostParameters). It is written back as it was.
+	HostSyntax models.HostSyntax
 }
 
 // Formatter formats SQL strings.
@@ -151,6 +154,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if useDialect {
 		tkz.SetDialect(dialect)
 	}
+	tkz.SetHostSyntax(f.opts.HostSyntax)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -211,6 +215,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 		style.KeywordCase = ast.KeywordUpper
 	}
 	style.Dialect = f.opts.Dialect
+	style.HostSyntax = f.opts.HostSyntax
 	if useDialect {
 		// The SQL was parsed in this dialect: format it as written.
 		style.SourceDialect = f.opts.Dialect
@@ -220,7 +225,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return RestoreSourceCase(out, tokens, f.opts.Dialect), nil
+	return RestoreSourceCaseWithSyntax(out, tokens, f.opts.Dialect, f.opts.HostSyntax), nil
 }
 
 // formatMasked formats a MySQL/MariaDB script whose statements parse only
@@ -230,7 +235,7 @@ func (f *Formatter) formatMasked(sql string, dialect keywords.SQLDialect, masked
 	if !masked {
 		return "", false
 	}
-	m, ok := execmask.Mask(sql, dialect)
+	m, ok := execmask.Mask(sql, dialect, f.opts.HostSyntax)
 	if !ok {
 		return "", false
 	}

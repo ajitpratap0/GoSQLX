@@ -413,6 +413,17 @@ func (p *Parser) parsePatternMatch(left ast.Expression, operator string, not, al
 	return node, suffixPredicate, nil
 }
 
+// isHostListParam reports whether the current token is an application
+// parameter (models.HostParameters) that its driver can replace by more than
+// one value: %s, %(name)s and :name, but not ? and :1.
+func (p *Parser) isHostListParam() bool {
+	if !p.isType(models.TokenTypePlaceholder) || !p.currentToken.Token.Long {
+		return false
+	}
+	v := p.currentToken.Token.Value
+	return len(v) > 1 && (v[0] == '%' || v[0] == ':' && (v[1] < '0' || v[1] > '9'))
+}
+
 // parseInTail parses the right side of IN once left (and any NOT / GLOBAL)
 // has been consumed. The current token is IN.
 func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.Expression, error) {
@@ -451,6 +462,15 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 				Bare:   true,
 				Pos:    inPos,
 			}, nil
+		}
+		// An application parameter that the driver expands to the whole
+		// list: IN %s with a tuple, IN :ids.
+		if p.isHostListParam() {
+			ref, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
 		}
 		return nil, p.expectedError("(")
 	}

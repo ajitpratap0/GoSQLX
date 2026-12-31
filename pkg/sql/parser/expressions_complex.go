@@ -260,6 +260,8 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	// parsed exactly once so nested INTERVALs stay linear.
 	var value ast.Expression
 	var err error
+	// INTERVAL %s: the driver writes the quoted value, unit included.
+	hostParam := p.isHostListParam()
 	if !isCall && p.intervalAcceptsExpression() {
 		value, err = p.parseAdditiveExpression()
 	} else {
@@ -277,6 +279,9 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 			legacy = sq.SQL() + " " + unit
 		}
 		return &ast.IntervalExpression{Value: legacy, ValueExpr: value, Unit: unit}, nil
+	}
+	if lit, ok := value.(*ast.LiteralValue); ok && hostParam {
+		return &ast.IntervalExpression{Value: fmt.Sprint(lit.Value), ValueExpr: value}, nil
 	}
 	if isCall {
 		fc := &ast.FunctionCall{Name: "INTERVAL", Pos: intervalPos}

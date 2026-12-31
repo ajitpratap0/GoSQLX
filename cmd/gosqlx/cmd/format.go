@@ -134,6 +134,9 @@ func formatRun(cmd *cobra.Command, args []string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create formatter with injectable output writers
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -205,6 +208,9 @@ func formatFromStdin(cmd *cobra.Command) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create formatter
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -270,6 +276,9 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 	formattedSQL, err := formatter.formatSQL(sql)
@@ -299,6 +308,7 @@ func init() {
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
 	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
 	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(formatCmd)
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.

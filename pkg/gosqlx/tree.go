@@ -328,6 +328,7 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 	if cfg.dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(cfg.dialect))
 	}
+	tkz.SetHostSyntax(cfg.host)
 	tokens, tokErr := tokscratch.StringContext(ctx, tkz, sql)
 	if tokErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {

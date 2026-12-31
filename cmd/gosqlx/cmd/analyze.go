@@ -109,6 +109,9 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 		Verbose:     verbose,
 		Dialect:     analyzeDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Use a buffer to capture output when writing to file
 	var outputBuf bytes.Buffer
@@ -178,6 +181,9 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 		Verbose:     verbose,
 		Dialect:     analyzeDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Use a buffer to capture output when writing to file
 	var outputBuf bytes.Buffer
@@ -216,4 +222,5 @@ func init() {
 	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
 	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
 	analyzeCmd.Flags().StringVar(&analyzeDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(analyzeCmd)
 }

@@ -44,6 +44,9 @@ var ErrUnplaceableComment = errors.New("formatter: cannot preserve comment")
 type CommentLayout struct {
 	// Dialect selects lexical rules for rendered keywords and batch boundaries.
 	Dialect string
+	// HostSyntax is the notation of the surrounding program that the source
+	// was tokenized with besides Dialect (application parameters).
+	HostSyntax models.HostSyntax
 	// Terminator is written after every statement except the last. Use ";"
 	// when the rendered statements carry no terminator, "" when they already
 	// end with one.
@@ -194,7 +197,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	// Statements that hold an executable comment are written as in the
 	// source; the comments inside those spans are part of that text.
-	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect)
+	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect, layout.HostSyntax)
 
 	// Attach every comment to an item.
 	type attach struct {
@@ -239,7 +242,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			if spans != nil && spans[idx] != nil {
 				continue // written as in the source
 			}
-			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect); ok {
+			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect, layout.HostSyntax); ok {
 				att[idx].verbatim, att[idx].text = true, text
 			}
 		}
@@ -367,7 +370,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 				stmt = a.text
 			} else if len(a.inner) > 0 {
 				var rest []models.Comment
-				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, a.trailing)
+				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, layout.HostSyntax, a.trailing)
 				// Comments that have no place in the rendered statement
 				// go in front of it, in source order.
 				for _, c := range rest {
@@ -377,7 +380,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			if len(a.hints) > 0 {
 				var err error
-				if stmt, err = insertHints(stmt, a.hints, layout.Dialect); err != nil {
+				if stmt, err = insertHints(stmt, a.hints, layout.HostSyntax, layout.Dialect); err != nil {
 					return "", err
 				}
 			}
@@ -928,7 +931,7 @@ func isSignificantComment(text string) bool {
 // rendered statement to have as many occurrences of the word as the source,
 // and goes after the same one; otherwise the hint has no place to go and the
 // call fails with ErrUnplaceableComment.
-func insertHints(stmt string, hints []placedHint, dialect ...string) (string, error) {
+func insertHints(stmt string, hints []placedHint, host models.HostSyntax, dialect ...string) (string, error) {
 	type insertion struct {
 		at   int // byte offset just after the keyword
 		text string
@@ -950,7 +953,7 @@ func insertHints(stmt string, hints []placedHint, dialect ...string) (string, er
 				d = dialect[0]
 			}
 			var err error
-			words, err = wordEnds(stmt, d)
+			words, err = wordEnds(stmt, d, host)
 			if err != nil {
 				return "", fmt.Errorf("%w: rendered statement: %v", ErrUnplaceableComment, err)
 			}
@@ -1088,7 +1091,7 @@ type wordOcc struct {
 
 // wordEnds uses the active dialect's lexer so quote, escape, and delimited
 // identifier rules are identical to those used to parse the statement.
-func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
+func wordEnds(stmt, dialect string, host models.HostSyntax) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -1098,6 +1101,7 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
+	tkz.SetHostSyntax(host)
 	tokens, err := tkz.TokenizeString(stmt)
 	if err != nil {
 		return nil, err
@@ -1171,12 +1175,13 @@ type renderedToken struct {
 
 // tokenizeRendered tokenizes a rendered statement with the dialect's lexer and
 // returns its tokens (without EOF) with their byte offsets in stmt.
-func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
+func tokenizeRendered(stmt, dialect string, host models.HostSyntax) ([]renderedToken, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
+	tkz.SetHostSyntax(host)
 	// The tokens are borrowed from tkz (tokscratch); out keeps only their
 	// types, texts (substrings of stmt or heap strings) and offsets.
 	tokens, err := tokscratch.String(tkz, stmt)
@@ -1212,12 +1217,12 @@ func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 // relative to the statement's first token and every comment inside it. The
 // rendered statement must consist of exactly the source tokens of it (plus a
 // terminating ';' the renderer may add); otherwise ok is false.
-func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string) (string, bool) {
+func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, host models.HostSyntax) (string, bool) {
 	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
 		return "", false
 	}
 	src := tokens[it.first : it.last+1]
-	rt, err := tokenizeRendered(rendered, dialect)
+	rt, err := tokenizeRendered(rendered, dialect, host)
 	if err != nil {
 		return "", false
 	}
@@ -1359,7 +1364,7 @@ func pairKeys[T any](toks []T, key func(T) string) []string {
 // be placed, those that could not (rest, in source order), and the trailing
 // comments of the statement with the ones that sat after its last token put
 // in front of trailing.
-func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
+func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, host models.HostSyntax, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
 	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
 		return stmt, comments, trailing
 	}
@@ -1372,7 +1377,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	if len(work) == 0 {
 		return stmt, nil, newTrailing
 	}
-	rt, err := tokenizeRendered(stmt, dialect)
+	rt, err := tokenizeRendered(stmt, dialect, host)
 	if err != nil || len(rt) == 0 {
 		return stmt, work, newTrailing
 	}

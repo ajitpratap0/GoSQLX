@@ -151,7 +151,7 @@ func formatASTTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWi
 		}
 		part := RestoreUnicodeIdentifiers(a, i, formatStatement(stmt, statementOpts), statementOpts.Dialect)
 		if items != nil {
-			part = layoutVerbatimStatement(a, items, i, part, tokens, statementOpts.Dialect)
+			part = layoutVerbatimStatement(a, items, i, part, tokens, statementOpts.Dialect, statementOpts.HostSyntax)
 		}
 		// Renderers that keep a statement as written (UtilityStatement and
 		// the stmtSQL fallback) do not add the ";" themselves; without it the
@@ -594,6 +594,9 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 				vals[j] = f.exprSQL(v)
 			}
 			rows[idx] = rowOpen + strings.Join(vals, ", ") + ")"
+			if insertExtras(i).ValuesParam {
+				rows[idx] = strings.Join(vals, ", ")
+			}
 		}
 		sb.WriteString(strings.Join(rows, ", "))
 	} else if i.DefaultValues {

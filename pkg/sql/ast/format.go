@@ -19,6 +19,8 @@
 // (no Format() methods). This separation mirrors the go/ast + go/printer split.
 package ast
 
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
 // KeywordCase controls how SQL keywords are emitted.
 type KeywordCase int
 
@@ -66,6 +68,10 @@ type FormatOptions struct {
 	// formatting SQL in its own dialect never changes what it means. Empty
 	// means unknown, and the renderer rewrites for Dialect as before.
 	SourceDialect string
+	// HostSyntax is what the SQL was tokenized with besides the dialect
+	// (application parameters). The comment layout reads the rendered text
+	// back with it.
+	HostSyntax models.HostSyntax
 }
 
 // CompactStyle returns formatting options for minimal whitespace output.

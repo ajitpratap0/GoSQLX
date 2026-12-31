@@ -64,6 +64,23 @@ const (
 	wordSHA
 	wordInstr
 	wordMid // MySQL takes no space before the parenthesis
+	wordApply
+	wordLateral
+	wordGroup
+	wordIndex
+	wordKey
+	wordPriority
+	wordQuick
+	wordDelayed
+	wordStraight
+	wordWith
+	wordOption
+	wordLock
+	wordRead
+	wordIgnore
+	wordForce
+	wordSnapshot
+	wordSerializable
 	// The functions, not the joins.
 	wordLeftCall
 	wordLeftSpaceCall
@@ -77,6 +94,8 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"decode", "equal", "window", "materialized",
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "mid(",
+	"apply", "lateral", "group", "index", "key", "priority", "quick", "delayed", "straight",
+	"with", "option", "lock", "read", "ignore", "force", "snapshot", "serializable",
 	"left(", "left (", "right(", "right ("}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and

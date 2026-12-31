@@ -391,11 +391,11 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		// Oracle 23ai (group_by_position_enabled FALSE) and SQL Server read
 		// an integer GROUP BY key as a constant, not a position: ORA-03162,
 		// error 164.
-		{posPlain, my, ora, cPosition},
+		{posPlain, my, ora, `SELECT a, SUM(v) FROM t GROUP BY a`},
 		{posWith, my, ora, cPosition},
 		{posFn, pg, ora, cPosition},
 		{posSets, pg, ora, cPosition},
-		{posPlain, my, ms, cPosition},
+		{posPlain, my, ms, `SELECT a, SUM(v) FROM t GROUP BY a`},
 		{posWith, my, ms, cPosition},
 		{posFn, pg, ms, cPosition},
 		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`, my, ora, `SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`},

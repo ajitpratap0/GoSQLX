@@ -27,6 +27,8 @@ import (
 // on PostgreSQL 16 and SQLite 3.55.
 func TestTranspileEngineSpellings(t *testing.T) {
 	runGapCases(t, []gapCase{
+		{name: "independent lateral subquery", from: dPostgres, to: dSQLite,
+			sql: "SELECT o.a FROM t CROSS JOIN LATERAL (SELECT 1 AS a) o", want: "SELECT o.a FROM t CROSS JOIN (SELECT 1 AS a) o"},
 		{name: "interval number quoted", from: dMySQL, to: dPostgres,
 			sql: "SELECT NOW() - INTERVAL 30 DAY", want: "SELECT NOW() - INTERVAL '30 DAY'"},
 		{name: "negative interval quoted", from: dMySQL, to: dPostgres,
@@ -125,7 +127,6 @@ func TestTranspileEngineSyntaxRefusals(t *testing.T) {
 		{dOracle, dPostgres, "DELETE FROM (SELECT * FROM a) WHERE b = 1", "UPDATE or DELETE of a subquery"},
 		// Queries.
 		{dSQLServer, dMySQL, "SELECT Id FROM T TABLESAMPLE (10 PERCENT)", "TABLESAMPLE"},
-		{dPostgres, dSQLite, "SELECT o.a FROM t CROSS JOIN LATERAL (SELECT 1 AS a) o", "LATERAL"},
 		{dSQLServer, dSQLite, "SELECT a FROM t WHERE a > ALL (SELECT b FROM u)", "ANY / SOME / ALL (subquery)"},
 		{dPostgres, dMySQL, "SELECT a FROM t WHERE 'x' = ANY(tags)", "ANY / ALL (array)"},
 		{dPostgres, dSQLite, "SELECT a FROM t EXCEPT ALL SELECT a FROM u", "EXCEPT ALL"},

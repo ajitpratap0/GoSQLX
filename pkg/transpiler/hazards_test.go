@@ -44,6 +44,8 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		from, to keywords.SQLDialect
 		want     string
 	}{
+		{"sqlserver table hint", `SELECT a FROM t WITH (NOLOCK)`, ms, my, `SELECT a FROM t`},
+		{"pg distinct on to mysql", `SELECT DISTINCT ON (a) a, b FROM t`, pg, my, `SELECT a, b FROM (SELECT a, b, ROW_NUMBER() OVER (PARTITION BY a ORDER BY a) AS distinct_on_row FROM t) distinct_on WHERE distinct_on_row = 1`},
 		{"mysql double quotes are a string", `SELECT * FROM users WHERE name = "Bob"`, my, pg, `SELECT * FROM users WHERE name = 'Bob'`},
 		{"mariadb double quotes are a string", `SELECT * FROM users WHERE name = "bob"`, mar, pg, `SELECT * FROM users WHERE name = 'bob'`},
 		{"mysql double quoted string to sqlserver", `SELECT * FROM users WHERE name = "Bob"`, my, ms, `SELECT * FROM users WHERE name = 'Bob'`},
@@ -116,7 +118,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"oracle outer join", `SELECT * FROM a, b WHERE a.x = b.x(+)`, ora, pg, "(+)"},
 		{"oracle connect by", `SELECT id FROM t CONNECT BY PRIOR id = pid`, ora, pg, "CONNECT BY"},
 		{"oracle bind", `SELECT * FROM t WHERE id = :id`, ora, pg, "bind variable :id"},
-		{"sqlserver table hint", `SELECT a FROM t WITH (NOLOCK)`, ms, my, "table hint"},
 		{"sqlserver dateadd", `SELECT DATEADD(day, 1, d) FROM t`, ms, pg, "DATEADD"},
 		{"oracle sysdate arithmetic", `SELECT SYSDATE - 30 FROM t`, ora, pg, "SYSDATE in date arithmetic"},
 		{"oracle sysdate parenthesised plus", `SELECT (SYSDATE) + 1 FROM t`, ora, my, "SYSDATE in date arithmetic"},
@@ -140,7 +141,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"pg array to sqlserver", `SELECT ARRAY[1, 2]`, pg, ms, "ARRAY"},
 		{"pg array to mysql", `SELECT ARRAY[1, 2]`, pg, my, "ARRAY"},
 		{"pg on conflict to clickhouse", `INSERT INTO t (a) VALUES (1) ON CONFLICT (a) DO NOTHING`, pg, ch, "ON CONFLICT"},
-		{"pg distinct on to mysql", `SELECT DISTINCT ON (a) a, b FROM t`, pg, my, "DISTINCT ON"},
 		{"pg returning to oracle needs into", `INSERT INTO t (a) VALUES (1) RETURNING a`, pg, ora, "RETURNING"},
 		{"pg for update to sqlserver", `SELECT a FROM t FOR UPDATE`, pg, ms, "locking"},
 	}

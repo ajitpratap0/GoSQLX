@@ -38,40 +38,69 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // vendorSyntaxNeeded reports whether checkVendorSyntax can find something in a
 // statement of sql: it holds a word or a number that one of the forms in
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
-// costs a walk. A new form there needs its word here.
+// costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == to || from != dBigQuery && from != dClickHouse {
 		return false
 	}
-	start := -1
-	for i := 0; i <= len(sql); i++ {
-		var c byte
-		if i < len(sql) {
-			c = sql[i]
-		}
-		if c >= utf8.RuneSelf {
-			return true // may fold to a letter
-		}
-		if c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
-			if start < 0 {
-				start = i
-			}
+	first, special := vendorFirstBigQuery, vendorAnyByte
+	if from == dClickHouse {
+		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
+	}
+	for i := 0; i < len(sql); i++ {
+		k := vendorBytes[sql[i]]
+		if k&(first|special) == 0 {
 			continue
 		}
-		if from == dClickHouse && (c == ':' || c == '^') {
-			return true // JSON .:Type and .^ access
+		if k&special != 0 {
+			return true
 		}
-		if start >= 0 {
-			if vendorWord(sql[start:i], from) {
-				return true
-			}
-			start = -1
+		if i > 0 && vendorBytes[sql[i-1]]&vendorWordByte != 0 {
+			continue // inside a word
+		}
+		end := i + 1
+		for end < len(sql) && vendorBytes[sql[end]]&vendorWordByte != 0 {
+			end++
+		}
+		if vendorWord(sql[i:end], from) {
+			return true
 		}
 	}
 	return false
 }
 
-// vendorWord reports whether word belongs to a form of vendorSyntaxNeeded.
+const (
+	vendorWordByte        uint8 = 1 << iota
+	vendorAnyByte               // not ASCII: it may fold to a letter
+	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
+	vendorFirstBigQuery         // starts a word of vendorWord
+	vendorFirstClickHouse       // the same for that source
+)
+
+// vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
+// ordinary text with one table load per byte.
+var vendorBytes = func() (t [256]uint8) {
+	mark := func(letters string, flags uint8) {
+		for _, c := range []byte(letters) {
+			t[c] |= flags
+			if c >= 'a' {
+				t[c-'a'+'A'] |= flags
+			}
+		}
+	}
+	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
+	t['_'] |= vendorWordByte
+	mark("wvcrimuefp", vendorFirstBigQuery)
+	mark("0123456789nivpcd", vendorFirstClickHouse)
+	t[':'], t['^'] = vendorPathByte, vendorPathByte
+	for c := utf8.RuneSelf; c < len(t); c++ {
+		t[c] = vendorAnyByte
+	}
+	return t
+}()
+
+// vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
+// first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dClickHouse {
 		if word[0] <= '9' {
@@ -274,6 +303,80 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 	}
 	return ""
+}
+
+// vendorSources says for which source dialects a check looks at a node type.
+type vendorSources uint8
+
+const (
+	vendorSQLServer vendorSources = 1 << iota
+	vendorOracle
+	vendorWarehouse // Snowflake and Redshift, in checkWarehouseSyntax
+)
+
+// vendorTypes are the node types of vendorConstruct and checkWarehouseSyntax.
+// The walk table of a struct type holds its entry (structFlags.vendor), so
+// the other types cost one comparison per node. A new case there needs its
+// type here (TestVendorTypes).
+var vendorTypes = map[reflect.Type]vendorSources{
+	reflect.TypeFor[ast.AlterStatement]():              vendorWarehouse,
+	reflect.TypeFor[ast.AlterTableOperation]():         vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.AnonymousProcedureStatement](): vendorWarehouse,
+	reflect.TypeFor[ast.BinaryExpression]():            vendorOracle,
+	reflect.TypeFor[ast.CancelStatement]():             vendorWarehouse,
+	reflect.TypeFor[ast.CastExpression]():              vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.ColumnConstraint]():            vendorWarehouse,
+	reflect.TypeFor[ast.CommentStatement]():            vendorWarehouse,
+	reflect.TypeFor[ast.CreateGroupStatement]():        vendorWarehouse,
+	reflect.TypeFor[ast.CreateIndexStatement]():        vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.CreateTableStatement]():        vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.CreateViewStatement]():         vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.DatashareStatement]():          vendorWarehouse,
+	reflect.TypeFor[ast.DeleteStatement]():             vendorWarehouse,
+	reflect.TypeFor[ast.DescribeStatement]():           vendorWarehouse,
+	reflect.TypeFor[ast.DropStatement]():               vendorWarehouse,
+	reflect.TypeFor[ast.FetchClause]():                 vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.FieldAccessExpression]():       vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.FlowStatement]():               vendorWarehouse,
+	reflect.TypeFor[ast.FunctionCall]():                vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.InsertDialectFields]():         vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.InsertStatement]():             vendorWarehouse,
+	reflect.TypeFor[ast.IntervalExpression]():          vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.IsPredicateExpression]():       vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.JSONObjectEntry]():             vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.LambdaParameter]():             vendorWarehouse,
+	reflect.TypeFor[ast.LiteralValue]():                vendorOracle,
+	reflect.TypeFor[ast.MergeStatement]():              vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.NextValueForExpression]():      vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.ObjectLiteral]():               vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.ReceiveStatement]():            vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.RedshiftPolicyStatement]():     vendorWarehouse,
+	reflect.TypeFor[ast.SelectStatement]():             vendorWarehouse,
+	reflect.TypeFor[ast.SendStatement]():               vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.SetOperation]():                vendorWarehouse,
+	reflect.TypeFor[ast.SymmetricKeyStatement]():       vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.TableReference]():              vendorWarehouse,
+	reflect.TypeFor[ast.TruncateStatement]():           vendorSQLServer | vendorOracle | vendorWarehouse,
+	reflect.TypeFor[ast.UpdateStatement]():             vendorWarehouse,
+	reflect.TypeFor[ast.UseStatement]():                vendorWarehouse,
+	reflect.TypeFor[ast.WithClause]():                  vendorSQLServer | vendorOracle,
+	reflect.TypeFor[ast.WriteExpression]():             vendorSQLServer | vendorOracle,
+}
+
+// vendorSource returns the flag of the check that the walk runs for its source.
+func (w *hazardWalk) vendorSource() vendorSources {
+	if w.from == w.to {
+		return 0
+	}
+	switch {
+	case w.translate && w.from == dSQLServer:
+		return vendorSQLServer
+	case w.translate && w.from == dOracle:
+		return vendorOracle
+	case !w.translate && (w.from == dSnowflake || w.from == dRedshift):
+		return vendorWarehouse
+	}
+	return 0
 }
 
 // vendorConstruct runs on the source tree. In particular the target-side

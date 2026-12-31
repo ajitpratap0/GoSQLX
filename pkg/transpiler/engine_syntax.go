@@ -247,7 +247,10 @@ func (w *hazardWalk) checkOpenSourceSyntax(n engineNode, v reflect.Value, pos mo
 			refuse("{ OJ ... } outer join")
 		}
 	case engineTableRef:
-		if r := addr[ast.TableReference](v); r != nil && r.ColumnAliases != nil && r.ColumnAliases.UsingAlias != "" && w.to != dPostgres {
+		if w.to == dPostgres {
+			return
+		}
+		if r := addr[ast.TableReference](v); r != nil && r.ColumnAliases != nil && r.ColumnAliases.UsingAlias != "" {
 			refuse("JOIN USING (...) AS")
 		}
 	case engineKeywordArgument:
@@ -255,6 +258,9 @@ func (w *hazardWalk) checkOpenSourceSyntax(n engineNode, v reflect.Value, pos mo
 			refuse("VARIADIC argument")
 		}
 	case engineFunctionCall:
+		if w.from != dMariaDB && w.from != dPostgres {
+			return
+		}
 		if f := addr[ast.FunctionCall](v); f != nil {
 			if w.from == dMariaDB && f.Extras != nil && f.Extras.Limit != nil {
 				refuse(f.Name + " LIMIT")

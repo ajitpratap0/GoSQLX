@@ -142,6 +142,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
 			return p.parseAlterGeneric(op, "")
 		}
+		if p.IsBigQuery() && p.peekValueIs(1, "DEFAULT") && p.peekValueIs(2, "COLLATE") {
+			return p.parseBigQueryDefaultCollate(op)
+		}
 		// BigQuery SET OPTIONS (name = value, ...)
 		if p.IsBigQuery() && p.utilityWord(p.currentPos+1) == "OPTIONS" &&
 			p.tokenAt(2).Token.Type == models.TokenTypeLParen {

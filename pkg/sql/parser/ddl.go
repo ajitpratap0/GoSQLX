@@ -151,6 +151,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		return stmt, nil
 	case p.isType(models.TokenTypeTable):
 		p.advance() // Consume TABLE
+		if p.IsBigQuery() && !orAlter && modText == "" && p.isUnquotedWord("FUNCTION") && p.peekTypeAt(1) != models.TokenTypeLParen {
+			return p.parseBigQueryTableFunction(orReplace)
+		}
 		if orAlter || (modText != "" && ast.TableKindText(modText) == "") {
 			return nil, p.expectedError("TABLE kind")
 		}
@@ -190,7 +193,8 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	}
 	indexKind := ""
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
-		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) {
+		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) &&
+		((k != "SEARCH" && k != "VECTOR") || p.IsBigQuery() && !unique) {
 		indexKind = k
 		p.advance()
 	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
@@ -719,7 +723,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	}
 
 	// Determine object type
-	if p.isType(models.TokenTypeMaterialized) {
+	if p.IsBigQuery() && p.bigQueryDropStart() {
+		return p.parseBigQueryDrop(stmt)
+	} else if p.isType(models.TokenTypeMaterialized) {
 		p.advance() // Consume MATERIALIZED
 		if !p.isType(models.TokenTypeView) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")

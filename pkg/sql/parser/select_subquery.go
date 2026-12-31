@@ -385,7 +385,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && p.aliasKeepsAS()
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref))
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()

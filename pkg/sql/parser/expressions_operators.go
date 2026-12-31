@@ -184,8 +184,8 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 			quantifier := strings.ToUpper(p.currentToken.Token.Value)
 			operator = strings.ToUpper(operator) + " " + quantifier
 			p.advance() // Consume ANY/ALL
-			// Expect a tuple: (pattern, pattern, ...)
-			if !p.isType(models.TokenTypeLParen) {
+			// BigQuery also accepts an array via UNNEST.
+			if !p.isType(models.TokenTypeLParen) && !p.isBigQueryUnnest() {
 				return nil, suffixNone, p.expectedError("( after " + quantifier)
 			}
 			tuple, err := p.parsePrimaryExpression()
@@ -604,7 +604,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 		if p.isBigQuerySubscriptOffset() {
 			// BigQuery arr[OFFSET(i)], arr[ORDINAL(i)]: OFFSET is a
 			// reserved word, so it needs its own call parse.
-			firstExpr, err = p.parseBigQuerySubscriptOffset()
+			firstExpr, err = p.parseBigQueryBareCall()
 		} else {
 			firstExpr, err = p.parseExpression()
 		}

@@ -255,6 +255,16 @@ func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 			sb.WriteString(f.kw(lim))
 		}
 	}
+	if path := insertExtras(i).Infile; path != nil {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw("FROM INFILE"))
+		sb.WriteByte(' ')
+		sb.WriteString(f.exprSQL(path))
+		if method := insertExtras(i).Compression; method != nil {
+			sb.WriteString(f.kw(" COMPRESSION "))
+			sb.WriteString(f.exprSQL(method))
+		}
+	}
 	if insertExtras(i).DataFormat != "" {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("FORMAT"))

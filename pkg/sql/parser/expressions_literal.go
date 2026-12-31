@@ -61,6 +61,22 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
 		return p.parseStringLiteralExpr(), nil
 	}
+	if p.IsBigQuery() {
+		switch p.currentToken.Token.Type {
+		case models.TokenTypeWith:
+			if p.peekTypeAt(1) == models.TokenTypeLParen {
+				return p.parseBigQueryWith()
+			}
+		case models.TokenTypeRange:
+			if p.peekTypeAt(1) == models.TokenTypeLt {
+				return p.parseBigQueryRange()
+			}
+		case models.TokenTypeCollate:
+			if p.peekTypeAt(1) == models.TokenTypeLParen {
+				return p.parseBigQueryBareCall()
+			}
+		}
+	}
 	// Handle unary minus/plus (-6, -3.14, +x)
 	if p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus) {
 		unaryPos := p.currentLocation()
@@ -732,7 +748,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 	parts[0], parts[1] = ident.Table, ident.Name
 	n := 2
 	lastQuoted := ident.Quoted
-	for p.isType(models.TokenTypePeriod) {
+	for p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
 		p.advance() // Consume .
 		if n == maxColumnRefParts {
 			return goerrors.InvalidSyntaxError(
@@ -1102,7 +1118,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	ident := &ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}
 
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
-	if p.isType(models.TokenTypePeriod) {
+	if p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Handle table.* (qualified asterisk).
@@ -1173,6 +1189,12 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		}
 	}
 
+	if p.isType(models.TokenTypePeriod) && p.clickHouseJSONAccess() {
+		return p.parseClickHouseJSONAccess(ident)
+	}
+	if len(identName) == 3 && identQuote == 0 && ident.Table == "" && !p.isType(models.TokenTypeLBracket) && p.IsClickHouse() && (equalsUpper(identName, "NAN") || equalsUpper(identName, "INF")) {
+		return &ast.LiteralValue{Type: "float", Value: identName}, nil
+	}
 	// Check for array subscript or slice syntax: identifier[...]
 	// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
 	if p.isType(models.TokenTypeLBracket) {

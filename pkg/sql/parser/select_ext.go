@@ -59,7 +59,7 @@ func (p *Parser) isSelectExtClauseStartAt() bool {
 	}
 	switch p.dialect {
 	case string(keywords.DialectClickHouse):
-		return p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
+		return p.isPasteJoin() || p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("GLOBAL") && p.peekStartsJoin())
 	case string(keywords.DialectSnowflake):
 		return p.isJoinStrictnessStart() ||

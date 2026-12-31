@@ -181,6 +181,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	}
 
 	kind := p.describeObjectKind()
+	if p.IsClickHouse() && (keyword == "DESCRIBE" || keyword == "DESC") && (kind == "" || kind == "TABLE") && (p.isType(models.TokenTypeLParen) || p.peekTypeAt(1) == models.TokenTypeLParen) {
+		return p.parseClickHouseDescribe(keyword, kind)
+	}
 
 	name, err := p.parseQualifiedName()
 	if err != nil {

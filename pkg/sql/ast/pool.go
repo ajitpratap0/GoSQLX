@@ -629,7 +629,7 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	switch s := stmt.(type) {
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
-	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
+	case *CreateTableFunctionStatement, *ModelOptionsStatement, *UndropSchemaStatement, *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
 		*MaterializedViewLogStatement, *AlterCompileStatement:
 		releaseTypedUtility(s, mode)
 	case *SelectStatement:
@@ -754,6 +754,10 @@ func PutCreateViewStatement(stmt *CreateViewStatement) {
 	stmt.Columns = stmt.Columns[:0]
 	stmt.Query = nil
 	stmt.WithOption = ""
+	for _, opts := range stmt.ColumnOptions {
+		resetTableOptions(opts, releaseAll)
+	}
+	stmt.ColumnOptions = nil
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
 	stmt.nameDots = 0
@@ -786,6 +790,14 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.WithData = nil
 	stmt.Tablespace = ""
 	stmt.OrReplace = false
+	releaseExpression(stmt.PartitionExpr, releaseAll)
+	stmt.PartitionExpr = nil
+	putExpressions(stmt.ClusterBy, releaseAll)
+	stmt.ClusterBy = nil
+	if stmt.RefreshEvery != nil {
+		releaseExpression(stmt.RefreshEvery.Count, releaseAll)
+		stmt.RefreshEvery = nil
+	}
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
 	stmt.nameDots = 0
@@ -896,7 +908,8 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
 	stmt.Filter = ""
-
+	releaseExpression(stmt.Source, releaseAll)
+	stmt.Source = nil
 	describeStmtPool.Put(stmt)
 }
 
@@ -928,6 +941,14 @@ func PutAlterStatement(stmt *AlterStatement) {
 	releaseAlterStatement(stmt, releaseAll)
 }
 
+func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	if op.Type == SetDefaultCollate {
+		releaseExpression(op.DefaultValue, mode)
+		op.DefaultValue = nil
+	}
+	releaseAlterPartitionFields(op, mode)
+}
+
 func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	if stmt == nil {
 		return
@@ -935,11 +956,11 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	if len(stmt.Operations) > 0 {
 		for _, operation := range stmt.Operations {
 			if op, ok := operation.(*AlterTableOperation); ok && op != nil {
-				releaseAlterPartitionFields(op, mode)
+				releaseAlterOperation(op, mode)
 			}
 		}
 	} else if op, ok := stmt.Operation.(*AlterTableOperation); ok && op != nil {
-		releaseAlterPartitionFields(op, mode)
+		releaseAlterOperation(op, mode)
 	}
 
 	stmt.Type = 0

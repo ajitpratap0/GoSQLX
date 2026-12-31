@@ -185,6 +185,7 @@ type SelectStatement struct {
 	// FROM t SELECT a). Renderers write it there for the source dialect;
 	// ClearSourceSpellings resets it. It takes the padding after Distinct.
 	FromFirst         bool         `astjson:"after=TableName"`
+	Privacy           PrivacyMode  `astjson:"after=FromFirst"` // BigQuery SELECT WITH mode, in padding
 	DistinctOnColumns []Expression // PostgreSQL DISTINCT ON (expr, ...) clause
 	Top               *TopClause   // SQL Server TOP N [PERCENT] clause
 	Columns           []Expression
@@ -210,7 +211,7 @@ type SelectStatement struct {
 	Offset    *int
 	Fetch     *FetchClause   // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
 	For       *ForClause     // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
-	Settings  []QuerySetting // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
+	Settings  []QuerySetting // ClickHouse SETTINGS or BigQuery privacy OPTIONS
 	// Pos is the 1-based source position of the SELECT keyword, also when
 	// the query is parenthesised or nested (a subquery, CTE body, set
 	// operation operand, INSERT ... (SELECT ...), CREATE VIEW ... AS
@@ -277,6 +278,9 @@ func (s SelectStatement) Children() []Node {
 	if s.With != nil {
 		children = append(children, s.With)
 	}
+	if s.Privacy != NoPrivacyMode {
+		children = appendSettingValues(children, s.Settings)
+	}
 	if s.Top != nil {
 		children = append(children, s.Top)
 	}
@@ -335,12 +339,17 @@ func (s SelectStatement) Children() []Node {
 	if s.For != nil {
 		children = append(children, s.For)
 	}
-	for i := range s.Settings {
-		if v := s.Settings[i].Value; v != nil {
-			children = append(children, v)
-		}
+	if s.Privacy == NoPrivacyMode {
+		children = appendSettingValues(children, s.Settings)
 	}
 	return s.appendSelectExtChildren(children)
+}
+
+func appendSettingValues(nodes []Node, settings []QuerySetting) []Node {
+	for i := range settings {
+		nodes = appendExprChild(nodes, settings[i].Value)
+	}
+	return nodes
 }
 
 // InsertStatement represents an INSERT SQL statement
@@ -708,6 +717,7 @@ func (c CreateIndexStatement) Children() []Node {
 	for i := range c.Columns {
 		children = append(children, &c.Columns[i])
 	}
+	children = appendTableOptionChildren(children, c.Options)
 	if c.Where != nil {
 		children = append(children, c.Where)
 	}
@@ -905,13 +915,14 @@ func (s SetClause) Children() []Node {
 // CreateViewStatement represents a CREATE VIEW statement
 // Syntax: CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] name [(columns)] AS select
 type CreateViewStatement struct {
-	OrReplace   bool
-	Temporary   bool
-	IfNotExists bool
-	Name        string
-	Columns     []string  // Optional column list
-	Query       Statement // The SELECT statement
-	WithOption  string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
+	ColumnOptions [][]TableOption // BigQuery OPTIONS by column index
+	OrReplace     bool
+	Temporary     bool
+	IfNotExists   bool
+	Name          string
+	Columns       []string  // Optional column list
+	Query         Statement // The SELECT statement
+	WithOption    string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
 
 	// ViewExtras holds OR ALTER, SECURE / FORCE modifiers and WITH READ
 	// ONLY (see ddl_objects.go).
@@ -927,7 +938,11 @@ type CreateViewStatement struct {
 func (c *CreateViewStatement) statementNode()      {}
 func (c CreateViewStatement) TokenLiteral() string { return "CREATE VIEW" }
 func (c CreateViewStatement) Children() []Node {
-	children := appendTableOptionChildren(nil, c.Options)
+	var children []Node
+	for _, o := range c.ColumnOptions {
+		children = appendTableOptionChildren(children, o)
+	}
+	children = appendTableOptionChildren(children, c.Options)
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
@@ -937,12 +952,15 @@ func (c CreateViewStatement) Children() []Node {
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
 // Syntax: CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS select [WITH [NO] DATA]
 type CreateMaterializedViewStatement struct {
-	IfNotExists bool
-	Name        string
-	Columns     []string  // Optional column list
-	Query       Statement // The SELECT statement
-	WithData    *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
-	Tablespace  string    // Optional tablespace (PostgreSQL)
+	PartitionExpr Expression       // BigQuery PARTITION BY
+	ClusterBy     []Expression     // BigQuery CLUSTER BY
+	RefreshEvery  *RefreshInterval // ClickHouse REFRESH EVERY
+	IfNotExists   bool
+	Name          string
+	Columns       []string  // Optional column list
+	Query         Statement // The SELECT statement
+	WithData      *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
+	Tablespace    string    // Optional tablespace (PostgreSQL)
 
 	// ViewExtras holds OR REPLACE, the ClickHouse TO target, column
 	// definitions, ENGINE clauses and POPULATE, and the Oracle BUILD /
@@ -962,6 +980,11 @@ func (c *CreateMaterializedViewStatement) statementNode()      {}
 func (c CreateMaterializedViewStatement) TokenLiteral() string { return "CREATE MATERIALIZED VIEW" }
 func (c CreateMaterializedViewStatement) Children() []Node {
 	var children []Node
+	if c.RefreshEvery != nil {
+		children = appendExprChild(children, c.RefreshEvery.Count)
+	}
+	children = appendExprChild(children, c.PartitionExpr)
+	children = appendExprChildren(children, c.ClusterBy)
 	for i := range c.ColumnDefs {
 		children = append(children, &c.ColumnDefs[i])
 	}
@@ -1071,6 +1094,7 @@ func (s ShowStatement) Children() []Node     { return nil }
 
 // DescribeStatement represents MySQL DESCRIBE/DESC/EXPLAIN table commands
 type DescribeStatement struct {
+	Source    Expression // ClickHouse subquery or table function
 	TableName string
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
@@ -1080,7 +1104,7 @@ type DescribeStatement struct {
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return nil }
+func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d.Source) }
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",

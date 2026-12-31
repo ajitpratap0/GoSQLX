@@ -361,7 +361,7 @@ func (p *Parser) parseIntervalQualifier() string {
 		next := p.peekToken()
 		if next.Token.Type == models.TokenTypeIdentifier {
 			end := strings.ToUpper(next.Token.Value)
-			if intervalTrailingField(end) {
+			if intervalTrailingField(end) || p.IsBigQuery() && end == "DAY" && (q == "YEAR" || q == "MONTH") {
 				p.advance() // Consume TO
 				p.advance() // Consume the trailing field
 				q += " TO " + end
@@ -567,7 +567,13 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 		return nil, p.expectedError("date/time field (YEAR, MONTH, DAY, etc.)")
 	}
 	p.advance() // Consume field
-
+	var weekday string
+	if field == "WEEK" && p.IsBigQuery() && p.matchType(models.TokenTypeLParen) {
+		var err error
+		if weekday, err = p.parseBigQueryWeekday(); err != nil {
+			return nil, err
+		}
+	}
 	// FROM keyword
 	if !p.isType(models.TokenTypeFrom) {
 		return nil, p.expectedError("FROM after EXTRACT field")
@@ -590,7 +596,7 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 	p.advance() // Consume )
 
 	return &ast.ExtractExpression{
-		Field:  field,
+		Field: field, Weekday: weekday,
 		Source: source,
 	}, nil
 }

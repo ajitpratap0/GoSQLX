@@ -896,7 +896,8 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			}
 			get().NoInherit = true
 
-		case isCheck && p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") && p.dialectAllows(dialect.MySQL):
+		case p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") &&
+			(isCheck && p.dialectAllows(dialect.MySQL) || p.IsBigQuery() && (kind == "PRIMARY KEY" || kind == "FOREIGN KEY")):
 			p.advance() // Consume NOT
 			p.advance() // Consume ENFORCED
 			addState("NOT ENFORCED")

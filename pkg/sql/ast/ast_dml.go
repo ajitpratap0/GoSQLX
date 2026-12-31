@@ -195,7 +195,9 @@ type InsertDialectFields struct {
 	Settings []QuerySetting
 	// DataFormat is the ClickHouse FORMAT name of the inserted data
 	// (INSERT INTO t FORMAT CSV).
-	DataFormat string
+	DataFormat  string
+	Infile      Expression // ClickHouse FROM INFILE path
+	Compression Expression // Optional ClickHouse INFILE compression method
 	// MultiTable is the Oracle INSERT ALL / INSERT FIRST body; Query holds the
 	// source subquery and TableName is empty.
 	MultiTable *MultiTableInsert
@@ -278,6 +280,8 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 			children = append(children, v)
 		}
 	}
+	children = appendExprChild(children, d.Infile)
+	children = appendExprChild(children, d.Compression)
 	if d.MultiTable != nil {
 		children = append(children, d.MultiTable)
 	}

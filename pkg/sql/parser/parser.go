@@ -1069,6 +1069,15 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsBigQuery() {
+		if p.isUnquotedWord("UNDROP") && p.peekValueIs(1, "SCHEMA") {
+			return p.parseBigQueryUndrop()
+		}
+		if p.isUnquotedWord("EXPORT") && p.wordAt(1) == "MODEL" {
+			p.advance()
+			return p.parseBigQueryModel(true)
+		}
+	}
 	// O(1) switch dispatch on Token.Type (compiles to jump table).
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
@@ -1879,7 +1888,7 @@ func (p *Parser) isDialectJoinKeyword() bool {
 		// ClickHouse: ANY / ALL as join strictness prefix (ANY LEFT JOIN,
 		// ALL INNER JOIN), and GLOBAL JOIN — GLOBAL is TokenTypeKeyword,
 		// not a dedicated join token.
-		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") {
+		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") || p.isPasteJoin() {
 			return true
 		}
 		return p.isExtJoinStart()

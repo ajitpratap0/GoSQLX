@@ -172,6 +172,9 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			}
 			stmt.EnsureExtras().Settings = settings
 		}
+		if p.isType(models.TokenTypeFrom) && p.wordAt(1) == "INFILE" {
+			return p.parseClickHouseInfile(stmt)
+		}
 		// ClickHouse-only: INSERT INTO t [(cols)] FORMAT <name> with the
 		// data payload being external (network / file). There is no VALUES
 		// or SELECT to follow.
@@ -352,6 +355,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 // list it leaves a following FORMAT clause to the caller, which stores it.
 func (p *Parser) parseInsertSettings() ([]ast.QuerySetting, error) {
 	p.advance() // Consume SETTINGS
+	return p.parseSettingPairs()
+}
+
+func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 	var settings []ast.QuerySetting
 	for {
 		if !p.isQuerySettingName() {
@@ -609,6 +616,9 @@ func (p *Parser) parseInsertQuery() (ast.QueryExpression, error) {
 // column names, since a column list holds only names.
 func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 	p.advance() // Consume (
+	if p.IsClickHouse() && p.isAnyType(models.TokenTypeAsterisk, models.TokenTypeMul) {
+		return p.parseClickHouseInsertStar()
+	}
 	columns := make([]ast.Expression, 0)
 	if p.isType(models.TokenTypeRParen) && p.isMySQLFamily() {
 		p.advance() // Consume )

@@ -1115,8 +1115,14 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 			stmt.SetSourceDots(p.recoverNameDots(from))
 		}
 		return true, nil
-	case p.dialect == string(keywords.DialectSnowflake) && p.wordAt(0) == "CLONE":
-		p.advance() // CLONE
+	case p.IsBigQuery() && p.isUnquotedWord("COPY"),
+		(p.IsBigQuery() || p.IsSnowflake()) && p.isUnquotedWord("CLONE"),
+		p.IsClickHouse() && p.isUnquotedWord("CLONE") && p.peekTypeAt(1) == models.TokenTypeAs:
+		copySource := p.isUnquotedWord("COPY")
+		p.advance()
+		if p.IsClickHouse() {
+			p.advance() // AS
+		}
 		from, noted := p.currentPos, p.hasLostDelimiter
 		name, q, err := p.parseQualifiedNameQuoted()
 		if err != nil {
@@ -1126,7 +1132,18 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 		if p.hasLostDelimiter != noted {
 			stmt.SetSourceDots(p.recoverNameDots(from))
 		}
-		clone := &ast.TableClone{Source: name}
+		clone := &ast.TableClone{Source: name, Copy: copySource, As: p.IsClickHouse()}
+		if p.IsBigQuery() && !copySource && p.matchType(models.TokenTypeFor) {
+			clause, err := p.parseForSystemTimeClause()
+			if err != nil {
+				return true, err
+			}
+			clone.SystemTime, clone.Point = true, clause.Point
+		}
+		if p.IsBigQuery() || p.IsClickHouse() {
+			stmt.Clone = clone
+			return true, nil
+		}
 		if at := p.wordAt(0); (at == "AT" || at == "BEFORE") &&
 			p.tokenAt(1).Token.Type == models.TokenTypeLParen {
 			clone.At = at

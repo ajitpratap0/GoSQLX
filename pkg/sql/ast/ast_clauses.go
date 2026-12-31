@@ -98,6 +98,7 @@ type JoinClause struct {
 	Pos       models.Location // Source position of the JOIN keyword (1-based line and column)
 
 	Global bool // ClickHouse GLOBAL JOIN
+	Outer  bool // Explicit LEFT OUTER JOIN UNNEST in BigQuery
 	Comma  bool // MySQL ", t" after an explicit join: rendered as a comma, Type is CROSS
 	// CloseParens counts the ")" written after this join that close a
 	// parenthesized join group at the left-most position of a FROM clause:
@@ -663,7 +664,7 @@ func (u UpsertClause) Children() []Node {
 	return children
 }
 
-// QuerySetting is one name = value pair of a ClickHouse query-level SETTINGS
+// QuerySetting is one name = value pair in BigQuery privacy OPTIONS or a ClickHouse SETTINGS
 // clause (SELECT ... SETTINGS max_threads = 4). It is plain data, not a Node:
 // SelectStatement.Children exposes only Value, so setting names are never
 // mistaken for column references.

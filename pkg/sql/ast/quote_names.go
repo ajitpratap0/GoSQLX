@@ -1202,7 +1202,7 @@ var (
 	// joinTypeKeywords: parseJoinType stores INNER, LEFT, RIGHT, FULL, CROSS,
 	// NATURAL [INNER|LEFT|RIGHT|FULL], CROSS APPLY and OUTER APPLY.
 	joinTypeKeywords = []string{
-		"INNER", "LEFT", "RIGHT", "FULL", "CROSS",
+		"INNER", "LEFT", "RIGHT", "FULL", "CROSS", "PASTE",
 		"LEFT OUTER", "RIGHT OUTER", "FULL OUTER",
 		"NATURAL", "NATURAL INNER", "NATURAL LEFT", "NATURAL RIGHT", "NATURAL FULL",
 		"NATURAL LEFT OUTER", "NATURAL RIGHT OUTER", "NATURAL FULL OUTER",
@@ -1211,6 +1211,7 @@ var (
 	// dropObjectTypeKeywords: the parser stores TABLE, VIEW, MATERIALIZED
 	// VIEW and INDEX; the rest are other DROP-able object kinds.
 	dropObjectTypeKeywords = []string{
+		"SEARCH INDEX", "VECTOR INDEX", "TABLE FUNCTION", "ALL ROW ACCESS POLICIES",
 		"TABLE", "VIEW", "MATERIALIZED VIEW", "INDEX",
 		"SEQUENCE", "SCHEMA", "DATABASE", "FUNCTION", "PROCEDURE", "TRIGGER",
 		"TYPE", "DOMAIN", "EXTENSION", "ROLE", "USER",
@@ -1344,7 +1345,7 @@ func NullTreatmentText(s string) string { return keywordOneOf(s, nullTreatmentKe
 // "<field> TO <field>" such as DAY TO SECOND; any case) and "" otherwise; an
 // unknown qualifier is dropped.
 func IntervalQualifierText(s string) string {
-	if keywordOneOf(s, intervalLeadingFields) != "" {
+	if keywordOneOf(s, intervalLeadingFields) != "" || strings.EqualFold(s, "YEAR TO DAY") || strings.EqualFold(s, "MONTH TO DAY") {
 		return s
 	}
 	lead, rest, ok := strings.Cut(s, " ")

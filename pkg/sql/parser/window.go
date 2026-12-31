@@ -142,7 +142,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				return nil, p.expectedError(", or )")
 			}
 			if quirky && p.isBareSubqueryArg(funcName) {
-				// Oracle CURSOR(SELECT ...) / MULTISET(SELECT ...): the query is
+				// Oracle CURSOR/MULTISET and ClickHouse view: the query is
 				// the argument, with no parentheses of its own.
 				pos := p.currentLocation()
 				sub, err := p.parseSubquery()
@@ -878,8 +878,11 @@ func (p *Parser) isOpenRowsetBulk(funcName string) bool {
 }
 
 // isBareSubqueryArg reports whether the current token starts the query that
-// is the argument of an Oracle CURSOR(...) or MULTISET(...) call.
+// is the argument of Oracle CURSOR/MULTISET or ClickHouse view.
 func (p *Parser) isBareSubqueryArg(funcName string) bool {
+	if p.IsClickHouse() && equalsUpper(funcName, "VIEW") {
+		return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith)
+	}
 	if !p.IsOracle() || !p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith) {
 		return false
 	}
@@ -941,12 +944,14 @@ func isXMLNamedArgFunc(funcName string) bool {
 }
 
 // hasQuirkyArgs reports whether funcName is one of the functions whose
-// arguments have syntax of their own: CURSOR, MULTISET, XMLTABLE, XMLFOREST,
+// arguments have syntax of their own: VIEW, CURSOR, MULTISET, XMLTABLE, XMLFOREST,
 // XMLELEMENT, OPENROWSET, JSON_TABLE, JSON_OBJECT, XMLATTRIBUTES and
 // JSON_OBJECTAGG. It
 // looks at the name length first so ordinary calls pay almost nothing.
 func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
+	case 4:
+		return equalsUpper(funcName, "VIEW")
 	case 6:
 		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:

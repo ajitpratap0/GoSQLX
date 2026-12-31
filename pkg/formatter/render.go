@@ -298,6 +298,12 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderUnsupported(v, opts)
 	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 		return renderTSQLBlock(v, opts)
+	case *ast.CreateTableFunctionStatement:
+		return renderStyled(v, opts)
+	case *ast.ModelOptionsStatement:
+		return renderStyled(v, opts)
+	case *ast.UndropSchemaStatement:
+		return renderStyled(v, opts)
 	case *ast.CopyIntoStatement:
 		return renderStyled(v, opts)
 	case *ast.CreateTriggerStatement:
@@ -403,6 +409,20 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 	sb.WriteString(f.kw("SELECT"))
 	sb.WriteString(" ")
 
+	if mode := s.Privacy.String(); mode != "" {
+		sb.WriteString(f.kw("WITH " + mode))
+		if len(s.Settings) > 0 {
+			sb.WriteString(f.kw(" OPTIONS ("))
+			for i := range s.Settings {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				sb.WriteString(s.Settings[i].SQL())
+			}
+			sb.WriteByte(')')
+		}
+		sb.WriteByte(' ')
+	}
 	if len(s.DistinctOnColumns) > 0 {
 		sb.WriteString(f.kw("DISTINCT ON"))
 		sb.WriteString(" (")

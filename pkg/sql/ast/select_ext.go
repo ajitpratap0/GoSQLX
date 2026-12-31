@@ -1041,6 +1041,9 @@ func writeJoinKeywords(buf *bytes.Buffer, j *JoinClause) {
 		buf.WriteString(t)
 		buf.WriteByte(' ')
 	}
+	if j.Outer && t == "LEFT" {
+		buf.WriteString("OUTER ")
+	}
 	if h := JoinHintText(j.Hint); h != "" {
 		writeUpperASCII(buf, h)
 		buf.WriteByte(' ')

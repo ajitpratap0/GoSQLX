@@ -210,6 +210,14 @@ func (i *InsertStatement) writeInsertRowAlias(buf *bytes.Buffer) {
 
 // writeInsertFormat writes the ClickHouse " FORMAT name" suffix.
 func (i *InsertStatement) writeInsertFormat(buf *bytes.Buffer) {
+	if path := i.extrasRO().Infile; path != nil {
+		buf.WriteString(" FROM INFILE ")
+		writeExpr(buf, path)
+		if method := i.extrasRO().Compression; method != nil {
+			buf.WriteString(" COMPRESSION ")
+			writeExpr(buf, method)
+		}
+	}
 	if i.extrasRO().DataFormat != "" {
 		buf.WriteString(" FORMAT ")
 		writeSafeIdentifier(buf, i.extrasRO().DataFormat)

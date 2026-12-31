@@ -73,6 +73,11 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			stmt.ColumnQuotes = nameQuoteList(stmt.ColumnQuotes, len(stmt.Columns), p.currentNameQuote())
 			stmt.Columns = append(stmt.Columns, p.currentToken.Token.Value)
 			p.advance()
+			if p.IsBigQuery() && p.isUnquotedWord("OPTIONS") {
+				if err := p.parseBigQueryViewColumnOptions(stmt); err != nil {
+					return nil, err
+				}
+			}
 
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
@@ -289,6 +294,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	}
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
 
+	if clickhouse && p.isUnquotedWord("REFRESH") {
+		if stmt.RefreshEvery, err = p.parseClickHouseRefresh(); err != nil {
+			return nil, err
+		}
+	}
 	// ClickHouse: optional TO <table> before the column list / ENGINE / AS
 	if clickhouse && p.isType(models.TokenTypeTo) {
 		p.advance() // Consume TO
@@ -360,6 +370,9 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		}
 	}
 	if p.IsBigQuery() {
+		if err = p.parseBigQueryViewLayout(stmt); err != nil {
+			return nil, err
+		}
 		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
 			return nil, err
 		}

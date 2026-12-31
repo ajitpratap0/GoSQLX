@@ -155,9 +155,19 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		writeQualifiedNameDots(buf, c.Like, st.nq(c.SourceQuote), c.SourceDots())
 	case c.Clone != nil:
 		buf.WriteByte(' ')
-		st.writeKw(buf, "CLONE ")
+		switch {
+		case c.Clone.Copy:
+			st.writeKw(buf, "COPY ")
+		case c.Clone.As:
+			st.writeKw(buf, "CLONE AS ")
+		default:
+			st.writeKw(buf, "CLONE ")
+		}
 		writeQualifiedNameDots(buf, c.Clone.Source, st.nq(c.SourceQuote), c.SourceDots())
-		if at := keywordOneOf(c.Clone.At, []string{"AT", "BEFORE"}); at != "" && c.Clone.Point != nil {
+		if c.Clone.SystemTime && c.Clone.Point != nil {
+			st.writeKw(buf, " FOR SYSTEM_TIME AS OF ")
+			st.writeExpr(buf, c.Clone.Point)
+		} else if at := keywordOneOf(c.Clone.At, []string{"AT", "BEFORE"}); at != "" && c.Clone.Point != nil {
 			if kind := keywordOneOf(c.Clone.PointKind, clonePointKeywords); kind != "" {
 				buf.WriteByte(' ')
 				st.writeKw(buf, at)
@@ -793,7 +803,9 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 
 	// A columnstore index may omit the column list.
-	if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
+	if c.AllColumns {
+		st.writeKw(buf, " (ALL COLUMNS)")
+	} else if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
 		buf.WriteString(" (")
 		for i := range c.Columns {
 			if i > 0 {
@@ -806,7 +818,11 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 
 	if len(c.Include) > 0 {
 		buf.WriteByte(' ')
-		st.writeKw(buf, "INCLUDE (")
+		if c.Storing {
+			st.writeKw(buf, "STORING (")
+		} else {
+			st.writeKw(buf, "INCLUDE (")
+		}
 		writeColumnNameListQ(buf, c.Include, st.nqList(c.IncludeQuotes, len(c.Include)))
 		buf.WriteByte(')')
 	}
@@ -928,7 +944,16 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	writeOnCluster(buf, c.OnCluster, st)
 	if len(c.Columns) > 0 {
 		buf.WriteString(" (")
-		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
+		qs := st.nqList(c.ColumnQuotes, len(c.Columns))
+		for i, name := range c.Columns {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeNameQ(buf, name, nameQuoteAt(qs, i))
+			if i < len(c.ColumnOptions) {
+				writeTableOptions(buf, c.ColumnOptions[i], st)
+			}
+		}
 		buf.WriteByte(')')
 	}
 	writeViewAttributes(buf, c.Attributes, st)
@@ -1009,6 +1034,12 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	}
 	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
+	if r := c.RefreshEvery; r != nil {
+		st.writeKw(buf, " REFRESH EVERY ")
+		st.writeExpr(buf, r.Count)
+		buf.WriteByte(' ')
+		writeNameQ(buf, r.Unit, 0)
+	}
 	if c.To != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TO ")
@@ -1033,6 +1064,14 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, c.Tablespace)
+	}
+	if c.PartitionExpr != nil {
+		st.writeKw(buf, " PARTITION BY ")
+		st.writeExpr(buf, c.PartitionExpr)
+	}
+	if len(c.ClusterBy) > 0 {
+		st.writeKw(buf, " CLUSTER BY ")
+		st.writeExprList(buf, c.ClusterBy)
 	}
 	writeTableOptions(buf, c.Options, st)
 	writeTableOptions(buf, c.EngineOptions, st)
@@ -1078,7 +1117,9 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	}
 	// An unknown object type is left out: "DROP  name" does not parse.
 	st.writeKw(buf, objType)
-	buf.WriteByte(' ')
+	if len(d.Names) > 0 {
+		buf.WriteByte(' ')
+	}
 	if d.Concurrently {
 		st.writeKw(buf, "CONCURRENTLY ")
 	}

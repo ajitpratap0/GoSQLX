@@ -237,7 +237,7 @@ type AlterTableOperation struct {
 	// content of an AlterColumnOther sub-action.
 	Keyword string
 	Text    string
-	// DefaultValue is the expression of ALTER COLUMN ... SET DEFAULT.
+	// DefaultValue is the expression of ALTER COLUMN ... SET DEFAULT or SET DEFAULT COLLATE.
 	DefaultValue Expression
 	// DataType and Using are the new type and USING expression of
 	// ALTER COLUMN ... [SET DATA] TYPE.
@@ -344,6 +344,7 @@ const (
 	DeleteMutation
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
+	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
 )
 
 // RoleOption represents an option in ROLE statement

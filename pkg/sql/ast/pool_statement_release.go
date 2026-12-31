@@ -529,7 +529,8 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.Settings[i].Value, mode)
 		stmt.Settings[i] = QuerySetting{}
 	}
-	stmt.Settings = nil // nil, as from the pool's New
+	stmt.Settings = nil
+	stmt.Privacy = NoPrivacyMode
 
 	// ── Scalars ────────────────────────────────────────────────────────
 	stmt.TableName = ""

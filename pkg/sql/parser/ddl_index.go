@@ -91,6 +91,9 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		stmt.SetTableDots(p.recoverNameDots(from))
 	}
 
+	if kind == "SEARCH" || kind == "VECTOR" {
+		return p.parseBigQueryIndex(stmt, kind)
+	}
 	// Parse optional USING method (hash is a keyword)
 	if p.isType(models.TokenTypeUsing) {
 		p.advance() // Consume USING

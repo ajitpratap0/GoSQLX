@@ -81,6 +81,10 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 	sb := f.sb
 
 	sb.WriteString(f.kw(s.Prefix()))
+	if s.Source != nil {
+		sb.WriteString(" ")
+		sb.WriteString(f.exprSQL(s.Source))
+	}
 	if s.TableName != "" {
 		sb.WriteString(" ")
 		sb.WriteString(ast.QuoteQualifiedName(s.TableName))

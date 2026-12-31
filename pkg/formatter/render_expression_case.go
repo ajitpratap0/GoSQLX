@@ -247,6 +247,9 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
 	case *ast.FieldAccessExpression:
+		if v.DynamicType || v.Subobject {
+			return v.SQL()
+		}
 		copy := *v
 		copy.Args = c.exprs(v.Args)
 		marker := c.slot("")

@@ -329,6 +329,10 @@ type FieldAccessExpression struct {
 	Expr   Expression
 	Field  string
 	Quoted bool
+	// ClickHouse JSON dynamic subcolumns. Field holds the requested type
+	// after .: or the path component after .^ respectively.
+	DynamicType bool
+	Subobject   bool
 	// QuoteStyle is the delimiter of a quoted Field: 0 or '"' for "name",
 	// '[' for SQL Server's [name].
 	QuoteStyle rune
@@ -348,7 +352,15 @@ type FieldAccessExpression struct {
 func (f *FieldAccessExpression) expressionNode() {}
 
 // TokenLiteral returns the field-selection operator.
-func (f FieldAccessExpression) TokenLiteral() string { return "." }
+func (f FieldAccessExpression) TokenLiteral() string {
+	if f.DynamicType {
+		return ".:"
+	}
+	if f.Subobject {
+		return ".^"
+	}
+	return "."
+}
 
 // Children exposes the composite value for AST traversal.
 func (f FieldAccessExpression) Children() []Node {
@@ -822,8 +834,9 @@ func (a AliasedExpression) Children() []Node {
 
 // ExtractExpression represents EXTRACT(field FROM source)
 type ExtractExpression struct {
-	Field  string
-	Source Expression
+	Weekday string // BigQuery WEEK(weekday)
+	Field   string
+	Source  Expression
 }
 
 func (e *ExtractExpression) expressionNode()     {}

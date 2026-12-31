@@ -240,6 +240,10 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
 	for i, stmt := range tree.Statements {
+		if err := checkVendorSyntax(stmt, from, to); err != nil {
+			refused.add(i, err)
+			continue
+		}
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			refused.add(i, err)
 			continue

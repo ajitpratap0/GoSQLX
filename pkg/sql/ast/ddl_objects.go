@@ -132,10 +132,13 @@ type CreateTableExtras struct {
 	ClusterBy     []Expression
 }
 
-// TableClone is the Snowflake CLONE source of CREATE TABLE t CLONE src
-// [AT | BEFORE (TIMESTAMP | OFFSET | STATEMENT => expr)].
+// TableClone records the source of Snowflake or BigQuery CLONE, BigQuery
+// COPY, or ClickHouse CLONE AS. Only Snowflake accepts AT or BEFORE.
 type TableClone struct {
-	Source string
+	Copy       bool // BigQuery COPY instead of CLONE
+	As         bool // ClickHouse CLONE AS
+	SystemTime bool // BigQuery CLONE with FOR SYSTEM_TIME AS OF Point
+	Source     string
 	// At is AT or BEFORE, or empty.
 	At string
 	// PointKind is TIMESTAMP, OFFSET, STATEMENT or STREAM.
@@ -185,6 +188,8 @@ type TTLRule struct {
 // CreateIndexExtras holds the parts of CREATE INDEX beyond the core. It is
 // embedded in CreateIndexStatement.
 type CreateIndexExtras struct {
+	AllColumns bool // BigQuery SEARCH INDEX ON t(ALL COLUMNS)
+	Storing    bool // BigQuery VECTOR INDEX STORING (columns) uses Include
 	// OrReplace is MariaDB CREATE OR REPLACE INDEX.
 	OrReplace bool
 	// Kind is the index kind written before INDEX: FULLTEXT, SPATIAL,
@@ -304,6 +309,7 @@ func TableKindText(s string) string { return keywordOneOf(s, tableKindKeywords) 
 
 // indexKindKeywords are the CREATE INDEX kinds the renderers write.
 var indexKindKeywords = []string{
+	"SEARCH", "VECTOR",
 	"FULLTEXT", "SPATIAL", "BITMAP", "CLUSTERED", "NONCLUSTERED",
 	"COLUMNSTORE", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE",
 }
@@ -440,6 +446,12 @@ func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
 		Include: x.Include[:0],
 		Options: resetTableOptions(x.Options, mode),
 	}
+}
+
+// RefreshInterval is the period between ClickHouse materialized view refreshes.
+type RefreshInterval struct {
+	Count Expression
+	Unit  string
 }
 
 // resetViewExtras releases the nodes held by x and clears it.

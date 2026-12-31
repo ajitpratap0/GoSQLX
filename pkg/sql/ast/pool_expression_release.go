@@ -649,6 +649,11 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				unaryExprPool.Put(e)
 			}
 
+		case *WithExpression:
+			for _, b := range e.Bindings {
+				workQueue = append(workQueue, b.Name, b.Value)
+			}
+			workQueue = append(workQueue, e.Result)
 		case *ExtractExpression:
 			if e.Source != nil {
 				workQueue = append(workQueue, e.Source)

@@ -316,6 +316,7 @@ func stringDoubleQuotes(d keywords.SQLDialect) bool {
 // by a field that Node.Children omits is still checked.
 type hazardWalk struct {
 	from, to     keywords.SQLDialect
+	vendorOnly   bool // source syntax that must be checked before any rewrites
 	translate    bool // true: source-side rewrites; false: target-side checks
 	found        []*UnsupportedConstructError
 	late         []*UnsupportedConstructError // reported only when found is empty
@@ -765,6 +766,10 @@ var (
 // before the rewrite rules; target-side checks run after them, so a rule that
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos models.Location) {
+	if w.vendorOnly {
+		w.checkVendorNode(v, pos)
+		return
+	}
 	if w.translate {
 		w.visitSource(t, v)
 		return

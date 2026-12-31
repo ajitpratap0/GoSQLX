@@ -658,3 +658,183 @@ func (w *hazardWalk) checkIntervalSyntax(iv *ast.IntervalExpression, pos models.
 		w.syntaxError("INTERVAL string without a separate unit", hint, pos)
 	}
 }
+
+// checkVendorSyntax runs on the source tree. Some of these forms would look
+// like ordinary identifiers or calls after rewriting. Check them even for a
+// target without a hazard table (notably BigQuery and Redshift).
+func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
+	if from == to || from != dBigQuery && from != dClickHouse {
+		return nil
+	}
+	// The pooled hazard walk also covers nodes inside DDL without allocating
+	// the child slices returned by their Children methods.
+	w := hazardWalk{from: from, to: to, vendorOnly: true}
+	w.run(reflect.ValueOf(stmt))
+	return allFound(w.found)
+}
+
+func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
+	if !v.CanAddr() {
+		return
+	}
+	n, ok := v.Addr().Interface().(ast.Node)
+	if !ok {
+		return
+	}
+	var name string
+	if w.from == dBigQuery {
+		name = bigQuerySyntax(n, w.to)
+	} else {
+		name = clickHouseSyntax(n, w.to)
+	}
+	if name != "" {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
+	}
+}
+
+func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch s := n.(type) {
+	case *ast.ExtractExpression:
+		if s.Weekday != "" {
+			return "EXTRACT(WEEK(" + s.Weekday + "))"
+		}
+	case *ast.IntervalExpression:
+		if s.Qualifier == "YEAR TO DAY" || s.Qualifier == "MONTH TO DAY" {
+			return "INTERVAL " + s.Qualifier
+		}
+	case *ast.JoinClause:
+		if s.Type == "LEFT" && s.Condition == nil && len(s.Using) == 0 && s.Right.TableFunc != nil && strings.EqualFold(s.Right.TableFunc.Name, "UNNEST") {
+			return "LEFT JOIN UNNEST without ON"
+		}
+	case *ast.BinaryExpression:
+		if f, ok := s.Right.(*ast.FunctionCall); ok && strings.EqualFold(f.Name, "UNNEST") && (s.Operator == "LIKE ANY" || s.Operator == "LIKE ALL") {
+			return s.Operator + " UNNEST"
+		}
+	case *ast.TypedLiteral:
+		if strings.HasPrefix(s.TypeName, "RANGE<") {
+			return s.TypeName + " literal"
+		}
+	case *ast.WithExpression:
+		return "BigQuery WITH expression"
+	case *ast.SelectStatement:
+		if s.Privacy != ast.NoPrivacyMode {
+			return "SELECT WITH " + s.Privacy.String()
+		}
+	case *ast.FunctionCall:
+		if strings.EqualFold(s.Name, "COLLATE") && s.NameQuote == 0 {
+			return "BigQuery COLLATE()"
+		}
+	case *ast.TableConstraint:
+		if s.Tail != nil && s.Tail.State == "NOT ENFORCED" {
+			return s.Type + " NOT ENFORCED"
+		}
+	case *ast.ColumnConstraint:
+		if s.Tail != nil && s.Tail.State == "NOT ENFORCED" {
+			return s.Type + " NOT ENFORCED"
+		}
+	case *ast.CreateTableStatement:
+		if s.Clone != nil {
+			if s.Clone.SystemTime {
+				return "CREATE TABLE CLONE FOR SYSTEM_TIME AS OF"
+			}
+			if s.Clone.Copy {
+				return "CREATE TABLE COPY"
+			}
+			if to != dSnowflake {
+				return "CREATE TABLE CLONE"
+			}
+		}
+	case *ast.CreateViewStatement:
+		if len(s.ColumnOptions) > 0 {
+			return "view column OPTIONS"
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if s.PartitionExpr != nil || len(s.ClusterBy) > 0 {
+			return "BigQuery materialized view PARTITION BY / CLUSTER BY"
+		}
+		if len(s.Options) > 0 {
+			return "BigQuery materialized view OPTIONS"
+		}
+	case *ast.CreateTableFunctionStatement:
+		return s.TokenLiteral()
+	case *ast.CreateIndexStatement:
+		if s.Kind == "VECTOR" || s.Kind == "SEARCH" {
+			return "CREATE " + s.Kind + " INDEX"
+		}
+	case *ast.DropStatement:
+		switch s.ObjectType {
+		case "SEARCH INDEX", "VECTOR INDEX", "ALL ROW ACCESS POLICIES", "TABLE FUNCTION":
+			return s.TokenLiteral()
+		}
+	case *ast.AlterTableOperation:
+		if s.Type == ast.SetDefaultCollate {
+			return "ALTER TABLE SET DEFAULT COLLATE"
+		}
+	case *ast.ModelOptionsStatement:
+		return s.TokenLiteral()
+	case *ast.UndropSchemaStatement:
+		if to != dSnowflake || s.IfNotExists {
+			return s.TokenLiteral()
+		}
+	}
+	return ""
+}
+
+func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch s := n.(type) {
+	case *ast.JoinClause:
+		if s.Type == "PASTE" {
+			return "ClickHouse PASTE JOIN"
+		}
+	case *ast.FieldAccessExpression:
+		if s.DynamicType {
+			return "ClickHouse JSON .:Type access"
+		}
+		if s.Subobject {
+			return "ClickHouse JSON .^ subobject access"
+		}
+	case *ast.DescribeStatement:
+		if s.Source != nil {
+			if _, ok := s.Source.(*ast.FunctionCall); ok {
+				return "DESCRIBE table function"
+			}
+			return "DESCRIBE (SELECT)"
+		}
+	case *ast.FunctionCall:
+		if strings.EqualFold(s.Name, "view") && len(s.Arguments) == 1 {
+			if q, ok := s.Arguments[0].(*ast.SubqueryExpression); ok && q.Bare {
+				return "ClickHouse view(SELECT)"
+			}
+		}
+	case *ast.InsertStatement:
+		if s.Extras != nil && s.Extras.Infile != nil {
+			return "INSERT FROM INFILE"
+		}
+		for _, col := range s.Columns {
+			if _, ok := col.(*ast.StarExpression); ok {
+				return "INSERT (* EXCEPT)"
+			}
+			if id, ok := col.(*ast.Identifier); ok && id.Name == "*" && id.Quotes == 0 {
+				return "INSERT (*)"
+			}
+		}
+	case *ast.CreateTableStatement:
+		if s.Clone != nil && s.Clone.As {
+			return "CREATE TABLE CLONE AS"
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if s.RefreshEvery != nil {
+			return "materialized view REFRESH EVERY"
+		}
+	case *ast.LiteralValue:
+		if v, ok := s.Value.(string); ok && (s.Type == "float" || s.Type == "int") {
+			if strings.EqualFold(v, "nan") || strings.EqualFold(v, "inf") {
+				return "ClickHouse " + v + " literal"
+			}
+			if strings.Contains(v, "_") && to != dPostgres && to != dSQLite {
+				return "numeric literal with underscore separators"
+			}
+		}
+	}
+	return ""
+}

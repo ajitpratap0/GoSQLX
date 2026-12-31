@@ -427,8 +427,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 
 		var joinCondition ast.Expression
 		var joinUsing []ast.Expression
-		// MySQL / MariaDB / SQLite: [INNER] JOIN without ON is a cross join.
-		if !p.joinConditionOptional(joinType, &jc) || p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) {
+		// An optional condition is consumed only when it immediately follows this table.
+		unnest := p.bigQueryLeftUnnest(joinType, &joinedTableRef)
+		jc.Outer = jc.Outer && unnest
+		optional := p.joinConditionOptional(joinType, &jc) || unnest
+		if joinType != "PASTE" && (!optional || p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing)) {
 			if joinCondition, joinUsing, err = p.parseJoinCondition(joinType, isNatural, isApply); err != nil {
 				return nil, err
 			}
@@ -464,7 +467,7 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 // joinConditionOptional reports whether a join of this type may omit ON /
 // USING: MySQL, MariaDB and SQLite treat [INNER] JOIN and STRAIGHT_JOIN
 // without a condition as a cross join, and a Snowflake ASOF JOIN needs only
-// its MATCH_CONDITION.
+// its MATCH_CONDITION. ClickHouse PASTE JOIN pairs rows by position.
 func (p *Parser) joinConditionOptional(joinType string, jc *ast.JoinClause) bool {
 	if jc.MatchCondition != nil {
 		return true
@@ -544,6 +547,10 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	isNatural := false
 	explicitType := false // tracks whether a join-type keyword was explicitly given
 
+	if p.isPasteJoin() {
+		p.advance()
+		return "PASTE", false, nil
+	}
 	// ClickHouse GLOBAL JOIN (distributed join).
 	if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("GLOBAL") {
 		jc.Global = true
@@ -572,6 +579,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 		explicitType = true
 		p.advance()
 		if p.isType(models.TokenTypeOuter) {
+			jc.Outer = p.IsBigQuery()
 			p.advance()
 		}
 	case p.isType(models.TokenTypeRight):

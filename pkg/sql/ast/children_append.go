@@ -487,6 +487,9 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.With != nil {
 		dst = append(dst, s.With)
 	}
+	if s.Privacy != NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
+	}
 	if s.Top != nil {
 		dst = append(dst, s.Top)
 	}
@@ -545,10 +548,8 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.For != nil {
 		dst = append(dst, s.For)
 	}
-	for i := range s.Settings {
-		if v := s.Settings[i].Value; v != nil {
-			dst = append(dst, v)
-		}
+	if s.Privacy == NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
 	}
 	return s.appendSelectExtChildren(dst)
 }

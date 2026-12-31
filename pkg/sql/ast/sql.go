@@ -1145,6 +1145,11 @@ func (e *ExtractExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(e.Field)
 	}
+	if day := keywordOneOf(e.Weekday, []string{"SUNDAY", "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY"}); day != "" {
+		buf.WriteByte('(')
+		buf.WriteString(day)
+		buf.WriteByte(')')
+	}
 	buf.WriteString(" FROM ")
 	writeExpr(buf, e.Source)
 	buf.WriteByte(')')
@@ -1500,7 +1505,16 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 	buf.WriteString("SELECT ")
-
+	if mode := s.Privacy.String(); mode != "" {
+		buf.WriteString("WITH ")
+		buf.WriteString(mode)
+		if len(s.Settings) > 0 {
+			buf.WriteString(" OPTIONS (")
+			writeQuerySettings(buf, s.Settings)
+			buf.WriteByte(')')
+		}
+		buf.WriteByte(' ')
+	}
 	if len(s.DistinctOnColumns) > 0 {
 		buf.WriteString("DISTINCT ON (")
 		writeExprList(buf, s.DistinctOnColumns)
@@ -1635,7 +1649,7 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 
 	writeForOutput(buf, x.ForOutput)
 
-	if len(s.Settings) > 0 {
+	if s.Privacy == NoPrivacyMode && len(s.Settings) > 0 {
 		buf.WriteString(" SETTINGS ")
 		writeQuerySettings(buf, s.Settings)
 	}
@@ -3059,6 +3073,9 @@ func (s *ShowStatement) SQL() string {
 func (d *DescribeStatement) SQL() string {
 	if d == nil {
 		return ""
+	}
+	if d.Source != nil {
+		return d.Prefix() + " " + exprSQL(d.Source)
 	}
 	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
 	if d.Filter != "" {

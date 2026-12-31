@@ -128,6 +128,8 @@ func (p *Parser) resetDialectState() {
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
 	p.bigQueryStrings = false
 	p.oracleNames = false
+	p.duckDB = false
+	p.pgOperators = false
 	p.refreshPipesMode()
 }
 
@@ -317,6 +319,8 @@ func WithDialect(newDialect string) ParserOption {
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
 		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
 		p.oracleNames = p.dialectTyped == dialect.Oracle
+		p.duckDB = p.dialectTyped == dialect.DuckDB
+		p.pgOperators = p.duckDB || p.dialectTyped == dialect.PostgreSQL
 		p.refreshPipesMode()
 	}
 }
@@ -466,7 +470,9 @@ type Parser struct {
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
 	oracleNames bool
-	strict      bool // Strict mode rejects empty statements
+	// duckDB is set for the DuckDB dialect; cached because the expression
+	// levels read it for every operand.
+	duckDB bool
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
@@ -498,6 +504,11 @@ type Parser struct {
 	// lent is set while p.tokens is a slice lent to the parser (parseLent),
 	// which it may write to. It sits here to use the padding.
 	lent bool
+	// pgOperators is set for DuckDB and PostgreSQL, whose operators other
+	// than arithmetic share one precedence level. Cached like duckDB; it sits
+	// here to use the padding.
+	pgOperators bool
+	strict      bool // Strict mode rejects empty statements; here to use the padding
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
@@ -1069,6 +1080,12 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.duckDB {
+		if stmt, ok, err := p.parseDuckDBStatement(); ok {
+			return stmt, err
+		}
+	}
+
 	// O(1) switch dispatch on Token.Type (compiles to jump table).
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
@@ -1116,10 +1133,13 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
 			// (with ROW(...) rows) run a parenthesized table value
 			// constructor as a statement; SQLite and SQL Server reject it.
-			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.DuckDB) {
 				return nil, p.expectedError("statement")
 			}
 		default:
+			if p.duckDB && p.isQueryWordAt(1) {
+				break
+			}
 			return nil, p.expectedError("statement")
 		}
 		stmtPos := p.currentLocation()
@@ -1640,6 +1660,9 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
 	// the generic TokenTypeKeyword.
+	if p.duckDB {
+		return p.isDuckDBName()
+	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeTarget, models.TokenTypeSource, models.TokenTypeMatched:
 		return true
@@ -1874,8 +1897,8 @@ func (p *Parser) isDialectJoinKeyword() bool {
 			return true
 		}
 		return p.isExtJoinStart()
-	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle:
-		// ASOF, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
+	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.DuckDB:
+		// ASOF, SEMI, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
 		return p.isExtJoinStart()
 	}
 	return false

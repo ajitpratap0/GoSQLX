@@ -264,8 +264,8 @@ func TestRenderBenchStylesDiffer(t *testing.T) {
 // real-world corpus yields renderable trees, and the dialect path keeps the
 // statement renderable.
 func TestRenderBenchDialectInputs(t *testing.T) {
-	if got := len(corpusDialects()); got != 8 {
-		t.Fatalf("matrix covers %d dialects, want 8", got)
+	if got := len(corpusDialects()); got != 9 {
+		t.Fatalf("matrix covers %d dialects, want 9", got)
 	}
 	for _, dialect := range corpusDialects() {
 		trees := dialectTrees(t, dialect)

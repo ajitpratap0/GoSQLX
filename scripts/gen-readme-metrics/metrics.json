@@ -8,7 +8,7 @@
   "benchmark": "BenchmarkPerformanceBaseline",
   "benchmark_package": "./pkg/sql/parser/",
   "sql99_estimate": "~80–85%",
-  "dialects": 8,
+  "dialects": 9,
   "race_conditions": 0,
   "measured_at": "2026-12-25",
   "measured_tag": "v1.20.0"

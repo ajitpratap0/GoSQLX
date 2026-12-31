@@ -1,0 +1,513 @@
+# DuckDB statements, one per line. DuckDB 2.0.1 accepts every one.
+FROM orders
+FROM orders SELECT customer_id, amount WHERE amount > 100 ORDER BY amount DESC LIMIT 20
+FROM events SELECT user_id, count(*) AS n WHERE created_at >= DATE '2026-01-01' GROUP BY user_id HAVING n > 5 ORDER BY n DESC
+SELECT * EXCLUDE (email, phone) FROM customers
+SELECT * EXCLUDE (raw_payload) REPLACE (lower(country) AS country) RENAME (id AS customer_id) FROM customers
+SELECT o.* EXCLUDE (customer_id), c.name FROM orders o JOIN customers c ON c.id = o.customer_id
+SELECT COLUMNS('^(gross|net)_') FROM invoices
+SELECT min(COLUMNS(* EXCLUDE (id))), max(COLUMNS(* EXCLUDE (id))) FROM readings
+SELECT COLUMNS(c -> c LIKE '%_at') FROM events
+SELECT region, product, sum(amount) AS total FROM sales GROUP BY ALL ORDER BY ALL
+SELECT region, sum(amount) AS total FROM sales GROUP BY ALL HAVING total > 1000 ORDER BY total DESC NULLS LAST
+SELECT total: price * quantity, day: date_trunc('day', ordered_at) FROM order_lines
+SELECT customer_id, amount, ordered_at, FROM orders
+SELECT customer_id, ordered_at, amount FROM orders QUALIFY row_number() OVER (PARTITION BY customer_id ORDER BY ordered_at DESC) = 1
+SELECT day, revenue, avg(revenue) OVER seven_days AS revenue_7d, sum(revenue) OVER (ORDER BY day ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS running_total FROM daily_revenue WINDOW seven_days AS (ORDER BY day RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW) ORDER BY day
+SELECT sensor_id, last_value(reading IGNORE NULLS) OVER (PARTITION BY sensor_id ORDER BY measured_at) AS filled FROM readings
+SELECT sensor_id, first(reading ORDER BY measured_at DESC) AS latest FROM readings GROUP BY sensor_id
+SELECT count(*) FILTER (status = 'paid') AS paid, count(*) FILTER (WHERE status = 'open') AS open FROM invoices
+SELECT t.traded_at, t.symbol, t.price, q.bid FROM trades t ASOF JOIN quotes q ON t.symbol = q.symbol AND t.traded_at >= q.quoted_at
+SELECT t.traded_at, q.bid FROM trades t ASOF LEFT JOIN quotes q USING (symbol, traded_at)
+SELECT c.name FROM customers c SEMI JOIN orders o ON o.customer_id = c.id
+SELECT c.name FROM customers c ANTI JOIN orders o USING (customer_id)
+SELECT a.*, b.* FROM predictions a POSITIONAL JOIN labels b
+SELECT id, name FROM customers UNION ALL BY NAME SELECT name, id, country FROM leads
+SELECT name FROM customers UNION BY NAME SELECT name FROM leads ORDER BY name
+SELECT * FROM events USING SAMPLE 10% (bernoulli, 42)
+SELECT * FROM events TABLESAMPLE reservoir(1000 ROWS) WHERE kind = 'click'
+SELECT * FROM events ORDER BY created_at LIMIT 5%
+SELECT * FROM orders AT (VERSION => 3)
+WITH RECURSIVE reach(node, hops) USING KEY (node) AS ( SELECT 1, 0 UNION SELECT e.target, r.hops + 1 FROM reach r JOIN edges e ON e.source = r.node ) FROM reach ORDER BY node
+WITH recent AS MATERIALIZED (FROM orders WHERE ordered_at > now() - INTERVAL 30 DAYS) SELECT customer_id, sum(amount) FROM recent GROUP BY ALL
+SELECT x, y FROM (VALUES (1, 'a'), (2, 'b')) t(x, y)
+SELECT * FROM (FROM orders SELECT customer_id, amount) o WHERE o.amount > 10
+SELECT region, product, sum(amount), GROUPING_ID(region, product) FROM sales GROUP BY GROUPING SETS ((region, product), (region), ()) ORDER BY region, product
+SELECT DISTINCT ON (customer_id) customer_id, ordered_at FROM orders ORDER BY customer_id, ordered_at DESC
+PIVOT sales ON quarter USING sum(amount) GROUP BY region
+PIVOT sales ON quarter IN ('Q1', 'Q2') USING sum(amount) AS total, count(*) AS n GROUP BY region ORDER BY region LIMIT 10
+PIVOT (FROM sales WHERE amount > 0) ON year(sold_at), region USING max(amount)
+PIVOT cities ON year USING first(population)
+UNPIVOT monthly_sales ON jan, feb, mar INTO NAME month VALUE amount
+UNPIVOT monthly_sales ON COLUMNS(* EXCLUDE (employee_id, dept)) INTO NAME month VALUE amount
+UNPIVOT monthly_sales ON (jan, feb, mar) AS q1, (apr, may, jun) AS q2 INTO NAME quarter VALUE m1, m2, m3
+SELECT * FROM sales PIVOT (sum(amount) AS total FOR quarter IN ('Q1' AS q1, 'Q2' AS q2) GROUP BY region) AS p
+SELECT * FROM sales PIVOT (sum(amount) FOR year IN (2025, 2026) region IN ('EU', 'US'))
+SELECT * FROM sales PIVOT (sum(amount) FOR sold_on IN (DATE '2026-01-01' AS jan, DATE '2026-02-01' AS feb))
+SELECT * FROM monthly_sales UNPIVOT (amount FOR month IN (jan, feb, mar AS march)) AS u
+SELECT * FROM monthly_sales UNPIVOT INCLUDE NULLS (amount FOR month IN (COLUMNS(* EXCLUDE (dept))))
+WITH clean AS (FROM sales WHERE amount IS NOT NULL) PIVOT clean ON quarter USING sum(amount)
+CREATE TABLE sales_wide AS PIVOT sales ON quarter USING sum(amount) GROUP BY region
+SELECT [1, 2, 3] AS ids, {'name': 'Ada', 'tags': ['x', 'y']} AS person, MAP {'k1': 10, 'k2': 20} AS lookup
+SELECT person.name, person.tags[1], lookup['k1'] FROM people
+SELECT tags[1:2], tags[-1], tags[1:-1:2] FROM posts
+SELECT list_transform(prices, p -> p * 1.2) AS gross, list_filter(prices, lambda p: p > 10) AS big FROM products
+SELECT list_reduce(prices, (a, b) -> a + b), list_transform(tags, (t, i) -> t || i) FROM products
+SELECT [lower(t) FOR t IN tags IF t IS NOT NULL] AS tags FROM posts
+SELECT unnest(tags) AS tag, unnest(meta, recursive := true) FROM posts
+SELECT 'DuckDB'.upper().reverse() AS s, title.trim().length() FROM posts
+SELECT total // 3 AS whole, total % 3 AS rest, 2 ** 10 AS k, total / 3 AS exact FROM orders
+SELECT payload -> '$.user' ->> 'name' AS user_name FROM raw_events WHERE (payload ->> 'kind') = 'login'
+SELECT name FROM files WHERE name GLOB '*.csv' OR name SIMILAR TO '.*\.parquet' OR name ^@ 'tmp_'
+SELECT name FROM files WHERE name ILIKE '%report%' AND name NOT LIKE '%draft%' ESCAPE '!'
+SELECT amount::DECIMAL(18, 2), TRY_CAST(code AS INTEGER), tags::VARCHAR[], point::STRUCT(x DOUBLE, y DOUBLE) FROM t
+SELECT id FROM posts WHERE 'sql' IN tags AND 3 = ANY (scores)
+SELECT ROW(1, 'a'), struct_pack(x := 1, y := 'b'), (SELECT max(id) FROM posts)
+SELECT INTERVAL 3 DAYS, INTERVAL (n) MONTHS, INTERVAL '1 year 2 months', now() AT TIME ZONE 'UTC' FROM t
+SELECT 1_000_000 AS n, 1.5e3 AS h, $$it's$$ AS q, e'tab\there' AS e
+SELECT sum(distinct_users) FROM stats WHERE day = $day AND region = $region
+SELECT id FROM users WHERE id = ?1 OR parent_id = ?1
+SELECT a.embedding <=> b.embedding AS cosine, a.embedding <-> b.embedding AS l2 FROM vectors a, vectors b
+SELECT array_agg(DISTINCT tag ORDER BY tag), string_agg(name, ', ' ORDER BY id) FROM posts
+SELECT s.id, x.tag FROM posts s, LATERAL (SELECT unnest(s.tags) AS tag) x
+SELECT * FROM 'data/2026/*.parquet' WHERE country = 'IN'
+FROM read_csv('events.csv', header = true, columns = {'id': 'BIGINT', 'kind': 'VARCHAR'}, nullstr = '')
+SELECT filename, count(*) FROM read_parquet(['a.parquet', 'b.parquet'], filename = true) GROUP BY ALL
+CREATE OR REPLACE TABLE events ( id BIGINT PRIMARY KEY, kind VARCHAR NOT NULL DEFAULT 'click', tags VARCHAR[], attributes MAP(VARCHAR, INTEGER), location STRUCT(lat DOUBLE, lon DOUBLE), amount DECIMAL(18, 2) CHECK (amount >= 0), day DATE GENERATED ALWAYS AS (CAST(created_at AS DATE)) VIRTUAL, created_at TIMESTAMP WITH TIME ZONE )
+CREATE TEMP TABLE staging AS FROM read_json('in.json')
+CREATE TABLE IF NOT EXISTS copies (a, b) AS SELECT 1, 2
+CREATE TYPE mood AS ENUM ('sad', 'ok', 'happy')
+CREATE TYPE money AS DECIMAL(18, 2)
+CREATE SEQUENCE order_ids START WITH 1000 INCREMENT BY 1
+CREATE OR REPLACE VIEW active_customers AS FROM customers WHERE active
+CREATE UNIQUE INDEX events_kind ON events (kind, created_at)
+CREATE MACRO add_tax(amount, rate := 0.2) AS amount * (1 + rate)
+CREATE OR REPLACE MACRO top_orders(n) AS TABLE FROM orders ORDER BY amount DESC LIMIT n
+INSERT INTO events BY NAME SELECT 1 AS id, 'view' AS kind
+INSERT OR REPLACE INTO events (id, kind) VALUES (1, 'click'), (2, DEFAULT)
+INSERT OR IGNORE INTO events FROM staging
+INSERT INTO stock VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET quantity = stock.quantity + excluded.quantity WHERE excluded.quantity > 0 RETURNING id, quantity
+UPDATE stock SET quantity = r.quantity FROM returns r WHERE r.id = stock.id RETURNING *
+DELETE FROM events USING blocked b WHERE b.id = events.id
+MERGE INTO stock AS t USING deliveries AS d USING (id) WHEN MATCHED AND d.cancelled THEN DELETE WHEN MATCHED THEN UPDATE SET quantity = t.quantity + d.quantity WHEN NOT MATCHED THEN INSERT BY NAME RETURNING merge_action, id
+ALTER TABLE events ADD COLUMN IF NOT EXISTS source VARCHAR DEFAULT 'web'
+ALTER TABLE events ALTER COLUMN amount SET DATA TYPE DOUBLE USING amount::DOUBLE
+ALTER TABLE events RENAME kind TO event_kind
+COPY events TO 'events.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 100000)
+COPY (FROM events WHERE kind = 'click') TO 'clicks' (FORMAT parquet, PARTITION_BY (day))
+COPY events FROM 'events.csv' (HEADER, DELIMITER '|')
+ATTACH 'archive.duckdb' AS archive (READ_ONLY)
+USE archive
+DETACH archive
+INSTALL httpfs
+LOAD httpfs
+SET memory_limit = '4GB'
+SET VARIABLE cutoff = DATE '2026-01-01'
+PRAGMA table_info('events')
+SUMMARIZE events
+DESCRIBE SELECT * FROM events
+SHOW TABLES
+EXPLAIN ANALYZE FROM events SELECT count(*)
+CHECKPOINT
+from t pivot (sum(a) for b in (1+1))
+from t pivot (sum(a) for b in (date '2020-01-01' as x, 'q'))
+from t pivot (sum(a) for b in (2020, 'x' as y))
+from t pivot (sum(a) for b in (x))
+from t pivot (sum(a) for (b, c) in ((1,2), (2,3)))
+from t pivot (sum(a) for b in (true, null, -1, 1.5))
+from t pivot (sum(a) for b in ('2020'::date))
+from t pivot (sum(a) for b in my_enum)
+from t pivot (sum(a) for year(b) in (1))
+from t pivot (sum(a) for b in ([1,2]))
+from t unpivot (v for n in (a as 'x', b, c))
+from t unpivot ((v,w) for n in ((a,b) as 'x', (c,d)))
+from t unpivot (v for n in (*))
+from t unpivot (v for n in (* exclude a))
+from t unpivot (v for n in (columns('a.*')))
+from t unpivot (v for n in (columns(* exclude (a)), b))
+from t unpivot include nulls (v for n in (a+1))
+unpivot t on (a,b) as x, (c,d) as y into name n value v, w
+unpivot t on a+1 into name n value v
+pivot t on a in (1,2) using sum(x) as s, max(x)
+pivot t on a, b in ('x','y')
+pivot t on (a,b) in (('x','y'))
+pivot t on a || '_' || b using count(*)
+pivot t using sum(a) group by b
+pivot t group by b
+pivot t on a in (select 1)
+pivot t on a in my_enum
+FROM users SELECT id, name WHERE id < 3 ORDER BY id
+SELECT * EXCLUDE (email, created_at) FROM users ORDER BY id
+SELECT * REPLACE (upper(name) AS name) FROM users ORDER BY id
+SELECT COLUMNS('^(id|name)$') FROM users ORDER BY id
+SELECT dept, sum(salary) FROM users GROUP BY ALL ORDER BY ALL
+SELECT id, a // b AS d FROM (SELECT k AS id, a, b FROM nums) ORDER BY id
+SELECT a / b, a % b FROM nums ORDER BY k
+SELECT 7 / 2, 7 // 2, -7 // 2, 2 ** 3
+SELECT id, row_number() OVER (PARTITION BY dept ORDER BY id) AS rn FROM users QUALIFY rn = 1 ORDER BY id
+SELECT id FROM users USING SAMPLE 100% ORDER BY id
+SELECT [1, 2, 3] AS l, [1, 2, 3][1] AS f
+SELECT {'a': 1, 'b': 'x'} AS s
+SELECT {'a': 1}.a
+SELECT s.a FROM (SELECT {'a': 5} AS s)
+SELECT MAP {'k': 1, 'j': 2}
+SELECT list_transform([1, 2, 3], lambda x: x * 2)
+SELECT [x * 2 FOR x IN [1, 2, 3] IF x > 1]
+SELECT unnest([1, 2, 3]) AS u ORDER BY u
+SELECT * FROM range(3)
+SELECT * FROM generate_series(1, 3)
+PIVOT orders ON status USING sum(amount) GROUP BY user_id ORDER BY user_id
+UNPIVOT (SELECT k, a, b FROM nums WHERE k = 1) ON a, b INTO NAME n VALUE v
+SELECT u.id, o.id FROM users u ASOF JOIN orders o ON o.user_id = u.id AND u.created_at >= o.ordered_on ORDER BY ALL
+SELECT u.id FROM users u SEMI JOIN orders o ON o.user_id = u.id ORDER BY u.id
+SELECT u.id FROM users u ANTI JOIN orders o ON o.user_id = u.id ORDER BY u.id
+SELECT u.id, o.id FROM users u LEFT JOIN orders o ON o.user_id = u.id ORDER BY u.id, o.id
+SELECT * FROM (VALUES (1, 'a'), (2, 'b')) t(x, y) POSITIONAL JOIN (VALUES (10), (20)) s(z)
+SELECT 1 AS id UNION ALL BY NAME SELECT 2 AS id ORDER BY id
+SELECT string_agg(name, ', ' ORDER BY id) FROM users
+SELECT list(id ORDER BY id) FROM users
+SELECT arg_max(name, salary), arg_min(name, id) FROM users WHERE id < 3
+SELECT date_trunc('month', created_at) FROM users ORDER BY id
+SELECT strftime(created_at, '%Y-%m-%d'), year(created_at) FROM users ORDER BY id
+SELECT created_at + INTERVAL 1 DAY, created_at - INTERVAL '2 months' FROM users ORDER BY id
+SELECT date_diff('day', DATE '2026-01-01', DATE '2026-02-01')
+SELECT id::VARCHAR, '5'::INTEGER, TRY_CAST('x' AS INTEGER) FROM users ORDER BY id
+SELECT name[1:2], name[1] FROM users ORDER BY id
+SELECT id FROM users WHERE name ILIKE 'a%' ORDER BY id
+SELECT id FROM users WHERE regexp_matches(name, '^[A-Z]') ORDER BY id
+SELECT id FROM users WHERE name GLOB 'A*' ORDER BY id
+SELECT id AS x, x + 1 AS y FROM users WHERE x > 1 ORDER BY y
+SELECT count(*) FILTER (active), count(*) FILTER (WHERE active) FROM users
+SELECT median(amount), quantile_cont(amount, 0.5) FROM orders
+SELECT a IS DISTINCT FROM b FROM nums ORDER BY k
+SELECT DISTINCT ON (dept) dept, id FROM users ORDER BY dept, id
+SELECT id FROM users ORDER BY salary DESC NULLS LAST, id LIMIT 40%
+WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 5) SELECT x FROM c ORDER BY x
+WITH t AS MATERIALIZED (SELECT 1 AS a) FROM t
+SELECT 1_000_000, 0xFF, 'a' || 'b', $$it's$$
+SELECT 1 AS a, 2 AS b,
+SELECT "id" FROM "users" WHERE 'eng' = dept ORDER BY id
+SELECT id FROM users ORDER BY id LIMIT 2 OFFSET 1
+SELECT coalesce(a, b, 0), nullif(a, 7), greatest(a, b), least(a, b) FROM nums ORDER BY k
+SELECT substr(name, 2, 2), instr(name, 'a'), length(name), lower(name) FROM users ORDER BY id
+SELECT round(amount, 1), round(amount), CAST(amount AS INTEGER) FROM orders ORDER BY id
+SELECT x: 42, y: 'a'
+SELECT json_extract('{"a": 5}', '$.a'), '{"a": 5}'::JSON -> 'a'
+SELECT dept, sum(salary) FROM users GROUP BY ROLLUP (dept) ORDER BY dept
+SELECT printf('%05d', 42), format('{} b', 'a')
+CREATE TABLE t2 AS FROM users
+CREATE SEQUENCE sq START 1
+CREATE TYPE mood AS ENUM ('sad', 'ok')
+CREATE MACRO addm(a, b) AS a + b
+CREATE MACRO tm(x) AS TABLE SELECT * FROM users WHERE id = x
+INSERT INTO nums BY NAME SELECT 99 AS k, 1 AS a
+INSERT OR REPLACE INTO nums VALUES (1, 1, 1, 1, 'x')
+INSERT OR IGNORE INTO nums VALUES (1, 1, 1, 1, 'x')
+INSERT INTO nums VALUES (1, 1, 1, 1, 'x') ON CONFLICT (k) DO UPDATE SET a = EXCLUDED.a RETURNING k
+DELETE FROM nums USING users WHERE nums.k = users.id
+UPDATE nums SET a = 1 FROM users WHERE nums.k = users.id
+SUMMARIZE users
+DESCRIBE users
+PRAGMA table_info('users')
+SET memory_limit = '1GB'
+SELECT * FROM 'data/*.parquet'
+SELECT * FROM read_csv('x.csv', header = true)
+COPY users TO 'o.parquet' (FORMAT parquet)
+COPY (SELECT 1) TO 'o.csv' (HEADER, DELIMITER ',')
+ATTACH 'a.db' AS other
+EXPORT DATABASE 'd'
+CREATE TABLE g (a INTEGER, b INTEGER GENERATED ALWAYS AS (a * 2) VIRTUAL)
+select a, right(a, 2), left(b, 1), left(c,2) as d from t
+select right(a::bit::varchar, 3) from t
+select right(a(y)::bit::varchar, 3) as x from t
+select [left(a, 1), right(b, 2)], {'x': left(a, 1)} from t
+select f(a, left(b, 1)), (a, right(b, 1)) from t group by a, left(b, 1) order by a, right(b, 1)
+insert into t values (1, left('a', 1))
+select a from t where left(a, 1) = 'x' and right(a, 1) = 'y'
+select a from t right join u using (a)
+select a, from t left join u using (a)
+select a.left, a.right from t
+create table x (left_ int, "right" int)
+start transaction
+begin
+with c as (select 1) from c
+with c as (select 1) insert into t select * from c
+with c as (select 1) update t set a = 1
+with c as (select 1) delete from t
+with c as materialized (select 1) select * from c
+with c as not materialized (select 1) select * from c
+with c(a, b) as (values (1, 2)) table c
+create table t(a, b) as select 1, 2
+update t set a = 1,
+select 1 as 🦆
+select 'x' as "🦆", 1 as é
+select [1,2,3][1:2]
+select [1,2,3][1:-1:2]
+select {'a': 1, 'b': [1,2]}.a
+select map {'k': 1}['k']
+select x -> x + 1
+select list_transform([1], lambda x: x + 1)
+select list_transform([1], lambda x, i: x + i)
+select [x + 1 for x in [1,2] if x > 1]
+select [x for x, i in l]
+select * exclude (a) replace (b + 1 as b) rename (c as d) from t
+select t.* exclude a from t
+select columns('a.*') from t
+select columns(c -> c like 'a%') from t
+select columns(* exclude (a)) + 1 from t
+select * like 'a%' from t
+select * glob 'a*' from t
+select * similar to 'a.*' from t
+select #1, #2 from t
+select a, b, from t
+select a from t group by all order by all
+select a from t order by all desc nulls last
+select a from t group by all having count(*) > 1
+select a from t qualify row_number() over (partition by a order by b) = 1
+from t
+from t select a
+from t select a where a > 1 limit 3
+from t where a > 1
+from 'x.parquet'
+from read_csv('a.csv', header = true, columns = {'a': 'int'})
+select * from 'a.csv' as t(a, b)
+select * from t tablesample 10%
+select * from t tablesample reservoir(20 rows) repeatable (3)
+select * from t using sample 10 percent (bernoulli, 3)
+select * from t asof join u on t.a >= u.a
+select * from t asof left join u using (a, b)
+select * from t positional join u
+select * from t semi join u using (a)
+select * from t anti join u on t.a = u.a
+select * from t, lateral (select t.a + 1) as x
+select * from range(10) t(i)
+select * from t limit 10%
+select * from t limit 10 offset 3
+select a::int, cast(a as varchar), try_cast(a as decimal(3,1)) from t
+select a::struct(x int, y varchar[])[] from t
+select a::map(varchar, int) from t
+select a::union(n int, s varchar) from t
+select a::int[3] from t
+select 5 // 2, 5 % 2, 2 ** 3, 2 ^ 3
+select 'a' ~ 'b', 'a' !~ 'b', a ~~ b, a !~~ b, a ~~* b
+select a ^@ 'x'
+select @a, ~a, a!, -a from t
+select a -> 'k' ->> 'j' from t
+select a is distinct from b, a is not distinct from b from t
+select a isnull, a notnull from t
+select case a when 1 then 2 else 3 end from t
+select date '2020-01-01', timestamp '2020-01-01', time '00:00', interval '1' day, interval 3 days
+select interval (a) days from t
+select extract(year from d), extract('year' from d) from t
+select a at time zone 'UTC' from t
+select a collate nocase from t
+select sum(a) filter (where b > 1) from t
+select sum(a) filter (b > 1) from t
+select list(a order by b desc nulls last) from t
+select sum(distinct a) over (order by b rows between 1 preceding and current row exclude ties) from t
+select first_value(a ignore nulls) over (order by b) from t
+select a from t union all by name select b from u
+select a from t union by name select b from u
+select a from t except all select b from u
+select a from t intersect all select b from u
+insert into t by name select 1 as a
+insert into t by position select 1
+insert or replace into t values (1)
+insert or ignore into t values (1)
+insert into t values (1) on conflict (a) do update set b = excluded.b where a > 1 returning *
+insert into t values (1) on conflict do nothing
+insert into t default values
+insert into t (a, b) values (1, default)
+delete from t using u where t.a = u.a returning a
+truncate t
+update t set a = u.a from u where t.b = u.b returning *
+merge into t using u using (id) when matched then update when not matched then insert
+merge into t using u on t.id = u.id when matched and u.d then delete when matched then update set a = 1 when not matched by source then delete returning merge_action, *
+create or replace table t (a int primary key, b varchar default 'x', c int check (c > 1), d int references u(a))
+create temp table t as from u
+create table t (a int, b int generated always as (a + 1) virtual)
+create table t (a int, b as (a + 1))
+create table if not exists t (a int not null, unique (a), foreign key (a) references u (b))
+create table t as select 1 with no data
+create view v as from t
+create or replace temp view v (a) as select 1
+create macro f(a, b) as a + b
+create or replace macro f(a, b := 3) as table select a
+create function f(a) as a + 1
+create macro f(a) as a, (a, b) as a + b
+create type e as enum ('a', 'b')
+create type s as struct(a int)
+create type i as int
+create sequence s start 1 increment by 2 minvalue 1 maxvalue 10 cycle
+create schema if not exists s
+create unique index i on t (a, b)
+create index i on t using hnsw (v) with (metric = 'cosine')
+create secret s (type s3, key_id 'a', secret 'b')
+create persistent secret s in local_file (type s3)
+drop table if exists t cascade
+drop secret s
+drop macro f
+drop macro table f
+drop type e
+alter table t add column b int default 3
+alter table t add column if not exists b int
+alter table t drop column b
+alter table t alter a type varchar using a::varchar
+alter table t alter column a set data type int
+alter table t alter a set default 3
+alter table t alter a drop default
+alter table t alter a set not null
+alter table t rename a to b
+alter table t rename to u
+alter table t add primary key (a)
+alter view v rename to w
+attach 'x.db' as d (read_only)
+attach if not exists 'x.db'
+detach d
+use d.s
+copy t to 'a.csv' (header, delimiter ',')
+copy (from t) to 'a.parquet' (format parquet, compression zstd)
+copy t from 'a.csv'
+copy t (a, b) from 'a.csv' (auto_detect true)
+export database 'd' (format parquet)
+import database 'd'
+install spatial
+force install spatial from community
+load spatial
+update extensions
+pragma table_info('t')
+pragma database_size
+set memory_limit = '1GB'
+set global threads to 3
+set variable a = 3
+reset threads
+reset variable a
+describe t
+describe select 1
+show tables
+show all tables
+summarize t
+summarize select * from t
+explain select 1
+explain analyze select 1
+explain (format json) select 1
+checkpoint
+force checkpoint d
+vacuum
+vacuum analyze t
+analyze
+call pragma_version()
+comment on table t is 'x'
+comment on column t.a is null
+pivot t on a using sum(b) group by c
+pivot t on a in (1, 2) using sum(b) as s, count(*) as c
+pivot t on a using sum(b) order by all limit 3
+unpivot t on a, b into name n value v
+unpivot t on columns(* exclude (id)) into name n value v
+prepare p as select $1
+execute p(1)
+execute p(a := 1)
+deallocate p
+select ?1
+select $$a'b$$, $t$x$t$
+select e'\n', x'ab'
+select 1_000, 0xff, 1e3, .5, 0b11
+select row(1, 2), (1, 2)
+select struct_pack(a := 1)
+select (select 1), exists (select 1), 1 in (select 1), 1 = any (select 1), 1 = any([1])
+select 1 in [1, 2]
+select a in t from t
+select array(select 1)
+select not a and b or c
+select a.b.c.d from t
+select s.a.b['x'][1] from t
+select 'abc'.upper().lower()
+select 'abc'[1]
+select a like 'x' escape 'y', a ilike b, a similar to b, a glob b, a not ilike b from t
+select grouping(a), a from t group by cube (a), rollup (b)
+select a from t group by grouping sets (a, (a, b), ())
+select x: 1, y: 2
+select a from t: u
+select * from x: t
+select * from (values (1, 2)) t(a, b)
+select * from (from t)
+select * from ((select 1) union all (select 2)) x
+values (1, 2), (3, 4)
+table t
+select distinct on (a) a, b from t
+select all a from t
+select current_date, current_timestamp, localtime
+select nullif(a, b), coalesce(a, b), if(a, b, c)
+select position('a' in 'b'), substring('a' from 1 for 2), trim(both 'a' from 'b'), overlay('a' placing 'b' from 1)
+select max(a, 3) from t
+select date_trunc('day', d) from t
+select ('a', 1)::row(x varchar, y int)
+select a, count(*) from t group by 1 having count() > 1
+with recursive r(n) using key (n) as (select 1 union select n + 1 from r) from r
+select unnest([1, 2]), unnest({'a': 1}, recursive := true)
+select * from t at (version => 3)
+select try(a) from t
+select a from t window w as (order by a)
+select t from t
+select rowid from t
+select 1 where true
+select /* c */ 1 -- d
+select first_value(a order by b ignore nulls) over () from t
+select first_value(a respect nulls) over () from t
+select 1 as 🦆, 2 as a🦆b
+select 🦆 from "🦆"
+select a‍b from t
+update t set a = 1, where b
+update t set a = 1, from u where b
+update t set a = 1, returning a
+insert into t values (1) on conflict (a) do update set b = 1, where c
+create table t (a) as from u
+select a! ! from t
+select (a!)! as b from t
+select a! !=b from t
+select a! as b from t
+select a! b from t
+select a ! ! from t
+select a <-> b from t
+select a <=> b < c from t
+select a <-> b + 1 from t
+select a from t order by a <-> [1, 2] limit 3
+select a from t where a <-> b < 3 and c
+select 1_000_ from t
+select 0xFF
+select 1x, 1.5y, 1e3z from t
+select a from t limit 5offset 3
+select 1_0, 1__0
+select a || b <-> c from t
+select a & b | c << 1 from t
+select a <-> b || c, a -> b <-> c from t
+select 1.e5, .5e2x, 1. from t
+insert into t by name (a) values (1)
+merge into t using u using (id) when matched then insert
+explain from t
+explain (format json) from t
+explain (analyze, format json) select a from t
+explain analyze from t select a
+explain pivot t on a
+explain copy t to 'x'
+explain analyze insert into t values (1)
+explain create table t as select 1
+explain (analyze) from t
+explain values (1)
+explain describe t
+explain summarize t
+explain call f()
+explain with a as (from t) from a
+explain analyze (format json) select 1
+explain (from t)
+explain (select 1)
+explain update t set a = 1
+explain delete from t
+explain table t
+explain pragma x
+explain set a = 1
+explain (format 'json') select 1
+explain (analyze true) select 1
+explain merge into t using s on t.a=s.a when matched then delete
+explain drop table t
+explain execute p

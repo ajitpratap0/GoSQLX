@@ -27,7 +27,7 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 3. **Immutable Tokens**: Tokens are immutable once created - safe for concurrent access
 4. **Stateless Parsing**: Parser maintains no global state - enables horizontal scaling
 5. **Unicode-First**: Full UTF-8 support throughout (8 languages validated)
-6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons
 8. **Lock-Free Metrics**: Atomic counters for production observability
 
@@ -110,7 +110,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
 
 - **pkg/sql/tokenizer**: Zero-copy SQL lexer
   - 120+ token types with range-based categorization
-  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL)
+  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL)
   - Unicode-aware identifier processing
   - Position tracking (line, column, byte offset)
   - Object pooling for performance
@@ -781,7 +781,7 @@ The codebase employs several design patterns for maintainability:
 ### 4. Multi-Dialect Strategy
 - **Purpose**: Support multiple SQL dialects
 - **Location**: `pkg/sql/keywords/`
-- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 
 ## Performance Architecture
 

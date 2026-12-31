@@ -363,8 +363,8 @@ func TestBenchRulesAreTheDefaultSet(t *testing.T) {
 // the rule benchmark inputs produce violations at all.
 func TestBenchInputsAreMeaningful(t *testing.T) {
 	dialects := rwDialects(t)
-	if len(dialects) != 8 {
-		t.Fatalf("real-world dialects = %v, want 8", dialects)
+	if len(dialects) != 9 {
+		t.Fatalf("real-world dialects = %v, want 9", dialects)
 	}
 	violations := 0
 	for _, d := range dialects {

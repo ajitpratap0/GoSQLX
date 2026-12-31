@@ -57,6 +57,8 @@ type CommonTableExpr struct {
 	// recursive CTE (PostgreSQL 14+, Oracle); nil when absent.
 	Search *CTESearchClause
 	Cycle  *CTECycleClause
+	// UsingKey is DuckDB's USING KEY (...) of a recursive CTE.
+	UsingKey *CTEUsingKey
 	// NameQuote records the delimiters of Name when they must be kept, and
 	// ColumnQuotes those of each Columns entry by index (nil when no
 	// column keeps delimiters); see NameQuote.
@@ -76,6 +78,9 @@ func (c CommonTableExpr) Children() []Node {
 	}
 	if c.Cycle != nil {
 		nodes = append(nodes, c.Cycle)
+	}
+	if c.UsingKey != nil {
+		nodes = append(nodes, nodifyExpressions(c.UsingKey.Keys)...)
 	}
 	return nodes
 }
@@ -354,6 +359,9 @@ func (t TableReference) Children() []Node {
 	}
 	if t.modifiersRO().Values != nil {
 		nodes = append(nodes, t.modifiersRO().Values)
+	}
+	if q := t.modifiersRO().duckDB().Query; q != nil {
+		nodes = append(nodes, q)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)
@@ -1083,6 +1091,9 @@ type TimeTravelClause struct {
 	Named   map[string]Expression
 	Chained []*TimeTravelClause
 	Pos     models.Location
+	// AfterAlias records a clause written after the table alias, as DuckDB
+	// requires: FROM t AS x AT (VERSION => 3).
+	AfterAlias bool
 }
 
 func (c *TimeTravelClause) expressionNode()     {}
@@ -1160,6 +1171,10 @@ type UnpivotClause struct {
 	NameColumn   string          // The target name column, e.g. region
 	InColumns    []string        // The source columns to unpivot, e.g. north_sales, south_sales
 	Pos          models.Location // Source position of the UNPIVOT keyword
+	// InExpressions are the entries of a DuckDB IN list, which may be
+	// expressions such as COLUMNS(* EXCLUDE (id)). They are the authoritative
+	// form; InColumns then holds their source text.
+	InExpressions []Expression
 	// SourceAlias is the alias of the unpivoted source table or derived table.
 	SourceAlias string
 	// SourceAliasQuote records the delimiters of SourceAlias.
@@ -1168,7 +1183,15 @@ type UnpivotClause struct {
 
 func (u *UnpivotClause) expressionNode()     {}
 func (u UnpivotClause) TokenLiteral() string { return "UNPIVOT" }
-func (u UnpivotClause) Children() []Node     { return nil }
+
+// Children returns the typed IN list entries of a DuckDB clause; the other
+// dialects keep the clause as text.
+func (u UnpivotClause) Children() []Node {
+	if len(u.InExpressions) == 0 {
+		return nil
+	}
+	return nodifyExpressions(u.InExpressions)
+}
 
 // PeriodDefinition represents a PERIOD FOR clause in CREATE TABLE.
 //

@@ -245,7 +245,7 @@ Add to LSP.sublime-settings:
 
 The LSP server can be configured via .gosqlx.yml in your project root:
 
-	# SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
+	# SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb)
 	dialect: postgresql
 
 	# Linting rules (see docs/LINTING_RULES.md)

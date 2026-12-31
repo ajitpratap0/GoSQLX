@@ -132,6 +132,9 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 	case *ast.SelectStatement:
 		stmt.With = withClause
 		return stmt, nil
+	case *ast.PivotStatement:
+		stmt.With = withClause
+		return stmt, nil
 	case *ast.SetOperation:
 		// For set operations, attach WITH to the leftmost SELECT. Chained
 		// operators (A UNION B UNION C) nest as ((A UNION B) UNION C), so walk
@@ -146,6 +149,8 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		}
 		if leftSelect, ok := left.(*ast.SelectStatement); ok {
 			leftSelect.With = withClause
+		} else if pivot, ok := left.(*ast.PivotStatement); ok {
+			pivot.With = withClause
 		}
 		return stmt, nil
 	case *ast.InsertStatement:
@@ -171,7 +176,7 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 // unset dialects. The engines were checked live (PostgreSQL 17, SQL Server,
 // Oracle 23ai); the other dialects keep rejecting it.
 func (p *Parser) withMergeAllowed() bool {
-	return p.IsPostgreSQL() || p.IsSQLServer() || p.isGenericOrUnknownDialect()
+	return p.pgOperators || p.IsSQLServer() || p.isGenericOrUnknownDialect()
 }
 
 // parseCommonTableExpr parses a single Common Table Expression.
@@ -246,7 +251,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		p.advance() // Consume (
 
 		for {
-			if !p.isIdentifier() {
+			if !p.isIdentifier() && !(p.duckDB && (p.isDuckDBName() || p.isStringLiteral())) {
 				return nil, p.expectedError("column name")
 			}
 			columnQuotes = nameQuoteList(columnQuotes, len(columns), p.currentNameQuote())
@@ -264,6 +269,25 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
+	}
+
+	// DuckDB: WITH RECURSIVE t(a, b) USING KEY (a) AS (...)
+	var usingKey *ast.CTEUsingKey
+	if p.duckDB && p.isType(models.TokenTypeUsing) && p.peekValueIs(1, "KEY") {
+		p.advance() // Consume USING
+		p.advance() // Consume KEY
+		if !p.isType(models.TokenTypeLParen) {
+			return nil, p.expectedError("( after USING KEY")
+		}
+		p.advance() // Consume (
+		keys, _, err := p.parseDuckDBExprList(models.TokenTypeRParen)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys) == 0 {
+			return nil, p.expectedError("column name in USING KEY")
+		}
+		usingKey = &ast.CTEUsingKey{Keys: keys}
 	}
 
 	// Parse AS keyword
@@ -305,7 +329,9 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	var stmt ast.Statement
 	var err error
 
-	if p.isType(models.TokenTypeSelect) {
+	if p.duckDB && p.isDuckDBQueryWord() {
+		stmt, err = p.parseDuckDBQuery()
+	} else if p.isType(models.TokenTypeSelect) {
 		// For SELECT statements, use parseSelectWithSetOperations to support UNION, EXCEPT, INTERSECT
 		p.advance() // Consume SELECT
 		stmt, err = p.parseSelectWithSetOperations()
@@ -333,6 +359,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 
 	cte := &ast.CommonTableExpr{
 		Name:         name,
+		UsingKey:     usingKey,
 		Columns:      columns,
 		Statement:    stmt,
 		Materialized: materialized,
@@ -436,6 +463,9 @@ func (p *Parser) parseMainStatementAfterWith() (ast.Statement, error) {
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
+	}
+	if p.duckDB && p.isDuckDBQueryWord() && !isDuckDBShowWord(p.currentToken.Token.Value) {
+		return p.parseDuckDBQuery()
 	}
 	pos := p.currentLocation()
 	var (

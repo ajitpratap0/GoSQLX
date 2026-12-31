@@ -86,6 +86,9 @@ const (
 	// MySQLBinary represents the MySQL / MariaDB BINARY prefix operator, which
 	// casts its operand to a binary string, e.g. BINARY name
 	MySQLBinary
+	// Unpack represents DuckDB's prefix * that spreads a COLUMNS expression into
+	// its columns, e.g. *COLUMNS('a.*')
+	Unpack
 )
 
 // String returns the string representation of the unary operator
@@ -115,6 +118,8 @@ func (op UnaryOperator) String() string {
 		return "PRIOR"
 	case MySQLBinary:
 		return "BINARY"
+	case Unpack:
+		return "*"
 	default:
 		return "UNKNOWN"
 	}

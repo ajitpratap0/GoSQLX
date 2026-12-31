@@ -278,6 +278,10 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		}
 		return &ast.IntervalExpression{Value: legacy, ValueExpr: value, Unit: unit}, nil
 	}
+	if _, ok := value.(*ast.ParenthesizedExpression); ok && p.duckDB {
+		// DuckDB: INTERVAL (text) converts a string.
+		return &ast.FunctionCall{Name: "INTERVAL", Arguments: []ast.Expression{value.(*ast.ParenthesizedExpression).Expr}, Pos: intervalPos}, nil
+	}
 	if isCall {
 		fc := &ast.FunctionCall{Name: "INTERVAL", Pos: intervalPos}
 		switch v := value.(type) {
@@ -467,7 +471,7 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 		p.advance() // Consume (
 
 		// Expect a subquery
-		if !p.isType(models.TokenTypeSelect) && !p.isType(models.TokenTypeWith) {
+		if !p.isSubqueryStart() {
 			return nil, p.expectedError("SELECT in ARRAY subquery")
 		}
 

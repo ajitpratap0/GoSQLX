@@ -49,19 +49,19 @@
   "tools": [
     {
       "name": "validate_sql",
-      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse; case-insensitive, aliases such as mssql, tsql and postgres are accepted). Returns {valid: bool, error?: string, dialect?: string, statement_count?: number, unchecked_statements?: {count, statements}}."
+      "description": "Check whether SQL is syntactically valid, optionally for a specific dialect (dialect parameter: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb; case-insensitive, aliases such as mssql, tsql and postgres are accepted). Returns {valid: bool, error?: string, dialect?: string, statement_count?: number, unchecked_statements?: {count, statements}}."
     },
     {
       "name": "format_sql",
-      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon, optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted); use sqlserver to format T-SQL blocks. Comments are preserved; unplaceable optimizer hints are refused. Returns {formatted_sql, options}; empty or blank input returns formatted_sql \"\"."
+      "description": "Pretty-print SQL: one clause per line, configurable indent size, optional upper-case keywords and trailing semicolon, optional dialect (12 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted); use sqlserver to format T-SQL blocks. Comments are preserved; unplaceable optimizer hints are refused. Returns {formatted_sql, options}; empty or blank input returns formatted_sql \"\"."
     },
     {
       "name": "parse_sql",
-      "description": "Parse SQL, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return an AST summary: the statement count and the type of each statement. Empty, comment-only and ';' input returns statement_count 0."
+      "description": "Parse SQL, with an optional dialect (12 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return an AST summary: the statement count and the type of each statement. Empty, comment-only and ';' input returns statement_count 0."
     },
     {
       "name": "extract_metadata",
-      "description": "Extract all tables, columns, and functions referenced in a SQL query, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted). Useful for schema dependency analysis, query auditing, and impact analysis."
+      "description": "Extract all tables, columns, and functions referenced in a SQL query, with an optional dialect (12 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted). Useful for schema dependency analysis, query auditing, and impact analysis."
     },
     {
       "name": "security_scan",
@@ -73,7 +73,7 @@
     },
     {
       "name": "analyze_sql",
-      "description": "Run validate, parse, metadata, security, lint and format, with an optional dialect (11 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return one composite report. The most efficient way to get a full review of a query in one call."
+      "description": "Run validate, parse, metadata, security, lint and format, with an optional dialect (12 dialects, case-insensitive; aliases such as mssql, tsql, pg and postgres accepted), and return one composite report. The most efficient way to get a full review of a query in one call."
     }
   ],
   "capabilities": {

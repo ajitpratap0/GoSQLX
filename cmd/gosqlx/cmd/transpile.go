@@ -36,7 +36,8 @@ Source and target dialects (case-insensitive):
 Aliases: ansi, bq, ch, mssql, pg, pl/sql, plsql, postgres, sql-server,
   sql_server, sqlite3, standard, tsql
 
-Any source/target combination is accepted. Dialect-specific rewrites cover a
+Any source/target combination is accepted. DuckDB (duckdb) can be parsed and
+formatted but not translated yet, so it is refused here. Dialect-specific rewrites cover a
 subset of SQL features, so coverage is best-effort. A construct that the tool
 knows is translated correctly or the command exits 1 with an error that names
 it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle ROWNUM

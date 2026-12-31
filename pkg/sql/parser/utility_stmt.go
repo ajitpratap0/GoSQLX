@@ -2069,6 +2069,9 @@ func (p *Parser) isAliasAfterAS() bool {
 // and Oracle, so there they must stay quoted. A word followed by '(' is not
 // taken as a name, so these keywords do not become function names.
 func (p *Parser) isKeywordColumnName() bool {
+	if p.duckDB {
+		return p.isDuckDBName()
+	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeOwner, models.TokenTypeUrl, models.TokenTypeMember,
 		models.TokenTypeConnector, models.TokenTypePolicy, models.TokenTypeUntil,

@@ -169,6 +169,11 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t.Cycle != nil {
 			dst = append(dst, t.Cycle)
 		}
+		if t.UsingKey != nil {
+			for _, k := range t.UsingKey.Keys {
+				dst = append(dst, k)
+			}
+		}
 		return dst
 
 	case *SetOperation:
@@ -600,6 +605,9 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 	}
 	if t.modifiersRO().Values != nil {
 		dst = append(dst, t.modifiersRO().Values)
+	}
+	if q := t.modifiersRO().duckDB().Query; q != nil {
+		dst = append(dst, q)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)

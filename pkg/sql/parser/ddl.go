@@ -47,6 +47,11 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.duckDB {
+		if kind := p.duckDBObjectKind(); kind != "" {
+			return p.parseVerbatimFrom(createIdx, "CREATE "+kind)
+		}
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -353,7 +358,7 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 			models.TokenTypeValues, models.TokenTypeLParen:
 			return true
 		}
-		return false
+		return p.duckDB && p.isQueryWordAt(1)
 	}
 	return false
 }
@@ -707,6 +712,11 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 // DROP of any other object (SCHEMA, FUNCTION, USER, ...) is kept verbatim.
 func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	dropIdx := p.currentPos - 1 // the DROP token
+	if p.duckDB {
+		if kind := p.duckDBObjectKind(); kind != "" {
+			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
+		}
+	}
 	if kind := p.dropVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(dropIdx, kind)
 	}

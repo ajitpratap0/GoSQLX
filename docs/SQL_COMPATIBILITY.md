@@ -594,8 +594,8 @@ named dialect.
 | **`==` operator** | SQLite, ClickHouse | ✅ Full | Accepted only in these dialects and rejected in the others; v1.16.0 accepted `==` in no dialect |
 | **`SELECT TOP n`** | SQL Server, Snowflake, Redshift, ClickHouse | ✅ Full | `TOP n [PERCENT] [WITH TIES]` for SQL Server (and Snowflake as before). Redshift and ClickHouse take no `PERCENT` (`TOP 5 PERCENT a` is a column named `PERCENT` in ClickHouse); `WITH TIES` is read for SQL Server, Snowflake and ClickHouse but not Redshift |
 | **`ILIKE`** | PostgreSQL, Snowflake, Redshift, ClickHouse, DuckDB | ✅ Full | Rejected in the dialects without it (MySQL, BigQuery, generic, ...) |
-| **`QUALIFY`** | Snowflake, BigQuery, ClickHouse, Redshift | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS`. Redshift [needs a table alias](https://docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html) when `QUALIFY` directly follows `FROM` |
-| **`GROUP BY ALL`** | Snowflake, BigQuery, ClickHouse, Oracle, Redshift | ✅ Full | [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html) takes no `WITH ROLLUP` after it |
+| **`QUALIFY`** | Snowflake, BigQuery, ClickHouse, Redshift, DuckDB | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS`. Redshift [needs a table alias](https://docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html) when `QUALIFY` directly follows `FROM` |
+| **`GROUP BY ALL`** | Snowflake, BigQuery, ClickHouse, Oracle, Redshift, DuckDB | ✅ Full | [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html) takes no `WITH ROLLUP` after it |
 | **`SELECT * EXCLUDE`** (Redshift) | Redshift | ✅ Full | [`SELECT * EXCLUDE col, ...`](https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html), with or without parentheses; `RENAME` and `REPLACE` are not Redshift |
 | **`CONNECT BY` / `START WITH`** (Redshift) | Redshift | ✅ Full | Before `GROUP BY`, as [documented](https://docs.aws.amazon.com/redshift/latest/dg/r_CONNECT_BY_clause.html); no `NOCYCLE`, `SYS_CONNECT_BY_PATH`, `CONNECT_BY_ISLEAF`/`ISCYCLE`, or `PRIOR`/`CONNECT_BY_ROOT` in the select list |
 | **`APPROXIMATE COUNT(DISTINCT x)`** | Redshift | ✅ Full | [COUNT](https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html); transpiling it to another dialect is refused |
@@ -853,6 +853,7 @@ GoSQLX provides a first-class dialect mode engine that threads the SQL dialect t
 | **SQLite** | `"sqlite"` | SQLite keywords | Flexible typing, PRAGMA, upsert, RETURNING, WITHOUT ROWID/STRICT; triggers are typed (`CreateTriggerStatement`); ATTACH, VACUUM and virtual tables are verbatim text | ⚠️ Core syntax parses; utility statements are verbatim text |
 | **Snowflake** | `"snowflake"` | Snowflake keywords | MATCH_RECOGNIZE, @stage, SAMPLE, QUALIFY, VARIANT paths, time-travel, MINUS, LATERAL FLATTEN, TRY_CAST, IGNORE/RESPECT NULLS, LIKE ANY/ALL, typed `COPY INTO` and `CREATE TASK`, CREATE STAGE/STREAM/PIPE stubs | ✅ 87/87 on the project's QA corpus (project metric, not real-world coverage) |
 | **ClickHouse** | `"clickhouse"` | ClickHouse keywords | PREWHERE, FINAL, GLOBAL IN/NOT IN, nested types, parametric aggregates, bare-bracket arrays, ORDER BY WITH FILL, CODEC, WITH TOTALS, LIMIT BY, ANY/ALL JOIN, SETTINGS, TTL, INSERT FORMAT, QUALIFY, `SELECT TOP n`, ILIKE, `<=>` | ✅ 83/83 on the project's QA corpus (project metric, not real-world coverage) |
+| **DuckDB** | `"duckdb"` | DuckDB keywords and reserved words | FROM-first queries, `SELECT * EXCLUDE/REPLACE/RENAME`, `COLUMNS()`, `GROUP BY ALL`, `QUALIFY`, lists, structs, maps, lambdas and list comprehensions, `PIVOT`/`UNPIVOT`, `ASOF`/`SEMI`/`ANTI`/`POSITIONAL` joins, `USING SAMPLE`, `UNION BY NAME`, `INSERT BY NAME`, `MERGE`, macros | ✅ Queries, DML and tables; ⚠️ `COPY`, `ATTACH`, `INSTALL`, macros and similar statements are verbatim text; no translation yet; see [DuckDB](#duckdb) |
 | **MariaDB** | `"mariadb"` | MariaDB keywords (superset of MySQL) | All MySQL features + SEQUENCE DDL, FOR SYSTEM_TIME, FOR PORTION OF, WITH SYSTEM VERSIONING, PERIOD FOR; Oracle-style CONNECT BY is accepted although MariaDB servers lack it | ✅ Queries, DML and DDL; ⚠️ procedural statements are verbatim text; see [MariaDB-Specific Features](#mariadb-specific-features) |
 | **BigQuery** | `"bigquery"` | Generic keywords + BigQuery grammar | Arrays and subscripts, `STRUCT`, `UNNEST ... WITH OFFSET`, `SAFE_CAST`, BigQuery string/comment/parameter lexing, composite field access `(expr).field`, table functions, QUALIFY, PIVOT/UNPIVOT | ⚠️ Common Standard SQL forms parse; scripting statements are verbatim text |
 | **Redshift** | `"redshift"` | Redshift keywords | ILIKE, `SELECT TOP n`, PIVOT/UNPIVOT, `QUALIFY`, `GROUP BY ALL`, `CONNECT BY`, `SELECT * EXCLUDE`, `APPROXIMATE COUNT(DISTINCT x)`, column `ENCODE` / `DISTKEY` / `SORTKEY` / `IDENTITY(seed, step)` / `COLLATE CASE_INSENSITIVE`, table `DISTSTYLE` / `DISTKEY` / `[COMPOUND \| INTERLEAVED] SORTKEY` | ⚠️ Keywords + basic parsing |
@@ -951,10 +952,21 @@ gosqlx format --dialect mysql query.sql
 - Column matchers after `*` and `t.*`: `LIKE 'pat'`, `ILIKE 'pat'`, `EXCEPT [STRICT] (cols)`, `EXCEPT ('regexp')`, `REPLACE [STRICT] (expr AS col)` and `APPLY f` / `APPLY(f)`; transpiling them to another dialect is refused
 - 30+ ClickHouse-specific keywords: TTL, CODEC, FORMAT, SETTINGS, DISTRIBUTED, etc.
 
+#### DuckDB
+- Checked against DuckDB 2.0: 2,894 of the 2,898 statements in its documentation that the engine itself accepts parse and format. The other four use `NEAREST n BY` joins, `JOIN BY (TYPE mark)` or a `COPY` inside `WITH`, which are not parsed
+- Queries: `FROM t`, `FROM t SELECT a`, `TABLE t`, `SELECT x: 1`, trailing commas, `* EXCLUDE (a) REPLACE (b + 1 AS b) RENAME (c AS d)`, `* LIKE 'a%'`, `COLUMNS('re')`, `#1`, `GROUP BY ALL`, `ORDER BY ALL`, `QUALIFY`, `LIMIT 10%`, `USING SAMPLE`, `AT (VERSION => 3)`, `WITH RECURSIVE ... USING KEY`
+- Joins: `ASOF`, `SEMI`, `ANTI`, `POSITIONAL`; `UNION [ALL] BY NAME`
+- `PIVOT` and `UNPIVOT`, as statements and as clauses of a FROM item, typed as `ast.PivotStatement` and `ast.PivotClause`
+- Expressions: `[1, 2]`, `{'a': 1}`, `MAP {'k': 1}`, slices with a step, `x -> x + 1` and `lambda x: x + 1`, `[x + 1 FOR x IN l IF x > 1]`, `s.upper()`, `//`, `**`, `GLOB`, `SIMILAR TO`, `^@`, `TRY_CAST`, `$name` and `?1` parameters. Operators bind as they do in DuckDB, where `->` is weaker than a comparison
+- DML: `INSERT [OR REPLACE | OR IGNORE] ... BY NAME`, `ON CONFLICT`, `RETURNING`, `MERGE` with `USING (id)`, `UPDATE SET *` and `INSERT *`
+- DDL: `STRUCT`, `MAP`, `UNION`, list and array types, generated columns, `CREATE TYPE`, sequences, indexes, views. `CREATE MACRO` and `CREATE SECRET` are kept as statement text
+- `COPY`, `EXPORT`, `IMPORT`, `ATTACH`, `INSTALL`, `LOAD`, `PRAGMA`, `SUMMARIZE`, `DESCRIBE` and `SHOW` parse as verbatim statements
+- `transpile` refuses DuckDB as a source or a target for any other dialect
+
 #### BigQuery
 - PIVOT / UNPIVOT (#854): aggregate aliases and multiple aggregates (`PIVOT (SUM(s) AS total, COUNT(*) AS n FOR q IN ('Q1' AS q1, 'Q2' q2))`), `UNPIVOT INCLUDE NULLS` / `EXCLUDE NULLS`, row-value aliases with or without `AS` (string or INT64), and multi-column UNPIVOT (`UNPIVOT ((a, b) FOR k IN ((c1, c2) AS 'x', (c3, c4) AS 'y'))`)
 - PIVOT `IN` values must be literals or names; constant expressions such as `IN (1 + 1)` or `IN (DATE '2024-01-01')` are not parsed
-- QUALIFY is accepted for Snowflake, BigQuery, ClickHouse (23.x+) and Redshift and rejected for the other dialects
+- QUALIFY is accepted for Snowflake, BigQuery, ClickHouse (23.x+), Redshift and DuckDB and rejected for the other dialects
 - QUALIFY, `UNNEST` in FROM and `(struct).field` access are capability-gated; BigQuery has no dedicated keyword set
 - Quoted PIVOT aggregate aliases and UNPIVOT value-column names retain their source delimiters, including BigQuery backticks and Oracle double quotes
 - Strings: `"..."` is a string literal, never a name (BigQuery quotes names with backticks), so `WHERE x = "abc"` compares `x` with the text `abc`. Raw strings (`r'a\d'`, `R"a\d"`), bytes strings (`b'abc'`), raw bytes (`rb'a\d'`, `br'a\d'`) and triple-quoted strings (`"""..."""`, `'''...'''`, which may span lines) are lexed, and `#` starts a line comment. A raw string is written back raw when its text allows, otherwise as an ordinary string with the same value; `b'..'` keeps its prefix. A quote inside an ordinary string is written `\'` (BigQuery reads a doubled `''` as two adjacent literals), also when transpiling to BigQuery. `UNNEST()` with no argument, `STRUCT<>(..)` and an `ARRAY<..>` type with two element types are rejected
@@ -1012,6 +1024,7 @@ Oracle also accepts aggregate aliases, multiple aggregates, `INCLUDE`/`EXCLUDE N
 | **SQLite** | 85% | 50% | ⭐⭐⭐⭐ Good | Core syntax; utility statements are verbatim text |
 | **MariaDB** | 95% | n/a | ⭐⭐⭐⭐ Very Good | The extension share is not measured; MySQL superset + SEQUENCE DDL and temporal tables (partial); CONNECT BY is accepted but not a MariaDB feature |
 | **Snowflake** | n/a | n/a | ⭐⭐⭐⭐ Good | 87/87 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
+| **DuckDB** | n/a | n/a | ⭐⭐⭐⭐ Good | 2,894 of 2,898 statements from DuckDB's documentation; a project metric, not a core/extension percentage. No translation yet |
 | **ClickHouse** | n/a | n/a | ⭐⭐⭐⭐ Good | 83/83 on the project's QA corpus; a project metric, not real-world coverage and not a core/extension percentage |
 
 ## Edge Case Support

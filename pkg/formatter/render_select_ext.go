@@ -357,6 +357,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		default:
 			sb.WriteString(f.kw("ALL"))
 		}
+		if duck := duckDBSelect(s); duck.PercentSign {
+			sb.WriteString("%")
+		} else if duck.LimitPercent {
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("PERCENT"))
+		}
 		if selectExtras(s).LimitWithTies {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("WITH TIES"))
@@ -365,13 +371,13 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 	if s.HasOffset() && !comma && !offsetFirst {
 		writeOffsetClause(sb, s, f)
 	}
-	if x := s.Extras; x != nil && x.RowsExamined != nil {
+	if x := mysqlSelect(s); x.RowsExamined != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("ROWS EXAMINED"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.RowsExamined))
 	}
-	if x := s.Extras; x != nil && x.Procedure != nil {
+	if x := mysqlSelect(s); x.Procedure != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("PROCEDURE"))
 		sb.WriteString(" ")

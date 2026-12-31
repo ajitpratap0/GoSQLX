@@ -1,0 +1,100 @@
+# Statements that DuckDB 2.0.1 rejects, one per line.
+from t pivot (sum(a) for b in (from u))
+from t pivot (sum(a) for b in (select a from u))
+DK="""FROM users ORDER BY id
+SELECT typeof(1), typeof('a')""".split('\n')
+DDL="""CREATE OR REPLACE TABLE t (id INTEGER PRIMARY KEY, tags VARCHAR[], m MAP(VARCHAR, INTEGER), s STRUCT(a INTEGER, b VARCHAR), u UNION(n INTEGER, v VARCHAR), h HUGEINT, ts TIMESTAMP_NS, fx INTEGER[3])
+ALTER TABLE users ADD COLUMN z INTEGER DEFAULT 0""".split('\n')
+if __name__=='__main__':
+import sys
+if sys.argv[1:]==['engine']:
+for s,r in zip(DK+DDL,runall('duck',DK+DDL)):
+if isinstance(r,str): print(s,'=>',r[:170])
+elif sys.argv[1:]==['cli']:
+# DuckDB says yes, so validate must; format must be stable and give the same rows
+for s in DK+DDL:
+v=subprocess.run([GX,'validate','--dialect','duckdb',s],capture_output=True,text=True)
+f=subprocess.run([GX,'format','--dialect','duckdb',s],capture_output=True,text=True)
+if v.returncode: print('REJECTED',s,'=>',' '.join((v.stdout+v.stderr).split())[:160]);continue
+f2=subprocess.run([GX,'format','--dialect','duckdb',f.stdout],capture_output=True,text=True)
+if f.returncode or f2.stdout!=f.stdout: print('FORMAT UNSTABLE',s,'=>',f.stdout[:200],f.stderr[:200])
+a,b=runall('duck',[s,f.stdout])
+if a!=b: print('FORMAT CHANGED RESULT',s,'=>',f.stdout[:300],'\n  ',str(a)[:200],'\n  ',str(b)[:200])
+for s in ["FROM users WHER id = 1","SELECT * EXCLUDE FROM users","SELECT [1, 2 FROM users","SELECT {'a': } FROM users","PIVOT users ON","SELECT list_transform([1], lambda x x)"]:
+print('ok bad rejected' if v.returncode else 'ACCEPTED BAD',s, 'engine:',str(runall('duck',[s])[0])[:60])
+else:
+go('duck',DK,['pg','mysql','sqlite','ch'])
+select a <=> b, a <-> b, a <#> b, a && b, a @> b, a <@ b
+select first_value(a ignore nulls order by b) over () from t
+select * replace from t
+select * rename from t
+select * exclude, a from t
+select * exclude
+select * replace, b from t
+select * rename x from t
+select t.* exclude from t
+select a from t for share
+select a!! from t
+select a from t positional join u using (a)
+select a !! from t
+select a !! as b from t
+select 1e+ from t
+select 1..5 from t
+from users wher id = 1
+select * exclude from users
+select [1, 2 from users
+select {'a': } from users
+pivot users on
+select list_transform([1], lambda x x)
+select a from t limit 1, 2
+select a from t for update
+select * from a natural asof join b
+select a from t left semi join u using (a)
+select a from t intersect by name select a from u
+select a from t except by name select a from u
+select a from t limit
+select from t
+select a from
+from
+select * replace (a) from t
+select a from t using sample
+select a from t tablesample
+select a from t where
+select a from t group by
+select a from t qualify
+insert or fail into t values (1)
+merge into t using u using (id)
+update t set
+update t set * from u
+delete t where a = 1
+create table t (a int
+create table t as
+create type e as enum (
+unpivot t on a into name n
+unpivot t on a into value v
+select * from t unpivot (v for n in ())
+select * from t pivot (sum(a) for b in ())
+select * from t pivot (sum(a) in (1))
+select [x for in l]
+select [x for x l]
+select map {'a'} from t
+select a:: from t
+select a[ from t
+select :x
+select a <#> b from t
+select a from t window w (order by a)
+select a from t asof u on a = b
+select a from t positional join u on a = b
+savepoint s
+copy t to
+attach
+select first(a ignore nulls order by b) from t
+select a union by select b
+with a as select 1 select 1
+with recursive r using key () as (select 1) from r
+select #a from t
+select count(*) filter () from t
+explain verbose select 1
+explain analyze verbose select 1
+explain t
+explain

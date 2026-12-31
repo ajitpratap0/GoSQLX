@@ -26,7 +26,7 @@ export const FEATURES: Feature[] = [
     icon: 'globe',
     title: 'Multi-Dialect',
     description: `PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, Snowflake, ClickHouse. ${unreleased(
-      `All ${REALWORLD_CORPUS.total.toLocaleString('en-US')} statements of a production-style corpus (hand-written to imitate ORM and application SQL) across the ${PROJECT.dialectCount} dialects parse, format and round-trip`,
+      `All ${REALWORLD_CORPUS.total.toLocaleString('en-US')} statements of a production-style corpus (hand-written to imitate ORM and application SQL) across ${Object.keys(REALWORLD_CORPUS.perDialect).length} dialects parse, format and round-trip`,
     )}.`,
     href: '/docs/reference/sql-compatibility/',
   },

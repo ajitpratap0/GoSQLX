@@ -584,7 +584,7 @@ SELECT t.name FROM t
 
 SQL dialect-specific syntax not supported.
 
-**Note:** GoSQLX accepts 11 dialect names: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` and `clickhouse` (see `keywords.DialectNames()`). Some dialect-specific features may not be available.
+**Note:** GoSQLX accepts 12 dialect names: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` and `duckdb` (see `keywords.DialectNames()`). Some dialect-specific features may not be available.
 
 ---
 

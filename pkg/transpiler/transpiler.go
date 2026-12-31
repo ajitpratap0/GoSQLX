@@ -110,6 +110,9 @@ type RewriteRule func(stmt ast.Statement) error
 // Input with no statements (empty, whitespace-only, comment-only or only
 // ";") returns "" and no error.
 //
+// DuckDB is parsed and formatted, but not translated yet: any other dialect
+// paired with it is an *UnsupportedConstructError.
+//
 // Dialect names are resolved with keywords.ResolveDialect (any casing, plus
 // the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
@@ -121,7 +124,28 @@ func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("transpile: target dialect: %w", err)
 	}
+	if err := refuseDuckDB(sql, f, t); err != nil {
+		return "", err
+	}
 	return transpile(sql, f, t, true)
+}
+
+// refuseDuckDB refuses every translation from or to DuckDB: its SQL is parsed
+// and formatted, but no rewrite covers it, so its output could mean something
+// else. Input with no statements has nothing to translate.
+func refuseDuckDB(sql string, from, to keywords.SQLDialect) error {
+	if from == to || from != keywords.DialectDuckDB && to != keywords.DialectDuckDB || emptyinput.HoldsNoStatements(sql, from) {
+		return nil
+	}
+	construct := "translation from DuckDB"
+	if to == keywords.DialectDuckDB {
+		construct = "translation to DuckDB"
+	}
+	return &UnsupportedConstructError{
+		Construct: construct,
+		Target:    to,
+		Reason:    construct + " is not supported yet",
+	}
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {

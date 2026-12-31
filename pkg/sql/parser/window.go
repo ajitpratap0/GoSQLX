@@ -87,8 +87,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			// back with =>).
 			if (p.isIdentifier() || p.isWordToken()) &&
 				(p.peekToken().Token.Type == models.TokenTypeRArrow ||
-					p.peekToken().Token.Type == models.TokenTypeAssignment && p.alterDialect(txnPostgres) &&
-						(p.isIdentifier() || p.isNonReservedKeyword())) {
+					p.peekToken().Token.Type == models.TokenTypeAssignment && (p.duckDB || p.alterDialect(txnPostgres)) &&
+						(p.duckDB || p.isIdentifier() || p.isNonReservedKeyword())) {
 				namePos := p.currentLocation()
 				argName := p.currentToken.Token.Value
 				bare := p.currentToken.Token.Quote == 0
@@ -109,6 +109,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				})
 				if p.isType(models.TokenTypeComma) {
 					p.advance()
+					if p.duckDB && p.isType(models.TokenTypeRParen) {
+						break
+					}
 					continue
 				}
 				if p.isType(models.TokenTypeRParen) {
@@ -189,6 +192,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				p.exprDrop(argBase)
 				return nil, err
 			}
+			if p.duckDB && isStarArg(arg) && p.isStarModifierStart() {
+				// COLUMNS(* EXCLUDE (a)), struct_pack(t.* EXCLUDE (a))
+				if arg, err = p.parseStarModifiers(arg); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+			}
 			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
 				// BigQuery STRUCT(1 AS a)
@@ -213,6 +223,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			// Check for comma or end of arguments
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
+				if p.duckDB && p.isType(models.TokenTypeRParen) {
+					break // f(a, b,)
+				}
 			} else if p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeOrder) {
 				break
 			} else if p.isWord("SEPARATOR") {
@@ -285,7 +298,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Parse ORDER BY clause inside aggregate functions (STRING_AGG, ARRAY_AGG, etc.)
 	// Syntax: STRING_AGG(name, ', ' ORDER BY name ASC)
 	var orderByExprs []ast.OrderByExpression
-	if p.isType(models.TokenTypeOrder) {
+	if p.isType(models.TokenTypeOrder) && (bq == nil || !p.duckDB) {
 		p.advance() // Consume ORDER
 
 		// Expect BY keyword
@@ -337,6 +350,11 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				break // Let the JSON clauses be handled below
 			} else if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
 				break // BigQuery ARRAY_AGG(x ORDER BY y LIMIT n)
+			} else if p.duckDB && p.isBigQueryAggregateClause() {
+				bq = &ast.FunctionExtras{NullsInside: strings.ToUpper(p.currentToken.Token.Value) + " NULLS", NullsAfterOrder: true}
+				p.advance() // IGNORE / RESPECT
+				p.advance() // NULLS
+				break
 			} else {
 				return nil, p.expectedError(", or )")
 			}
@@ -401,7 +419,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	if bq != nil {
 		x := funcCall.EnsureExtras()
-		x.NullsInside, x.HavingKind, x.Having, x.Limit = bq.NullsInside, bq.HavingKind, bq.Having, bq.Limit
+		x.NullsInside, x.NullsAfterOrder, x.HavingKind, x.Having, x.Limit = bq.NullsInside, bq.NullsAfterOrder, bq.HavingKind, bq.Having, bq.Limit
 	}
 
 	// ClickHouse parametric aggregates: funcName(params)(args).
@@ -533,10 +551,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		p.advance() // Consume (
 
 		// Expect WHERE keyword
-		if !p.isType(models.TokenTypeWhere) {
+		if p.isType(models.TokenTypeWhere) {
+			p.advance() // Consume WHERE
+		} else if p.duckDB {
+			funcCall.EnsureExtras().FilterBare = true
+		} else {
 			return nil, p.expectedError("WHERE after FILTER (")
 		}
-		p.advance() // Consume WHERE
 
 		// Parse filter condition expression
 		filterExpr, err := p.parseExpression()
@@ -984,11 +1005,11 @@ func (p *Parser) isBigQueryRelationArg() bool {
 // BigQuery aggregate clause that follows the arguments: {IGNORE | RESPECT}
 // NULLS or HAVING {MAX | MIN}.
 func (p *Parser) isBigQueryAggregateClause() bool {
-	if p.dialectTyped != dialect.BigQuery {
+	if p.dialectTyped != dialect.BigQuery && !p.duckDB {
 		return false
 	}
 	if p.isType(models.TokenTypeHaving) {
-		return true
+		return !p.duckDB
 	}
 	if p.peekTypeAt(1) != models.TokenTypeNulls {
 		return false

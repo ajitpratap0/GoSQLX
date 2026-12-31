@@ -211,6 +211,9 @@ func SetOperationKeyword(s *SetOperation, dialect string) (string, bool) {
 	} else if s.All {
 		op += " ALL"
 	}
+	if s.ByName {
+		op += " BY NAME"
+	}
 	return op, known
 }
 

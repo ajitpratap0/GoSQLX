@@ -30,8 +30,8 @@ import (
 // (or "generic") accepts the forms of every dialect.
 const (
 	txnPostgres  = dialectPostgres | dialectRedshift
-	txnStartTxn  = txnPostgres | dialectMySQLFamily | dialectSnowflake | dialectClickHouse
-	txnEndAbort  = txnPostgres // END and ABORT; SQLite adds END
+	txnStartTxn  = txnPostgres | dialectDuckDB | dialectMySQLFamily | dialectSnowflake | dialectClickHouse
+	txnEndAbort  = txnPostgres | dialectDuckDB // END and ABORT; SQLite adds END
 	txnSavepoint = txnPostgres | dialectMySQLFamily | dialectOracle | dialectSQLite
 )
 
@@ -285,13 +285,13 @@ func (c *txnCursor) begin() error {
 			return nil
 		}
 	}
-	if !c.in(txnPostgres|dialectSnowflake|dialectClickHouse|dialectBigQuery|dialectSQLite) ||
+	if !c.in(txnPostgres|dialectDuckDB|dialectSnowflake|dialectClickHouse|dialectBigQuery|dialectSQLite) ||
 		!c.accept("TRANSACTION") {
-		if c.in(txnPostgres | dialectMySQLFamily | dialectSnowflake) {
+		if c.in(txnPostgres | dialectDuckDB | dialectMySQLFamily | dialectSnowflake) {
 			c.accept("WORK")
 		}
 	}
-	if c.in(txnPostgres) {
+	if c.in(txnPostgres | dialectDuckDB) {
 		if err := c.txnModes(true, c.mask == dialectAll); err != nil {
 			return err
 		}
@@ -301,7 +301,7 @@ func (c *txnCursor) begin() error {
 
 // startTransaction parses the words after START TRANSACTION.
 func (c *txnCursor) startTransaction() error {
-	postgres := c.in(txnPostgres)
+	postgres := c.in(txnPostgres | dialectDuckDB)
 	if postgres || c.in(dialectMySQLFamily) {
 		if err := c.txnModes(postgres, c.in(dialectMySQLFamily)); err != nil {
 			return err
@@ -348,7 +348,7 @@ func (c *txnCursor) commit(end bool) error {
 // ROLLBACK or ABORT, as far as the dialect has one.
 func (c *txnCursor) txnWord(end bool) {
 	switch {
-	case c.in(txnPostgres) && (c.accept("WORK") || c.accept("TRANSACTION")):
+	case c.in(txnPostgres|dialectDuckDB) && (c.accept("WORK") || c.accept("TRANSACTION")):
 	case c.in(dialectSQLite|dialectBigQuery) && c.accept("TRANSACTION"):
 	case !end && c.in(dialectMySQLFamily|dialectOracle|dialectSnowflake|dialectSQLServer) && c.accept("WORK"):
 	}

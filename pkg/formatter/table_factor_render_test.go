@@ -358,6 +358,7 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 		},
 		"ValuesBare":  func(m *ast.TableModifiers) { m.ValuesBare = true },
 		"HintsNoWith": func(m *ast.TableModifiers) { m.HintsNoWith = true },
+		"DuckDB":      func(m *ast.TableModifiers) { m.DuckDB = &ast.DuckDBTable{File: true} },
 	}
 	// Some samples need a companion field set in the baseline too, so that
 	// only the field under test differs.

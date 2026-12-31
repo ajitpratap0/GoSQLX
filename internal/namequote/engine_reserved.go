@@ -99,6 +99,16 @@ LATERAL LEFT LIKE LIMIT LOOKUP MERGE NATURAL NEW NO NOT NULL NULLS OF ON OR ORDE
 PROTO QUALIFY RANGE RECURSIVE RESPECT RIGHT ROLLUP ROWS SELECT SET SOME STRUCT TABLESAMPLE THEN TO TREAT TRUE
 UNBOUNDED UNION UNNEST USING WHEN WHERE WINDOW WITH WITHIN`
 
+// DuckDB's reserved and type_function words (duckdb_keywords(), 2.0): neither
+// can be a bare column name.
+const duckDBReservedWords = `ALL ANALYSE ANALYZE AND ANTI ANY ARRAY AS ASC ASOF ASYMMETRIC AUTHORIZATION BINARY BOTH CASE
+CAST CHECK COLLATE COLLATION COLUMN CONCURRENTLY CONSTRAINT CREATE CROSS DEFAULT DEFERRABLE DESC DESCRIBE DISTINCT DO
+ELSE END EXCEPT FALSE FETCH FOR FOREIGN FREEZE FROM FULL GLOB GROUP HAVING ILIKE IN INITIALLY INNER INTERSECT INTO IS
+ISNULL JOIN LAMBDA LATERAL LEADING LEFT LIKE LIMIT NATURAL NOT NOTNULL NULL OFFSET ON ONLY OR ORDER OUTER OVERLAPS
+PIVOT PIVOT_LONGER PIVOT_WIDER PLACING POSITIONAL PRIMARY QUALIFY REFERENCES RETURNING RIGHT SELECT SEMI SHOW SIMILAR
+SOME SUMMARIZE SYMMETRIC TABLE TABLESAMPLE THEN TO TRAILING TRUE UNION UNIQUE UNPIVOT USING VARIADIC VERBOSE WHEN
+WHERE WINDOW WITH`
+
 // clickHouseReservedWords are not reserved words: ClickHouse takes any word as a
 // column. As the alias of a table without AS it reads these as clauses.
 const clickHouseReservedWords = `SETTINGS SHUFFLE STREAM WINDOW`
@@ -174,6 +184,7 @@ const (
 	snowflakeSet
 	bigQuerySet
 	clickHouseSet
+	duckDBSet
 	numEngineSets
 )
 
@@ -189,6 +200,7 @@ var engineSetLists = [numEngineSets][]string{
 	snowflakeSet:  {snowflakeReservedWords},
 	bigQuerySet:   {bigQueryReservedWords},
 	clickHouseSet: {clickHouseReservedWords},
+	duckDBSet:     {duckDBReservedWords},
 }
 
 // engineSets holds each engine's set, built on first use: most programs
@@ -236,6 +248,8 @@ func EngineOf(d keywords.SQLDialect) Engine {
 		e = redshiftSet
 	case keywords.DialectClickHouse:
 		e = clickHouseSet
+	case keywords.DialectDuckDB:
+		e = duckDBSet
 	}
 	return Engine(e) + 1
 }

@@ -43,7 +43,7 @@ func (p *Parser) parseDataType() (string, error) {
 // type parameter error.
 func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	// Data type can be an identifier or a keyword like INT, VARCHAR, etc.
-	if !p.isIdentifier() && !p.isDataTypeKeyword() && !p.isArrayTypeName() && !(p.isType(models.TokenTypeArray) && p.IsBigQuery()) {
+	if !p.isIdentifier() && !p.isDataTypeKeyword() && !p.isArrayTypeName() && !(p.isType(models.TokenTypeArray) && p.IsBigQuery()) && !(p.duckDB && p.isDuckDBTypeWord()) {
 		return "", p.expectedError("data type")
 	}
 
@@ -101,11 +101,13 @@ func (p *Parser) parseDataTypeHint(paramHint string) (string, error) {
 	}
 
 	// Check for type parameters (e.g., VARCHAR(100), DECIMAL(10,2))
-	if p.isType(models.TokenTypeLParen) && p.nestedTypeArgsAllowed(first) && !p.typeParamsSimple() {
+	if p.isType(models.TokenTypeLParen) && p.nestedTypeArgsAllowed(first) && (p.duckDB || !p.typeParamsSimple()) {
 		// Nested or non-numeric parameters: Array(Nullable(String)),
 		// DateTime64(3, 'UTC'), Enum8('a' = 1), Tuple(a UInt8), ARRAY(INT).
-		if err := p.checkTypeArgsUnsigned(paramHint); err != nil {
-			return "", err
+		if !p.duckDB { // DuckDB: DECIMAL(18, -1)
+			if err := p.checkTypeArgsUnsigned(paramHint); err != nil {
+				return "", err
+			}
 		}
 		args, err := p.parseTypeArgsString()
 		if err != nil {
@@ -222,6 +224,10 @@ func (p *Parser) nestedTypeArgsAllowed(first string) bool {
 	case dialect.Snowflake:
 		return equalsUpper(first, "ARRAY") || equalsUpper(first, "OBJECT") ||
 			equalsUpper(first, "MAP") || equalsUpper(first, "VECTOR")
+	case dialect.DuckDB:
+		// STRUCT(a INTEGER, b VARCHAR), MAP(K, V), UNION(...), ENUM('a', 'b'),
+		// DECIMAL(10, 2), GEOMETRY('EPSG:4326').
+		return true
 	}
 	return false
 }
@@ -236,7 +242,7 @@ func (p *Parser) isArrayTypeName() bool {
 // atPostfixArray reports whether the current token is the postfix ARRAY of
 // "T ARRAY" or "T ARRAY[n]" (SQL standard, PostgreSQL).
 func (p *Parser) atPostfixArray() bool {
-	return p.isUnquotedWord("ARRAY") && p.dialectAllows(dialect.PostgreSQL, dialect.Redshift)
+	return p.isUnquotedWord("ARRAY") && p.dialectAllows(dialect.PostgreSQL, dialect.Redshift, dialect.DuckDB)
 }
 
 // typeParamsSimple reports whether the parenthesised group at the current

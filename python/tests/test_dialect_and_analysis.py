@@ -58,6 +58,7 @@ EXPECTED_DIALECTS = [
     "bigquery",
     "redshift",
     "clickhouse",
+    "duckdb",
 ]
 
 SQLSERVER_SQL = "SELECT TOP 5 [id] FROM [dbo].[users]"

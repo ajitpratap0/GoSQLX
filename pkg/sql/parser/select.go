@@ -140,6 +140,13 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}
+	return p.parseSelectRest(selectStmt)
+}
+
+// parseSelectRest parses the clauses that follow the FROM clause of selectStmt.
+func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement, error) {
+	var err error
+	tables, joins := selectStmt.From, selectStmt.Joins
 	// The SAMPLE of a lone FROM table is the statement's SAMPLE clause.
 	if len(tables) == 1 && len(joins) == 0 && tables[0].Modifiers != nil && tables[0].Modifiers.Sample != nil {
 		selectStmt.Sample = tables[0].Modifiers.Sample
@@ -176,6 +183,12 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// preserving the exact previous behaviour.
 	if capabilities.SupportsPrewhere {
 		if selectStmt.PrewhereClause, err = p.parsePrewhereClause(); err != nil {
+			return nil, err
+		}
+	}
+
+	if p.duckDB && p.isUsingSample() {
+		if err = p.parseDuckDBUsingSample(selectStmt); err != nil {
 			return nil, err
 		}
 	}
@@ -220,6 +233,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// Appears between HAVING and ORDER BY. Tokenizes as identifier or
 	// keyword depending on dialect tables; detect by value.
 	// Gated by Capabilities.SupportsQualify.
+	if p.duckDB && p.isUnquotedWord("WINDOW") {
+		// DuckDB reads WINDOW before QUALIFY.
+		if err = p.parseWindowClause(selectStmt); err != nil {
+			return nil, err
+		}
+		if p.isUnquotedWord("QUALIFY") {
+			selectStmt.EnsureDuckDB().WindowFirst = true
+		}
+	}
 	if capabilities.SupportsQualify && p.isUnquotedWord("QUALIFY") {
 		if p.dialectTyped == dialect.Redshift && qualifiesBareTable(selectStmt) {
 			return nil, p.redshiftQualifyNeedsAlias()
@@ -248,7 +270,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// SQL:2003 WINDOW clause: WINDOW w AS (spec), w2 AS (spec2), ...
 	// Only the ASCII letters fold to those of WINDOW, so a word of another
 	// length cannot match and skips the EqualFold call.
-	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && p.isUnquotedWord("WINDOW") {
+	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && p.isUnquotedWord("WINDOW") && !p.duckDB {
 		if err = p.parseWindowClause(selectStmt); err != nil {
 			return nil, err
 		}
@@ -283,6 +305,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 			return nil, err
 		}
 	}
+	if p.duckDB && p.isUsingSample() {
+		if err = p.parseDuckDBUsingSample(selectStmt); err != nil {
+			return nil, err
+		}
+	}
 	// None of the trailing clauses below (FETCH, PROCEDURE, INTO, the
 	// locking clauses, FOR JSON / OPTION / FORMAT) starts at the end.
 	if p.atSelectEnd() {
@@ -311,7 +338,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// FOR UPDATE / SHARE / …, MySQL LOCK IN SHARE MODE
-	if p.isType(models.TokenTypeFor) && !p.isForOutputStart() {
+	if p.isType(models.TokenTypeFor) && !p.duckDB && !p.isForOutputStart() {
 		if selectStmt.For, err = p.parseForClause(); err != nil {
 			return nil, err
 		}
@@ -685,6 +712,22 @@ func (p *Parser) pushSelectColumns() error {
 
 	for {
 		var expr ast.Expression
+
+		if p.duckDB {
+			var err error
+			if expr, err = p.parseDuckDBSelectItem(); err != nil {
+				return err
+			}
+			p.exprPush(expr)
+			if !p.isType(models.TokenTypeComma) {
+				return nil
+			}
+			p.advance() // Consume comma
+			if p.atDuckDBSelectListEnd() {
+				return nil // SELECT a, b, FROM t
+			}
+			continue
+		}
 
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.

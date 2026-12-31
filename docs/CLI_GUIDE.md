@@ -104,7 +104,7 @@ gosqlx validate [file...] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse) |
+| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb) |
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
@@ -240,7 +240,7 @@ gosqlx format [file...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `-i, --in-place` | bool | false | Edit files in place (not supported with stdin) |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--indent` | int | 2 | Indentation size in spaces (0-8) |
 | `--uppercase` | bool | true | Uppercase SQL keywords |
 | `--no-uppercase` | bool | false | Write all keywords, including keyword operators and built-in function keywords, in lower case (cannot be combined with `--uppercase`) |
@@ -457,7 +457,7 @@ gosqlx parse [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--ast` | bool | false | Show detailed AST structure |
 | `--tokens` | bool | false | Show tokenization output |
 | `--tree` | bool | false | Show tree visualization |
@@ -537,7 +537,7 @@ gosqlx analyze [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--security` | bool | false | Focus on security vulnerability analysis |
 | `--performance` | bool | false | Focus on performance optimization analysis |
 | `--complexity` | bool | false | Focus on complexity metrics |
@@ -635,7 +635,7 @@ gosqlx lint [file...] [flags]
 |------|------|---------|-------------|
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
 | `--max-length` | int | 100 | Maximum line length for L005 rule |
@@ -840,7 +840,7 @@ Pass a file, an inline query, or `-` (or pipe SQL on stdin) to read from stdin. 
 |------|------|---------|-------------|
 | `-f, --format` | string | `ansi` | Output format: `ansi`, `html`, `json`, `css` |
 | `--theme` | string | `dark` | Color theme: `dark`, `light`, `mono` |
-| `--dialect` | string | generic keyword set | SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `--dialect` | string | generic keyword set | SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 | `--color` | string | `auto` | ANSI coloring: `auto`, `always`, `never` (ANSI format only) |
 | `--standalone` | bool | false | Emit a complete HTML document with an inline stylesheet (HTML format only) |
 | `-o, --output` | string | stdout | Write output to a file (global flag) |
@@ -946,7 +946,7 @@ from every source.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
+| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` (case-insensitive). `duckdb` is parsed and formatted but not translated yet: with any other dialect it is an error |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
@@ -1821,7 +1821,7 @@ format:
 
 # Validation settings - controls SQL validation behavior
 validate:
-  dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
+  dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb)
   strict_mode: false           # Fail validate when procedural code is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
@@ -2515,9 +2515,10 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | BigQuery | `bigquery` | Keyword set and composite field access |
 | Redshift | `redshift` | Keyword set |
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
+| DuckDB | `duckdb` | FROM-first queries, `EXCLUDE`/`REPLACE`/`RENAME`, `COLUMNS()`, lists, structs and lambdas, `PIVOT`/`UNPIVOT`, `ASOF`/`SEMI`/`ANTI`/`POSITIONAL` joins, `USING SAMPLE`, macros. Parsed, formatted and linted; not translated yet |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 12 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

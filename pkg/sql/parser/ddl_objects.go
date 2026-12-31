@@ -399,6 +399,8 @@ var tableOptionSpecs = []optionSpec{
 	{[]string{"DEFAULT_DDL_COLLATION"}, optEqRequired},
 	{[]string{"ENABLE_SCHEMA_EVOLUTION"}, optEqRequired},
 	{[]string{"CLUSTER", "BY"}, optArgs},
+	{[]string{"PARTITIONED", "BY"}, optParen},
+	{[]string{"SORTED", "BY"}, optParen},
 	{[]string{"WITH"}, optList},
 	{[]string{"ON", "COMMIT", "DELETE", "ROWS"}, optFlag},
 	{[]string{"ON", "COMMIT", "PRESERVE", "ROWS"}, optFlag},
@@ -493,6 +495,9 @@ func optionSpecDialects(key string) alterDialects {
 	// BigQuery OPTIONS (name = value, ...).
 	case "OPTIONS":
 		return dialectBigQuery
+	// DuckDB (DuckLake, Iceberg) table layout.
+	case "PARTITIONED BY", "SORTED BY":
+		return dialectDuckDB
 	}
 	return dialectAll
 }
@@ -500,7 +505,7 @@ func optionSpecDialects(key string) alterDialects {
 // specDialectSlots is the number of dialect slots of the per-dialect option
 // spec tables: one per dialect bit of alterDialects and one for a parser
 // without a dialect.
-const specDialectSlots = 11
+const specDialectSlots = 12
 
 // specSlot returns the slot of mask in the per-dialect option spec tables.
 func specSlot(mask alterDialects) int {
@@ -984,10 +989,16 @@ func (p *Parser) parseOptionList() ([]ast.OptionParam, error) {
 				p.advance()
 			}
 		}
+		stringName := false
+		if len(words) == 0 && p.duckDB && p.isStringLiteral() {
+			// DuckDB: WITH ('format-version' = 2)
+			words, stringName = append(words, p.currentToken.Token.Value), true
+			p.advance()
+		}
 		if len(words) == 0 {
 			return nil, p.expectedError("option name")
 		}
-		param := ast.OptionParam{Name: strings.Join(words, " ")}
+		param := ast.OptionParam{Name: strings.Join(words, " "), StringName: stringName}
 		if p.isType(models.TokenTypeEq) {
 			p.advance()
 			if (p.isIdentifier() || p.isWordToken()) && p.peekToken().Token.Type == models.TokenTypeLParen &&
@@ -1096,7 +1107,7 @@ func (p *Parser) isQueryStart() bool {
 	case models.TokenTypeLParen:
 		return p.isInsertQueryParenStart()
 	}
-	return false
+	return p.duckDB && p.isDuckDBQueryWord()
 }
 
 // parseCreateTableSource parses the forms of CREATE TABLE that take their

@@ -32,7 +32,7 @@ The GoSQLX MCP server (`gosqlx-mcp`) exposes all GoSQLX SQL capabilities as [Mod
 - **7 SQL Tools**: validate, format, parse, extract metadata, security scan, lint, and composite analyze
 - **Streamable HTTP**: Compatible with any MCP client that supports the streamable HTTP transport
 - **Optional Bearer Auth**: Protect the server with a token when exposing to a network
-- **Dialect argument on every SQL tool**: `validate_sql`, `format_sql`, `parse_sql`, `extract_metadata`, `lint_sql` and `analyze_sql` take an optional, case-insensitive `dialect` (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, or an alias such as `mssql`, `tsql`, `pg`, `postgres`); `security_scan` is dialect-independent
+- **Dialect argument on every SQL tool**: `validate_sql`, `format_sql`, `parse_sql`, `extract_metadata`, `lint_sql` and `analyze_sql` take an optional, case-insensitive `dialect` (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb, or an alias such as `mssql`, `tsql`, `pg`, `postgres`); `security_scan` is dialect-independent
 - **Composite Analysis**: `analyze_sql` runs the 6 tools in sequence - one round trip for a full SQL health report
 - **Zero Business Logic Duplication**: Every tool delegates to the existing `pkg/gosqlx`, `pkg/linter`, and `pkg/sql/security` packages
 
@@ -338,7 +338,7 @@ Optional arguments must match their schema type. Omitting an argument selects it
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `sql` | string | yes | - | The SQL string to validate |
-| `dialect` | string | no | *(generic)* | One of: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `dialect` | string | no | *(generic)* | One of: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 
 #### Response
 
@@ -436,7 +436,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to parse |
-| `dialect` | string | no | Defaults to `generic`; one of `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `dialect` | string | no | Defaults to `generic`; one of `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 
 #### Response
 

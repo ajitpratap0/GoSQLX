@@ -83,6 +83,9 @@ type SetOperation struct {
 	// synonym MINUS. Operator is still EXCEPT; renderers write MINUS unless
 	// the target dialect is known not to accept it.
 	Minus bool
+	// ByName records DuckDB UNION [ALL] BY NAME, which matches the columns of
+	// the operands by name.
+	ByName bool
 }
 
 func (s *SetOperation) statementNode()       {}
@@ -711,11 +714,14 @@ type MergeStatement struct {
 	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
 	// Server); nil when there is none.
 	With        *WithClause
-	TargetTable TableReference     // The table being merged into
-	TargetAlias string             // Optional alias for target
-	SourceTable TableReference     // The source table or subquery
-	SourceAlias string             // Optional alias for source
-	OnCondition Expression         // The join/match condition
+	TargetTable TableReference // The table being merged into
+	TargetAlias string         // Optional alias for target
+	SourceTable TableReference // The source table or subquery
+	SourceAlias string         // Optional alias for source
+	OnCondition Expression     // The join/match condition
+	// Using is DuckDB's USING (a, b), written in place of ON; OnCondition is
+	// then nil.
+	Using       *MergeUsing
 	WhenClauses []*MergeWhenClause // List of WHEN clauses
 	Output      []Expression       // SQL Server OUTPUT clause columns
 	OutputInto  *OutputInto        // SQL Server OUTPUT ... INTO target
@@ -758,6 +764,9 @@ func (m *MergeStatement) childrenInPlace() []Node {
 	children = append(children, &m.TargetTable, &m.SourceTable)
 	if m.OnCondition != nil {
 		children = append(children, m.OnCondition)
+	}
+	if m.Using != nil {
+		children = append(children, m.Using)
 	}
 	for _, when := range m.WhenClauses {
 		children = append(children, when)
@@ -811,6 +820,8 @@ type MergeAction struct {
 	// ColumnQuotes records the delimiters of each Columns entry by index
 	// (nil when no column keeps delimiters); see NameQuote.
 	ColumnQuotes []NameQuote
+	// DuckDB holds the parts of an action that only DuckDB has.
+	DuckDB *DuckDBMergeAction
 }
 
 func (a *MergeAction) expressionNode()     {}
@@ -828,6 +839,9 @@ func (a MergeAction) Children() []Node {
 	}
 	if a.DeleteWhere != nil {
 		children = append(children, a.DeleteWhere)
+	}
+	if a.DuckDB != nil && a.DuckDB.ErrorMessage != nil {
+		children = append(children, a.DuckDB.ErrorMessage)
 	}
 	return children
 }

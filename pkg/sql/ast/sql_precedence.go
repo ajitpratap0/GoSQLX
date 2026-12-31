@@ -34,9 +34,9 @@ func expressionPrecedence(e Expression) int {
 			return 5
 		case "+", "-":
 			return 7
-		case "*", "/", "%", "DIV", "MOD":
+		case "*", "/", "//", "%", "DIV", "MOD":
 			return 8
-		case "^":
+		case "^", "**":
 			if x.BitwiseXor && x.XorAtAdditive {
 				return 7
 			}

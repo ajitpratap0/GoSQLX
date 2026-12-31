@@ -52,7 +52,12 @@ type TableSampleClause struct {
 	// (SQL standard, PostgreSQL, SQL Server, Snowflake) rather than before
 	// it (Oracle).
 	AfterAlias bool
-	Pos        models.Location
+	// SizeFirst records DuckDB's order with the size first and no
+	// parentheses around it: 10 PERCENT (bernoulli, 42).
+	SizeFirst bool
+	// PercentSign records a PERCENT unit written %.
+	PercentSign bool
+	Pos         models.Location
 }
 
 func (s *TableSampleClause) expressionNode()     {}
@@ -123,6 +128,8 @@ type TableModifiers struct {
 	// Values is a derived table whose body is a VALUES table constructor:
 	// FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, name).
 	Values *Values
+	// DuckDB holds the forms of a table that only DuckDB has.
+	DuckDB *DuckDBTable
 	// TableSample is a row-sampling clause: TABLESAMPLE / SAMPLE.
 	TableSample *TableSampleClause
 	// Sample is the ClickHouse SAMPLE k [OFFSET m] of a table expression in
@@ -154,15 +161,15 @@ type TableModifiers struct {
 	// HintsNoWith reports SQL Server table hints written without WITH
 	// (dbo.t (NOLOCK)); they are rendered that way.
 	HintsNoWith bool `astjson:"after=ValuesBare"`
-	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
-	WithSchema []OpenJSONColumn
 	// InheritStar is the PostgreSQL descendant marker after a table name
 	// (FROM parent *): the table and all its inheritance children.
-	InheritStar bool
+	InheritStar bool `astjson:"after=WithSchema"`
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
-	ForPath bool
+	ForPath bool `astjson:"after=InheritStar"`
+	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
+	WithSchema []OpenJSONColumn
 	// QueryPartition is the Oracle query partition clause of a partitioned
 	// outer join, written after the table (and its alias): t1 PARTITION BY
 	// (c) RIGHT OUTER JOIN t2 ON ....
@@ -383,7 +390,7 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 		w.WriteByte(' ')
 		writeForSystemTime(w, t.ForSystemTime, kw)
 	}
-	if t.TimeTravel != nil {
+	if t.TimeTravel != nil && !t.TimeTravel.AfterAlias {
 		writeTimeTravel(w, t.TimeTravel, kw)
 	}
 	if s := t.tableSample(); s != nil && !s.AfterAlias {
@@ -409,6 +416,9 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 // writeTableRefPostAlias other than a FOR SYSTEM_TIME clause written after
 // the alias, which follows them.
 func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(string) string) {
+	if t.TimeTravel != nil && t.TimeTravel.AfterAlias {
+		writeTimeTravel(w, t.TimeTravel, kw)
+	}
 	if t.Final {
 		w.WriteByte(' ')
 		w.WriteString(kw("FINAL"))
@@ -485,7 +495,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 // TableRefPreAliasSQL.
 func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (!t.Final && (t.tableSample() == nil || !t.tableSample().AfterAlias) &&
-		(t.ForSystemTime == nil || !t.ForSystemTime.AfterAlias) &&
+		(t.ForSystemTime == nil || !t.ForSystemTime.AfterAlias) && (t.TimeTravel == nil || !t.TimeTravel.AfterAlias) &&
 		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0 && t.Modifiers.WithOffset == nil))) {
 		return ""
 	}
@@ -645,13 +655,19 @@ func writeTableSample(w textWriter, s *TableSampleClause, kw func(string) string
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw(strings.ToUpper(keyword)))
+	writeSampleBody(w, s, kw)
+}
+
+// writeSampleBody writes the sampling method, size and seed of s:
+// " BERNOULLI (10 PERCENT) REPEATABLE (3)".
+func writeSampleBody(w textWriter, s *TableSampleClause, kw func(string) string) {
+	if s.SizeFirst {
+		writeSampleSizeFirst(w, s, kw)
+		return
+	}
 	if s.Method != "" {
 		w.WriteByte(' ')
-		if isBareTableHint(s.Method) {
-			w.WriteString(kw(strings.ToUpper(s.Method)))
-		} else {
-			writeBareOrQuoted(w, s.Method)
-		}
+		writeSampleMethod(w, s, kw)
 	}
 	w.WriteString(" (")
 	for i, a := range s.Args {
@@ -660,10 +676,7 @@ func writeTableSample(w textWriter, s *TableSampleClause, kw func(string) string
 		}
 		w.WriteString(exprSQL(a))
 	}
-	if u := keywordOneOf(s.Unit, tableSampleUnits); u != "" {
-		w.WriteByte(' ')
-		w.WriteString(kw(strings.ToUpper(u)))
-	}
+	writeSampleUnit(w, s, kw)
 	w.WriteByte(')')
 	if seed := keywordOneOf(s.SeedKeyword, tableSampleSeeds); seed != "" && s.Seed != nil {
 		w.WriteByte(' ')
@@ -860,14 +873,7 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 		releaseSampleClause(m.Sample, mode)
 		m.Sample = nil
 	}
-	if s := tr.tableSample(); s != nil {
-		for i := range s.Args {
-			releaseExpression(s.Args[i], mode)
-			s.Args[i] = nil
-		}
-		releaseExpression(s.Seed, mode)
-		s.Args, s.Seed = nil, nil
-	}
+	releaseTableSample(tr.tableSample(), mode)
 	if f := tr.flashback(); f != nil {
 		releaseExpression(f.Point, mode)
 		releaseExpression(f.Start, mode)
@@ -883,6 +889,12 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	if m := tr.Modifiers; m != nil && m.Values != nil {
 		releaseValues(m.Values, mode)
 		m.Values, m.ValuesBare = nil, false
+	}
+	if m := tr.Modifiers; m != nil && m.DuckDB != nil {
+		if m.DuckDB.Query != nil {
+			releaseStatement(m.DuckDB.Query, mode)
+		}
+		m.DuckDB = nil
 	}
 	if g := tr.joinGroup(); g != nil {
 		for i := range g.Tables {
@@ -901,6 +913,18 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	}
 	tr.Modifiers = nil // not pooled; its expressions were released above
 	tr.Only = false
+}
+
+func releaseTableSample(s *TableSampleClause, mode releaseMode) {
+	if s == nil {
+		return
+	}
+	for i := range s.Args {
+		releaseExpression(s.Args[i], mode)
+		s.Args[i] = nil
+	}
+	releaseExpression(s.Seed, mode)
+	s.Args, s.Seed = nil, nil
 }
 
 // tableAliasFollowsClause reports whether the alias of t is written after a

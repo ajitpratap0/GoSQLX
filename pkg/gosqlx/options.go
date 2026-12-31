@@ -110,6 +110,7 @@ func applyOptions(opts []Option) parseOptions {
 //   - "oracle"     — Oracle (PL/SQL)
 //   - "snowflake"  — Snowflake
 //   - "clickhouse" — ClickHouse
+//   - "duckdb"     — DuckDB
 //
 // Unknown dialect strings are passed through to the parser, which returns an
 // ErrUnsupportedDialect-wrapped error if it cannot resolve the name.

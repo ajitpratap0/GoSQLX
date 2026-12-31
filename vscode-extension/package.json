@@ -148,7 +148,8 @@
             "snowflake",
             "bigquery",
             "redshift",
-            "clickhouse"
+            "clickhouse",
+            "duckdb"
           ],
           "default": "generic",
           "scope": "resource",

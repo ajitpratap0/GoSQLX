@@ -209,7 +209,7 @@ func (w *nullOrderWalk) wrapSelect(s *ast.SelectStatement) {
 // query and so cannot move into a derived table.
 func hasTrailingExtras(x *ast.SelectExtras) bool {
 	return x != nil && (x.Into != nil || x.Interpolate != nil || x.LimitBy != nil || x.ForOutput != nil ||
-		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.RowsExamined != nil || x.Procedure != nil || x.OrderSiblings)
+		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.MySQL != nil || x.OrderSiblings)
 }
 
 // clearTail removes the ORDER BY and row-limit clauses from s.

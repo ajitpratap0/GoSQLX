@@ -63,6 +63,9 @@ var oldOptionSpecDialects = map[string]alterDialects{
 	"ENCODE AUTO":         dialectRedshift,
 	// BigQuery OPTIONS (name = value, ...).
 	"OPTIONS": dialectBigQuery,
+	// DuckDB table layout.
+	"PARTITIONED BY": dialectDuckDB,
+	"SORTED BY":      dialectDuckDB,
 	// MariaDB ignored indexes.
 	"IGNORED":     dialectMariaDB,
 	"NOT IGNORED": dialectMariaDB,

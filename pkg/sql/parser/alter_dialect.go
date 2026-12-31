@@ -38,6 +38,7 @@ const (
 	dialectSQLite
 	dialectRedshift
 	dialectBigQuery
+	dialectDuckDB
 
 	dialectMySQLFamily = dialectMySQL | dialectMariaDB
 	// dialectAll is the set of a parser without a dialect.
@@ -68,6 +69,8 @@ func (p *Parser) alterMask() alterDialects {
 		return dialectRedshift
 	case string(keywords.DialectBigQuery):
 		return dialectBigQuery
+	case string(keywords.DialectDuckDB):
+		return dialectDuckDB
 	}
 	return dialectAll
 }

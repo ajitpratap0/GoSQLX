@@ -277,6 +277,9 @@ func (p *Parser) isTableSampleStartAt() bool {
 // at the position the dialect documents: before the alias for Oracle, after
 // it (SQL standard, PostgreSQL, SQL Server, Snowflake) otherwise.
 func (p *Parser) parseTableSample() (*ast.TableSampleClause, error) {
+	if p.duckDB {
+		return p.parseDuckDBSample()
+	}
 	clause := &ast.TableSampleClause{
 		Keyword:    strings.ToUpper(p.currentToken.Token.Value),
 		AfterAlias: !p.IsOracle(),
@@ -450,7 +453,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 // alias itself: index hints, SQLite INDEXED BY / NOT INDEXED, Oracle
 // flashback, FOR SYSTEM_TIME.
 func (p *Parser) isTableModifierAfterAliasStart() bool {
-	return (p.IsClickHouse() && p.isUnquotedWord("FINAL")) || p.isIndexHintStart() || p.isSQLiteIndexedStart() || p.isOracleFlashbackStart()
+	return (p.IsClickHouse() && p.isUnquotedWord("FINAL")) || p.duckDB && p.isDuckDBAtClause() || p.isIndexHintStart() || p.isSQLiteIndexedStart() || p.isOracleFlashbackStart()
 }
 
 // parseTableModifiersAfterAlias parses the table modifiers that follow the
@@ -469,6 +472,15 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		if err := p.parseBigQueryWithOffset(ref); err != nil {
 			return err
 		}
+	}
+	if p.duckDB && p.isDuckDBAtClause() {
+		// DuckDB: FROM t [AS x] AT (VERSION => 3 | TIMESTAMP => ts)
+		at, err := p.parseOneTimeTravelClause()
+		if err != nil {
+			return err
+		}
+		at.AfterAlias = true
+		ref.TimeTravel = at
 	}
 	if p.IsClickHouse() && p.isUnquotedWord("FINAL") {
 		ref.Final = true
@@ -714,6 +726,9 @@ func (p *Parser) parseValuesQuery() (*ast.Values, error) {
 				break
 			}
 			p.advance() // Consume ,
+			if p.duckDB && p.isType(models.TokenTypeRParen) {
+				break
+			}
 		}
 		if !p.isType(models.TokenTypeRParen) {
 			return nil, p.expectedError(") in VALUES")
@@ -739,7 +754,7 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 	list := &ast.ColumnAliasList{}
 	ref.ColumnAliases = list
 	for {
-		if !p.isIdentifier() && !p.isNonReservedKeyword() {
+		if !p.isIdentifier() && !p.isNonReservedKeyword() && !(p.duckDB && p.isStringLiteral()) {
 			return p.expectedError("column alias in table alias list")
 		}
 		list.Quotes = nameQuoteList(list.Quotes, len(list.Names), p.currentNameQuote())
@@ -759,7 +774,9 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance()
-			continue
+			if !p.duckDB || !p.isType(models.TokenTypeRParen) {
+				continue
+			}
 		}
 		if !p.isType(models.TokenTypeRParen) {
 			return p.expectedError(") after table column aliases")
@@ -1012,7 +1029,7 @@ func (p *Parser) parsePivotInSpecial(clause *ast.PivotClause) (bool, error) {
 			}
 			clause.InAnyOrderBy = order
 		}
-	case p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith):
+	case p.isSubqueryStart():
 		q, err := p.parseQueryExpression("SELECT in PIVOT IN list")
 		if err != nil {
 			return false, err

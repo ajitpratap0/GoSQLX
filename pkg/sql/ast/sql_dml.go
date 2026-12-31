@@ -147,6 +147,11 @@ func writeReturning(buf *bytes.Buffer, returning, into []Expression) {
 // writeInsertHead writes "INSERT [modifiers] INTO target" for an INSERT
 // statement, including the ClickHouse FUNCTION target.
 func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
+	defer func() {
+		if by := i.extrasRO().By.clause(); by != "" {
+			buf.WriteString(by)
+		}
+	}()
 	buf.WriteString("INSERT ")
 	writeDMLModifiers(buf, i.extrasRO().Modifiers)
 	writeDMLTop(buf, i.extrasRO().Top)

@@ -193,12 +193,11 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 			s.Limit = n(7)
 			s.EnsureExtras().LimitWithTies = true
 		},
-		"Procedure": func(s *ast.SelectStatement) {
-			s.EnsureExtras().Procedure = &ast.FunctionCall{Name: "ANALYSE"}
-		},
-		"RowsExamined": func(s *ast.SelectStatement) {
+		"DuckDB": func(s *ast.SelectStatement) { s.EnsureDuckDB().FromFirst = true },
+		"MySQL": func(s *ast.SelectStatement) {
 			s.Limit = n(7)
-			s.EnsureExtras().RowsExamined = &ast.LiteralValue{Value: "1000", Type: "int"}
+			s.EnsureMySQL().RowsExamined = &ast.LiteralValue{Value: "1000", Type: "int"}
+			s.EnsureMySQL().Procedure = &ast.FunctionCall{Name: "ANALYSE"}
 		},
 		"LimitBy": func(s *ast.SelectStatement) {
 			s.EnsureExtras().LimitBy = &ast.LimitByClause{Count: &ast.LiteralValue{Value: "1", Type: "int"}, Exprs: []ast.Expression{ident("lb")}}
@@ -250,7 +249,7 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 		},
 		"OffsetRows":    func(s *ast.SelectStatement) { v := 8; s.Offset = &v },
 		"LimitWithTies": func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
-		"RowsExamined":  func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
+		"MySQL":         func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
 		"LimitComma":    func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
 		"OffsetFirst":   func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
 		"DistinctWord":  func(s *ast.SelectStatement) { s.Distinct = true },

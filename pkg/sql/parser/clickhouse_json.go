@@ -21,7 +21,25 @@ import (
 
 // Leave .:Type and .^path for JSON access when reading a dotted name.
 func (p *Parser) clickHouseJSONAccess() bool {
-	return p.IsClickHouse() && (p.peekTypeAt(1) == models.TokenTypeColon || p.peekTypeAt(1) == models.TokenTypeCaret)
+	return p.IsClickHouse() && p.clickHouseJSONAhead()
+}
+
+// clickHouseJSONAhead is clickHouseJSONAccess past its inline dialect test.
+//
+//go:noinline
+func (p *Parser) clickHouseJSONAhead() bool {
+	next := p.peekTypeAt(1)
+	return next == models.TokenTypeColon || next == models.TokenTypeCaret
+}
+
+// isClickHouseFloatWord reports whether the current token is the float
+// literal nan or inf, not a function, a qualifier or a subscripted name.
+func (p *Parser) isClickHouseFloatWord() bool {
+	switch p.peekTypeAt(1) {
+	case models.TokenTypeLParen, models.TokenTypePeriod, models.TokenTypeLBracket:
+		return false
+	}
+	return p.isUnquotedWord("NAN") || p.isUnquotedWord("INF")
 }
 
 func (p *Parser) parseClickHouseJSONAccess(base ast.Expression) (ast.Expression, error) {

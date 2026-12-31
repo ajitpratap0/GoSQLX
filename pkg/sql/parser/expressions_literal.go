@@ -1017,10 +1017,6 @@ func (p *Parser) parseConnectByPrior() (ast.Expression, error) {
 // probe there tests for a different token type. For the other tokens it is
 // reached after those probes already failed, and they would fail again.
 func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
-	if p.IsOracle() && p.isUnquotedWord("JSON") && p.peekTypeAt(1) == models.TokenTypeLBrace {
-		p.advance()
-		return p.parseObjectLiteral()
-	}
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
 		if expr, ok, err := p.parseIdentifierLedForm(); ok {
 			return expr, err
@@ -1126,7 +1122,10 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	ident := &ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}
 
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
-	if p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
+	if p.isType(models.TokenTypePeriod) {
+		if p.clickHouseJSONAccess() {
+			return p.parseClickHouseJSONAccess(ident)
+		}
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Handle table.* (qualified asterisk).
@@ -1170,6 +1169,9 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 				if err := p.parseMultiPartColumnRef(ident); err != nil {
 					return nil, err
 				}
+				if p.isType(models.TokenTypePeriod) { // ClickHouse t.json.^a
+					return p.parseClickHouseJSONAccess(ident)
+				}
 			}
 			if ident.Quotes != 0 && (strings.IndexByte(ident.Table, '.') >= 0 || strings.IndexByte(ident.Name, '.') >= 0) {
 				p.identifierNameDots(ident, identStart) // "a.b".c
@@ -1197,14 +1199,6 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		}
 	}
 
-	if p.IsClickHouse() {
-		if p.isType(models.TokenTypePeriod) && p.clickHouseJSONAccess() {
-			return p.parseClickHouseJSONAccess(ident)
-		}
-		if len(identName) == 3 && identQuote == 0 && ident.Table == "" && !p.isType(models.TokenTypeLBracket) && (equalsUpper(identName, "NAN") || equalsUpper(identName, "INF")) {
-			return &ast.LiteralValue{Type: "float", Value: identName}, nil
-		}
-	}
 	// Check for array subscript or slice syntax: identifier[...]
 	// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
 	if p.isType(models.TokenTypeLBracket) {
@@ -1240,6 +1234,19 @@ func (p *Parser) parseIdentifierLedForm() (expr ast.Expression, ok bool, err err
 		}
 	}
 	v := p.currentToken.Token.Value
+	switch len(v) {
+	case len("NAN"):
+		if p.IsClickHouse() && p.isClickHouseFloatWord() {
+			p.advance()
+			return &ast.LiteralValue{Type: "float", Value: v}, true, nil
+		}
+	case len("JSON"):
+		if p.IsOracle() && p.isOracleJSONObject() {
+			p.advance()
+			expr, err = p.parseObjectLiteral()
+			return expr, true, err
+		}
+	}
 	if len(v) >= len("EXTRACT") && p.peekToken().Token.Type == models.TokenTypeLParen {
 		switch {
 		case len(v) >= len("TRY_CAST") && strings.EqualFold(v, "TRY_CAST"):

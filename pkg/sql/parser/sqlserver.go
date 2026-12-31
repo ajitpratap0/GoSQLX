@@ -19,32 +19,31 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
-func (p *Parser) parseSQLServerWith(w *ast.WithClause) error {
+func (p *Parser) parseSQLServerWith() (*ast.WithPrefix, error) {
 	x := &ast.WithPrefix{}
-	w.Prefix = x
 	context := p.isUnquotedWord("CHANGE_TRACKING_CONTEXT")
 	p.advance()
 	p.advance()
 	if context {
 		e, err := p.parseExpression()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		x.ChangeTrackingContext = e
 	} else {
 		for {
 			def := p.matchType(models.TokenTypeDefault)
 			if !p.isStringLiteral() {
-				return p.expectedError("namespace URI")
+				return nil, p.expectedError("namespace URI")
 			}
 			e, err := p.parsePrimaryExpression()
 			if err != nil {
-				return err
+				return nil, err
 			}
 			ns := ast.XMLNamespace{URI: e}
 			if !def {
 				if !p.matchType(models.TokenTypeAs) || !p.isWordToken() {
-					return p.expectedError("AS namespace prefix")
+					return nil, p.expectedError("AS namespace prefix")
 				}
 				ns.Prefix, ns.PrefixQuote = p.currentToken.Token.Value, p.currentNameQuote()
 				p.advance()
@@ -56,9 +55,9 @@ func (p *Parser) parseSQLServerWith(w *ast.WithClause) error {
 		}
 	}
 	if !p.matchType(models.TokenTypeRParen) {
-		return p.expectedError(")")
+		return nil, p.expectedError(")")
 	}
-	return nil
+	return x, nil
 }
 
 func (p *Parser) parseSQLServerWrite(col ast.Expression) (ast.UpdateExpression, error) {
@@ -458,6 +457,9 @@ func (p *Parser) parseMergeTop() (*ast.TopClause, error) {
 }
 
 func (p *Parser) isSQLServerWithPrefix() bool {
+	if p.peekTypeAt(1) != models.TokenTypeLParen {
+		return false
+	}
 	switch {
 	case p.isUnquotedWord("XMLNAMESPACES"):
 		return p.peekTypeAt(2) == models.TokenTypeDefault || p.peekTypeAt(2) == models.TokenTypeString || p.peekTypeAt(2) == models.TokenTypeSingleQuotedString
@@ -465,4 +467,16 @@ func (p *Parser) isSQLServerWithPrefix() bool {
 		return p.peekTypeAt(2) == models.TokenTypePlaceholder || p.peekTypeAt(2) == models.TokenTypeNumber
 	}
 	return false
+}
+
+// isChangeTableCall reports whether the current token opens the argument of
+// CHANGETABLE(CHANGES t, version).
+//
+//go:noinline
+func (p *Parser) isChangeTableCall(funcName string) bool {
+	if !equalsUpper(funcName, "CHANGETABLE") || !p.isUnquotedWord("CHANGES") {
+		return false
+	}
+	next := p.peekTypeAt(2)
+	return (next == models.TokenTypeComma || next == models.TokenTypePeriod) && p.isOptionNameToken(1)
 }

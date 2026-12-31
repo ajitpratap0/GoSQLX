@@ -41,18 +41,10 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	}
 
 	// Check for derived table (subquery in parentheses)
-	if p.IsRedshift() && p.isUnquotedWord("UNPIVOT") && p.peekTypeAt(2) == models.TokenTypePeriod {
-		p.advance()
-		ref, err := p.parseTableReference()
-		if err != nil {
+	if (p.IsRedshift() || p.scope == scopeFlowStep) && p.isWarehouseTable() {
+		if err := p.parseWarehouseTable(&tableRef); err != nil {
 			return tableRef, err
 		}
-		tableRef = *ref
-		tableRef.EnsureModifiers().UnpivotObject = true
-	} else if p.scope == scopeFlowStep && p.isFlowReference() {
-		tableRef.EnsureModifiers().FlowResult = true
-		tableRef.Name = p.currentToken.Token.Value
-		p.advance()
 	} else if p.isRowsFromStart() {
 		ref, err := p.parseRowsFrom()
 		if err != nil {
@@ -165,11 +157,6 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		}
 	}
 
-	if tableRef.TableFunc != nil {
-		if err := p.parseOpenXMLColumns(&tableRef); err != nil {
-			return tableRef, err
-		}
-	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return tableRef, nil
@@ -200,7 +187,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
-			if p.IsRedshift() && p.isUnquotedWord("AT") {
+			if p.IsRedshift() {
 				if err := p.redshiftAtAlias(&tableRef, as); err != nil {
 					return tableRef, err
 				}
@@ -384,11 +371,6 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 	}
 
-	if ref.TableFunc != nil {
-		if err := p.parseOpenXMLColumns(&ref); err != nil {
-			return ref, err
-		}
-	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return ref, nil
@@ -491,7 +473,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 		p.advance() // Consume ORDINALITY
 		ref.WithOrdinality = true
 	}
-	return nil
+	return p.parseOpenXMLColumns(ref)
 }
 
 // parseTableHints parses SQL Server table hints: WITH (NOLOCK), WITH (ROWLOCK, UPDLOCK), etc.

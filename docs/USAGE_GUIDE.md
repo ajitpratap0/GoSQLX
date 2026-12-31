@@ -580,9 +580,63 @@ both blocks. The two existing trace functions keep their physical-table
 scope.
 
 The nested API excludes CTEs, LATERAL, correlated references and scalar
-subqueries. It allows up to 16 SELECT levels including the root and a
+subqueries, which `schema.TraceColumnLineage` (below) follows. It allows up to 16 SELECT levels including the root and a
 combined 4,096 SELECTs, projections and joins. Expanding a derived column
 counts each physical input toward the per-expression visit limit.
+
+### Tracing columns through a whole query
+
+Use `schema.TraceColumnLineage` when you only need the columns behind each
+output, whatever the shape of the query. It follows CTEs (recursive ones too),
+derived and LATERAL tables, VALUES, set operations, USING and NATURAL joins,
+functions, window functions, CASE, scalar subqueries and `*`.
+
+```go
+tree, err := gosqlx.Parse(`WITH spend AS (
+        SELECT user_id, SUM(total) AS amount FROM sales.orders GROUP BY user_id)
+    SELECT u.*, COALESCE(s.amount, 0) AS amount
+    FROM public.users u LEFT JOIN spend s ON s.user_id = u.id`)
+if err != nil {
+    return err
+}
+defer ast.ReleaseAST(tree)
+report := schema.TraceColumnLineage(tree, cat)
+for _, output := range report.Outputs {
+    // The last output is: amount true [sales.orders.total]
+    fmt.Println(output.Name, output.Resolved, output.Inputs)
+}
+for _, d := range report.Diagnostics {
+    fmt.Println(d.Line, d.Column, d.Message)
+}
+```
+
+`Inputs` holds the columns a value is computed from. Columns that only decide
+which rows exist are left out and not checked: ON, WHERE, HAVING, QUALIFY,
+GROUP BY, ORDER BY and the right side of EXCEPT. Clauses inside an expression
+count: CASE conditions, aggregate FILTER and ORDER BY, and OVER. `COUNT(*)` has
+no inputs.
+
+A wildcard adds one output per column, in the order of
+`Table.OrderedColumns`: that of the CREATE TABLE statement or of the `AddColumn`
+calls. Columns joined by USING or NATURAL come first, as in the SQL standard
+(SQLite keeps them in place). If the columns behind a wildcard are unknown, the
+report has a diagnostic and no `Outputs`.
+
+The function assumes that the query is valid, and it does not know the dialect.
+Where dialects read a name differently and the answers differ, the output is not
+`Resolved`. For example, in `SELECT email AS name, name || '!' AS loud`,
+ClickHouse reads the second `name` as the alias and most other dialects read it
+as the column. Also not resolved:
+
+- `EXISTS`, which depends on rows and not on column values
+- columns of PIVOT, UNPIVOT, MATCH_RECOGNIZE and data-modifying CTEs
+- columns of table functions other than built-in ones such as `UNNEST`,
+  `FLATTEN` and `jsonb_each`, whose columns depend on the arguments
+- names that are missing from the catalog, or tables named with three parts
+  unless the first is `Catalog.Name`
+
+`$1` is read as a bind parameter, not as a Snowflake column position. A query can
+nest up to 1,000 levels, counting expressions.
 
 ### Window Functions (SQL-99)
 

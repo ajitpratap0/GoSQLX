@@ -41,7 +41,7 @@
 ### Optional new features
 
 - All 30 lint rules: `gosqlx lint --profile full`, `lint-profile: full` in the Action, `profile` in MCP `lint_sql`. Editors need `gosqlx.lintProfile` (`core` or `full`); the default `off` checks syntax only.
-- `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies` and `schema.TraceNestedSelectDependencies`.
+- `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies`, `schema.TraceNestedSelectDependencies` and `schema.TraceColumnLineage`.
 
 ## v1.19.0 → v1.20.0 (2026-12-25)
 

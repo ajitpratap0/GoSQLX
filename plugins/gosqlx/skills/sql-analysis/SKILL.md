@@ -16,7 +16,7 @@ Input: `$ARGUMENTS` - a SQL string, or a path to a `.sql` file (read the file fi
 
 ## Report back
 
-- **Verdict**: valid or not. For a parse error, quote the error and point at the line/column. If `validate.unchecked_statements.count` is non-zero, say that those procedural parts were accepted as text but not fully checked.
+- **Verdict**: valid or not. For a parse error, quote the error and point at the line/column. If `validate.unchecked_statements.count` is non-zero, say that those statements were accepted as text but not fully checked.
 - **What it does**: statement types and the tables, columns and functions it touches (from the parse and metadata sections).
 - **Security**: each finding with severity (CRITICAL/HIGH/MEDIUM/LOW) and pattern. A clean scan means no known injection pattern was found, not that the calling code is safe - see `sql-security-review`.
 - **Style**: the lint verdict (`passed`, with the error, warning and info counts) and the violations (rules L001-L010) grouped by rule, with the suggested fix.

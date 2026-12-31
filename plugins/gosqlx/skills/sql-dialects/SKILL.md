@@ -17,7 +17,7 @@ Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `
 
 Names are case-insensitive, and these aliases are accepted: `postgres`, `pg` -> `postgresql`; `mssql`, `tsql`, `sql-server`, `sql_server` -> `sqlserver`; `plsql`, `pl/sql` -> `oracle`; `sqlite3` -> `sqlite`; `ch` -> `clickhouse`; `bq` -> `bigquery`; `ansi`, `standard` -> `generic`. Azure SQL is `sqlserver`. An unknown dialect comes back as a tool error (`isError`), not as `valid: false`.
 
-The result is `{valid, error?, dialect?, statement_count, unchecked_statements{count, statements[]}}`. `unchecked_statements` lists procedural code (procedure bodies, `IF`/`WHILE`, PL/SQL blocks, ...) that GoSQLX accepted as verbatim text without checking its syntax fully. When it is non-zero, say that those parts were not checked. Empty, comment-only and `;` input is valid with `statement_count` 0.
+The result is `{valid, error?, dialect?, statement_count, unchecked_statements{count, statements[]}}`. `unchecked_statements` lists procedural code (procedure bodies, `IF`/`WHILE`, PL/SQL blocks, ...) and statements in a form GoSQLX does not know, such as `LOAD DATA nonsense`, that it accepted as verbatim text without checking the syntax fully. When it is non-zero, say that those parts were not checked. Empty, comment-only and `;` input is valid with `statement_count` 0.
 
 On the CLI, `gosqlx validate --list-dialects` prints every dialect name and alias:
 

@@ -77,12 +77,15 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 	}
 
 	for {
-		opPos := p.currentLocation()
+		opPos, opStart := p.currentLocation(), p.currentPos
 		op, err := p.parseAlterTableAction()
 		if err != nil {
 			return nil, err
 		}
 		op.Pos = opPos
+		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
+			op.Unchecked = !p.utilityChecked("ALTER TABLE", opStart, p.currentPos)
+		}
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
 			break

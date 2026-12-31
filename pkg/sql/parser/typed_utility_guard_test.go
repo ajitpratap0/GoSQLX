@@ -144,9 +144,9 @@ func TestTypedCreateTaskUncheckedBody(t *testing.T) {
 		want []ast.UncheckedStatement
 	}{
 		{"CREATE TASK t WAREHOUSE = w AS SELECT a FROM b", nil},
-		{"CREATE TASK t WAREHOUSE = w AS CALL p()", []ast.UncheckedStatement{{Kind: "CALL", Pos: loc(1, 32)}}},
-		{"CREATE TASK t WAREHOUSE = w AS BEGIN SELECT 1; END", []ast.UncheckedStatement{{Kind: "BEGIN", Pos: loc(1, 32)}}},
-		{"SELECT 1; CREATE TASK t AS CREATE TASK u AS EXECUTE IMMEDIATE 'SELECT 1'", []ast.UncheckedStatement{{Index: 1, Kind: "EXECUTE", Pos: loc(1, 45)}}},
+		{"CREATE TASK t WAREHOUSE = w AS CALL p()", []ast.UncheckedStatement{{Kind: "CALL", Pos: loc(1, 32), Procedural: true}}},
+		{"CREATE TASK t WAREHOUSE = w AS BEGIN SELECT 1; END", []ast.UncheckedStatement{{Kind: "BEGIN", Pos: loc(1, 32), Procedural: true}}},
+		{"SELECT 1; CREATE TASK t AS CREATE TASK u AS EXECUTE IMMEDIATE 'SELECT 1'", []ast.UncheckedStatement{{Index: 1, Kind: "EXECUTE", Pos: loc(1, 45), Procedural: true}}},
 	}
 	for _, tc := range tests {
 		tree, err := ParseWithDialect(tc.sql, snow)

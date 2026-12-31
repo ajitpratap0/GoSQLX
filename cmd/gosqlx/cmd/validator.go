@@ -47,7 +47,7 @@ import (
 //   - Quiet: Suppress output (exit code only)
 //   - ShowStats: Display performance statistics
 //   - Dialect: SQL dialect for validation (postgresql, mysql, etc.)
-//   - StrictMode: Fail when procedural code was accepted but not fully checked
+//   - StrictMode: Fail when a statement was accepted but not fully checked
 //   - Verbose: Enable verbose output with debugging information
 //   - MaxFileSize: Largest file to read, in bytes (0 means 10MB)
 type ValidatorOptions struct {
@@ -357,7 +357,7 @@ func (v *Validator) accept(result output.FileValidationResult, unchecked []outpu
 }
 
 // validMessage is the text for a valid input: "Valid SQL", with a note when
-// some procedural code was accepted without being fully checked.
+// some statement was accepted without being fully checked.
 func validMessage(unchecked []output.UncheckedStatement) string {
 	if len(unchecked) == 0 {
 		return "Valid SQL"
@@ -380,7 +380,7 @@ func uncheckedOf(tree *ast.AST, lineOffset, colOffset int) []output.UncheckedSta
 		if u.Pos.Line == 1 {
 			col += colOffset
 		}
-		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind})
+		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind, Procedural: u.Procedural})
 	}
 	return out
 }

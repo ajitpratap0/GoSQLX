@@ -72,3 +72,5 @@ DELETE TOP (2) FROM parts
 UPDATE TOP (2) parts SET v = 'x'
 = UPDATE parts SET v = 'x' WHERE id IN (1, 2)
 ? SELECT COUNT(*) FROM parts WHERE v = 'x'
+SELECT id, YEAR(created_at) / 7, DATEPART(month, created_at) / 5 FROM users ORDER BY id
+= SELECT id, extract(year from created_at)::int / 7, extract(month from created_at)::int / 5 FROM users ORDER BY id

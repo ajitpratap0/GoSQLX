@@ -199,6 +199,9 @@ func (p *Parser) currentLocation() models.Location {
 	if p.currentPos < len(p.tokens) {
 		return p.tokens[p.currentPos].Start
 	}
+	if n := len(p.tokens); n > 0 {
+		return p.tokens[n-1].End // the end of the input
+	}
 	return models.Location{}
 }
 

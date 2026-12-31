@@ -23,7 +23,7 @@ func TestSmallCalls(t *testing.T) {
 		{dClickHouse, dPostgres, "sumIf(1,c), countIf(c)", "COALESCE(SUM(CASE WHEN c THEN 1 END), 0), COUNT(CASE WHEN c THEN 1 END)"},
 		{dClickHouse, dSQLServer, "sumIf(1,c)", "COALESCE(SUM(CASE WHEN c <> 0 THEN 1 END), 0)"},
 		{dClickHouse, dBigQuery, "countIf(x > 0)", "COUNT(CASE WHEN x > 0 THEN 1 END)"},
-		{dSnowflake, dPostgres, "DIV0(a, b + 1)", "CASE WHEN (b + 1) = 0 THEN 0 ELSE a / (b + 1) END"},
+		{dSnowflake, dPostgres, "DIV0(a, b + 1)", "CASE WHEN (b + 1) = 0 THEN 0 ELSE a * 1.0 / (b + 1) END"},
 		{dSnowflake, dOracle, "DIV0(x, NULL)", "CASE WHEN NULL = 0 THEN 0 ELSE x / NULL END"},
 		{dSQLServer, dPostgres, "CHARINDEX('x', s, 3)", "CASE WHEN POSITION('x' IN SUBSTR(s, 3)) = 0 THEN 0 ELSE POSITION('x' IN SUBSTR(s, 3)) + 2 END"},
 		{dSQLServer, dSQLite, "CHARINDEX('x', s, 0)", "INSTR(s, 'x')"},

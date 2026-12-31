@@ -411,7 +411,9 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeDelete:
 			p.advance() // Consume ON
 			p.advance() // Consume DELETE
-			r.OnDelete = p.parseReferentialAction()
+			if r.OnDelete = p.parseReferentialAction(); r.OnDelete == "" {
+				return p.expectedError(referentialActions)
+			}
 			if p.IsPostgreSQL() && (r.OnDelete == "SET NULL" || r.OnDelete == "SET DEFAULT") && p.isType(models.TokenTypeLParen) {
 				var err error
 				r.DeleteColumns, r.DeleteColumnQuotes, err = p.parseConstraintColumnListQuoted()
@@ -423,7 +425,9 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
 			r.UpdateFirst = r.OnDelete == ""
-			r.OnUpdate = p.parseReferentialAction()
+			if r.OnUpdate = p.parseReferentialAction(); r.OnUpdate == "" {
+				return p.expectedError(referentialActions)
+			}
 		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
 			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):
 			// MATCH FULL | PARTIAL | SIMPLE: Oracle, SQL Server, Redshift,
@@ -439,6 +443,8 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		}
 	}
 }
+
+const referentialActions = "CASCADE, RESTRICT, SET NULL, SET DEFAULT or NO ACTION"
 
 // parseReferentialAction parses a single referential action (CASCADE, SET NULL, etc.)
 func (p *Parser) parseReferentialAction() string {

@@ -91,7 +91,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"mysql date_sub", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, ora, `SELECT CURRENT_TIMESTAMP - NUMTODSINTERVAL(1, 'DAY') FROM DUAL`},
 		{"mysql date_sub to sqlite", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, sl, `SELECT datetime('now', '-1 days')`},
 		{"oracle decode", `SELECT DECODE(a, 1, 'x', 'y') FROM t`, ora, pg, `SELECT CASE WHEN a = 1 THEN 'x' ELSE 'y' END FROM t`},
-		{"snowflake div0", `SELECT DIV0(a, b) FROM t`, sf, pg, `SELECT CASE WHEN b = 0 THEN 0 ELSE a / b END FROM t`},
+		{"snowflake div0", `SELECT DIV0(a, b) FROM t`, sf, pg, `SELECT CASE WHEN b = 0 THEN 0 ELSE a * 1.0 / b END FROM t`},
 		{"sqlserver convert to sqlite", `SELECT CONVERT(VARCHAR(10), a) + b FROM t`, ms, sl, `SELECT CAST(a AS VARCHAR(10)) || b FROM t`},
 		{"array to clickhouse", `SELECT ARRAY[1, 2]`, pg, ch, `SELECT [1, 2]`},
 	}

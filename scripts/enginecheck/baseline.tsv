@@ -378,6 +378,11 @@ mysql	same	-	same	same	refused	DELETE FROM parts LIMIT 2
 mysql	same	-	same	same	refused	UPDATE parts p SET p.v = 'x' WHERE p.id > 1 ORDER BY p.id DESC LIMIT 4
 mysql	same	-	refused	refused	refused	SELECT u.id, x.amount FROM users u LEFT JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ON TRUE ORDER BY u.id
 mysql	same	-	same	same	same	SELECT o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id
+mysql	same	-	same	same	same	SELECT id, YEAR(created_at) / 7, MONTH(created_at) / 5, DAY(created_at) / 4 FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id, HOUR(created_at) / 5, MINUTE(created_at) / 4, SECOND(created_at) / 8, QUARTER(created_at) / 2 FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id, DATEDIFF('2026-03-10', ordered_on) / 4, EXTRACT(MONTH FROM ordered_on) / 4 FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT id, DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at), WEEK(created_at, 3) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT YEAR('2026-01-15'), DAYOFMONTH('2026-01-15 10:20:30'), HOUR('2026-01-15 10:20:30'), WEEKDAY('2026-01-15')
 oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 oracle	same	same	same	same	same	SELECT NVL2(dept, 'y', 'n') FROM users ORDER BY id
 oracle	different	different	different	different	different	SELECT name || '-' || dept FROM users ORDER BY id
@@ -570,6 +575,7 @@ postgresql	-	same	same	same	same	SELECT DISTINCT ON (dept) id FROM users ORDER B
 postgresql	-	same	refused	refused	refused	SELECT u.id, x.amount FROM users u CROSS JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ORDER BY u.id
 postgresql	-	same	same	same	same	SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2
 postgresql	-	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, code VARCHAR(9) DEFAULT lower('X'), qty INT DEFAULT 1 + 1); INSERT INTO marks (id) VALUES (1)
+postgresql	-	same	same	refused	same	SELECT id, EXTRACT(DOW FROM created_at), EXTRACT(ISODOW FROM created_at), EXTRACT(ISOYEAR FROM created_at), EXTRACT(WEEK FROM created_at) FROM users ORDER BY id
 redshift	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 redshift	failed	failed	failed	failed	failed	SELECT GETDATE() IS NULL
 redshift	same	same	same	refused	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
@@ -604,6 +610,9 @@ snowflake	same	same	same	same	same	SELECT COUNT_IF(active) FROM users
 snowflake	same	same	different	failed	same	SELECT REGEXP_REPLACE(name, '[a-z]', '') FROM users ORDER BY id
 snowflake	same	same	same	same	same	SELECT DIV0(id, 0), NVL2(dept, 1, 0) FROM users ORDER BY id
 snowflake	refused	refused	refused	refused	refused	SELECT ROW_NUMBER() OVER (ORDER BY SEQ4()) AS n FROM TABLE(GENERATOR(ROWCOUNT => 3)) ORDER BY n
+snowflake	same	same	same	refused	same	SELECT id, DAYOFWEEKISO(created_at), WEEKISO(created_at), YEAROFWEEKISO(created_at), DAYOFWEEK(created_at) FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT id, YEAR(created_at) / 7, QUARTER(created_at) / 2, HOUR(created_at) / 5 FROM users ORDER BY id
+snowflake	same	same	same	same	same	SELECT k, DIV0(a, b) FROM nums WHERE a IS NOT NULL AND b IS NOT NULL ORDER BY k
 sqlite	same	same	same	-	same	SELECT id FROM users ORDER BY salary DESC, id
 sqlite	same	same	same	-	same	SELECT id FROM users ORDER BY dept, id
 sqlite	same	same	same	-	same	SELECT name || '-' || dept FROM users ORDER BY id
@@ -724,3 +733,4 @@ sqlserver	same	same	same	same	same	SELECT DATEPART(quarter, ordered_on), DATEPAR
 sqlserver	same	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, made DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), code VARCHAR(9) DEFAULT LOWER('X')); INSERT INTO marks (id) VALUES (1)
 sqlserver	same	same	same	same	refused	DELETE TOP (2) FROM parts
 sqlserver	same	same	same	same	refused	UPDATE TOP (2) parts SET v = 'x'
+sqlserver	same	different	different	same	different	SELECT id, YEAR(created_at) / 7, DATEPART(month, created_at) / 5 FROM users ORDER BY id

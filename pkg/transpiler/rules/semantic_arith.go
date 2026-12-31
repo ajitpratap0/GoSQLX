@@ -328,7 +328,7 @@ var integerTypes = map[string]bool{
 }
 
 // isIntegerTyped reports whether the tree proves e is a whole number: an
-// integer literal, a cast to an integer type, or +, -, *, % and unary minus
+// integer literal, a cast to an integer type, or +, -, *, %, >> and unary minus
 // of those. Division is excluded: it is not integral in every dialect.
 func isIntegerTyped(e ast.Expression) bool {
 	switch x := unparen(e).(type) {
@@ -343,7 +343,7 @@ func isIntegerTyped(e ast.Expression) bool {
 		base, _, ok := splitType(x.Type)
 		return ok && integerTypes[strings.ToUpper(base)]
 	case *ast.BinaryExpression:
-		return x != nil && x.CustomOp == nil && (x.Operator == "+" || x.Operator == "-" || x.Operator == "*" || x.Operator == "%") &&
+		return x != nil && x.CustomOp == nil && (x.Operator == "+" || x.Operator == "-" || x.Operator == "*" || x.Operator == "%" || x.Operator == ">>") &&
 			isIntegerTyped(x.Left) && isIntegerTyped(x.Right)
 	}
 	return false

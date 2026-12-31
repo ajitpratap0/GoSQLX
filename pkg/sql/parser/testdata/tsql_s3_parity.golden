@@ -313,7 +313,7 @@
     },
     {
       "name": "edge/18",
-      "error": "Error E2002 at line 0, column 0: expected statement after IF condition, got EOF\n\n\nHint: expected statement after IF condition here\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2002",
+      "error": "Error E2002 at line 1, column 19: expected statement after IF condition, got EOF\n\n\nHint: expected statement after IF condition here\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2002",
       "count": 0
     },
     {

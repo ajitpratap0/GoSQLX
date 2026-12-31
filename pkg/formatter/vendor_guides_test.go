@@ -53,6 +53,56 @@ func TestVendorGuides_ParseFormatRoundTrip(t *testing.T) {
 	}
 }
 
+// TestDamagedVendorGuides_FormatIsStable leaves one token out of each guide
+// statement. What still parses must format to text that parses again and
+// formats to itself.
+func TestDamagedVendorGuides_FormatIsStable(t *testing.T) {
+	files, err := filepath.Glob("testdata/vendor_guides/*.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no guide files (%v)", err)
+	}
+	for _, file := range files {
+		dialect := strings.TrimSuffix(filepath.Base(file), ".sql")
+		t.Run(dialect, func(t *testing.T) {
+			t.Parallel()
+			text, err := os.ReadFile(file) // #nosec G304 -- a testdata path from the glob above
+			if err != nil {
+				t.Fatal(err)
+			}
+			tkz, err := tokenizer.NewWithDialect(keywords.SQLDialect(dialect))
+			if err != nil {
+				t.Fatal(err)
+			}
+			style := ast.CompactStyle()
+			style.Dialect = dialect
+			for line := range strings.Lines(string(text)) {
+				line = strings.TrimSpace(line)
+				if line == "" || strings.HasPrefix(line, "-- ") {
+					continue
+				}
+				tokens, err := tkz.Tokenize([]byte(line))
+				if err != nil {
+					t.Fatalf("%s\n%v", line, err)
+				}
+				for i := range tokens {
+					start, end := tokens[i].Start.Column-1, tokens[i].End.Column-1
+					if start < 0 || end > len(line) || start >= end {
+						continue
+					}
+					sql := line[:start] + line[end:]
+					first, _, err := formatGuide(sql, style)
+					if err != nil || first == "" { // an unchecked statement is its source text
+						continue
+					}
+					if second, _, err := formatGuide(first, style); err != nil || second != first {
+						t.Errorf("%s\nfirst:  %s\nsecond: %s (%v)", sql, first, second, err)
+					}
+				}
+			}
+		})
+	}
+}
+
 func checkGuideStatement(t *testing.T, sql, dialect string) {
 	t.Helper()
 	for _, style := range []ast.FormatOptions{ast.CompactStyle(), ast.ReadableStyle()} {

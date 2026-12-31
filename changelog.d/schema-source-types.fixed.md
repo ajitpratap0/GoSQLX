@@ -1,0 +1,3 @@
+- `transpile --schema` reads the type of a function from the source statement, before the target spells it in another way, and knows about 80 more functions. A division of `YEAR()`, `DATEPART()`, `IF()`, `DECODE()`, `LAG()`, `CHARINDEX()` and others now keeps or drops its fraction as in the source.
+- `DIV0(a, b)` from Snowflake keeps its fraction in databases that divide whole numbers as whole numbers.
+- `DATEPART()` from SQL Server is an integer in PostgreSQL, so `DATEPART(month, d) / 5` drops its fraction there too.

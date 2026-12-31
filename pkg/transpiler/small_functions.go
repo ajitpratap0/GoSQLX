@@ -90,7 +90,11 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 			if !ok {
 				return nil, dateFormatError(f, to, "use a divisor that can be evaluated twice")
 			}
-			return caseWhen(opExpr(operandOf(b), "=", numberLiteral(0)), numberLiteral(0), opExpr(operandOf(a[0]), "/", operandOf(a[1]))), nil
+			var quotient ast.Expression = opExpr(operandOf(a[0]), "/", operandOf(a[1]))
+			if rules.SlashTruncates(to) {
+				quotient = rules.PromoteDividend(opExpr(operandOf(a[0]), "/", operandOf(a[1])))
+			}
+			return caseWhen(opExpr(operandOf(b), "=", numberLiteral(0)), numberLiteral(0), quotient), nil
 		}
 	case "SUMIF", "COUNTIF":
 		// The If combinator returns the aggregate's default on empty input.

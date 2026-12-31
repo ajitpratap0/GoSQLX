@@ -665,7 +665,7 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 		}
 	}
 
-	if sub && p.isMySQLFamily() && (p.isWord("ENGINE") || p.isWord("STORAGE") && p.peekValueIs(1, "ENGINE")) {
+	if p.isMySQLFamily() && (p.isWord("ENGINE") || p.isWord("STORAGE") && p.peekValueIs(1, "ENGINE")) {
 		if err := p.mysqlPartitionEngine(partDef); err != nil {
 			return nil, err
 		}

@@ -1077,6 +1077,28 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // target unchanged. It runs before the transpiler rewrites the source tree.
 func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.CharacterSetType:
+		if !mysqlFamily(to) {
+			return "CHAR " + s.Keyword
+		}
+	case *ast.FunctionCall:
+		if mysqlFamily(to) || s.NameQuote != 0 {
+			return ""
+		}
+		if s.Distinct && s.Extras != nil && s.Extras.All {
+			return s.Name + "(DISTINCT ALL)"
+		}
+		if s.Distinct && len(s.Arguments) > 1 && strings.EqualFold(s.Name, "COUNT") && to != dSnowflake {
+			return "COUNT(DISTINCT multiple expressions)"
+		}
+		if s.Extras != nil && len(s.Extras.Tail) > 0 && strings.EqualFold(s.Name, "CHAR") {
+			return "CHAR(... USING charset)"
+		}
+	case *ast.LiteralValue:
+		x := s.DialectExtras()
+		if !mysqlFamily(to) && x.Pieces != nil && (x.Prefix == "N" || len(x.Pieces.DoubleQuoted) > 0) {
+			return "adjacent MySQL string literals"
+		}
 	case *ast.InsertStatement:
 		if x := s.Extras; x != nil {
 			switch {

@@ -171,6 +171,9 @@ func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error
 	for {
 		var arg ast.Expression
 		var err error
+		if form == formConvert && len(args) == 1 && p.mysqlMariaDBCharTypeAhead() {
+			return p.parseMySQLMariaDBConvertCharType(args)
+		}
 		if form == formPosition && len(args) == 0 {
 			// POSITION(a IN b): IN is the argument separator, so the first
 			// argument is parsed below the comparison level.

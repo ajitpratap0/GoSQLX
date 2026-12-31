@@ -1051,7 +1051,8 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	buf.WriteByte('(')
 	if f.Distinct {
 		buf.WriteString("DISTINCT ")
-	} else if f.Extras != nil && f.Extras.All {
+	}
+	if f.Extras != nil && f.Extras.All {
 		buf.WriteString("ALL ")
 	}
 	writeFunctionArgs(buf, f.Arguments)

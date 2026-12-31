@@ -158,14 +158,20 @@ func sourceSpelling(n Node, reset bool) bool {
 			set(&x.ColonEquals)
 		}
 	case *LiteralValue:
-		if x != nil && x.extras != nil && (x.extras.Pieces != nil || x.extras.BytesFirst) {
-			found = true
-			if reset {
-				// Copy on write: a tree copied for rendering shares the
-				// unexported extras with the tree it was copied from.
-				e := *x.extras
-				e.Pieces, e.BytesFirst = nil, false
-				x.extras = &e
+		if x != nil && x.extras != nil {
+			e := x.extras
+			pieces := e.Pieces != nil && e.Prefix != "N" && len(e.Pieces.DoubleQuoted) == 0
+			if pieces || e.BytesFirst {
+				found = true
+				if reset {
+					// The copy shares the literal's unexported extras.
+					extras := *e
+					if pieces {
+						extras.Pieces = nil
+					}
+					extras.BytesFirst = false
+					x.extras = &extras
+				}
 			}
 		}
 	case *TypedLiteral:

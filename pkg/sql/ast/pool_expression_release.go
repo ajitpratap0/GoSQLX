@@ -334,6 +334,10 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				*e = LiteralValue{}
 				literalValuePool.Put(e)
 			}
+		case *CharacterSetType:
+			if e.Charset != nil {
+				workQueue = append(workQueue, e.Charset)
+			}
 		case *UnicodeEscapeExpression:
 			if mode == releaseAll {
 				*e = UnicodeEscapeExpression{}

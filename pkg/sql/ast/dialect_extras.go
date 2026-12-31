@@ -98,6 +98,8 @@ func (n *LiteralValue) SourcePos() models.Location {
 type StringPieces struct {
 	Texts   []string
 	OnLines bool
+	// DoubleQuoted records the pieces written with MySQL/MariaDB double quotes.
+	DoubleQuoted []bool
 }
 
 // FunctionExtras holds dialect aggregate clauses.

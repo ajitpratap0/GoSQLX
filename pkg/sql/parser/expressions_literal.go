@@ -280,6 +280,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	// (identifier, keyword column name, non-reserved keyword) and the "*"
 	// case below never hold for a literal token, so that no keyword probe
 	// runs for a literal.
+	if p.isType(models.TokenTypeDoubleQuotedString) && p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBStringPieceAt(1) {
+		return p.parseStringLiteralExpr(), nil
+	}
 	if p.isStringLiteral() {
 		// Handle string literals
 		return p.parseStringLiteralExpr(), nil

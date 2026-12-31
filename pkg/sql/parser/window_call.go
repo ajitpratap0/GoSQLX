@@ -183,6 +183,7 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 // a clause that parseFunctionCall reads next, or one that belongs to arg.
 func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression) error {
 	switch {
+	case p.isType(models.TokenTypeUsing) && p.mysqlMariaDBCharUsing(funcName):
 	case p.isWord("SEPARATOR"): // MySQL GROUP_CONCAT SEPARATOR clause
 	case p.jsonTailAllowed(funcName) && p.isJSONTailStart(): // JSON_VALUE(doc, path RETURNING type ...)
 	case p.isBigQueryAggregateClause(), p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName):
@@ -277,6 +278,9 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 // parseCallTail parses the clauses between a call's arguments and its closing
 // parenthesis into call.
 func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
+	if p.isType(models.TokenTypeUsing) && p.mysqlMariaDBCharUsing(funcName) {
+		return p.parseMySQLMariaDBCharUsing(call)
+	}
 	// BigQuery ARRAY_AGG / STRING_AGG(... LIMIT n).
 	if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
 		p.advance() // LIMIT

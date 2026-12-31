@@ -113,8 +113,8 @@ func (l *LiteralValue) stringSQL() string {
 // quote, the text escaped with the literal's own rules, and the closing quote.
 func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 	text := literalText(l.Value)
-	if x := l.extrasRO(); x.Pieces != nil && len(x.Pieces.Texts) > 1 && (x.Prefix == "" || isCharsetIntroducer(x.Prefix)) &&
-		strings.Join(x.Pieces.Texts, "") == text {
+	if x := l.extrasRO(); x.Pieces != nil && (len(x.Pieces.Texts) > 1 || len(x.Pieces.DoubleQuoted) > 0) &&
+		(x.Prefix == "" || x.Prefix == "N" || isCharsetIntroducer(x.Prefix)) && strings.Join(x.Pieces.Texts, "") == text {
 		// A MySQL charset introducer (_binary 'a' 'b') applies to the
 		// whole run and is written once, before the first piece.
 		buf.WriteString(x.Prefix)
@@ -128,8 +128,12 @@ func (l *LiteralValue) writeStringSQL(buf *bytes.Buffer) {
 					buf.WriteByte(' ')
 				}
 			}
-			piece.Value = s
-			piece.writeStringSQL(buf)
+			if i < len(x.Pieces.DoubleQuoted) && x.Pieces.DoubleQuoted[i] {
+				writeMySQLDoubleQuotedString(buf, s, l.escapeFlags())
+			} else {
+				piece.Value = s
+				piece.writeStringSQL(buf)
+			}
 		}
 		return
 	}
@@ -452,4 +456,39 @@ func writeEscapedStringLiteralVariant(buf *bytes.Buffer, s string, keepLines, ba
 			buf.WriteRune(r)
 		}
 	}
+}
+
+func writeMySQLDoubleQuotedString(buf *bytes.Buffer, text string, flags LiteralExtras) {
+	buf.WriteByte('"')
+	for _, r := range text {
+		if flags.RawBackslash && r != '"' {
+			buf.WriteRune(r)
+			continue
+		}
+		switch r {
+		case '"':
+			buf.WriteString(`""`)
+		case '\\':
+			buf.WriteString(`\\`)
+		case 0:
+			buf.WriteString(`\0`)
+		case '\x1a':
+			buf.WriteString(`\Z`)
+		case '\n':
+			if flags.RawControl {
+				buf.WriteByte('\n')
+			} else {
+				buf.WriteString(`\n`)
+			}
+		case '\r':
+			if flags.RawControl {
+				buf.WriteByte('\r')
+			} else {
+				buf.WriteString(`\r`)
+			}
+		default:
+			buf.WriteRune(r)
+		}
+	}
+	buf.WriteByte('"')
 }

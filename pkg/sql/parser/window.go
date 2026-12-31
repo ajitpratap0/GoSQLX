@@ -49,6 +49,10 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		distinct = true
 		distinctPos = p.currentLocation()
 		p.advance()
+		if p.isType(models.TokenTypeAll) && p.mysqlMariaDBDistinctAll(funcName) {
+			allQuantifier = true
+			p.advance()
+		}
 	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
 		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() &&
 		(!p.IsRedshift() || equalsUpper(funcName, "COUNT")) {
@@ -134,6 +138,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// return has anything to unwind on the scratch stack.
 		funcCall = newFunctionCall(p.exprScratch[argBase:])
 		p.exprDrop(argBase)
+		if distinct && allQuantifier && len(funcCall.Arguments) != 1 {
+			return nil, p.expectedError("one expression after DISTINCT ALL")
+		}
 		if allQuantifier && p.IsRedshift() {
 			args := funcCall.Arguments
 			if len(args) != 1 || !p.isType(models.TokenTypeRParen) {

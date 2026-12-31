@@ -149,7 +149,10 @@ func mysqlMariaDBSyntaxNeeded(sql string, to keywords.SQLDialect) bool {
 			containsFold(sql, "drop") && (containsFold(sql, "algorithm") || containsFold(sql, "lock")) ||
 			containsFold(sql, "visible") && containsFold(sql, "alter")
 	}
-	if containsFold(sql, "alter") || containsFold(sql, "replace") ||
+	if containsFold(sql, "distinct") || containsFold(sql, "convert") ||
+		containsFold(sql, "char") && containsFold(sql, "using") ||
+		strings.Count(sql, "'") >= 2 && (strings.ContainsRune(sql, '"') || containsFold(sql, "n'")) ||
+		containsFold(sql, "alter") || containsFold(sql, "replace") ||
 		containsFold(sql, "insert") && (containsFold(sql, "value") || strings.ContainsAny(sql, ".:")) ||
 		containsFold(sql, "update") && (containsFold(sql, "index") || containsFold(sql, "key")) ||
 		containsFold(sql, "delete") && strings.ContainsRune(sql, '.') && strings.ContainsRune(sql, '*') {

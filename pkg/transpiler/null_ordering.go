@@ -17,7 +17,6 @@ package transpiler
 import (
 	"reflect"
 	"strings"
-	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -223,11 +222,11 @@ func (w *nullOrderWalk) refuse(why string) {
 
 // orderFields caches, per struct type, the indexes of its exported
 // []OrderByExpression fields.
-var orderFields sync.Map // reflect.Type -> []int
+var orderFields reflplan.TypeCache[[]int]
 
 func orderFieldsOf(t reflect.Type) []int {
-	if c, ok := orderFields.Load(t); ok {
-		return c.([]int)
+	if c := orderFields.Load(t); c != nil {
+		return *c
 	}
 	var idx []int
 	for i := 0; i < t.NumField(); i++ {
@@ -235,8 +234,7 @@ func orderFieldsOf(t reflect.Type) []int {
 			idx = append(idx, i)
 		}
 	}
-	orderFields.Store(t, idx)
-	return idx
+	return *orderFields.LoadOrStore(t, &idx)
 }
 
 // visit rewrites the ORDER BY lists held directly by the addressable struct

@@ -1,0 +1,1 @@
+- Every refusal of `transpile` names the construct in your SQL, its position and what to write instead. Before, 2,929 of the refusals in the benchmark corpus showed only an error of the target's parser about SQL you had not written.

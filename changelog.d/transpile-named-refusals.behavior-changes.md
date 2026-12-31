@@ -1,0 +1,1 @@
+- A statement whose translation the target's parser rejects now fails with `transpile: rewrite:` and a position in the source, no longer with `transpile: verify:` and `Output` set. `Cause` is set only when the construct could not be named.

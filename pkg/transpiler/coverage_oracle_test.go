@@ -104,3 +104,15 @@ func TestCoverageOracleMergeRefusals(t *testing.T) {
 		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dBigQuery, keywords.DialectDuckDB)
 	}
 }
+
+func TestCoverageOracleTableDDLRefusals(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{`CREATE BLOCKCHAIN TABLE t (a NUMBER) NO DROP NO DELETE LOCKED HASHING USING "SHA2_512" VERSION "v1"`, "CREATE BLOCKCHAIN TABLE"},
+		{"CREATE TABLE t (a NUMBER) PARTITION BY LIST (a) AUTOMATIC (PARTITION p VALUES (1))", "PARTITION BY LIST AUTOMATIC"},
+		{"CREATE TABLE t (a NUMBER ANNOTATIONS (Display 'x'))", "ANNOTATIONS"},
+		{"CREATE TABLE t (a NUMBER) ANNOTATIONS (Flag)", "ANNOTATIONS"},
+		{"CREATE INDEX i ON t (a) ANNOTATIONS (Flag)", "ANNOTATIONS"},
+	} {
+		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dMySQL, dBigQuery, keywords.DialectDuckDB)
+	}
+}

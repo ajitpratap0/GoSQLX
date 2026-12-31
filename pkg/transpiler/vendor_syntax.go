@@ -106,7 +106,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("dimnpsty", vendorFirstOracle)
+	mark("abdimnpsty", vendorFirstOracle)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -153,7 +153,8 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		return strings.EqualFold(word, "index") || strings.EqualFold(word, "modify") ||
 			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition") ||
 			strings.EqualFold(word, "day") || strings.EqualFold(word, "year") ||
-			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value") || strings.EqualFold(word, "merge")
+			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value") || strings.EqualFold(word, "merge") ||
+			strings.EqualFold(word, "annotations") || strings.EqualFold(word, "blockchain") || strings.EqualFold(word, "automatic")
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {

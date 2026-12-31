@@ -58,6 +58,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if p.dialectTyped == dialect.Oracle && p.peekTypeAt(1) == models.TokenTypeTable && p.isUnquotedWord("BLOCKCHAIN") {
+		return p.parseCoverageOracleBlockchainTable()
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -503,6 +506,9 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 // parses the SUBPARTITION BY form: the count keyword is SUBPARTITIONS and a
 // further SUBPARTITION BY is not allowed.
 func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
+	if !sub && p.coverageOracleAutomaticListAhead() {
+		return p.parseCoverageOracleAutomaticList()
+	}
 	partitionBy := &ast.PartitionBy{}
 
 	if p.wordAt(0) == "LINEAR" {

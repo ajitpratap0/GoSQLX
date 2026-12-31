@@ -215,6 +215,9 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 // parseColumnConstraintKind parses the constraint itself into constraint,
 // without its characteristics (see parseConstraintTail).
 func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
+	if len(p.currentToken.Token.Value) == len("ANNOTATIONS") && p.coverageOracleAnnotationsAhead() {
+		return p.parseCoverageOracleColumnAnnotations(constraint)
+	}
 	if p.IsSnowflake() && p.snowflakeColumnPolicyStart() {
 		return true, p.snowflakeColumnPolicy(constraint)
 	}

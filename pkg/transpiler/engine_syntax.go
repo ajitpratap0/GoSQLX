@@ -1091,6 +1091,16 @@ func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		case len(s.InsertColumnRefs) != 0:
 			return "Oracle MERGE INSERT qualified columns"
 		}
+	case *ast.CreateTableStatement:
+		if s.Blockchain != nil {
+			return "Oracle CREATE BLOCKCHAIN TABLE"
+		}
+	case *ast.AnnotationsClause:
+		return "Oracle ANNOTATIONS"
+	case *ast.PartitionBy:
+		if s.Automatic {
+			return "Oracle PARTITION BY LIST AUTOMATIC"
+		}
 	case *ast.PartitionExtension:
 		return "Oracle DML " + s.TokenLiteral()
 	case *ast.DatetimeDifference:

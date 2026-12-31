@@ -86,6 +86,7 @@ type CreateTableExtras struct {
 	OrAlter, UsingTemplate bool              // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
 	Tags                   *ColumnConstraint // Snowflake [WITH] TAG
 	RowAccess              *PolicyBinding
+	Blockchain             *BlockchainTableOptions
 	OfType                 string     // PostgreSQL typed table or Oracle object table, delimited like the other sources
 	AsConflict             string     // MySQL/MariaDB IGNORE or REPLACE before AS SELECT
 	ClusterName            Expression // Oracle CLUSTER name (columns)
@@ -335,7 +336,7 @@ func TruncateStorageText(s string) string { return keywordOneOf(s, truncateStora
 // tableKindKeywords are the CREATE TABLE kind modifiers the renderers write.
 var tableKindKeywords = []string{
 	"TEMP", "TEMPORARY", "GLOBAL TEMPORARY", "LOCAL TEMPORARY", "GLOBAL TEMP",
-	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE", "PRIVATE TEMPORARY",
+	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE", "PRIVATE TEMPORARY", "BLOCKCHAIN",
 }
 
 // TableKindText returns s when it is a CREATE TABLE kind modifier (TEMP,
@@ -538,6 +539,7 @@ func releasePartitionByExtras(pb *PartitionBy, mode releaseMode) {
 	pb.Partitions = nil
 	pb.Interval = nil
 	pb.Linear = false
+	pb.Automatic = false
 }
 
 // appendExprChild appends e to children unless it is nil.
@@ -596,6 +598,9 @@ func appendEngineChildren(children []Node, e *TableEngineClauses) []Node {
 // time-travel point, the partition bound, the BigQuery PARTITION BY and
 // CLUSTER BY expressions and the ENGINE clauses.
 func (x *CreateTableExtras) appendChildren(children []Node) []Node {
+	if x.Blockchain != nil {
+		children = append(children, x.Blockchain)
+	}
 	if x.ClusterName != nil {
 		children = append(children, x.ClusterName)
 		children = appendExprChildren(children, x.ClusterColumns)

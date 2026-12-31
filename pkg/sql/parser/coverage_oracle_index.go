@@ -24,7 +24,7 @@ func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement,
 				if p.wordAt(0) != "HASH" && p.wordAt(0) != "RANGE" {
 					return opts, p.expectedError("RANGE or HASH after GLOBAL PARTITION BY")
 				}
-				pb, err := p.parseCoverageOracleGlobalIndexKey()
+				pb, err := p.parseCoverageOraclePartitionKey()
 				if err != nil {
 					return opts, err
 				}
@@ -175,6 +175,13 @@ func (p *Parser) parseCoverageOracleIndexAttribute(word string, constraint bool)
 		}
 	case "LOGGING", "NOLOGGING", "NOCOMPRESS", "NOPARALLEL":
 		p.advance()
+	case "ANNOTATIONS":
+		if constraint || !p.coverageOracleAnnotationsAhead() {
+			return opt, false, nil
+		}
+		var err error
+		opt, err = p.parseCoverageOracleAnnotationOption()
+		return opt, true, err
 	case "COMPUTE":
 		if !p.takeWords("COMPUTE", "STATISTICS") {
 			return opt, false, nil
@@ -234,9 +241,9 @@ func (p *Parser) parseCoverageOracleUsingIndex(u *ast.ConstraintUsingIndex) (boo
 	}
 }
 
-func (p *Parser) parseCoverageOracleGlobalIndexKey() (*ast.PartitionBy, error) {
+func (p *Parser) parseCoverageOraclePartitionKey() (*ast.PartitionBy, error) {
 	pb := &ast.PartitionBy{Type: p.wordAt(0)}
-	p.advance() // HASH or RANGE
+	p.advance() // HASH, RANGE or LIST
 	if !p.matchType(models.TokenTypeLParen) {
 		return nil, p.expectedError("( after partition method")
 	}

@@ -514,6 +514,15 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Else)
 			}
 
+		case *AnnotationsClause:
+			for i := range e.Entries {
+				if value := e.Entries[i].Value; value != nil {
+					workQueue = append(workQueue, value)
+					e.Entries[i].Value = nil
+				}
+			}
+			e.Entries = nil
+
 		case *PartitionExtension:
 			if e.Name != nil {
 				workQueue = append(workQueue, e.Name)

@@ -908,6 +908,8 @@ type PartitionBy struct {
 	Interval Expression
 	// Linear is MySQL LINEAR HASH / LINEAR KEY.
 	Linear bool
+	// Automatic is Oracle PARTITION BY LIST (...) AUTOMATIC.
+	Automatic bool
 	// Sub is the SUBPARTITION BY clause (MySQL, Oracle); its Partitions is
 	// the SUBPARTITIONS count.
 	Sub *PartitionBy

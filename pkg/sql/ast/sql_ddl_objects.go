@@ -309,6 +309,10 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
+	if c.Blockchain != nil {
+		buf.WriteByte(' ')
+		c.Blockchain.writeWithStyle(buf, st)
+	}
 	c.RowAccess.writeRowAccess(buf, st)
 	if c.Tags != nil {
 		buf.WriteByte(' ')
@@ -532,7 +536,11 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 	case TableOptionExpression:
 		if len(o.Args) == 1 {
 			buf.WriteByte(' ')
-			st.writeExpr(buf, o.Args[0])
+			if annotations, ok := o.Args[0].(*AnnotationsClause); ok {
+				annotations.writeSQL(buf)
+			} else {
+				st.writeExpr(buf, o.Args[0])
+			}
 		}
 	case TableOptionSpaced:
 		buf.WriteByte(' ')
@@ -625,6 +633,9 @@ func writePartitionByClause(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle, sub
 			st.writeKw(buf, "PARTITIONS ")
 		}
 		st.writeExpr(buf, pb.Partitions)
+	}
+	if typ == "LIST" && pb.Automatic {
+		st.writeKw(buf, " AUTOMATIC")
 	}
 	if !sub && pb.Sub != nil {
 		writePartitionByClause(buf, pb.Sub, st, true)

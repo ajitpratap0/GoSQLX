@@ -235,3 +235,46 @@ func TestCoverageOracleMerge(t *testing.T) {
 	coverageOracleRejectOtherDialects(t, sql)
 	coverageOracleRejectOtherDialects(t, "MERGE INTO t d USING u s ON (d.id = s.id) WHEN NOT MATCHED THEN INSERT (d.id) VALUES (s.id)")
 }
+
+func TestCoverageOracleTableDDL(t *testing.T) {
+	const blockchain = `CREATE BLOCKCHAIN TABLE t (a NUMBER) NO DROP UNTIL 16 DAYS IDLE NO DELETE LOCKED HASHING USING "SHA2_512" VERSION "v1"`
+	stmt := coverageOracleStatement(t, blockchain).(*ast.CreateTableStatement)
+	opts := stmt.Blockchain
+	if stmt.Kind != "BLOCKCHAIN" || opts.DropIdleDays != "16" || !opts.DeleteLocked ||
+		opts.DeleteAfterDays != "" || opts.HashAlgorithm != "SHA2_512" || opts.HashVersion != "v1" ||
+		stmt.SQL() != blockchain {
+		t.Fatalf("blockchain options = %+v, SQL = %s", opts, stmt.SQL())
+	}
+
+	const list = "CREATE TABLE t (a NUMBER) PARTITION BY LIST (a) AUTOMATIC (PARTITION p VALUES (1))"
+	stmt = coverageOracleStatement(t, list).(*ast.CreateTableStatement)
+	if !stmt.PartitionBy.Automatic || stmt.PartitionBy.Type != "LIST" ||
+		len(stmt.Partitions) != 1 || len(stmt.Partitions[0].Values) != 1 || stmt.SQL() != list {
+		t.Fatalf("automatic partitions = %+v, SQL = %s", stmt.PartitionBy, stmt.SQL())
+	}
+
+	const annotations = `CREATE TABLE t (a NUMBER ANNOTATIONS (Display 'x', "Flag")) ANNOTATIONS (GroupName 'b')`
+	stmt = coverageOracleStatement(t, annotations).(*ast.CreateTableStatement)
+	column := stmt.Columns[0].Constraints[0].Expr.(*ast.AnnotationsClause)
+	table := stmt.Options[0].Args[0].(*ast.AnnotationsClause)
+	if column.Entries[0].Name.Name != "Display" || column.Entries[0].Value.(*ast.LiteralValue).Value != "x" ||
+		column.Entries[1].Name.Quote == 0 || column.Entries[1].Value != nil ||
+		table.Entries[0].Name.Name != "GroupName" || stmt.SQL() != annotations {
+		t.Fatalf("column annotations = %+v, table annotations = %+v, SQL = %s", column, table, stmt.SQL())
+	}
+
+	for _, sql := range []string{blockchain, list, annotations, "CREATE INDEX i ON t (a) ANNOTATIONS (Flag)"} {
+		coverageOracleRejectOtherDialects(t, sql)
+	}
+	for _, sql := range []string{
+		`CREATE BLOCKCHAIN TABLE t (a NUMBER) NO DROP NO DELETE HASHING USING "SHA2_512" VERSION "v3"`,
+		"CREATE TABLE t (a NUMBER) PARTITION BY LIST (a) AUTOMATIC",
+		"CREATE TABLE t (a NUMBER) PARTITION BY LIST (a) AUTOMATIC (PARTITION p VALUES (DEFAULT))",
+		"CREATE TABLE t (a NUMBER ANNOTATIONS ())",
+	} {
+		if tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectOracle); err == nil {
+			ast.ReleaseAST(tree)
+			t.Errorf("Oracle accepted %q", sql)
+		}
+	}
+}

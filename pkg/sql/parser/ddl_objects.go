@@ -1551,6 +1551,12 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
 	for {
 		switch {
+		case p.coverageOracleAnnotationsAhead():
+			opt, err := p.parseCoverageOracleAnnotationOption()
+			if err != nil {
+				return err
+			}
+			stmt.Options = append(stmt.Options, opt)
 		case p.IsOracle() && stmt.ClusterName == nil && p.peekTypeAt(1) != models.TokenTypeBy && p.takeWords("CLUSTER"):
 			if err := p.parseOracleCluster(stmt); err != nil {
 				return err
@@ -1650,6 +1656,11 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 					return p.expectedError(")")
 				}
 				p.advance()
+			}
+			if pb.Automatic {
+				if err := p.checkCoverageOracleAutomaticList(stmt.Partitions); err != nil {
+					return err
+				}
 			}
 		case p.isType(models.TokenTypeAs) && stmt.GraphKind == "" && stmt.AsQuery == nil &&
 			(p.wordAt(1) == "NODE" || p.wordAt(1) == "EDGE") && p.dialectAllows(dialect.SQLServer) &&

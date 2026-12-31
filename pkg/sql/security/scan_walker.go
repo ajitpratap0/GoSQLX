@@ -173,13 +173,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 	case *ast.Values:
 		w.s.scanStatementText(n.SQL(), at, w.result)
 		return false
-	case *ast.ProcedurePart:
-		w.s.scanCondition(n.Condition, posOr(n.Pos, at), false, w.result)
 	case *ast.UtilityStatement:
-		// The body covers the executable text. Only scan verbatim leaves.
-		if n.Body != nil {
-			break
-		}
 		w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 		return false
 	case *ast.BlockStatement:
@@ -205,11 +199,6 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			return false
 		}
 	case *ast.CreateTriggerStatement:
-		if len(n.Body) == 1 {
-			if u, ok := n.Body[0].(*ast.UtilityStatement); ok && u.Body != nil {
-				break
-			}
-		}
 		if w.scanTypedText(n, n.Pos, at) {
 			return false
 		}

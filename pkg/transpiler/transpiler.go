@@ -153,9 +153,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	defer ast.ReleaseAST(tree)
 	// Analysis-only bodies must be opaque to both rewrite and refusal passes.
 	// The tree belongs to this call, so release detached statements here.
-	if from == keywords.DialectMySQL || from == keywords.DialectMariaDB {
-		dropRoutineBodies(tree.Statements)
-	}
+	dropRoutineBodies(tree.Statements)
 	if from != to {
 		// Runs before the release above (defers run last in, first out).
 		defer opaqueTSQLControlFlow(tree.Statements)()

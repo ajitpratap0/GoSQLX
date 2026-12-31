@@ -1309,20 +1309,29 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 	depth := 0
 	start := p.currentPos
 	policy := p.implicitEndPolicy(start)
-	if policy == implicitLineBody {
-		end, fallback, ok, err := p.lineBodyEnd(start)
-		if ok || err != nil {
-			return end, false, err
-		}
-		policy = fallback
-	}
 	blk := p.newBlockScan()
+	firstInner := 0 // first ';' in a single MySQL compound body
+	i := start
+	if policy == implicitLineBody {
+		b := p.lineBodyStart(start)
+		if b.kind == bodyMySQLCompound {
+			// As inside BEGIN, only the body's first word starts a block.
+			// Keep the outer statement's start for its text and span.
+			i, policy = b.at, implicitNone
+			blk.mysqlCompound = true
+		} else {
+			end, fallback, ok, err := p.lineBodyEnd(b)
+			if ok || err != nil {
+				return end, false, err
+			}
+			policy = fallback
+		}
+	}
 	cases := 0       // open CASE expressions outside any block
 	grantee := false // a GRANT / REVOKE / DENY statement reached TO / FROM
 	// openBody: a T-SQL procedure or trigger body without BEGIN ... END, which
 	// the ';' between its statements do not end.
 	openBody := blocks && policy == implicitNone && p.tsqlOpenRoutineBody(start)
-	i := start
 	for ; i < len(p.tokens); i++ {
 		if i > start {
 			if _, ok := p.batchSeparatorEnd(i); ok {
@@ -1386,6 +1395,9 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 				return 0, false, p.expectedError("end of statement")
 			}
 		case models.TokenTypeSemicolon:
+			if depth == 0 && blk.mysqlCompound && firstInner == 0 {
+				firstInner = i
+			}
 			if depth == 0 && blk.depth == 0 {
 				if !openBody {
 					return i, false, nil
@@ -1407,6 +1419,13 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 			return i, blk.depth > 0, nil
 		}
 		if blocks {
+			// A later routine's END IF cannot close this routine.
+			if firstInner > 0 && blk.stmtStart && p.utilityWord(i) == "CREATE" {
+				switch p.utilityWord(p.createObjectAt(i)) {
+				case "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT":
+					return firstInner, false, nil
+				}
+			}
 			i = blk.token(p, i)
 		}
 	}

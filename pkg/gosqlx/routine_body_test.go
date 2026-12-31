@@ -70,9 +70,47 @@ func TestRoutineWalkConsumers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer ast.ReleaseAST(tree)
-		findings := security.NewScanner().Scan(tree).Findings
-		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 3 {
-			t.Errorf("%s: expected one time-based finding on line 3, got %+v", header, findings)
+		// As in c00dfe0d, positions are relative to the stored routine
+		// text, in which these line breaks are spaces.
+		scanner := security.NewScanner()
+		findings := scanner.Scan(tree).Findings
+		want := scanner.ScanSQL(header + " BEGIN SELECT * FROM orders; SET v=SLEEP(5); END").Findings
+		if len(findings) != 1 || findings[0].Pattern != security.PatternTimeBased || findings[0].Line != 1 || !slices.Equal(findings, want) {
+			t.Errorf("%s: got %+v, want one time-based finding matching %+v", header, findings, want)
+		}
+	}
+}
+
+// A parsed body can omit syntax (INTO OUTFILE), a CALL's target, and
+// expressions outside the executable statement. Scan the entire text once.
+func TestRoutineSecurityText(t *testing.T) {
+	scanner := security.NewScanner()
+	for _, tc := range []struct {
+		sql     string
+		pattern security.PatternType
+	}{
+		{"CREATE PROCEDURE p() BEGIN SELECT 1 INTO OUTFILE '/tmp/x'; END", security.PatternOutOfBand},
+		{"CREATE TRIGGER g AFTER UPDATE ON t FOR EACH ROW BEGIN CALL sys.exec('id'); END", security.PatternDangerousFunc},
+		{"CREATE EVENT ev ON SCHEDULE AT CURRENT_TIMESTAMP + INTERVAL SLEEP(1) SECOND DO SELECT 1", security.PatternTimeBased},
+		{"CREATE PROCEDURE p() IF x THEN CALL sys.exec('id'); END IF", security.PatternDangerousFunc},
+	} {
+		for _, d := range []keywords.SQLDialect{"mysql", "mariadb"} {
+			tree, err := gosqlx.ParseWithDialect(tc.sql, d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ast.ReleaseAST(tree)
+			stmt := tree.Statements[0]
+			if tr, ok := stmt.(*ast.CreateTriggerStatement); ok {
+				stmt = tr.Body[0]
+			}
+			if u, ok := stmt.(*ast.UtilityStatement); !ok || u.Body == nil {
+				t.Fatalf("%s missing body: %+v", d, stmt)
+			}
+			got, want := scanner.Scan(tree).Findings, scanner.ScanSQL(tc.sql).Findings
+			if len(got) != 1 || got[0].Pattern != tc.pattern || !slices.Equal(got, want) {
+				t.Errorf("%s %s: got %+v, want %+v", d, tc.sql, got, want)
+			}
 		}
 	}
 }

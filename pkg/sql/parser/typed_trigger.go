@@ -437,7 +437,7 @@ func (p *Parser) decodeOracleTriggerTail(s *ast.CreateTriggerStatement) bool {
 }
 
 // decodeMySQLTriggerTail reads FOR EACH ROW [FOLLOWS | PRECEDES t] and the
-// body: one statement, or a BEGIN ... END compound statement kept as a
+// body: one simple statement, or a compound statement kept as a
 // verbatim statement with an optional analysis tree.
 func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 	if !p.isType(models.TokenTypeFor) || !p.decodeTriggerForEach(s, false) || !p.decodeTriggerOrder(s, false) {
@@ -447,7 +447,7 @@ func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 	if p.currentPos >= end {
 		return false
 	}
-	compound := p.wordAt(0) == "BEGIN" ||
+	compound := p.mysqlCompoundAt(p.currentPos) >= 0 || p.wordAt(0) == "BEGIN" ||
 		(p.tokenAt(1).Token.Type == models.TokenTypeColon && p.wordAt(2) == "BEGIN")
 	if !compound {
 		if body, ok := p.decodeStatementTo(end); ok {

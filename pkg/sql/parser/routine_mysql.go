@@ -10,6 +10,67 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+// routineBodyAt is the statement after an event's DO or a trigger's
+// FOR EACH ROW [FOLLOWS | PRECEDES name].
+func (p *Parser) routineBodyAt(i int) lineBody {
+	if p.isMySQLFamily() {
+		if at := p.mysqlCompoundAt(i); at >= 0 {
+			return lineBody{at: at, kind: bodyMySQLCompound}
+		}
+	}
+	return p.bodyAt(i, false)
+}
+
+// mysqlCompoundAfterParams skips the parameters, return type and routine
+// characteristics. Stop at the first statement, before any IF() or CASE
+// expression it contains. All other bodies keep their usual boundary rules.
+func (p *Parser) mysqlCompoundAfterParams(params int) int {
+	for i := p.groupEnd(params); i >= 0 && i < len(p.tokens); {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeSemicolon, models.TokenTypeEOF:
+			return -1
+		case models.TokenTypeLParen:
+			i = p.groupEnd(i)
+			continue
+		}
+		if at := p.mysqlCompoundAt(i); at >= 0 {
+			return at
+		}
+		w := p.utilityWord(i)
+		switch {
+		case w == "SET" && (p.utilityWord(i-1) == "RETURNS" || p.utilityWord(i-1) == "CHARACTER"):
+			i++ // RETURNS SET(...), CHARACTER SET name
+		case isMariaDBBodyWord(w), w == "RETURN", w == "AS", w == "IS", w == "TABLE":
+			return -1
+		default:
+			i++
+		}
+	}
+	return -1
+}
+
+// mysqlCompoundAt returns the opener of a single compound body, past
+// an optional loop label. BEGIN already has its own boundary rule.
+func (p *Parser) mysqlCompoundAt(i int) int {
+	label := i+1 < len(p.tokens) && p.tokens[i+1].Token.Type == models.TokenTypeColon && p.isNamePartAt(i)
+	if label {
+		i += 2
+	}
+	switch p.utilityWord(i) {
+	case "IF", "CASE":
+		if !label {
+			return i
+		}
+	case "LOOP", "REPEAT", "WHILE":
+		return i
+	case "FOR":
+		if p.isMariaDB() {
+			return i
+		}
+	}
+	return -1
+}
+
 func mysqlBodyKind(kind string) bool {
 	switch kind {
 	case "CREATE FUNCTION", "CREATE PROCEDURE", "CREATE EVENT", "ALTER EVENT", "BEGIN", "IF", "WHILE", "LOOP", "REPEAT", "FOR", "CASE":

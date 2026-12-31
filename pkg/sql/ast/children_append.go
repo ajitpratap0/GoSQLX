@@ -46,8 +46,12 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t != nil {
 			return dst
 		}
+
 	case *UtilityStatement:
 		if t != nil {
+			if t.Body != nil {
+				dst = append(dst, t.Body)
+			}
 			return dst
 		}
 

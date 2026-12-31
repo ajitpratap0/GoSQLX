@@ -268,8 +268,13 @@ func writeTSQLRoutine(buf *bytes.Buffer, s *CreateRoutineStatement, lay *tsqlLay
 		return
 	}
 	if !function || !s.OmitAs {
-		buf.WriteString(" AS")
-		lay.keyword(depth, "AS")
+		as := "AS"
+		if !function && tsqlBodyRunsPastBlock(s.Body, &s.BodyUnterminated) {
+			as = "AS;"
+		}
+		buf.WriteByte(' ')
+		buf.WriteString(as)
+		lay.keyword(depth, as)
 	}
 	writeTSQLBodyIn(buf, s.Body, &s.BodyUnterminated, lay, depth)
 }

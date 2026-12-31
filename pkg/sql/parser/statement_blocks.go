@@ -28,7 +28,12 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // blocks; declMask marks (for levels 1..64) the Oracle declaration
 // sections still waiting for their BEGIN.
 type blockScan struct {
-	tsql, oracle bool
+	// In a single MySQL compound body, THEN / ELSE in a CASE expression
+	// introduce expressions (possibly IF calls), not statements.
+	mysqlCompound bool
+	pendingIf     bool // an outer IF becomes a statement only at THEN
+	caseExpr      int
+	tsql, oracle  bool
 	// topDeclare is MariaDB: a DECLARE that starts a top-level statement
 	// opens the declaration section of an sql_mode=ORACLE anonymous block
 	// (DECLARE ... BEGIN ... END). Inside a block DECLARE stays a local
@@ -114,6 +119,8 @@ func (s *blockScan) semicolon() {
 	s.routineHdr = false
 	s.loopHeader = false
 	if s.depth == 0 {
+		s.pendingIf = false
+		s.caseExpr = 0
 		s.createN = 0
 		s.trigHdr = false
 		s.typeBodyHdr = false
@@ -125,7 +132,7 @@ func (s *blockScan) semicolon() {
 // which was says whether it begins a statement opens a block: inside a
 // block, or at the start of a top-level statement in MariaDB and BigQuery.
 func (s *blockScan) opensTop(was bool) bool {
-	return was && (s.depth > 0 || s.topCompound) && !s.tsql
+	return was && (s.depth > 0 || s.topCompound || s.mysqlCompound) && !s.tsql
 }
 
 // token processes the token at index i and returns the index of the last
@@ -166,6 +173,15 @@ func (s *blockScan) token(p *Parser, i int) int {
 	was := s.stmtStart
 	s.stmtStart = false
 	s.lblCand = was && s.depth == 0
+	if (s.mysqlCompound || s.pendingIf) && (s.caseExpr > 0 || w == "CASE" && !was) {
+		switch w {
+		case "CASE":
+			s.caseExpr++
+		case "END":
+			s.caseExpr--
+		}
+		return i
+	}
 	if s.createN > 0 && w != "CREATE" {
 		s.createN++
 		if s.createN > 6 {
@@ -215,7 +231,12 @@ func (s *blockScan) token(p *Parser, i int) int {
 		}
 	case "IF":
 		if s.opensTop(was) {
-			s.push(false)
+			if s.depth == 0 && (s.mysqlCompound || s.topDeclare) {
+				// A call, as in DO IF(...), has no matching THEN.
+				s.pendingIf = true
+			} else {
+				s.push(false)
+			}
 		}
 	case "WHILE", "FOR":
 		if s.opensTop(was) {
@@ -237,9 +258,13 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.stmtStart = true
 		}
 	case "DO":
+		s.stmtStart = s.loopHeader || !s.mysqlCompound
 		s.loopHeader = false
-		s.stmtStart = true
 	case "THEN":
+		if s.pendingIf {
+			s.pendingIf = false
+			s.push(false)
+		}
 		s.stmtStart = true
 	case "ELSE":
 		s.stmtStart = true

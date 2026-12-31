@@ -41,13 +41,13 @@ func TestSARIFPositions(t *testing.T) {
 		{
 			name: "unchecked statements", dialect: "mysql", rule: output.RuleUncheckedProcedural,
 			src:  "SELECT 'é漢😀'; CREATE PROCEDURE p() BEGIN SELEC 1; END;\nCREATE PROCEDURE q() BEGIN SELEC 1; END",
-			want: []output.SARIFRegion{at(1, 16), at(2, 1)},
+			want: []output.SARIFRegion{at(1, 43), at(2, 28)},
 		},
 		{
 			// The strict error is about the file and has no position.
 			name: "strict", dialect: "mysql", strict: true, rule: output.RuleUncheckedProcedural,
 			src:  "SELECT 1;\n CREATE PROCEDURE p() BEGIN SELEC 1; END",
-			want: []output.SARIFRegion{at(1, 0), at(2, 2)},
+			want: []output.SARIFRegion{at(1, 0), at(2, 29)},
 		},
 		{name: "valid", src: "SELECT 1;"},
 	} {

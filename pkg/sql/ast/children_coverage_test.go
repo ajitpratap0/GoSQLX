@@ -214,6 +214,10 @@ func childrenCoverageCases() []childrenCoverageCase {
 		// T-SQL procedural statements and expression-kind clauses
 		{"BlockStatement", reflect.TypeFor[BlockStatement]()},
 		{"TryCatchStatement", reflect.TypeFor[TryCatchStatement]()},
+		{"UtilityStatement", reflect.TypeFor[UtilityStatement]()},
+		{"RoutineBody", reflect.TypeFor[RoutineBody]()},
+		{"ProcedureStatement", reflect.TypeFor[ProcedureStatement]()},
+		{"ProcedurePart", reflect.TypeFor[ProcedurePart]()},
 		{"IfStatement", reflect.TypeFor[IfStatement]()},
 		{"WhileStatement", reflect.TypeFor[WhileStatement]()},
 		{"DeclareStatement", reflect.TypeFor[DeclareStatement]()},

@@ -515,6 +515,8 @@ type Parser struct {
 	// skipFormChecks is the opt-in set by WithoutStatementChecks. It sits
 	// here to use the padding.
 	skipFormChecks bool
+	// plsqlBody enables PL/SQL operands only during routine analysis.
+	plsqlBody bool
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See enterTokenView.
@@ -580,7 +582,9 @@ func (p *Parser) preprocess(tokens []models.TokenWithSpan) []models.TokenWithSpa
 	// previous stream so a shorter one cannot leave stale strings in the tail.
 	clear(p.tokenBuf)
 	p.tokenBuf = preprocessTokensInto(p.tokenBuf, tokens)
-	p.oracleExecuteLines("")
+	if p.DialectTyped() == dialect.Oracle {
+		markOracleExecuteLines(p.tokenBuf, "")
+	}
 	return p.tokenBuf
 }
 

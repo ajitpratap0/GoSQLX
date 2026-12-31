@@ -44,9 +44,10 @@ type UncheckedStatement struct {
 }
 
 // uncheckedProceduralKinds lists the kinds of top-level verbatim statements
-// that are procedural code: their bodies hold statements the parser does not
-// look into, so they are always reported. Any other verbatim statement is
-// reported when the parser marked it Unchecked.
+// that are procedural code: their bodies hold statements the parser did not
+// look into, so they are always reported. A decoded body is traversed
+// instead. Any other verbatim statement is reported when the parser marked it
+// Unchecked.
 var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
 	// MariaDB and BigQuery compound statements outside a block.
@@ -108,7 +109,9 @@ func stableUncheckedKind(kind string) string {
 // verbatim and not parsed, in source order. It generalises HasOpaqueTSQL and
 // covers
 //
-//   - every UtilityStatement below a typed T-SQL statement (the
+//   - every verbatim leaf of a RoutineBody that is in none of the forms the
+//     parser knows, at its own position,
+//   - every UtilityStatement leaf below a typed T-SQL statement (the
 //     HasOpaqueTSQL rule), a typed CREATE TRIGGER or a typed Snowflake
 //     CREATE TASK (a verbatim trigger or task body, such as a PL/SQL or
 //     Snowflake Scripting block or a CALL, is reported with its own kind and
@@ -161,21 +164,21 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			// have its address reused by a later node, which would be skipped.
 			seen[key] = current.node
 		}
-		if u, ok := current.node.(*UtilityStatement); ok {
+		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
-			procedural := current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u)
-			if (procedural || u.Unchecked) && !reported[u] {
+			always := current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u)
+			if (always || u.Unchecked) && !reported[u] {
 				if reported == nil {
 					reported = make(map[*UtilityStatement]bool)
 				}
 				reported[u] = true
 				kind := u.Kind // one of the parser's kinds, unless inside a T-SQL block
-				if current.typed {
+				if current.typed || current.routine {
 					kind = stableUncheckedKind(kind)
 				}
 				out = append(out, UncheckedStatement{
 					Index: current.index, Kind: kind, Pos: u.Pos,
-					Procedural: procedural,
+					Procedural: always || current.routine,
 				})
 			}
 			continue
@@ -198,6 +201,8 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
 		switch current.node.(type) {
+		case *RoutineBody:
+			current.routine = true
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
@@ -207,7 +212,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		}
 		kids = appendChildren(kids[:0], current.node)
 		for _, child := range kids {
-			stack = append(stack, uncheckedEntry{child, current.index, current.typed})
+			stack = append(stack, uncheckedEntry{child, current.index, current.typed, current.routine})
 		}
 		clear(kids)
 	}
@@ -243,11 +248,13 @@ func withDeclarationsKind(declarations string) string {
 
 // uncheckedEntry is one pending node of the UncheckedStatements traversal:
 // the node, the index of its top-level statement, and whether it is below a
-// typed procedural statement.
+// typed procedural statement, whose verbatim leaves are all unchecked, or in
+// a RoutineBody, whose leaves carry the parser's verdict.
 type uncheckedEntry struct {
-	node  Node
-	index int
-	typed bool
+	node    Node
+	index   int
+	typed   bool
+	routine bool
 }
 
 // uncheckedIdentity keys the visited set of UncheckedStatements: a pointer

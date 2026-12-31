@@ -245,3 +245,32 @@ func TestTSQLRoutineScale(t *testing.T) {
 		})
 	}
 }
+
+// A ';' right after AS makes the body run to the end of the batch even when it
+// starts with a BEGIN ... END block, so writing it back must keep that ';'.
+func TestTSQLRoutineSemicolonAfterAs(t *testing.T) {
+	for _, tc := range []struct{ sql, want string }{
+		{"CREATE PROCEDURE p AS; BEGIN SELECT 1 END; SELECT 2", "AS; BEGIN"},
+		{"CREATE PROCEDURE p AS; BEGIN SELECT 1 END SELECT 2; SELECT 3", "AS; BEGIN"},
+		{"CREATE TRIGGER g ON t AFTER INSERT AS; BEGIN SELECT 1 END; SELECT 2", "AS; BEGIN"},
+		{"CREATE PROCEDURE p AS; BEGIN SELECT 1 END", "AS BEGIN"},
+		{"CREATE PROCEDURE p AS; SELECT 1; SELECT 2", "AS SELECT"},
+		{"CREATE PROCEDURE p AS BEGIN SELECT 1 END SELECT 2", "AS BEGIN"},
+	} {
+		sql := tc.sql
+		for range 2 { // the second round parses what the first wrote
+			tree, err := ParseWithDialect(sql, keywords.DialectSQLServer)
+			if err != nil {
+				t.Fatalf("parse %q: %v", sql, err)
+			}
+			if len(tree.Statements) != 1 {
+				t.Fatalf("%q: %d statements, want 1", sql, len(tree.Statements))
+			}
+			sql = tree.SQL()
+			ast.ReleaseAST(tree)
+			if !strings.Contains(sql, tc.want) {
+				t.Errorf("%q was written as %q, want %q in it", tc.sql, sql, tc.want)
+			}
+		}
+	}
+}

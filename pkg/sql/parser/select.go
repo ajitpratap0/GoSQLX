@@ -113,6 +113,11 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 		p.exprDrop(colBase)
 		return nil, err
 	}
+	bulkCollect := p.oracleBulkCollect()
+	if bulkCollect {
+		p.advance() // BULK
+		p.advance() // COLLECT
+	}
 	selectStmt, fromBuf := newSelectStatement(p.exprScratch[colBase:], p.isType(models.TokenTypeFrom) || p.isType(models.TokenTypeInto))
 	p.exprDrop(colBase)
 	selectStmt.Pos = selectPos
@@ -123,6 +128,10 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 		if into, err = p.parseSelectInto(false); err != nil {
 			return nil, err
 		}
+		if bulkCollect && into.Kind != ast.SelectIntoVariables {
+			return nil, p.expectedError("variable target after BULK COLLECT INTO")
+		}
+		into.BulkCollect = bulkCollect
 	}
 
 	// FROM … JOIN clauses
@@ -774,6 +783,8 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral}
+			case p.oracleBulkCollect():
+				// The PL/SQL INTO clause follows the select list.
 			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.

@@ -364,6 +364,7 @@ func parseQualifiedTableName(name string) QualifiedName {
 type metadataCollector struct {
 	visits           int
 	want             extractKind
+	plsql            bool
 	tables           smallSet[string]
 	tablesQualified  smallSet[QualifiedName]
 	columns          smallSet[string]
@@ -444,7 +445,8 @@ type scopeStacks struct {
 	// is a reference to the CTE, not to a table.
 	cte nameList
 	// bound lists names that are not columns where they are used without a
-	// qualifier: lambda parameters and ClickHouse scalar WITH names.
+	// qualifier: lambda and routine parameters, block locals and ClickHouse
+	// scalar WITH names.
 	bound nameList
 	// aliasBuf is the stack the SELECT-list aliases of the enclosing query
 	// blocks are kept on; each block uses the part it pushed.
@@ -488,6 +490,38 @@ func (c *metadataCollector) mark() scopeMark {
 		return scopeMark{}
 	}
 	return scopeMark{len(c.sc.cte), len(c.sc.bound)}
+}
+
+func (c *metadataCollector) bindRoutineNames(names []string) (scopeMark, bool) {
+	if len(names) == 0 {
+		return scopeMark{}, false
+	}
+	mark := c.mark()
+	sc := c.stacks()
+	sc.bound = append(sc.bound, names...)
+	return mark, true
+}
+
+// Variables that the procedural languages declare themselves. A field of a
+// trigger row (NEW.price) is a column of its table; the bare row is not.
+var (
+	plpgsqlNames = nameList{
+		"NEW", "OLD", "FOUND", "SQLSTATE", "SQLERRM", "TG_OP", "TG_NAME", "TG_WHEN", "TG_LEVEL", "TG_ARGV", "TG_NARGS",
+		"TG_RELID", "TG_RELNAME", "TG_TABLE_NAME", "TG_TABLE_SCHEMA", "TG_EVENT", "TG_TAG",
+	}
+	plsqlNames = nameList{"SQLCODE", "SQLERRM"}
+	// Methods of a PL/SQL collection variable that take no argument.
+	plsqlCollectionMethods = nameList{"COUNT", "FIRST", "LAST", "LIMIT"}
+)
+
+func implicitRoutineNames(language string) nameList {
+	switch {
+	case strings.EqualFold(language, "plpgsql"):
+		return plpgsqlNames
+	case language == "PL/SQL":
+		return plsqlNames
+	}
+	return nil
 }
 
 func (c *metadataCollector) release(m scopeMark) {
@@ -695,6 +729,8 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 			}
 		case len(name) == len("NEXTVAL") &&
 			(strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL")):
+			return
+		case c.plsql && c.sc != nil && plsqlCollectionMethods.has(name) && c.sc.bound.has(table):
 			return
 		}
 	}
@@ -1196,6 +1232,27 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	c.collectFromOtherNode(node, aliases)
 }
 
+// A PL/SQL loop index is visible in the loop body or FORALL DML. The
+// bounds and cursor query are evaluated in the enclosing scope.
+func (c *metadataCollector) collectPLSQLIteration(n *ast.ProcedureStatement, aliases nameList) {
+	for _, expr := range n.Exprs {
+		c.collectFromNode(expr, aliases)
+	}
+	if n.Kind == "FOR" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	scope, scoped := c.bindRoutineNames(n.Names)
+	if n.Kind == "FORALL" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	for i := range n.Parts {
+		c.collectFromNode(&n.Parts[i], aliases)
+	}
+	if scoped {
+		c.release(scope)
+	}
+}
+
 // collectFromOtherNode handles the statement and clause nodes of the generic
 // walk, then visits the node's children.
 func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList) {
@@ -1207,6 +1264,28 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
+	case *ast.RoutineBody:
+		scope, scoped = c.bindRoutineNames(n.Names)
+		if implicit := implicitRoutineNames(n.Language); implicit != nil {
+			mark, _ := c.bindRoutineNames(implicit)
+			if !scoped {
+				scope, scoped = mark, true
+			}
+		}
+		wasPLSQL := c.plsql
+		c.plsql = n.Language == "PL/SQL"
+		c.walkChildren(n, aliases, nil)
+		c.plsql = wasPLSQL
+		if scoped {
+			c.release(scope)
+		}
+		return
+	case *ast.ProcedureStatement:
+		if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") {
+			c.collectPLSQLIteration(n, aliases)
+			return
+		}
+		scope, scoped = c.bindRoutineNames(n.Names)
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
 			c.collectObjectNameFunction(tf, aliases)

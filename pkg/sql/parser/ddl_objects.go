@@ -38,14 +38,18 @@ import (
 // the current one when it is an unquoted word (letters, digits, '_', not
 // starting with a digit), and "" otherwise.
 func (p *Parser) wordAt(n int) string {
-	tok := p.tokenAt(n)
-	t := tok.Token
+	i := p.currentPos + n
+	if i >= len(p.tokens) {
+		return ""
+	}
+	tok := &p.tokens[i]
+	t := &tok.Token
 	// A delimited identifier (`x`, [x]) is recognized by its span; keyword
 	// tokens are never delimited. Two-part compounds carry per-part spans when
 	// SplitSpans can rebuild them; three-part synthetic joins and spanless or
 	// malformed compounds keep the shared span.
 	if t.Quote != 0 || t.Value == "" ||
-		(t.Type == models.TokenTypeIdentifier && isQuotedSpan(&tok)) {
+		(t.Type == models.TokenTypeIdentifier && isQuotedSpan(tok)) {
 		return ""
 	}
 	switch t.Type {
@@ -58,13 +62,14 @@ func (p *Parser) wordAt(n int) string {
 	if c := v[0]; c >= '0' && c <= '9' {
 		return ""
 	}
-	for i := 0; i < len(v); i++ {
-		c := v[i]
-		if c != '_' && (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'z') {
-			return ""
-		}
+	class := wordClass(v)
+	switch {
+	case class&wordOther != 0:
+		return ""
+	case class&wordLower == 0:
+		return v
 	}
-	return strings.ToUpper(v)
+	return upperASCIIWord(v, &p.nestState().strs)
 }
 
 // isVerbatimCreateKind reports whether w is one of the object kinds after

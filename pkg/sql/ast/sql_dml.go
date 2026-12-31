@@ -80,6 +80,9 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 			buf.WriteByte(' ')
 			writeTableAliasQ(buf, alias, aliasQ)
 		}
+		if len(d.TableHints) > 0 {
+			writeSQLServerTargetHints(buf, d.TableHints)
+		}
 		first = false
 	}
 	for i := range d.Tables {

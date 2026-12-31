@@ -399,6 +399,11 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 
 	// Dialect constraints (GENERATED, COMMENT, COLLATE, ON UPDATE, IDENTITY,
 	// DEFERRABLE, ClickHouse column clauses, ...); see ddl_column_ext.go.
+	if p.dialectTyped == dialect.SQLServer {
+		if ok, err := p.parseSQLServerColumnConstraint(constraint); ok || err != nil {
+			return ok, err
+		}
+	}
 	return p.parseColumnConstraintExt(constraint)
 }
 

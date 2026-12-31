@@ -862,6 +862,9 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 	}
 	isKey := kind == "PRIMARY KEY" || kind == "UNIQUE"
 	isCheck := kind == "CHECK"
+	if isKey && p.dialectTyped == dialect.SQLServer {
+		return p.parseSQLServerConstraintTail(t)
+	}
 	get := func() *ast.ConstraintTail {
 		if t == nil {
 			t = &ast.ConstraintTail{}

@@ -1,0 +1,141 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package ast
+
+import "bytes"
+
+// SQLServerConstraintOptions carries the storage clauses of a SQL Server key.
+type SQLServerConstraintOptions struct {
+	With []SQLServerOption
+	On   *SQLServerPlacement
+	// LegacyFillfactor marks WITH FILLFACTOR = n without parentheses.
+	LegacyFillfactor bool
+}
+
+// SQLServerPlacement is ON filegroup or ON partition_scheme (column).
+type SQLServerPlacement struct {
+	Name            string
+	Quote           NameQuote
+	PartitionColumn *Identifier
+}
+
+// SQLServerOption is one setting within the WITH clause of SQL Server DDL.
+type SQLServerOption struct {
+	OptionParam
+	WaitAtLowPriority []SQLServerOption
+	Partitions        []SQLServerPartitionRange
+	Minutes           bool
+}
+
+// SQLServerPartitionRange is a partition number or a range of partitions.
+type SQLServerPartitionRange struct {
+	First, Last string
+}
+
+func writeSQLServerOptions(buf *bytes.Buffer, opts []SQLServerOption, st DDLStyle, parens bool) {
+	if parens {
+		buf.WriteByte('(')
+	}
+	for i := range opts {
+		o := &opts[i]
+		if !isOptionWords(o.Name) {
+			continue
+		}
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		buf.WriteString(st.kw(o.Name))
+		buf.WriteString(" = ")
+		if o.ValueKind == TableOptionWord && isOptionWords(o.Value) {
+			buf.WriteString(st.kw(o.Value))
+		} else {
+			writeOptionValueKind(buf, o.Value, o.ValueKind)
+		}
+		if o.Minutes {
+			buf.WriteString(st.kw(" MINUTES"))
+		}
+		if len(o.WaitAtLowPriority) > 0 {
+			buf.WriteString(st.kw(" (WAIT_AT_LOW_PRIORITY "))
+			writeSQLServerOptions(buf, o.WaitAtLowPriority, st, true)
+			buf.WriteByte(')')
+		}
+		if len(o.Partitions) > 0 {
+			buf.WriteString(st.kw(" ON PARTITIONS ("))
+			for j, part := range o.Partitions {
+				if j > 0 {
+					buf.WriteString(", ")
+				}
+				if isDigits(part.First) {
+					buf.WriteString(part.First)
+				}
+				if isDigits(part.Last) {
+					buf.WriteString(st.kw(" TO "))
+					buf.WriteString(part.Last)
+				}
+			}
+			buf.WriteByte(')')
+		}
+	}
+	if parens {
+		buf.WriteByte(')')
+	}
+}
+
+func (x *SQLServerPlacement) writeSQL(buf *bytes.Buffer, st DDLStyle) {
+	buf.WriteString(st.kw(" ON "))
+	writeTableAliasQ(buf, x.Name, st.nq(x.Quote))
+	if x.PartitionColumn != nil {
+		buf.WriteByte('(')
+		st.writeExpr(buf, x.PartitionColumn)
+		buf.WriteByte(')')
+	}
+}
+
+func (x *SQLServerConstraintOptions) writeSQL(buf *bytes.Buffer) {
+	if len(x.With) > 0 {
+		buf.WriteString(" WITH ")
+		writeSQLServerOptions(buf, x.With, DDLStyle{}, !x.LegacyFillfactor)
+	}
+	if x.On != nil {
+		x.On.writeSQL(buf, DDLStyle{})
+	}
+}
+
+// IsSQLServerTargetHint reports whether a keyword is valid in the limited
+// table-hint list on UPDATE and DELETE targets.
+func IsSQLServerTargetHint(hint string) bool {
+	switch hint {
+	case "HOLDLOCK", "IGNORE_CONSTRAINTS", "IGNORE_TRIGGERS", "KEEPDEFAULTS",
+		"KEEPIDENTITY", "NOLOCK", "NOWAIT", "PAGLOCK", "READCOMMITTED",
+		"READCOMMITTEDLOCK", "READPAST", "READUNCOMMITTED", "REPEATABLEREAD",
+		"ROWLOCK", "SERIALIZABLE", "SNAPSHOT", "TABLOCK", "TABLOCKX",
+		"UPDLOCK", "XLOCK":
+		return true
+	}
+	return false
+}
+
+func writeSQLServerTargetHints(buf *bytes.Buffer, hints []string) {
+	buf.WriteString(" WITH (")
+	for i, hint := range hints {
+		if i > 0 {
+			buf.WriteString(", ")
+		}
+		if IsSQLServerTargetHint(hint) {
+			buf.WriteString(hint)
+		}
+	}
+	buf.WriteByte(')')
+}

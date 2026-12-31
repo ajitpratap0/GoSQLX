@@ -279,6 +279,9 @@ type Capabilities struct {
 	// (PostgreSQL, Oracle, SQLite 3.35+, MariaDB, BigQuery).
 	SupportsReturning bool
 
+	// SupportsDMLTargetHints indicates SQL Server WITH (hint, ...) on UPDATE and DELETE targets.
+	SupportsDMLTargetHints bool
+
 	// SupportsCompoundReturning indicates the SQL Server OUTPUT clause,
 	// which is similar to RETURNING but has different syntax and can emit
 	// into a result set or a table.
@@ -413,6 +416,7 @@ func (d Dialect) Capabilities() Capabilities {
 			SupportsTop:                   true,
 			SupportsFetchFirst:            true, // 2012+
 			SupportsMerge:                 true,
+			SupportsDMLTargetHints:        true,
 			SupportsCompoundReturning:     true, // OUTPUT clause
 			SupportsBracketQuoting:        true,
 			SupportsDoubleQuoteIdentifier: true, // with QUOTED_IDENTIFIER ON

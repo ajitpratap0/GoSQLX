@@ -419,39 +419,11 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 			p.advance()
 		}
 	}
-	var c *ast.TableConstraint
-	if i := p.clusteringWordAt(); i > 0 {
-		op.Clustering = p.utilityWord(i)
-		c = &ast.TableConstraint{Name: name, NameQuote: nameQuote}
-		if p.isType(models.TokenTypePrimary) {
-			c.Type = "PRIMARY KEY"
-			p.advance() // PRIMARY
-		} else {
-			c.Type = "UNIQUE"
-		}
-		p.advance() // KEY or UNIQUE
-		p.advance() // CLUSTERED / NONCLUSTERED
-		cols, colQuotes, err := p.parseConstraintColumnListQuoted()
-		if err != nil {
-			return nil, err
-		}
-		c.Columns = cols
-		c.ColumnQuotes = colQuotes
-	} else {
-		var err error
-		if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
-			c, err = p.parseDefaultForConstraint()
-		} else {
-			c, err = p.parseTableConstraintMode(false)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if name != "" {
-			c.Name = name
-			c.NameQuote = nameQuote
-		}
+	c, err := p.parseAlterConstraintBody(name, nameQuote)
+	if err != nil {
+		return nil, err
 	}
+	op.Clustering, c.Cluster = c.Cluster, ""
 	op.Constraint = c
 	if p.alterConstraintSuffixStarts() {
 		end, err := p.alterActionEnd(false)
@@ -462,25 +434,6 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 		p.seek(end)
 	}
 	return op, nil
-}
-
-// clusteringWordAt returns the token index of a CLUSTERED / NONCLUSTERED
-// word that follows PRIMARY KEY or UNIQUE at the current position (SQL
-// Server), or 0.
-func (p *Parser) clusteringWordAt() int {
-	i := p.currentPos
-	switch {
-	case p.isType(models.TokenTypePrimary):
-		i += 2
-	case p.isType(models.TokenTypeUnique):
-		i++
-	default:
-		return 0
-	}
-	if w := p.utilityWord(i); w == "CLUSTERED" || w == "NONCLUSTERED" {
-		return i
-	}
-	return 0
 }
 
 // alterConstraintSuffixStarts reports whether the current token starts a

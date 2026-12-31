@@ -56,6 +56,8 @@ type ConstraintTail struct {
 	FilegroupArgs  string
 	// Options are the MySQL index options in source order.
 	Options []ConstraintIndexOption
+	// SQLServer holds the structured SQL Server storage clauses.
+	SQLServer *SQLServerConstraintOptions
 }
 
 // ConstraintUsingIndex is a USING INDEX clause: PostgreSQL "UNIQUE USING INDEX name"
@@ -151,6 +153,9 @@ func (t *ConstraintTail) release(mode releaseMode) {
 	if t == nil {
 		return
 	}
+	if t.SQLServer != nil && t.SQLServer.On != nil && t.SQLServer.On.PartitionColumn != nil {
+		releaseExpression(t.SQLServer.On.PartitionColumn, mode)
+	}
 	for i := range t.Options {
 		releaseExpression(t.Options[i].Expr, mode)
 	}
@@ -161,6 +166,9 @@ func (t *ConstraintTail) children() []Node {
 		return nil
 	}
 	var out []Node
+	if t.SQLServer != nil && t.SQLServer.On != nil && t.SQLServer.On.PartitionColumn != nil {
+		out = append(out, t.SQLServer.On.PartitionColumn)
+	}
 	for _, o := range t.Options {
 		if o.Expr != nil {
 			out = append(out, o.Expr)
@@ -261,6 +269,9 @@ func writeConstraintTail(buf *bytes.Buffer, t *ConstraintTail) {
 		buf.WriteString(" ON ")
 		writeTableAliasQ(buf, t.Filegroup, t.FilegroupQuote)
 		writeRawArgs(buf, t.FilegroupArgs)
+	}
+	if t.SQLServer != nil {
+		t.SQLServer.writeSQL(buf)
 	}
 	if c := keywordOneOf(t.OnConflict, conflictKeywords); c != "" {
 		buf.WriteString(" ON CONFLICT " + c)

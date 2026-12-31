@@ -277,7 +277,7 @@ func (p *Parser) sqliteTypeWord() bool {
 	switch strings.ToUpper(p.currentToken.Token.Value) {
 	case "GENERATED", "DEFERRABLE", "INITIALLY", "AUTOINCREMENT", "VISIBLE", "INVISIBLE",
 		"SRID", "COMMENT", "CHARSET", "CODEC", "TTL", "MATERIALIZED", "ALIAS", "EPHEMERAL",
-		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL":
+		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL", "ROWGUIDCOL":
 		return false
 	}
 	return true

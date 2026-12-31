@@ -78,6 +78,19 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 			}
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
 		}
+		if len(d.TableHints) > 0 {
+			sb.WriteString(f.kw(" WITH "))
+			sb.WriteByte('(')
+			for i, hint := range d.TableHints {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				if ast.IsSQLServerTargetHint(hint) {
+					sb.WriteString(f.kw(hint))
+				}
+			}
+			sb.WriteByte(')')
+		}
 		first = false
 	}
 	for i := range d.Tables {

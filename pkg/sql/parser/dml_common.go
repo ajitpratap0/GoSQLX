@@ -299,6 +299,11 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, &d.PortionOf, &q.dots); err != nil {
 			return false, err
 		}
+		if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeLParen {
+			if err := p.parseSQLServerTargetHints(d); err != nil {
+				return false, err
+			}
+		}
 		*name, *alias = n, a
 		*q.name, *q.alias = nq, aq
 	} else {

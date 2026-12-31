@@ -773,7 +773,7 @@ var (
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos models.Location) {
 	if w.vendorOnly {
-		w.checkVendorNode(v, pos)
+		w.checkVendorNode(sf.engine, v, pos)
 		return
 	}
 	if w.translate {

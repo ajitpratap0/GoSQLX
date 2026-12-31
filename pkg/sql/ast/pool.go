@@ -1064,6 +1064,9 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	if op.Constraint != nil && op.Constraint.Tail != nil && op.Constraint.Tail.SQLServer != nil {
+		op.Constraint.Tail.release(mode)
+	}
 	if op.Type == SetDefaultCollate {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil

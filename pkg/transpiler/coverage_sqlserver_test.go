@@ -1,0 +1,32 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package transpiler
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
+
+func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"ALTER TABLE t ADD PRIMARY KEY CLUSTERED (id ASC)", "CLUSTERED"},
+		{"ALTER TABLE t ADD UNIQUE NONCLUSTERED (a DESC)", "NONCLUSTERED"},
+		{"ALTER TABLE t ADD PRIMARY KEY (id) WITH (PAD_INDEX = OFF)", "PAD_INDEX"},
+		{"CREATE TABLE t (id int PRIMARY KEY ON [PRIMARY])", "filegroup"},
+		{"CREATE TABLE t (g uniqueidentifier ROWGUIDCOL NOT NULL)", "ROWGUIDCOL"},
+		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
+		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},
+	} {
+		t.Run(tc.sql, func(t *testing.T) {
+			for _, to := range []keywords.SQLDialect{dPostgres, dMySQL, dBigQuery, dRedshift, dClickHouse} {
+				got, err := Transpile(tc.sql, dSQLServer, to)
+				if err == nil || !strings.Contains(err.Error(), tc.name) {
+					t.Errorf("to %s: SQL %q, error %v; want refusal naming %q", to, got, err, tc.name)
+				}
+			}
+		})
+	}
+}

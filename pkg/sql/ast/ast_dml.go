@@ -25,7 +25,8 @@ package ast
 // or all of them when TableName is empty (a derived-table target such as
 // Oracle UPDATE (SELECT ...) SET ...).
 type DMLTargetFields struct {
-	IndexedBy  string // SQLite DELETE FROM ... INDEXED BY
+	TableHints []string // SQL Server WITH (table_hint_limited, ...)
+	IndexedBy  string   // SQLite DELETE FROM ... INDEXED BY
 	IndexQuote NameQuote
 	// Modifiers are the keywords written between the verb and the target,
 	// upper-cased and in source order: MySQL LOW_PRIORITY, QUICK, IGNORE;
@@ -130,7 +131,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 // IsZero reports whether no field of d is set.
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
-		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
+		len(d.Joins) == 0 && len(d.TableHints) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
 		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
 }
 

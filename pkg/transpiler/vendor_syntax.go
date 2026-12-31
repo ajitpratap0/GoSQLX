@@ -40,12 +40,14 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to || from != dBigQuery && from != dClickHouse && from != dSQLServer {
 		return false
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
 		first, special = vendorFirstClickHouse, vendorAnyByte|vendorPathByte
+	} else if from == dSQLServer {
+		first, special = vendorFirstSQLServer, vendorAnyByte
 	}
 	for i := 0; i < len(sql); i++ {
 		k := vendorBytes[sql[i]]
@@ -75,6 +77,7 @@ const (
 	vendorPathByte              // starts the ClickHouse JSON .:Type and .^ access
 	vendorFirstBigQuery         // starts a word of vendorWord
 	vendorFirstClickHouse       // the same for that source
+	vendorFirstSQLServer
 )
 
 // vendorBytes holds the flags of every byte, so that vendorSyntaxNeeded reads
@@ -92,6 +95,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("cnpruw", vendorFirstSQLServer)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -102,6 +106,23 @@ var vendorBytes = func() (t [256]uint8) {
 // vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
+	if from == dSQLServer {
+		switch len(word) {
+		case 4:
+			return strings.EqualFold(word, "with")
+		case 6:
+			return strings.EqualFold(word, "unique")
+		case 7:
+			return strings.EqualFold(word, "primary")
+		case 9:
+			return strings.EqualFold(word, "clustered")
+		case 10:
+			return strings.EqualFold(word, "rowguidcol")
+		case 12:
+			return strings.EqualFold(word, "nonclustered")
+		}
+		return false
+	}
 	if from == dClickHouse {
 		if word[0] <= '9' {
 			return strings.IndexByte(word, '_') > 0 // 1_000
@@ -139,7 +160,13 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	return false
 }
 
-func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
+func (w *hazardWalk) checkVendorNode(engine engineNode, v reflect.Value, pos models.Location) {
+	if w.from == dSQLServer {
+		if name := sqlServerSyntax(engine, v); name != "" {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
+		}
+		return
+	}
 	if !v.CanAddr() {
 		return
 	}

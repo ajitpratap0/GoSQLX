@@ -1072,3 +1072,48 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// sqlServerSyntax checks structured clauses before any cross-engine rewrite.
+func sqlServerSyntax(n engineNode, v reflect.Value) string {
+	switch n {
+	case engineColumnConstraint:
+		if c := addr[ast.ColumnConstraint](v); c != nil {
+			if c.Type == "ROWGUIDCOL" {
+				return c.Type
+			}
+			if c.Keyword == "CLUSTERED" || c.Keyword == "NONCLUSTERED" {
+				return "SQL Server " + c.Keyword + " constraint"
+			}
+			return sqlServerKeyOptions(c.Tail)
+		}
+	case engineTableConstraint:
+		if c := addr[ast.TableConstraint](v); c != nil {
+			if c.Cluster != "" {
+				return "SQL Server " + c.Cluster + " constraint"
+			}
+			return sqlServerKeyOptions(c.Tail)
+		}
+	case engineAlterTableOp:
+		if op := addr[ast.AlterTableOperation](v); op != nil && op.Clustering != "" {
+			return "SQL Server " + op.Clustering + " constraint"
+		}
+	case engineDMLTarget:
+		if d := addr[ast.DMLTargetFields](v); d != nil && len(d.TableHints) > 0 {
+			return "SQL Server table hint " + d.TableHints[0]
+		}
+	}
+	return ""
+}
+
+func sqlServerKeyOptions(t *ast.ConstraintTail) string {
+	if t == nil || t.SQLServer == nil {
+		return ""
+	}
+	if len(t.SQLServer.With) > 0 {
+		return "SQL Server key option " + t.SQLServer.With[0].Name
+	}
+	if t.SQLServer.On != nil {
+		return "SQL Server constraint ON filegroup or partition scheme"
+	}
+	return ""
+}

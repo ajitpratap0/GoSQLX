@@ -471,7 +471,7 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 		if err != nil {
 			c.errs = append(c.errs, ValidationError{Severity: "error", Message: err.Error()})
 		} else if src.table == nil {
-			d := ValidationError{Severity: "error", Message: fmt.Sprintf("table %q does not exist in schema", ref.Name)}
+			d := ValidationError{Severity: "error", Message: missingTable(ref.Name)}
 			if owner != nil && !scope.skipSuggestions {
 				d.Suggestion = NewValidator(owner).suggestTable(src.name)
 			}

@@ -572,13 +572,13 @@ func verifyComments(input []models.Comment, formatted, dialect string, host mode
 	}
 	for _, c := range input {
 		if pool[normalizedComment(c.Text)] == 0 {
-			return fmt.Errorf("formatted output loses the comment %q (formatter bug; input left unchanged)", c.Text)
+			return fmt.Errorf("formatted output loses the comment at line %d, column %d (formatter bug; input left unchanged)", c.Start.Line, c.Start.Column)
 		}
 		pool[normalizedComment(c.Text)]--
 	}
-	for text, n := range pool {
+	for _, n := range pool {
 		if n > 0 {
-			return fmt.Errorf("formatted output adds the comment %q (formatter bug; input left unchanged)", text)
+			return errors.New("formatted output adds a comment (formatter bug; input left unchanged)")
 		}
 	}
 	return nil
@@ -676,7 +676,7 @@ func checkQuotedTokens(input, output []models.TokenWithSpan, dialect string) err
 			continue
 		}
 		if pool[t.Token.Value] == 0 {
-			return fmt.Errorf("formatted output changes string literal %q (formatter bug; input left unchanged)", t.Token.Value)
+			return fmt.Errorf("formatted output changes the string literal at line %d, column %d (formatter bug; input left unchanged)", t.Start.Line, t.Start.Column)
 		}
 		pool[t.Token.Value]--
 	}
@@ -796,7 +796,7 @@ func checkMySQLDoubleQuotes(input, output []models.TokenWithSpan, dialect string
 			continue
 		}
 		if pool[t.Token.Value] == 0 {
-			return fmt.Errorf("formatted output drops the double quotes of %q, which %s reads as a string (formatter limitation; input left unchanged)", t.Token.Value, dialect)
+			return fmt.Errorf("formatted output drops the double quotes at line %d, column %d, which %s reads as a string (formatter limitation; input left unchanged)", t.Start.Line, t.Start.Column, dialect)
 		}
 		pool[t.Token.Value]--
 	}

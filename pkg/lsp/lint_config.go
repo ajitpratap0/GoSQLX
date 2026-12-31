@@ -152,7 +152,7 @@ func uriPath(uri string) string {
 func (h *Handler) handleDidChangeWatchedFiles(params json.RawMessage) {
 	var p DidChangeWatchedFilesParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("workspace/didChangeWatchedFiles: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("workspace/didChangeWatchedFiles: failed to parse params: %v (%d bytes)", err, len(params))
 		return
 	}
 	for _, change := range p.Changes {

@@ -80,9 +80,9 @@ clickhouse	same	same	same	same	-	SELECT CONCAT_WS('-', 'a', 'b')
 clickhouse	same	same	same	same	-	SELECT LOG(f * f + 1) FROM nums ORDER BY k
 clickhouse	different	different	different	failed	-	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
 clickhouse	same	same	same	failed	-	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
-clickhouse	different	different	different	different	-	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
-clickhouse	different	same	same	different	-	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
-clickhouse	different	same	same	same	-	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+clickhouse	same	same	same	same	-	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+clickhouse	same	same	same	same	-	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+clickhouse	same	same	same	same	-	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
@@ -127,7 +127,7 @@ mariadb	same	same	-	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mariadb	refused	same	-	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
 mariadb	refused	same	-	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
 mariadb	failed	same	-	failed	same	SELECT CHAR_LENGTH(name), LENGTH(name), UPPER(name), LCASE(name) FROM users ORDER BY id
-mariadb	failed	same	-	failed	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
 mariadb	failed	same	-	failed	different	SELECT LOCATE('a', name), INSTR(name, 'a') FROM users ORDER BY id
 mariadb	failed	same	-	failed	same	SELECT SUBSTRING_INDEX(email, '@', 1), SUBSTRING_INDEX(email, '@', -1) FROM users ORDER BY id
 mariadb	same	same	-	failed	same	SELECT LEFT(name, 2), RIGHT(name, 2), REVERSE(name), REPEAT(name, 2) FROM users ORDER BY id
@@ -196,11 +196,11 @@ mariadb	same	same	-	same	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
 mariadb	same	same	-	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
 mariadb	same	same	-	failed	same	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
 mariadb	same	same	-	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
-mariadb	different	same	-	different	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
-mariadb	different	same	-	different	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
-mariadb	refused	same	-	refused	failed	SELECT SUBSTR(name, 0) FROM users ORDER BY id
-mariadb	refused	same	-	refused	failed	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
-mariadb	different	same	-	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+mariadb	same	same	-	same	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+mariadb	refused	same	-	refused	refused	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 mariadb	same	same	-	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 mariadb	same	same	-	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 mariadb	same	same	-	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
@@ -253,7 +253,7 @@ mysql	same	-	same	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mysql	refused	-	same	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
 mysql	refused	-	same	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
 mysql	failed	-	same	failed	same	SELECT CHAR_LENGTH(name), LENGTH(name), UPPER(name), LCASE(name) FROM users ORDER BY id
-mysql	failed	-	same	failed	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT SUBSTRING(name, 2, 2), SUBSTR(name, -2), MID(name, 1, 2) FROM users ORDER BY id
 mysql	failed	-	same	failed	different	SELECT LOCATE('a', name), INSTR(name, 'a') FROM users ORDER BY id
 mysql	failed	-	same	failed	same	SELECT SUBSTRING_INDEX(email, '@', 1), SUBSTRING_INDEX(email, '@', -1) FROM users ORDER BY id
 mysql	same	-	same	failed	same	SELECT LEFT(name, 2), RIGHT(name, 2), REVERSE(name), REPEAT(name, 2) FROM users ORDER BY id
@@ -323,11 +323,11 @@ mysql	same	-	same	same	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
 mysql	same	-	same	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
 mysql	same	-	same	failed	same	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
 mysql	same	-	same	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
-mysql	different	-	same	different	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
-mysql	different	-	same	different	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
-mysql	refused	-	same	refused	failed	SELECT SUBSTR(name, 0) FROM users ORDER BY id
-mysql	refused	-	same	refused	failed	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
-mysql	different	-	same	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+mysql	same	-	same	same	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT SUBSTR(name, 0) FROM users ORDER BY id
+mysql	refused	-	same	refused	refused	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 mysql	same	-	same	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 mysql	same	-	same	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 mysql	same	-	same	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
@@ -493,11 +493,11 @@ postgresql	-	same	same	same	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
 postgresql	-	same	same	failed	different	SELECT STDDEV(salary) OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
 postgresql	-	same	same	failed	same	SELECT dept, STDDEV(salary) FROM users GROUP BY dept ORDER BY dept
 postgresql	-	refused	refused	failed	same	SELECT VARIANCE(DISTINCT salary) FROM users
-postgresql	-	different	different	same	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
-postgresql	-	different	different	same	different	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
 postgresql	-	same	same	same	same	SELECT SUBSTR(name, 0) FROM users ORDER BY id
 postgresql	-	same	same	same	same	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
-postgresql	-	different	different	different	different	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 postgresql	-	same	same	same	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 postgresql	-	same	same	same	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
@@ -603,11 +603,11 @@ sqlite	same	same	same	-	refused	SELECT CONCAT_WS(dept, name, email) FROM users O
 sqlite	same	same	same	-	same	SELECT CONCAT_WS('-', 'a', 'b')
 sqlite	same	same	same	-	same	SELECT LOG(2, 8), LOG(10, 100), LOG(100)
 sqlite	same	same	same	-	same	SELECT LOG(f * f + 1) FROM nums ORDER BY k
-sqlite	same	different	different	-	different	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
-sqlite	same	different	different	-	different	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
+sqlite	same	same	same	-	same	SELECT SUBSTR(name, a) FROM users JOIN nums ON k = id ORDER BY id
+sqlite	same	same	same	-	same	SELECT SUBSTR(name, a, 2) FROM users JOIN nums ON k = id ORDER BY id
 sqlite	same	same	same	-	same	SELECT SUBSTR(name, 0) FROM users ORDER BY id
 sqlite	same	same	same	-	same	SELECT SUBSTR(name, 0, 2) FROM users ORDER BY id
-sqlite	different	same	same	-	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
+sqlite	same	same	same	-	same	SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 sqlite	same	same	same	-	same	SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 sqlite	same	same	same	-	same	SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 sqlite	same	same	same	-	same	SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id

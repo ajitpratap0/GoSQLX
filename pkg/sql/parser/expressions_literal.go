@@ -395,7 +395,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			}
 
 			if !p.isType(models.TokenTypeRParen) {
-				return nil, p.expectedError(")")
+				return p.finishLambdaParameters(tuple, parenPos)
 			}
 			p.advance() // Consume )
 			return p.parseCompositeIndirection(tuple)
@@ -403,7 +403,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 		// Expect closing parenthesis for single expression
 		if !p.isType(models.TokenTypeRParen) {
-			return nil, p.expectedError(")")
+			return p.finishLambdaParameters(expr, parenPos)
 		}
 		p.advance() // Consume )
 

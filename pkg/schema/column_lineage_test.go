@@ -185,6 +185,7 @@ func TestTraceColumnLineage(t *testing.T) {
 		{"USING alias", pg, "SELECT x.org_id, u.id FROM users u JOIN orgs o USING (org_id) AS x", "org_id=users.org_id, id=users.id"},
 		{"type test", ora, "SELECT CASE WHEN o.status IS OF (TYPE id) THEN 1 END AS a FROM orders o", "a=orders.status"},
 		{"typed lambda", sf, "SELECT transform(tags, x INT -> x + id) AS a FROM users", "a=users.tags+users.id"},
+		{"typed lambda list", sf, "SELECT reduce(tags, 0, (acc INT, x INT) -> acc + x + id) AS a FROM users", "a=users.tags+users.id"},
 		{"index of an unnested object", rs, "SELECT u.id, i FROM users u, u.tags AS g AT i", "id=users.id, i=?"},
 		{"WITH expression", bq, "SELECT WITH(a AS id, a + 1) AS b, id FROM users", "b=?, id=users.id"},
 		{"union in FROM", pg, "SELECT d.k FROM (SELECT id AS k FROM users UNION SELECT user_id FROM orders) d", "k=users.id+orders.user_id"},

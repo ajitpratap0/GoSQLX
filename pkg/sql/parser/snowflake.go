@@ -66,6 +66,63 @@ func (p *Parser) snowflakeArgTail(name string, arg ast.Expression) (ast.Expressi
 	return arg, nil
 }
 
+// finishLambdaParameters is called where a parenthesized expression or tuple
+// lacks its closing parenthesis. In Snowflake that may be a lambda's parameter
+// list with types, (acc INT, x INT) -> acc + x, where list holds what stands
+// before the first type. Anything else is the missing parenthesis.
+//
+//go:noinline
+func (p *Parser) finishLambdaParameters(list ast.Expression, pos models.Location) (ast.Expression, error) {
+	missing := p.expectedError(")")
+	if !p.IsSnowflake() {
+		return nil, missing
+	}
+	tuple, isList := list.(*ast.TupleExpression)
+	last := list
+	if isList {
+		last = tuple.Expressions[len(tuple.Expressions)-1]
+	}
+	for {
+		id, ok := last.(*ast.Identifier)
+		if !ok || id.Table != "" {
+			return nil, missing
+		}
+		if p.isIdentifier() || p.isDataTypeKeyword() {
+			typ, err := p.parseDataType()
+			if err != nil {
+				return nil, missing
+			}
+			last = &ast.LambdaParameter{Name: id, DataType: typ}
+			if isList {
+				tuple.Expressions[len(tuple.Expressions)-1] = last
+			}
+		}
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		if !isList {
+			tuple, isList = ast.GetTupleExpression(), true
+			p.noteExprDraw(tuple)
+			tuple.Expressions = append(tuple.Expressions, last)
+		}
+		p.advance() // Consume comma
+		next, err := p.parseExpression()
+		if err != nil {
+			return nil, missing
+		}
+		last = next
+		tuple.Expressions = append(tuple.Expressions, last)
+	}
+	if !p.isType(models.TokenTypeRParen) || p.peekTypeAt(1) != models.TokenTypeArrow {
+		return nil, missing
+	}
+	p.advance() // Consume )
+	if isList {
+		return tuple, nil
+	}
+	return &ast.ParenthesizedExpression{Expr: last, Pos: pos}, nil
+}
+
 func (p *Parser) parseSnowflakeTemplate(s *ast.CreateTableStatement) (*ast.CreateTableStatement, error) {
 	p.advance()
 	p.advance()
@@ -528,7 +585,11 @@ func markSnowflakeFilter(funcName string, call *ast.FunctionCall) {
 		return
 	}
 	if lambda, ok := call.Arguments[1].(*ast.BinaryExpression); ok && lambda.Lambda {
-		if _, typed := lambda.Left.(*ast.LambdaParameter); typed {
+		left := lambda.Left
+		if group, ok := left.(*ast.ParenthesizedExpression); ok {
+			left = group.Expr
+		}
+		if _, typed := left.(*ast.LambdaParameter); typed {
 			call.EnsureExtras().BareName = true
 		}
 	}

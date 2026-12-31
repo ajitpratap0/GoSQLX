@@ -63,24 +63,29 @@ var uncheckedProceduralKinds = map[string]bool{
 // misspelt "SELEC" of an invalid statement inside a T-SQL block.
 const UncheckedKindUnknown = "unknown"
 
-// uncheckedKnownWords lists the leading keywords a verbatim statement can
-// start with. The parser takes a leaf's Kind from the first word of its text,
-// so for invalid text it would be arbitrary; UncheckedStatements reports
-// such kinds as UncheckedKindUnknown, which keeps the set of kinds stable.
-var uncheckedKnownWords = map[string]bool{
-	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CALL": true, "CASE": true, "CHECKPOINT": true,
-	"FOR": true, "LOOP": true, "RAISE": true, "REPEAT": true,
-	"CLOSE": true, "COMMIT": true, "CONTINUE": true, "CREATE": true, "DBCC": true,
-	"DEALLOCATE": true, "DECLARE": true, "DELETE": true, "DENY": true,
-	"DISABLE": true, "DROP": true, "ELSE": true, "ENABLE": true, "END": true,
-	"EXEC": true, "EXECUTE": true, "FETCH": true, "GOTO": true, "GRANT": true,
-	"IF": true, "INSERT": true, "KILL": true, "LABEL": true, "MERGE": true,
-	"OPEN": true, "PRINT": true, "RAISERROR": true, "READTEXT": true,
-	"RECEIVE": true, "RECONFIGURE": true, "RESTORE": true, "RETURN": true,
-	"REVERT": true, "REVOKE": true, "ROLLBACK": true, "SAVE": true,
-	"SELECT": true, "SEND": true, "SET": true, "SETUSER": true, "SHUTDOWN": true,
-	"THROW": true, "TRUNCATE": true, "UPDATE": true, "UPDATETEXT": true,
-	"USE": true, "WAITFOR": true, "WHILE": true, "WITH": true, "WRITETEXT": true,
+// uncheckedKnownWord reports whether word is a leading keyword a verbatim
+// statement can start with. The parser takes a leaf's Kind from the first
+// word of its text, so for invalid text it would be arbitrary;
+// UncheckedStatements reports such kinds as UncheckedKindUnknown, which keeps
+// the set of kinds stable.
+func uncheckedKnownWord(word string) bool {
+	switch word {
+	case "ALTER", "BACKUP", "BEGIN", "BREAK", "CALL", "CASE", "CHECKPOINT",
+		"FOR", "LOOP", "RAISE", "REPEAT",
+		"CLOSE", "COMMIT", "CONTINUE", "CREATE", "DBCC",
+		"DEALLOCATE", "DECLARE", "DELETE", "DENY",
+		"DISABLE", "DROP", "ELSE", "ENABLE", "END",
+		"EXEC", "EXECUTE", "FETCH", "GOTO", "GRANT",
+		"IF", "INSERT", "KILL", "LABEL", "MERGE",
+		"OPEN", "PRINT", "RAISERROR", "READTEXT",
+		"RECEIVE", "RECONFIGURE", "RESTORE", "RETURN",
+		"REVERT", "REVOKE", "ROLLBACK", "SAVE",
+		"SELECT", "SEND", "SET", "SETUSER", "SHUTDOWN",
+		"THROW", "TRUNCATE", "UPDATE", "UPDATETEXT",
+		"USE", "WAITFOR", "WHILE", "WITH", "WRITETEXT":
+		return true
+	}
+	return false
 }
 
 // stableUncheckedKind returns kind when its first word is a known statement
@@ -93,7 +98,7 @@ func stableUncheckedKind(kind string) string {
 			break
 		}
 	}
-	if uncheckedKnownWords[first] {
+	if uncheckedKnownWord(first) {
 		return kind
 	}
 	return UncheckedKindUnknown

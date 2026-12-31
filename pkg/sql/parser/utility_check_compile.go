@@ -135,11 +135,7 @@ func (c *formCompiler) element(sym string) {
 	case sym[0] == '<':
 		c.emit(formInstr{op: formClass, class: utilityClassNamed(sym[1 : len(sym)-1])})
 	case sym[0] == '$':
-		frag, ok := utilityFragments[sym[1:]]
-		if !ok {
-			panic("parser: unknown utility form fragment " + sym)
-		}
-		sub := formCompiler{src: frag}
+		sub := formCompiler{src: utilityFragmentNamed(sym[1:])}
 		sub.alternatives()
 		if sub.next() != "" {
 			panic("parser: unbalanced utility form fragment " + sym)
@@ -185,4 +181,13 @@ func utilityClassNamed(name string) utilityClass {
 		}
 	}
 	panic("parser: unknown utility form class <" + name + ">")
+}
+
+func utilityFragmentNamed(name string) string {
+	for i := range utilityFragments {
+		if utilityFragments[i].name == name {
+			return utilityFragments[i].form
+		}
+	}
+	panic("parser: unknown utility form fragment $" + name)
 }

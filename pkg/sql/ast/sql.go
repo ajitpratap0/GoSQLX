@@ -611,9 +611,15 @@ func (u *UnaryExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte('!')
 	case Plus:
 		buf.WriteByte('+')
+		if unarySignNeedsSpace(u.Expr) {
+			buf.WriteByte(' ')
+		}
 		writeUnaryOperand(buf, u)
 	case Minus:
 		buf.WriteByte('-')
+		if unarySignNeedsSpace(u.Expr) {
+			buf.WriteByte(' ')
+		}
 		start := buf.Len()
 		writeUnaryOperand(buf, u)
 		// "--" starts a line comment: separate a nested unary minus or a

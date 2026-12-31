@@ -115,3 +115,20 @@ func writeQualifiedPostgresOperator(buf *bytes.Buffer, op *CustomBinaryOperator)
 		writeQuotedIdentifier(buf, op.String())
 	}
 }
+
+// unarySignNeedsSpace keeps a sign separate from a symbolic prefix that
+// PostgreSQL's scanner would otherwise join to it as one operator.
+func unarySignNeedsSpace(operand Expression) bool {
+	switch e := operand.(type) {
+	case *PrefixOperatorExpression:
+		return e != nil && e.Qualified == nil
+	case *UnaryExpression:
+		if e != nil {
+			switch e.Operator {
+			case PGAbs, PGBitwiseNot, PGSquareRoot, PGCubeRoot, PGPrefixFactorial:
+				return true
+			}
+		}
+	}
+	return false
+}

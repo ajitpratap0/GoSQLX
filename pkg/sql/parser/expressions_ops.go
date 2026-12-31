@@ -164,10 +164,14 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 	case models.TokenTypeIdentifier:
 		// PostgreSQL's schema-qualified operator: a OPERATOR(pg_catalog.+) b.
-		if p.peekTypeAt(1) == models.TokenTypeLParen && equalsUpper(p.currentToken.Token.Value, "OPERATOR") &&
-			(p.IsPostgreSQL() || p.isGenericOrUnknownDialect()) {
-			if text, n := p.qualifiedOperator(); n > 0 {
-				return text, 2, n
+		if p.peekTypeAt(1) == models.TokenTypeLParen && p.isWord("OPERATOR") {
+			if p.dialectTyped == dialect.PostgreSQL {
+				return "OPERATOR", 2, 2
+			}
+			if p.isGenericOrUnknownDialect() {
+				if text, n := p.qualifiedOperator(); n > 0 {
+					return text, 2, n
+				}
 			}
 		}
 	case models.TokenTypeAtSign, models.TokenTypeExclamationMark, models.TokenTypeDoubleEq:
@@ -374,6 +378,12 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		op, prec, n := p.bitwiseOperator()
 		if n == 0 || prec < minPrec {
 			return left, nil
+		}
+		if op == "OPERATOR" {
+			if left, err = p.postgresQualifiedInfix(left, prec); err != nil {
+				return nil, err
+			}
+			continue
 		}
 		if p.dialectTyped == dialect.PostgreSQL && p.postgresOperatorQuantifier(n) {
 			p.markPostgreSQLForm()

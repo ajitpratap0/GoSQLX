@@ -68,6 +68,23 @@ func (p *Parser) postgresQualifiedPrefix() (ast.Expression, bool, error) {
 	return &ast.PrefixOperatorExpression{Qualified: op, Expr: expr, Pos: pos}, true, nil
 }
 
+func (p *Parser) postgresQualifiedInfix(left ast.Expression, prec int) (ast.Expression, error) {
+	op, n := p.postgresQualifiedOperatorName()
+	if n == 0 {
+		return nil, p.expectedError("qualified operator name")
+	}
+	pos := p.currentLocation()
+	p.markPostgreSQLForm()
+	for range n {
+		p.advance()
+	}
+	right, err := p.parseBitwiseExpression(prec + 1)
+	if err != nil {
+		return nil, err
+	}
+	return &ast.BinaryExpression{Left: left, Right: right, CustomOp: op, Pos: pos}, nil
+}
+
 // postgresQualifiedOperatorName reads OPERATOR([schema.]symbol) from
 // lookahead so an ordinary call of a function named operator still parses.
 func (p *Parser) postgresQualifiedOperatorName() (*ast.CustomBinaryOperator, int) {
@@ -134,7 +151,7 @@ func (p *Parser) postgresOperatorQuantifier(offset int) bool {
 	}
 	t := p.peekAt(offset).Token
 	switch t.Type {
-	case models.TokenTypeAny, models.TokenTypeAll:
+	case models.TokenTypeAny, models.TokenTypeAll, models.TokenTypeSome:
 		return true
 	case models.TokenTypeIdentifier:
 		return t.Quote == 0 && equalsUpper(t.Value, "SOME")

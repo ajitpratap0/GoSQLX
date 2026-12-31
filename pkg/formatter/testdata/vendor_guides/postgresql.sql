@@ -253,3 +253,5 @@ ALTER TABLE IF EXISTS app.t OF app."MyType", ADD COLUMN e int4
 ALTER TABLE t NOT OF, ADD COLUMN f int4
 SELECT OPERATOR(pg_catalog.@) -5, OPERATOR("My.Schema".@@) b FROM t ORDER BY b USING OPERATOR("My.Schema".~<~)
 SELECT a ~~* ANY (ARRAY['x%', 'y%']), b <<% ALL (SELECT c FROM u), a ^@ SOME (ARRAY['z']) FROM t
+SELECT - @ 5, + ~ 2, - ?- lseg '((0,0),(2,2))'
+SELECT a OPERATOR("My.Schema".<+>) b FROM t

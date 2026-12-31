@@ -1078,6 +1078,9 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
 	case *ast.BinaryExpression:
+		if s.CustomOp != nil {
+			return s.CustomOp.String() + " operator"
+		}
 		if postgresNewOperator(s.Operator) {
 			if to == keywords.DialectDuckDB && (s.Operator == "^@" || s.Operator == "~~" || s.Operator == "~~*" || s.Operator == "~~~") {
 				return ""

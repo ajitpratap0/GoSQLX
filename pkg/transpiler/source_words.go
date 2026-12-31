@@ -14,7 +14,7 @@
 
 package transpiler
 
-import "math/bits"
+import "strings"
 
 // wordSet is a set of the words below. Most stages of transpile act only on
 // constructs spelled with one of them, so the source text is searched once for
@@ -63,23 +63,74 @@ const (
 	wordMD5
 	wordSHA
 	wordInstr
+	wordStringAgg
+	wordGroupConcat
+	wordClickHouse // read for that source only
+	wordListagg
+	wordDate
+	wordTime
+	wordInterval
+	wordToChar
+	wordNow
+	wordQualify
+	wordLocate
+	wordSigned
 	wordMid // MySQL takes no space before the parenthesis
+	wordLateral
+	wordIndex
+	wordPlan
+	wordLock // LIMIT too, which SQL Server lacks
+	// The functions, not the joins.
+	wordLeftCall
+	wordLeftSpaceCall
+	wordRightCall
+	wordRightSpaceCall
 )
 
-// sourceWords are the lower-case words in the order of the constants.
+// sourceWords are the lower-case words in the order of the constants. A bar
+// separates words that share a constant: a stage that acts on one of them also
+// runs for the others, which only costs time.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
-	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
-	"decode", "equal", "window", "materialized",
-	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
-	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "mid("}
+	"greatest", "least", "regexp|xor", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
+	"decode|nvl2|div0|database|schema|newid|charindex|convert|try_cast|db_name", "equal", "window", "materialized",
+	"bool", "every", "role", "tval|next|previous", "currval", "duplicate", "offset", "join", "public", "big",
+	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat|any|tod|tos|toy|tom|toh|add|subtract|yesterday|final|sample|fill|global|setting", "listagg", "date", "time", "interval|extract|months", "to_char", "now", "qualify|ties|percent|prewhere|rownum|numbers|generat|seq4|seq8", "locate", "signed", "mid(",
+	"apply|lateral", "index|key", "priority|quick|delayed|straight|ignore|hash|merge|loop|remote|nowait|noexpand", "with|option|lock|read|snapshot|serializable|force|limit",
+	"left(", "left (", "right(", "right ("}
 
-// wordStarts[0] and wordStarts[1] hold the words with a given first and
-// second byte, in either letter case.
-var wordStarts = func() (t [2][256]wordSet) {
-	for k, w := range sourceWords {
-		for i := range t {
-			t[i][w[i]] |= 1 << k
-			t[i][w[i]&^0x20] |= 1 << k
+// maxSourceWords bounds the words above, counting each one between bars.
+const maxSourceWords = 128
+
+// wordTable holds the words grouped by their first two letters. first is the
+// position after the group's first word in words, and 0 without a word.
+type wordTable struct {
+	first [1 << 10]uint8
+	words [maxSourceWords]struct {
+		text string
+		set  wordSet
+		more bool // the next word is in the same group
+	}
+}
+
+// letterPair is the same for both letter cases. Other bytes can collide with
+// letters, so a match is compared in full.
+func letterPair(a, b byte) uint16 { return uint16(a&31)<<5 | uint16(b&31) }
+
+var wordStarts = func() (t wordTable) {
+	n := 0
+	for pair := range uint16(len(t.first)) {
+		start := n
+		for k, words := range sourceWords {
+			for w := range strings.SplitSeq(words, "|") {
+				if letterPair(w[0], w[1]) == pair {
+					t.words[n].text, t.words[n].set, t.words[n].more = w, 1<<k, true
+					n++
+				}
+			}
+		}
+		if n > start {
+			t.first[pair] = uint8(start + 1)
+			t.words[n-1].more = false
 		}
 	}
 	return t
@@ -89,11 +140,18 @@ var wordStarts = func() (t [2][256]wordSet) {
 // inside a longer word, a string or a comment: a superset test.
 func findWords(sql string) wordSet {
 	var found wordSet
-	for i := 0; i+1 < len(sql); i++ {
-		m := wordStarts[0][sql[i]] & wordStarts[1][sql[i+1]] &^ found
-		for ; m != 0; m &= m - 1 {
-			if hasPrefixFold(sql[i:], sourceWords[bits.TrailingZeros64(uint64(m))]) {
-				found |= m & -m
+	for i := 1; i < len(sql); i++ {
+		k := wordStarts.first[letterPair(sql[i-1], sql[i])]
+		if k == 0 {
+			continue
+		}
+		for ; ; k++ {
+			w := &wordStarts.words[k-1]
+			if found&w.set == 0 && hasPrefixFold(sql[i-1:], w.text) {
+				found |= w.set
+			}
+			if !w.more {
+				break
 			}
 		}
 	}
@@ -107,7 +165,7 @@ func hasPrefixFold(s, w string) bool {
 		return false
 	}
 	for i := 0; i < len(w); i++ {
-		if s[i]|0x20 != w[i] {
+		if s[i]|0x20 != w[i]|0x20 {
 			return false
 		}
 	}

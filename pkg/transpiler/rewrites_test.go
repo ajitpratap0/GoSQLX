@@ -121,7 +121,7 @@ func TestRewrites_FetchFirstToLimit(t *testing.T) {
 				in:   "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH NEXT 5 ROWS ONLY",
 				want: "SELECT a FROM t ORDER BY a LIMIT 5 OFFSET 2"},
 			rewriteCase{name: "percent refused " + n, from: generic, to: to,
-				in: "SELECT a FROM t ORDER BY a FETCH FIRST 5 PERCENT ROWS ONLY", wantErr: "PERCENT"},
+				in: "SELECT a FROM t ORDER BY a OFFSET 2 ROWS FETCH FIRST 5 PERCENT ROWS ONLY", wantErr: "PERCENT"},
 		)
 	}
 	cases = append(cases,

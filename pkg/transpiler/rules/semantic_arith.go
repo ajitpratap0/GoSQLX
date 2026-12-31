@@ -75,6 +75,13 @@ func dateArithStep(from, to keywords.SQLDialect) (step, bool) {
 		}
 		return exprStep(isDateArith(from), func(e ast.Expression) (ast.Expression, error) {
 			if b, ok := dateArithOperands(e, from); ok {
+				// A translated shift already uses the target's interval syntax.
+				if product, ok := b.Right.(*ast.BinaryExpression); ok && to == keywords.DialectPostgreSQL && product.Operator == "*" && isIntervalOperand(product.Right) {
+					return e, nil
+				}
+				if interval, ok := b.Right.(*ast.FunctionCall); ok && to == keywords.DialectOracle && interval.NameQuote == 0 && interval.Name == "NUMTODSINTERVAL" {
+					return e, nil
+				}
 				return nil, fmt.Errorf("%s date arithmetic %s is numeric arithmetic on the date in %s (DATE '2026-12-31' + 1 is %s) and cannot be transpiled to %s; use an explicit date function",
 					from, b.Operator, from, numericDateExample(from), to)
 			}

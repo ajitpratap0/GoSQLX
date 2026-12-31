@@ -71,16 +71,17 @@ const (
 // resolveClickHouseAliases writes the ClickHouse select-list alias
 // references of every SELECT in stmt as the aliased expressions, for target
 // to (not ClickHouse).
-func resolveClickHouseAliases(stmt ast.Statement, to keywords.SQLDialect) error {
+func (r *aliasResolver) resolveClickHouseAliases(stmt ast.Statement) error {
 	if stmt == nil {
 		return nil
 	}
 	v := reflect.ValueOf(stmt)
-	r := aliasResolver{to: to}
 	return r.walk(v, reflplan.Of(v.Type()))
 }
 
 var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
+
+var identPtrType = reflect.TypeFor[*ast.Identifier]()
 
 // aliasResolver visits every SELECT of a statement, inner SELECTs first, so
 // a copied subquery already holds its own resolved references. The walk is
@@ -88,8 +89,14 @@ var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
 // without select-list aliases; done keeps a SELECT reachable twice from
 // being resolved twice.
 type aliasResolver struct {
-	to   keywords.SQLDialect
-	done []*ast.SelectStatement
+	to     keywords.SQLDialect
+	done   []*ast.SelectStatement
+	found  []*UnsupportedConstructError
+	scope  *ast.SelectStatement
+	sql    string
+	lines  []int
+	lambda bool
+	forms  bool // the source can need formNode
 }
 
 func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
@@ -102,24 +109,44 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 			return nil
 		}
 		e := v.Elem()
-		return r.walk(e, reflplan.Of(e.Type()))
+		t := e.Type()
+		if t == identPtrType {
+			id, _ := e.Interface().(*ast.Identifier)
+			r.quoteColumn(id)
+			return nil
+		}
+		return r.walk(e, reflplan.Of(t))
 	case reflect.Pointer:
 		if v.IsNil() {
 			return nil
 		}
+		outer := r.scope
+		if p.Type == selectPtrType {
+			r.scope, _ = v.Interface().(*ast.SelectStatement)
+		}
 		if err := r.walk(v.Elem(), p.Elem); err != nil {
 			return err
 		}
+		r.scope = outer
 		if p.Type != selectPtrType {
 			return nil
 		}
 		s, ok := v.Interface().(*ast.SelectStatement)
-		if !ok || !hasAliasedColumn(s) || slices.Contains(r.done, s) {
+		if !ok || slices.Contains(r.done, s) {
 			return nil
 		}
-		r.done = append(r.done, s)
-		return resolveSelectAliases(s, r.to)
+		r.selectForms(s)
+		if hasAliasedColumn(s) {
+			r.done = append(r.done, s)
+			if err := resolveSelectAliases(s, r.to); err != nil {
+				return err
+			}
+		}
+		return r.afterAliases(s)
 	case reflect.Struct:
+		if r.forms {
+			r.formNode(v, p.Type)
+		}
 		for _, f := range p.Fields {
 			if err := r.walk(v.Field(f.Index), f.Plan); err != nil {
 				return err

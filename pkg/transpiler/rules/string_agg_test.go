@@ -5,14 +5,8 @@ package rules_test
 
 import "testing"
 
-// String aggregates spell their ordering differently (#1050): PostgreSQL,
-// BigQuery and SQLite 3.44+ inside the arguments (STRING_AGG(x, s ORDER BY
-// k)), SQL Server in WITHIN GROUP, MySQL and MariaDB before SEPARATOR. Where
-// transpile already carries the function to the target, the ordering moves
-// with it; where the target cannot order it (ClickHouse), the ordered form is
-// refused. The ordered outputs were run on PostgreSQL 17, SQL Server (Azure
-// SQL Edge), MySQL 8.4, MariaDB 11.8, SQLite 3.54 and ClickHouse 26.11 over
-// rows with NULL keys and NULL values, and returned the source's string.
+// The ordering moves with the aggregate, including the sort keys added
+// for NULL placement. ClickHouse cannot express the ordered form.
 func TestTranspileStringAggOrdering(t *testing.T) {
 	runGapCases(t, []gapCase{
 		// To SQL Server the ORDER BY moves to WITHIN GROUP, NULL key included.
@@ -37,30 +31,30 @@ func TestTranspileStringAggOrdering(t *testing.T) {
 		// From SQL Server the WITHIN GROUP moves into the arguments.
 		{name: "sqlserver ordered to pg", from: dSQLServer, to: dPostgres,
 			sql:  "SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY id) FROM t",
-			want: "SELECT STRING_AGG(name, ',' ORDER BY id NULLS FIRST) FROM t"},
+			want: "SELECT STRING_AGG(CAST(name AS TEXT), ',' ORDER BY id NULLS FIRST) FROM t"},
 		{name: "sqlserver CASE key to pg", from: dSQLServer, to: dPostgres,
 			sql:  "SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END, id) FROM t",
-			want: "SELECT STRING_AGG(name, ',' ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END NULLS FIRST, id NULLS FIRST) FROM t"},
+			want: "SELECT STRING_AGG(CAST(name AS TEXT), ',' ORDER BY CASE WHEN id IS NULL THEN 1 ELSE 0 END NULLS FIRST, id NULLS FIRST) FROM t"},
 		{name: "sqlserver ordered to bigquery", from: dSQLServer, to: dBigQuery,
 			sql:  "SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY id DESC) FROM t",
 			want: "SELECT STRING_AGG(name, ',' ORDER BY id DESC) FROM t"},
 		{name: "sqlserver ordered to sqlite", from: dSQLServer, to: dSQLite,
 			sql:  "SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY id) FROM t",
-			want: "SELECT STRING_AGG(name, ',' ORDER BY id) FROM t"},
+			want: "SELECT GROUP_CONCAT(name, ',' ORDER BY id) FROM t"},
 		{name: "sqlserver ordered to clickhouse refused", from: dSQLServer, to: dClickHouse,
 			sql: "SELECT STRING_AGG(name, ',') WITHIN GROUP (ORDER BY id) FROM t", refusal: "WITHIN GROUP"},
 
 		// ClickHouse has no ordering inside an aggregate call.
-		{name: "pg unordered to clickhouse unchanged", from: dPostgres, to: dClickHouse,
-			sql: "SELECT STRING_AGG(name, ',') FROM t", want: "SELECT STRING_AGG(name, ',') FROM t"},
+		{name: "pg unordered to clickhouse", from: dPostgres, to: dClickHouse,
+			sql: "SELECT STRING_AGG(name, ',') FROM t", want: "SELECT CASE WHEN COUNT(name) = 0 THEN NULL ELSE arrayStringConcat(groupArray(name), ',') END FROM t"},
 		{name: "pg ordered to clickhouse refused", from: dPostgres, to: dClickHouse,
 			sql: "SELECT STRING_AGG(name, ',' ORDER BY id) FROM t", refusal: "ORDER BY inside STRING_AGG()"},
 		{name: "bigquery ordered to clickhouse refused", from: dBigQuery, to: dClickHouse,
 			sql: "SELECT STRING_AGG(name, ',' ORDER BY id) FROM t", refusal: "ORDER BY inside STRING_AGG()"},
 		{name: "sqlite ordered to clickhouse refused", from: dSQLite, to: dClickHouse,
 			sql: "SELECT group_concat(name, ',' ORDER BY id) FROM t", refusal: "ORDER BY inside GROUP_CONCAT()"},
-		{name: "sqlite unordered to clickhouse unchanged", from: dSQLite, to: dClickHouse,
-			sql: "SELECT group_concat(name, ',') FROM t", want: "SELECT group_concat(name, ',') FROM t"},
+		{name: "sqlite unordered to clickhouse", from: dSQLite, to: dClickHouse,
+			sql: "SELECT group_concat(name, ',') FROM t", want: "SELECT CASE WHEN COUNT(name) = 0 THEN NULL ELSE arrayStringConcat(groupArray(name), ',') END FROM t"},
 
 		// MySQL and MariaDB write the separator after SEPARATOR; SQLite as
 		// the second argument. GROUP_CONCAT(name, ',') on MySQL concatenates
@@ -71,7 +65,7 @@ func TestTranspileStringAggOrdering(t *testing.T) {
 			want: "SELECT GROUP_CONCAT(name, '-' ORDER BY id) FROM t"},
 		{name: "mysql DESC to sqlite", from: dMySQL, to: dSQLite,
 			sql:  "SELECT GROUP_CONCAT(name ORDER BY id DESC) FROM t",
-			want: "SELECT GROUP_CONCAT(name ORDER BY id DESC) FROM t"},
+			want: "SELECT GROUP_CONCAT(name, ',' ORDER BY id DESC) FROM t"},
 		{name: "mariadb separator to sqlite", from: dMariaDB, to: dSQLite,
 			sql:  "SELECT GROUP_CONCAT(name SEPARATOR '') FROM t",
 			want: "SELECT GROUP_CONCAT(name, '') FROM t"},
@@ -80,23 +74,23 @@ func TestTranspileStringAggOrdering(t *testing.T) {
 			want: "SELECT GROUP_CONCAT(DISTINCT name ORDER BY name), GROUP_CONCAT(DISTINCT id) FROM t"},
 		{name: "mysql DISTINCT with another separator to sqlite refused", from: dMySQL, to: dSQLite,
 			sql: "SELECT GROUP_CONCAT(DISTINCT name SEPARATOR '-') FROM t", refusal: "DISTINCT"},
-		{name: "mysql several expressions to sqlite refused", from: dMySQL, to: dSQLite,
-			sql: "SELECT GROUP_CONCAT(a, b) FROM t", refusal: "GROUP_CONCAT() of several expressions"},
+		{name: "mysql several expressions to sqlite", from: dMySQL, to: dSQLite,
+			sql: "SELECT GROUP_CONCAT(a, b) FROM t", want: "SELECT GROUP_CONCAT((CAST(a AS TEXT) || b), ',') FROM t"},
 		{name: "sqlite separator to mysql", from: dSQLite, to: dMySQL,
 			sql:  "SELECT group_concat(name, '-' ORDER BY id) FROM t",
-			want: "SELECT group_concat(name ORDER BY id SEPARATOR '-') FROM t"},
+			want: "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '-') FROM t"},
 		{name: "sqlite separator to mariadb", from: dSQLite, to: dMariaDB,
 			sql:  "SELECT group_concat(name, ';') FROM t",
-			want: "SELECT group_concat(name SEPARATOR ';') FROM t"},
-		{name: "sqlite one argument to mysql unchanged", from: dSQLite, to: dMySQL,
-			sql: "SELECT group_concat(name ORDER BY id) FROM t", want: "SELECT group_concat(name ORDER BY id) FROM t"},
+			want: "SELECT GROUP_CONCAT(name SEPARATOR ';') FROM t"},
+		{name: "sqlite one argument to mysql", from: dSQLite, to: dMySQL,
+			sql: "SELECT group_concat(name ORDER BY id) FROM t", want: "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR ',') FROM t"},
 		{name: "sqlite column separator to mysql refused", from: dSQLite, to: dMySQL,
 			sql: "SELECT group_concat(name, sep) FROM t", refusal: "separator"},
 		{name: "mysql to mariadb unchanged", from: dMySQL, to: dMariaDB,
 			sql:  "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '-') FROM t",
 			want: "SELECT GROUP_CONCAT(name ORDER BY id SEPARATOR '-') FROM t"},
-		{name: "oracle LISTAGG to snowflake unchanged", from: dOracle, to: dSnowflake,
+		{name: "oracle LISTAGG to snowflake", from: dOracle, to: dSnowflake,
 			sql:  "SELECT LISTAGG(name, ',') WITHIN GROUP (ORDER BY id) FROM t",
-			want: "SELECT LISTAGG(name, ',') WITHIN GROUP (ORDER BY id) FROM t"},
+			want: "SELECT NULLIF(LISTAGG(name, ',') WITHIN GROUP (ORDER BY id), '') FROM t"},
 	})
 }

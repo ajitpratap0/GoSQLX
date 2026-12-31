@@ -12,26 +12,24 @@ import (
 )
 
 const (
-	refusedInterval  = "INTERVAL with an unquoted value"
-	refusedDateText  = "reads the string as a date, PostgreSQL as an interval"
+	refusedInterval  = "whole number of interval units"
+	refusedDateText  = "CAST('...' AS DATE)"
 	refusedSubstring = "SUBSTRING(... FROM ...)"
 )
 
-// TestTranspileIntervalSpellingLimits covers the intervals parseInterval
-// cannot read as one whole number and one unit (#1149). They have to be
-// refused: copied, PostgreSQL and MySQL reject them or read another length.
+// TestTranspileIntervalSpellingLimits covers signed and scaled intervals.
 func TestTranspileIntervalSpellingLimits(t *testing.T) {
 	runGapCases(t, []gapCase{
-		{name: "unit without a shared name", from: dMySQL, to: dPostgres,
-			sql: "SELECT a + INTERVAL 5 MICROSECOND FROM t", refusal: refusedInterval},
+		{name: "microseconds", from: dMySQL, to: dPostgres,
+			sql: "SELECT a + INTERVAL 5 MICROSECOND FROM t", want: "SELECT a + INTERVAL '5 MICROSECOND' FROM t"},
 		{name: "fraction", from: dMySQL, to: dPostgres,
 			sql: "SELECT a + INTERVAL 1.5 DAY FROM t", refusal: refusedInterval},
 		{name: "plus sign", from: dMySQL, to: dPostgres,
-			sql: "SELECT a + INTERVAL +5 DAY FROM t", refusal: refusedInterval},
+			sql: "SELECT a + INTERVAL +5 DAY FROM t", want: "SELECT a + INTERVAL '5 DAY' FROM t"},
 		{name: "negated column", from: dMySQL, to: dPostgres,
-			sql: "SELECT a + INTERVAL -b DAY FROM t", refusal: refusedInterval},
+			sql: "SELECT a + INTERVAL -b DAY FROM t", want: "SELECT a + (-b) * INTERVAL '1 DAY' FROM t"},
 		{name: "unknown unit in the string", from: dPostgres, to: dMySQL,
-			sql: "SELECT a + INTERVAL '5 fortnights' FROM t", refusal: "INTERVAL string without a separate unit"},
+			sql: "SELECT a + INTERVAL '5 fortnights' FROM t", refusal: "only one unit"},
 		// A quarter is written as three months: the last value that fits, and
 		// the first ones on both sides that do not.
 		{name: "largest quarter", from: dMySQL, to: dPostgres,
@@ -49,7 +47,7 @@ func TestTranspileIntervalUnitNames(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "short names", from: dPostgres, to: dMySQL,
 			sql:  "SELECT a + INTERVAL '2 mons' + INTERVAL '3 mins' + INTERVAL '4 secs' + INTERVAL '-5 hours' FROM t",
-			want: "SELECT a + INTERVAL 2 MONTH + INTERVAL 3 MINUTE + INTERVAL 4 SECOND + INTERVAL -5 HOUR FROM t"},
+			want: "SELECT DATE_SUB(DATE_ADD(DATE_ADD(DATE_ADD(a, INTERVAL 2 MONTH), INTERVAL 3 MINUTE), INTERVAL 4 SECOND), INTERVAL 5 HOUR) FROM t"},
 	})
 }
 
@@ -71,11 +69,11 @@ func TestTranspileBareDateTimeNames(t *testing.T) {
 func TestTranspileStringDateLimits(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "interval of a column", from: dMySQL, to: dPostgres,
-			sql: "SELECT '2024-01-01' + INTERVAL b DAY FROM t", refusal: refusedInterval},
+			sql: "SELECT '2024-01-01' + INTERVAL b DAY FROM t", refusal: refusedDateText},
 		{name: "no such day", from: dMySQL, to: dPostgres,
 			sql: "SELECT '2023-02-29' + INTERVAL 1 DAY", refusal: refusedDateText},
 		{name: "T between date and time", from: dMySQL, to: dPostgres,
-			sql: "SELECT '2024-01-01T10:00:00' - INTERVAL 1 DAY", want: "SELECT CAST('2024-01-01T10:00:00' AS TIMESTAMP) - INTERVAL '1 DAY'"},
+			sql: "SELECT '2024-01-01T10:00:00' - INTERVAL 1 DAY", refusal: refusedDateText},
 	})
 }
 

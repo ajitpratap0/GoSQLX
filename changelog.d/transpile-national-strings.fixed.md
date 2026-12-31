@@ -1,0 +1,1 @@
+- `transpile` writes `N'...'` as `'...'` outside SQL Server and Oracle. PostgreSQL reads `N'a '` as `character` and drops its trailing blank, so a query returned other text without an error; SQLite, Snowflake, BigQuery, Redshift and ClickHouse cannot read the prefix, so the statement was refused.

@@ -45,6 +45,15 @@ func TestBigQueryScriptingFunction(t *testing.T) {
 	}
 }
 
+func TestBigQueryScriptingRawJS(t *testing.T) {
+	sql := `CREATE OR REPLACE TEMPORARY FUNCTION f(x STRING) RETURNS STRING LANGUAGE js OPTIONS(library=['gs://test/a.js']) AS r"""return x.replace(/\s/g, '');"""`
+	s := checkedBigQueryStatement(t, sql).(*ast.CreateRoutineStatement)
+	lit := s.BigQuery.Expression.(*ast.LiteralValue)
+	if lit.DialectExtras().Prefix != "r" || lit.Value != `return x.replace(/\s/g, '');` || bqRender(t, s.SQL()) != s.SQL() {
+		t.Error(s.SQL())
+	}
+}
+
 func TestBigQueryScriptingDeclare(t *testing.T) {
 	s := checkedBigQueryStatement(t, "DECLARE x, y INT64 DEFAULT 1 + 2").(*ast.DeclareStatement)
 	if !s.BigQuery || len(s.Vars) != 2 || s.Vars[0].Name != "x" || s.Vars[1].DataType != "INT64" || s.Text != "" {
@@ -70,6 +79,7 @@ func TestBigQueryScriptingReject(t *testing.T) {
 		"CREATE FUNCTION f(x) AS (x)", "CREATE FUNCTION f() AS ()",
 		"CREATE FUNCTION f() AS (1 + )", "CREATE FUNCTION f() AS 'code'",
 		"CREATE FUNCTION f() RETURNS INT64 LANGUAGE js AS (1)",
+		"CREATE FUNCTION f() RETURNS INT64 LANGUAGE js AS b'return 1;'",
 		"CREATE FUNCTION f() OPTIONS(description) AS (1)",
 		"CREATE OR REPLACE FUNCTION IF NOT EXISTS f() AS (1)",
 	} {
@@ -145,6 +155,7 @@ func TestBigQueryScriptingInvalidBlocks(t *testing.T) {
 		"BEGIN BREAK; END", "BEGIN RAISE; END",
 		"IF x THEN SELECT 1; ELSEIF THEN SELECT 2; END IF",
 		"WHILE TRUE DO SET x = 0 END WHILE",
+		"lbl: LOOP lbl: LOOP BREAK; END LOOP; END LOOP",
 		"LOOP LEAVE bad; END LOOP", "lbl: LOOP BREAK; END LOOP other",
 		"REPEAT SELECT 1; END REPEAT",
 		"FOR r IN (1) DO SELECT 1; END FOR",

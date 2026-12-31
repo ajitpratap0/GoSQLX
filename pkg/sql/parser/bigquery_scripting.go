@@ -206,10 +206,9 @@ func (p *Parser) bigQueryFunctionBody(b *ast.BigQueryRoutine) error {
 		return p.expectedError("AS")
 	}
 	if b.Language != "" {
-		if !p.isStringLiteral() {
-			return p.expectedError("JavaScript string literal")
+		if b.Expression, err = p.bigQueryScriptString("JavaScript string literal"); err != nil {
+			return err
 		}
-		b.Expression = p.parseStringLiteralExpr()
 	} else {
 		if !p.matchType(models.TokenTypeLParen) {
 			return p.expectedError("( before SQL function expression")
@@ -226,6 +225,22 @@ func (p *Parser) bigQueryFunctionBody(b *ast.BigQueryRoutine) error {
 		b.Options, err = p.bigQueryRoutineOptions()
 	}
 	return err
+}
+
+// Raw strings are common for multi-line JavaScript. Keep the introducer
+// and decoded value on a normal literal so later edits render correctly.
+func (p *Parser) bigQueryScriptString(want string) (ast.Expression, error) {
+	if p.isStringLiteral() {
+		switch bigQueryStringIntroducer(p.currentToken.Token.Quote) {
+		case "":
+			return p.parseStringLiteralExpr(), nil
+		case "r":
+			if lit, ok := p.parsePrefixedStringLiteral(); ok {
+				return lit, nil
+			}
+		}
+	}
+	return nil, p.expectedError(want)
 }
 
 // Don't let the catch-all CREATE parser of another engine swallow a

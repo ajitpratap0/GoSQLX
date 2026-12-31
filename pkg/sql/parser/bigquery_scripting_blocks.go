@@ -38,6 +38,11 @@ func (p *Parser) bigQueryBlock(kind string, parent *bigQueryBlock) (ast.Statemen
 		if err != nil {
 			return nil, err
 		}
+		for scope := parent; scope != nil; scope = scope.parent {
+			if strings.EqualFold(scope.stmt.Label, s.Label) {
+				return nil, p.expectedError("a label distinct from enclosing blocks")
+			}
+		}
 		p.advance()
 	}
 	pos := p.currentLocation()
@@ -270,10 +275,11 @@ func (p *Parser) bigQueryControl(b *bigQueryBlock, word string) (ast.Statement, 
 		}
 		s.Exprs = []ast.Expression{e}
 		if word == "ASSERT" && p.takeWords("AS") {
-			if !p.isStringLiteral() {
-				return nil, p.expectedError("assertion description")
+			description, err := p.bigQueryScriptString("assertion description")
+			if err != nil {
+				return nil, err
 			}
-			s.Exprs = append(s.Exprs, p.parseStringLiteralExpr())
+			s.Exprs = append(s.Exprs, description)
 		}
 		s.End = p.tokens[p.currentPos-1].End
 		return s, nil

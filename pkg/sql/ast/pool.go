@@ -750,7 +750,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		s.Message = nil
 	case *DatashareStatement:
 		releaseExpression(s.Recipient, mode)
-		s.Recipient = nil
+		releaseExpression(s.OriginAccount, mode)
+		releaseExpression(s.OriginNamespace, mode)
+		s.Recipient, s.OriginAccount, s.OriginNamespace = nil, nil, nil
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)

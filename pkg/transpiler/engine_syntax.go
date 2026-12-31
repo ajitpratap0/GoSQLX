@@ -169,7 +169,54 @@ var (
 // administrativeRefusal names an engine-specific statement before any rewrite
 // can interpret words in its verbatim text as portable syntax.
 func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) error {
+	if pgFamily(from) && pgFamily(to) {
+		switch u.Kind {
+		case "ALTER GROUP":
+			return nil
+		case "DROP GROUP":
+			if from == dRedshift {
+				return nil
+			}
+			if plain, guarded := plainObject(u.Text); plain && !guarded {
+				return nil
+			}
+		}
+	}
 	return &UnsupportedConstructError{Construct: u.Kind, Pos: u.Pos, Target: to}
+}
+
+// administrativeVendorCandidate limits the SQL prefilter to statement types
+// that can carry the structured administrative options.
+func administrativeVendorCandidate(stmt ast.Statement, from keywords.SQLDialect) bool {
+	switch from {
+	case dRedshift:
+		switch s := stmt.(type) {
+		case *ast.RefreshMaterializedViewStatement:
+			return s.DependencyMode != ast.RefreshDefault
+		case *ast.DatashareStatement:
+			return s.IfExists || s.Verb == "DESC"
+		}
+	}
+	return false
+}
+
+func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) string {
+	if from == dRedshift {
+		switch s := node.(type) {
+		case *ast.RefreshMaterializedViewStatement:
+			if mode := s.DependencyMode.String(); mode != "" {
+				return s.TokenLiteral() + " " + mode
+			}
+		case *ast.DatashareStatement:
+			if s.IfExists {
+				return "DROP DATASHARE IF EXISTS"
+			}
+			if s.Verb == "DESC" {
+				return "DESC DATASHARE"
+			}
+		}
+	}
+	return ""
 }
 
 // checkOpenSourceSyntax covers forms with no cross-engine rewrite, including

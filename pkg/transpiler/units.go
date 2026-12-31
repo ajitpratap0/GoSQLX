@@ -43,7 +43,9 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 		return nil
 	}
 	if u.Administrative {
-		return administrativeRefusal(u, from, to)
+		if err := administrativeRefusal(u, from, to); err != nil {
+			return err
+		}
 	}
 	if to == dGeneric {
 		return nil

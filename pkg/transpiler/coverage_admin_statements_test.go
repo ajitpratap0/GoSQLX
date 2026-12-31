@@ -35,3 +35,13 @@ func assertAdministrativeRefusal(t *testing.T, from keywords.SQLDialect, sql, ki
 func TestSQLServerAdministrativeRefusal(t *testing.T) {
 	assertAdministrativeRefusal(t, dSQLServer, "ALTER QUEUE q WITH STATUS = ON", "ALTER QUEUE", dPostgres, dBigQuery, dRedshift, dGeneric)
 }
+
+func TestRedshiftAdministrativeRefusal(t *testing.T) {
+	assertAdministrativeRefusal(t, dRedshift, "ALTER IDENTITY PROVIDER p DISABLE", "ALTER IDENTITY PROVIDER", dPostgres, dBigQuery, dGeneric)
+	assertAdministrativeRefusal(t, dRedshift, "REFRESH MATERIALIZED VIEW v CASCADE", "REFRESH MATERIALIZED VIEW CASCADE", dPostgres, dSnowflake, dGeneric)
+	assertAdministrativeRefusal(t, dRedshift, "DROP DATASHARE IF EXISTS d", "DROP DATASHARE IF EXISTS", dPostgres, dGeneric)
+	assertAdministrativeRefusal(t, dRedshift, "DESC DATASHARE d", "DESC DATASHARE", dPostgres, dGeneric)
+	if out, err := Transpile("ALTER GROUP g ADD USER u", dRedshift, dPostgres); err != nil || out != "ALTER GROUP g ADD USER u" {
+		t.Errorf("shared ALTER GROUP -> %q, %v", out, err)
+	}
+}

@@ -1062,11 +1062,12 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 // RefreshMaterializedViewStatement represents a REFRESH MATERIALIZED VIEW statement
 // Syntax: REFRESH MATERIALIZED VIEW [CONCURRENTLY] name [WITH [NO] DATA]
 type RefreshMaterializedViewStatement struct {
-	Concurrently bool
-	NameQuote    NameQuote // Delimited parts of Name to keep
-	nameDots     NameDots
-	Name         string
-	WithData     *bool // nil = default, true = WITH DATA, false = WITH NO DATA
+	Concurrently   bool
+	DependencyMode RefreshDependencyMode // Redshift CASCADE or RESTRICT
+	NameQuote      NameQuote             // Delimited parts of Name to keep
+	nameDots       NameDots
+	Name           string
+	WithData       *bool // nil = default, true = WITH DATA, false = WITH NO DATA
 }
 
 func (r *RefreshMaterializedViewStatement) statementNode()      {}

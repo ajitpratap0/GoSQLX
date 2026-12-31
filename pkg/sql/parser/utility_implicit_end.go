@@ -272,7 +272,7 @@ func (p *Parser) startsNewDDLStatement(i, start int, schema bool) bool {
 		if schema && word == "CREATE" && (obj == "TABLE" || obj == "VIEW") {
 			return false
 		}
-		return isTSQLDDLObject(obj) || p.sqlServerAdministrativeKind(word, i+1-start) != ""
+		return isTSQLDDLObject(obj) || p.sqlServerAdministrativeKind(word, obj, i+1-start) != ""
 	case "GRANT", "REVOKE", "DENY":
 		return !schema
 	}

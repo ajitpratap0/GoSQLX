@@ -2243,6 +2243,10 @@ func (r *RefreshMaterializedViewStatement) SQL() string {
 		sb.WriteString("CONCURRENTLY ")
 	}
 	writeQualifiedNameDots(sb, r.Name, r.NameQuote, r.nameDots)
+	if mode := r.DependencyMode.String(); mode != "" {
+		sb.WriteByte(' ')
+		sb.WriteString(mode)
+	}
 	if r.WithData != nil {
 		if *r.WithData {
 			sb.WriteString(" WITH DATA")

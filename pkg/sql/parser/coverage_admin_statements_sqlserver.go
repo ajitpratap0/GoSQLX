@@ -16,8 +16,8 @@ package parser
 
 // sqlServerAdministrativeKind recognizes whole object phrases shared by the
 // ALTER, CREATE and DROP dispatchers.
-func (p *Parser) sqlServerAdministrativeKind(verb string, i int) string {
-	switch p.wordAt(i) {
+func (p *Parser) sqlServerAdministrativeKind(verb, word string, i int) string {
+	switch word {
 	case "AUTHORIZATION":
 		if verb == "ALTER" {
 			return "ALTER AUTHORIZATION"

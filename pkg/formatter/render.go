@@ -1154,6 +1154,11 @@ func renderRefreshMaterializedView(r *ast.RefreshMaterializedViewStatement, opts
 	}
 	sb.WriteString(ast.QuoteQualifiedNameDots(r.Name, f.nq(r.NameQuote), r.NameDots()))
 
+	if mode := r.DependencyMode.String(); mode != "" {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw(mode))
+	}
+
 	if r.WithData != nil {
 		sb.WriteString(f.clauseSep())
 		if *r.WithData {

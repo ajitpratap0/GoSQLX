@@ -548,6 +548,13 @@ func (p *Parser) parseRefreshStatement() (*ast.RefreshMaterializedViewStatement,
 		stmt.SetNameDots(p.recoverNameDots(from))
 	}
 
+	if p.IsRedshift() && !stmt.Concurrently {
+		stmt.DependencyMode = p.parseRefreshDependencyMode()
+		if stmt.DependencyMode != ast.RefreshDefault {
+			return stmt, nil
+		}
+	}
+
 	// Parse optional WITH [NO] DATA
 	// Note: DATA and NO may be tokenized as IDENT since they're common identifiers
 	if p.isType(models.TokenTypeWith) {

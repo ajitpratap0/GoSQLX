@@ -40,8 +40,11 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
-	if from == to || from != dBigQuery && from != dClickHouse {
+	if from == to {
 		return false
+	}
+	if from != dBigQuery && from != dClickHouse {
+		return administrativeVendorSyntaxNeeded(sql, from)
 	}
 	first, special := vendorFirstBigQuery, vendorAnyByte
 	if from == dClickHouse {
@@ -65,6 +68,16 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		if vendorWord(sql[i:end], from) {
 			return true
 		}
+	}
+	return false
+}
+
+// Administrative statements are screened only after parsing a candidate
+// statement type, so ordinary queries do not need this extra text scan.
+func administrativeVendorSyntaxNeeded(sql string, from keywords.SQLDialect) bool {
+	switch from {
+	case dRedshift:
+		return containsFold(sql, "refresh") || containsFold(sql, "datashare")
 	}
 	return false
 }
@@ -148,10 +161,13 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		return
 	}
 	var name string
-	if w.from == dBigQuery {
+	switch w.from {
+	case dBigQuery:
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
+	default:
+		name = administrativeVendorConstruct(n, w.from)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

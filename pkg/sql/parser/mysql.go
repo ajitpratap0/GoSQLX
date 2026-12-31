@@ -158,6 +158,11 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 // "QUERY PLAN" or "PLAN FOR") it returns an ExplainStatement wrapping it;
 // otherwise it parses DESCRIBE [object kind] table_name.
 func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
+	if p.IsRedshift() && keyword == "DESC" {
+		if stmt, err := p.parseRedshiftAdministrativeDescription(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
 		return p.snowflakeResult(keyword)
 	}

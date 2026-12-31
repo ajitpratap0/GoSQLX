@@ -90,3 +90,57 @@ func TestSQLServerAdministrativeBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestRedshiftAdministrativeStatements(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind string
+		unchecked bool
+	}{
+		{"CREATE IDENTITY PROVIDER p TYPE azure NAMESPACE 'n' PARAMETERS '{}'", "CREATE IDENTITY PROVIDER", false},
+		{"ALTER IDENTITY PROVIDER p ENABLE", "ALTER IDENTITY PROVIDER", false},
+		{"DROP IDENTITY PROVIDER p RESTRICT", "DROP IDENTITY PROVIDER", false},
+		{"DESC IDENTITY PROVIDER p", "DESC IDENTITY PROVIDER", false},
+		{"ALTER SYSTEM SET data_catalog_auto_mount = on", "ALTER SYSTEM", false},
+		{"ALTER MASKING POLICY p USING (a * 0)", "ALTER MASKING POLICY", false},
+		{"ALTER PROCEDURE p(int) OWNER TO u", "ALTER PROCEDURE", false},
+		{"DROP GROUP g", "DROP GROUP", false},
+		{"ALTER GROUP g ADD USER u", "ALTER GROUP", false},
+		{"ALTER RLS POLICY p nonsense", "ALTER RLS POLICY", true},
+		{"DROP IDENTITY PROVIDER p nonsense", "DROP IDENTITY PROVIDER", true},
+	} {
+		assertAdministrativeUtility(t, keywords.DialectRedshift, tc.sql, tc.kind, tc.unchecked)
+		assertAdministrativeRejection(t, keywords.DialectSQLite, tc.sql)
+	}
+}
+
+func TestRedshiftAdministrativeTree(t *testing.T) {
+	const d = keywords.DialectRedshift
+	for _, tc := range []struct {
+		sql        string
+		dependency ast.RefreshDependencyMode
+	}{
+		{"REFRESH MATERIALIZED VIEW v CASCADE", ast.RefreshCascade},
+		{"REFRESH MATERIALIZED VIEW v RESTRICT", ast.RefreshRestrict},
+	} {
+		s := utilParseOne(t, d, tc.sql).(*ast.RefreshMaterializedViewStatement)
+		if s.DependencyMode != tc.dependency || s.Name != "v" || s.SQL() != tc.sql {
+			t.Errorf("%q parsed as %+v, rendering %q", tc.sql, s, s.SQL())
+		}
+		ast.ReleaseStatements([]ast.Statement{s})
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, tc.sql)
+	}
+	const drop = "DROP DATASHARE IF EXISTS d"
+	if s := utilParseOne(t, d, drop).(*ast.DatashareStatement); !s.IfExists || s.Name.Name != "d" {
+		t.Errorf("%q parsed as %+v", drop, s)
+	}
+	const desc = "DESC DATASHARE d OF ACCOUNT 'acct' NAMESPACE 'ns'"
+	s := utilParseOne(t, d, desc).(*ast.DatashareStatement)
+	if s.OriginAccount == nil || s.OriginNamespace == nil || len(s.Children()) != 3 || s.RenderSQL(ast.DDLStyle{}) != desc {
+		t.Errorf("%q parsed as %+v", desc, s)
+	}
+	ast.ReleaseStatements([]ast.Statement{s})
+	if s.OriginAccount != nil || s.OriginNamespace != nil {
+		t.Errorf("release kept datashare origin: %+v", s)
+	}
+	assertAdministrativeRejection(t, keywords.DialectPostgreSQL, desc)
+}

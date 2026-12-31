@@ -25,16 +25,29 @@ import (
 // phrase can be specific to one engine even when the first word is shared
 // (for example ALTER EVENT SESSION and MySQL's ALTER EVENT).
 func (p *Parser) parseAdministrativeDDL(verb string, offset int) (ast.Statement, error) {
-	kind := p.sqlServerAdministrativeKind(verb, offset)
+	kind, allowed := p.administrativeDDLKind(verb, p.wordAt(offset), offset)
 	if kind == "" {
 		return nil, nil
 	}
-	if p.dialectTyped != dialect.SQLServer {
-		return nil, p.expectedError("SQL Server for " + kind)
+	if !allowed {
+		return nil, p.expectedError("dialect that supports " + kind)
 	}
 	start := p.currentPos - 1
 	headEnd := p.currentPos + offset + strings.Count(kind, " ")
 	return p.parseAdministrativeUtility(kind, start, headEnd)
+}
+
+func (p *Parser) administrativeDDLKind(verb, word string, i int) (string, bool) {
+	if kind := p.sqlServerAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.SQLServer
+	}
+	if word == "GROUP" && (verb == "ALTER" || verb == "DROP") {
+		return verb + " GROUP", p.dialectTyped == dialect.Redshift || p.dialectTyped == dialect.PostgreSQL
+	}
+	if kind := p.redshiftAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.Redshift
+	}
+	return "", false
 }
 
 // parseAdministrativeUtility keeps the text of a recognized object command.

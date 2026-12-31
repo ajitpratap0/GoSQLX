@@ -298,10 +298,20 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
-	vendorForms := vendorSyntaxNeeded(sql, from, to) || !prefilter && from != to && (from == dBigQuery || from == dClickHouse)
+	vendorForms := (from == dBigQuery || from == dClickHouse) && from != to && (!prefilter || vendorSyntaxNeeded(sql, from, to))
+	adminSource := from == dRedshift && from != to
+	var checkedAdminWords, adminWords bool
 	for i, stmt := range tree.Statements {
 		_, describe := stmt.(*ast.DescribeStatement)
-		if vendorForms || describe && from == dClickHouse && to != from {
+		checkVendor := vendorForms || describe && from == dClickHouse && to != from
+		if adminSource && administrativeVendorCandidate(stmt, from) {
+			if !checkedAdminWords {
+				adminWords = !prefilter || vendorSyntaxNeeded(sql, from, to)
+				checkedAdminWords = true
+			}
+			checkVendor = adminWords
+		}
+		if checkVendor {
 			if err := checkVendorSyntax(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue

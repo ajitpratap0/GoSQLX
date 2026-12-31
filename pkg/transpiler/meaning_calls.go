@@ -56,6 +56,8 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			}
 			f.Name = "SUBSTRING"
 			return translateSubstring(f, from, to)
+		case "LEFT", "RIGHT":
+			return translateEnds(f, name, from, to)
 		case "TRUNC":
 			return f, refuseDateTrunc(f, from, to)
 		case "MD5", "SHA1", "SHA":
@@ -255,13 +257,23 @@ func repeatable(e ast.Expression) bool {
 			return false
 		}
 		switch x.Operator {
-		case "+", "-", "*", "/", "%", "||":
+		case "+", "-", "*", "/", "%", "||", "=", "<>", "!=", "<", "<=", ">", ">=", "AND", "OR":
 			return repeatable(x.Left) && repeatable(x.Right)
 		}
 	case *ast.CastExpression:
 		return x != nil && repeatable(x.Expr)
 	case *ast.PositionExpression:
 		return x != nil && repeatable(x.Substr) && repeatable(x.Str)
+	case *ast.CaseExpression:
+		if x == nil || x.Value != nil && !repeatable(x.Value) || x.ElseClause != nil && !repeatable(x.ElseClause) {
+			return false
+		}
+		for _, w := range x.WhenClauses {
+			if !repeatable(w.Condition) || !repeatable(w.Result) {
+				return false
+			}
+		}
+		return true
 	case *ast.FunctionCall:
 		if x == nil || x.NameQuote != 0 || x.Over != nil || x.Filter != nil || !repeatableCalls[strings.ToUpper(x.Name)] ||
 			len(x.OrderBy) > 0 || len(x.WithinGroup) > 0 || len(x.Parameters) > 0 || x.Extras != nil {

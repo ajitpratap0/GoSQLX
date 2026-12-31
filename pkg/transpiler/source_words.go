@@ -64,6 +64,11 @@ const (
 	wordSHA
 	wordInstr
 	wordMid // MySQL takes no space before the parenthesis
+	// The functions, not the joins.
+	wordLeftCall
+	wordLeftSpaceCall
+	wordRightCall
+	wordRightSpaceCall
 )
 
 // sourceWords are the lower-case words in the order of the constants.
@@ -71,7 +76,8 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"greatest", "least", "regexp", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
 	"decode", "equal", "window", "materialized",
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
-	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "mid("}
+	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "mid(",
+	"left(", "left (", "right(", "right ("}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and
 // second byte, in either letter case.

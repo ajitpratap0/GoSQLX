@@ -139,3 +139,9 @@ CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL
 ? SELECT id, name, price, qty FROM items ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, SUBSTR(name, 2, id - 3) FROM users ORDER BY id
+SELECT id, SUBSTR(email, 1, LOCATE('@', name) - 1), LEFT(name, id - 2), RIGHT(name, id - 2), RIGHT(name, 2) FROM users ORDER BY id
+INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON DUPLICATE KEY UPDATE dept = VALUES(dept)
+? SELECT id, name, dept FROM users ORDER BY id
+CREATE TABLE stock (sku INT PRIMARY KEY, qty INT); INSERT INTO stock (sku, qty) VALUES (1, 5), (2, 6); INSERT INTO stock (sku, qty) VALUES (1, 10), (3, 7) ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)
+? SELECT sku, qty FROM stock ORDER BY sku

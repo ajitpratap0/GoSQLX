@@ -29,7 +29,8 @@ import (
 // here is one the source wrote.
 
 const wordsOfMeaning = wordGreatest | wordLeast | wordRegexp | wordStddev | wordVariance | wordLog | wordConcat |
-	wordSubstr | wordTrunc | wordMD5 | wordSHA | wordInstr | wordMid
+	wordSubstr | wordTrunc | wordMD5 | wordSHA | wordInstr | wordMid |
+	wordLeftCall | wordLeftSpaceCall | wordRightCall | wordRightSpaceCall
 
 // translateSample names the sample standard deviation and variance for a
 // target where the short names are the population values, or absent. MySQL and
@@ -277,7 +278,7 @@ func startOf(d keywords.SQLDialect) startForm {
 // start that is not a literal.
 func translateSubstring(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.Expression, error) {
 	src, dst := startOf(from), startOf(to)
-	if src == startOther || dst == startOther || src == dst && src != startEmpty || len(f.Arguments) < 2 || len(f.Arguments) > 3 {
+	if src == startOther || dst == startOther || len(f.Arguments) < 2 || len(f.Arguments) > 3 {
 		return f, nil
 	}
 	args := make([]ast.Expression, len(f.Arguments))
@@ -289,6 +290,19 @@ func translateSubstring(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.
 			a = k.Value
 		}
 		args[i] = a
+	}
+	inside := atLeast(args[1], 1)
+	if len(args) == 3 && !atLeast(args[2], 0) {
+		changed, err := translateLength(f, args, from, to)
+		if err != nil {
+			return nil, err
+		}
+		if changed {
+			f = &ast.FunctionCall{Name: f.Name, Arguments: args, Pos: f.Pos}
+		}
+	}
+	if src == dst && src != startEmpty || inside {
+		return f, nil
 	}
 	start, ok := intValue(args[1])
 	if !ok {

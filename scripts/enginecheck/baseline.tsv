@@ -89,6 +89,7 @@ clickhouse	same	same	same	same	-	SELECT id FROM users WHERE name NOT LIKE '%\_1'
 clickhouse	different	different	different	different	-	INSERT INTO users (id, name, dept) VALUES (6, 'O''Hara', 'eng'), (7, 'é', NULL)
 clickhouse	same	same	same	same	-	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
 clickhouse	same	same	same	same	-	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+clickhouse	same	same	same	same	-	SELECT id, substring(name, 2, id - 3) FROM users ORDER BY id
 mariadb	same	same	-	same	same	SELECT id FROM users ORDER BY salary DESC, id
 mariadb	same	same	-	same	same	SELECT id FROM users ORDER BY dept, id
 mariadb	same	same	-	same	same	SELECT id, amount FROM orders ORDER BY amount DESC, id LIMIT 1, 3
@@ -210,11 +211,12 @@ mariadb	same	same	-	same	different	INSERT INTO users (id, name, dept) VALUES (6,
 mariadb	same	same	-	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
 mariadb	same	same	-	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
 mariadb	same	same	-	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
-mariadb	refused	same	-	refused	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
+mariadb	refused	same	-	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
 mariadb	refused	same	-	refused	refused	INSERT IGNORE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
 mariadb	refused	same	-	same	refused	REPLACE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
 mariadb	same	same	-	same	refused	CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price DECIMAL(10,2), qty INT DEFAULT 1, ok TINYINT(1) DEFAULT TRUE); INSERT INTO items (price) VALUES (10.5); INSERT INTO items (name, qty) VALUES ('b', 3)
 mariadb	same	same	-	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+mariadb	same	same	-	same	refused	CREATE TABLE stock (sku INT PRIMARY KEY, qty INT); INSERT INTO stock (sku, qty) VALUES (1, 5), (2, 6); INSERT INTO stock (sku, qty) VALUES (1, 10), (3, 7) ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)
 mysql	same	-	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
 mysql	same	-	same	same	same	SELECT id FROM users ORDER BY dept, id
 mysql	same	-	same	same	same	SELECT id, amount FROM orders ORDER BY amount DESC, id LIMIT 1, 3
@@ -337,11 +339,15 @@ mysql	same	-	same	same	different	INSERT INTO users (id, name, dept) VALUES (6, '
 mysql	same	-	same	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
 mysql	same	-	same	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
 mysql	same	-	same	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
-mysql	refused	-	same	refused	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
+mysql	refused	-	same	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON DUPLICATE KEY UPDATE name = VALUES(name)
 mysql	refused	-	same	refused	refused	INSERT IGNORE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
 mysql	refused	-	same	same	refused	REPLACE INTO users (id, name) VALUES (1, 'dup'), (6, 'new')
 mysql	same	-	same	same	refused	CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price DECIMAL(10,2), qty INT DEFAULT 1, ok TINYINT(1) DEFAULT TRUE); INSERT INTO items (price) VALUES (10.5); INSERT INTO items (name, qty) VALUES ('b', 3)
 mysql	same	-	same	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+mysql	same	-	same	same	same	SELECT id, SUBSTR(name, 2, id - 3) FROM users ORDER BY id
+mysql	failed	-	same	failed	same	SELECT id, SUBSTR(email, 1, LOCATE('@', name) - 1), LEFT(name, id - 2), RIGHT(name, id - 2), RIGHT(name, 2) FROM users ORDER BY id
+mysql	refused	-	same	same	refused	INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON DUPLICATE KEY UPDATE dept = VALUES(dept)
+mysql	same	-	same	same	refused	CREATE TABLE stock (sku INT PRIMARY KEY, qty INT); INSERT INTO stock (sku, qty) VALUES (1, 5), (2, 6); INSERT INTO stock (sku, qty) VALUES (1, 10), (3, 7) ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)
 oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 oracle	refused	refused	refused	refused	refused	SELECT NVL2(dept, 'y', 'n') FROM users ORDER BY id
 oracle	different	different	different	different	different	SELECT name || '-' || dept FROM users ORDER BY id
@@ -386,7 +392,7 @@ postgresql	-	same	same	failed	same	SELECT GREATEST(a, b), LEAST(a, b), k FROM nu
 postgresql	-	same	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b, 0), k FROM nums ORDER BY k
 postgresql	-	same	same	same	same	SELECT UPPER(name), LOWER(name), LENGTH(name) FROM users ORDER BY id
 postgresql	-	different	different	refused	same	SELECT SUBSTRING(name FROM 2 FOR 2), POSITION('a' IN name) FROM users ORDER BY id
-postgresql	-	same	same	failed	same	SELECT SUBSTR(name, 2), LEFT(name, 2), RIGHT(name, 2) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT SUBSTR(name, 2), LEFT(name, 2), RIGHT(name, 2) FROM users ORDER BY id
 postgresql	-	same	same	same	same	SELECT REPLACE(email, 'x.io', 'z'), TRIM(s), LTRIM(s), RTRIM(s) FROM nums JOIN users ON k = id ORDER BY k
 postgresql	-	same	same	failed	same	SELECT LPAD(name, 6, '*'), RPAD(name, 6, '*') FROM users ORDER BY id
 postgresql	-	failed	failed	failed	failed	SELECT SPLIT_PART(email, '@', 2) FROM users ORDER BY id
@@ -507,10 +513,13 @@ postgresql	-	same	same	same	different	INSERT INTO users (id, name, dept) VALUES 
 postgresql	-	same	same	same	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
 postgresql	-	same	same	same	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
 postgresql	-	same	same	same	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
-postgresql	-	refused	refused	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
-postgresql	-	refused	refused	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
+postgresql	-	same	same	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+postgresql	-	same	same	same	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
 postgresql	-	same	same	same	failed	CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price NUMERIC(10,2), qty INT DEFAULT 1, ok BOOLEAN DEFAULT TRUE, CHECK (qty >= 0)); INSERT INTO items (id, price) VALUES (1, 10.5); INSERT INTO items (id, name, qty) VALUES (2, 'b', 3)
 postgresql	-	same	same	same	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+postgresql	-	same	same	same	same	SELECT id, LEFT(name, id - 3), RIGHT(name, id - 3) FROM users ORDER BY id
+postgresql	-	same	same	same	refused	INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
+postgresql	-	same	same	same	refused	INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
 redshift	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 redshift	failed	failed	failed	failed	failed	SELECT GETDATE() IS NULL
 redshift	failed	failed	failed	failed	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
@@ -554,7 +563,7 @@ sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE name GLOB 'A
 sqlite	same	different	different	-	same	SELECT id FROM users WHERE name = 'ada'
 sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE dept IS 'eng' ORDER BY id
 sqlite	refused	refused	refused	-	refused	SELECT id FROM users WHERE dept IS NOT 'eng' ORDER BY id
-sqlite	failed	refused	refused	-	same	SELECT GROUP_CONCAT(name, '; ') FROM (SELECT name FROM users ORDER BY id)
+sqlite	failed	same	same	-	same	SELECT GROUP_CONCAT(name, '; ') FROM (SELECT name FROM users ORDER BY id)
 sqlite	failed	same	same	-	same	SELECT GROUP_CONCAT(name) FROM users WHERE id = 1
 sqlite	refused	refused	refused	-	refused	SELECT date(created_at), time(created_at) FROM users ORDER BY id
 sqlite	refused	refused	refused	-	refused	SELECT date(created_at, '+1 month') FROM users ORDER BY id
@@ -617,10 +626,13 @@ sqlite	same	same	same	-	different	INSERT INTO users (id, name, dept) VALUES (6, 
 sqlite	same	same	same	-	same	INSERT INTO users (id, name, salary) SELECT id + 10, name, salary * 2 FROM users WHERE salary IS NOT NULL
 sqlite	same	same	same	-	failed	UPDATE users SET dept = 'x' WHERE id IN (SELECT user_id FROM orders WHERE status = 'paid')
 sqlite	same	same	same	-	failed	DELETE FROM users WHERE NOT EXISTS (SELECT 1 FROM orders WHERE orders.user_id = users.id)
-sqlite	same	refused	refused	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
-sqlite	same	refused	refused	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
+sqlite	same	same	same	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
+sqlite	same	same	same	-	refused	INSERT INTO users (id, name) VALUES (1, 'dup'), (6, 'new') ON CONFLICT (id) DO NOTHING
 sqlite	same	same	same	-	failed	CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', price NUMERIC(10,2), qty INT DEFAULT 1, ok BOOLEAN DEFAULT TRUE, CHECK (qty >= 0)); INSERT INTO items (id, price) VALUES (1, 10.5); INSERT INTO items (id, name, qty) VALUES (2, 'b', 3)
 sqlite	same	same	same	-	same	CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
+sqlite	same	same	same	-	same	SELECT id, SUBSTR(name, 3, id - 3), SUBSTR(name, 1, id - 3) FROM users ORDER BY id
+sqlite	same	same	same	-	refused	INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
+sqlite	same	same	same	-	refused	INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
 sqlserver	same	same	same	same	same	SELECT TOP 2 id FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT ISNULL(dept, 'none') FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT name + '-' + dept FROM users ORDER BY id

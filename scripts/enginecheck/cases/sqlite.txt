@@ -89,3 +89,8 @@ CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', p
 ? SELECT id, name, price, qty FROM items ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, SUBSTR(name, 3, id - 3), SUBSTR(name, 1, id - 3) FROM users ORDER BY id
+INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
+? SELECT id, name, dept FROM users ORDER BY id
+INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
+? SELECT id, name FROM users ORDER BY id

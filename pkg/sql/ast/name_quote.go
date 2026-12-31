@@ -390,8 +390,11 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 // writeQualifiedNameDots is writeQualifiedNameQ for a name with dots inside
 // its parts (see NameDots).
 func writeQualifiedNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameDots) {
-	// A delimited part such as "@s.x" can look like a Snowflake stage.
-	if q == 0 || name == "" || (isStageReference(name) && d == 0 && !q.WholeFor(name)) ||
+	// A delimited part such as [@t] or "@s.x" can look like a Snowflake stage
+	// or a table variable; without its delimiters it names another object. A path
+	// (@stage/dir) is a stage either way.
+	if q == 0 || name == "" ||
+		(isStageReference(name) && d == 0 && (!q.HasParts() || strings.IndexByte(name, '/') >= 0) && !q.WholeFor(name)) ||
 		(isQueryParameterName(name) && q&(nameQuotePartsMask|nameQuoteStyleMask) == 0) {
 		writeQualifiedName(buf, name)
 		return

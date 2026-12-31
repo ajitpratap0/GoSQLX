@@ -215,6 +215,11 @@ func (s *blockScan) token(p *Parser, i int) int {
 		if p.utilityWord(j) == "ATOMIC" {
 			return j
 		}
+	case "HANDLER":
+		if end := p.handlerConditionsEnd(i + 1); end > 0 && s.depth > 0 && !s.tsql && !s.oracle {
+			s.stmtStart = true
+			return end - 1
+		}
 	case "END":
 		s.pop()
 		switch p.utilityWord(i + 1) {
@@ -411,6 +416,34 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 		return p.utilityWord(i+2) == "ATOMIC"
 	}
 	return true
+}
+
+// handlerConditionsEnd returns the index of the statement of a MySQL condition
+// handler, DECLARE ... HANDLER FOR condition [, condition ...] statement, given
+// the index i of FOR, or 0 when no such list starts there. gosqlx's splitter
+// has the same rule (handlerConditionsEnd).
+func (p *Parser) handlerConditionsEnd(i int) int {
+	if p.utilityWord(i) != "FOR" {
+		return 0
+	}
+	for {
+		i++
+		switch p.utilityWord(i) {
+		case "NOT": // NOT FOUND
+			i++
+		case "SQLSTATE": // SQLSTATE [VALUE] 'state'
+			if i++; p.utilityWord(i) == "VALUE" {
+				i++
+			}
+		}
+		i++
+		if i >= len(p.tokens) {
+			return 0
+		}
+		if p.tokens[i].Token.Type != models.TokenTypeComma {
+			return i
+		}
+	}
 }
 
 // beginNamesColumnAt reports whether the BEGIN at index i is a column name

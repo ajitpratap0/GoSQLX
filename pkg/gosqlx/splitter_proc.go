@@ -48,6 +48,7 @@ const (
 	kwCompound
 	kwTiming // BEFORE, AFTER, INSTEAD
 	kwType
+	kwHandler
 	kwBody
 	kwWith
 )
@@ -288,6 +289,14 @@ func (s *procState) word(src string, i, j int) int {
 		}
 		if string(foldWord(&b, w)) == "atomic" {
 			return end
+		}
+
+	case kwHandler:
+		if s.depth > 0 && !s.tsql && !s.oracle {
+			if end := s.handlerConditionsEnd(src, j); end > 0 {
+				s.stmtStart = true
+				return end
+			}
 		}
 
 	case kwEnd:
@@ -589,6 +598,8 @@ func procKind(w string) uint8 {
 		return kwTiming
 	case "type":
 		return kwType
+	case "handler":
+		return kwHandler
 	case "body":
 		return kwBody
 	case "with":
@@ -657,6 +668,42 @@ func (s *procState) beginIsBlock(src string, j int) bool {
 		return string(foldWord(&b2, w2)) == "atomic"
 	}
 	return true
+}
+
+// handlerConditionsEnd returns the index after the condition list of a MySQL
+// handler, DECLARE ... HANDLER FOR condition [, condition ...] statement, given
+// the index after HANDLER, or 0 when no such list starts there.
+func (s *procState) handlerConditionsEnd(src string, j int) int {
+	w, _, j := peekWordWithHash(src, j, s.hashComments)
+	if !equalFoldASCII(w, "for") {
+		return 0
+	}
+	for {
+		w, c, end := peekWordWithHash(src, j, s.hashComments)
+		if equalFoldASCII(w, "not") { // NOT FOUND
+			w, c, end = peekWordWithHash(src, end, s.hashComments)
+		} else if equalFoldASCII(w, "sqlstate") { // SQLSTATE [VALUE] 'state'
+			w, c, end = peekWordWithHash(src, end, s.hashComments)
+			if equalFoldASCII(w, "value") {
+				w, c, end = peekWordWithHash(src, end, s.hashComments)
+			}
+		}
+		if w == "" {
+			if c != '\'' && c != '"' && c != '`' {
+				return 0
+			}
+			n := strings.IndexByte(src[end+1:], c)
+			if n < 0 {
+				return 0
+			}
+			end += n + 2
+		}
+		_, c, next := peekWordWithHash(src, end, s.hashComments)
+		if c != ',' {
+			return end
+		}
+		j = next + 1
+	}
 }
 
 // beginNamesColumn reports whether the BEGIN starting at i is a column name

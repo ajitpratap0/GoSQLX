@@ -712,7 +712,7 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 		return p.parseMariaDBBlock(kind)
 	}
 	start := p.currentPos
-	stmt, ok, err := p.parseVerbatimStatement(kind)
+	stmt, ok, err := p.bigQueryCompound(kind)
 	if err == nil && p.IsBigQuery() {
 		if bad := p.bigQueryScriptBadToken(start, p.currentPos); bad >= 0 {
 			p.seek(bad)

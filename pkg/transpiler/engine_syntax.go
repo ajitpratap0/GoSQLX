@@ -1076,5 +1076,10 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // GoogleSQL routines and script statements must be rewritten as a unit.
 // Even where a target has the same opener, its body grammar differs.
 func googleSQLScriptSyntax(n ast.Node) string {
+	if r, ok := n.(*ast.CreateRoutineStatement); ok && r.Kind == "PROCEDURE" {
+		// Preserve the procedural-unit refusal for a body that cannot be
+		// carried into a different procedural language as written.
+		return r.TokenLiteral() + " (procedural body kept as written)"
+	}
 	return "BigQuery " + n.TokenLiteral()
 }

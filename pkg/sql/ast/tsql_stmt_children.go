@@ -158,11 +158,11 @@ func (n CursorOpStatement) Children() []Node {
 }
 
 func (*BreakStatement) statementNode()        {}
-func (n BreakStatement) TokenLiteral() string { return "BREAK" }
+func (n BreakStatement) TokenLiteral() string { return tsqlKeyword(n.Keyword, "BREAK") }
 func (n BreakStatement) Children() []Node     { return nil }
 
 func (*ContinueStatement) statementNode()        {}
-func (n ContinueStatement) TokenLiteral() string { return "CONTINUE" }
+func (n ContinueStatement) TokenLiteral() string { return tsqlKeyword(n.Keyword, "CONTINUE") }
 func (n ContinueStatement) Children() []Node     { return nil }
 
 func (*GotoStatement) statementNode()        {}

@@ -80,3 +80,87 @@ func TestBigQueryScriptingReject(t *testing.T) {
 		rejectScript(t, d, "CREATE TEMP FUNCTION f(x ANY TYPE) AS (x + 1)")
 	}
 }
+
+func TestBigQueryScriptingProcedure(t *testing.T) {
+	routine := checkedBigQueryStatement(t, "CREATE OR REPLACE PROCEDURE ds.p(IN x INT64, OUT y INT64, INOUT state STRING) OPTIONS(strict_mode=false) BEGIN DECLARE n DEFAULT 0; SET y = (SELECT MAX(amount) FROM sales); EXCEPTION WHEN ERROR THEN SELECT 2; RAISE; END").(*ast.CreateRoutineStatement)
+	if !routine.BigQuery.OrReplace || len(routine.BigQuery.Options) != 1 || routine.Params[0].Mode != "IN" || routine.Params[1].Mode != "OUT" || routine.Params[2].Mode != "INOUT" {
+		t.Fatal(routine.SQL())
+	}
+	s := routine.Body[0].(*ast.ProcedureStatement)
+	if !s.BigQuery || s.Text != "" || len(s.Parts) != 2 || s.Parts[1].Word != "EXCEPTION" || len(s.Parts[1].Statements) != 2 {
+		t.Fatal(s.SQL())
+	}
+	body := s.Parts[0].Statements
+	if _, ok := body[0].(*ast.DeclareStatement); !ok {
+		t.Errorf("declare %T", body[0])
+	}
+	set := body[1].(*ast.SetVariableStatement)
+	if set.Variable != "y" || set.Value == nil || len(set.Children()) != 1 {
+		t.Errorf("set %+v", set)
+	}
+	handler := s.Parts[1].Statements[0].(*ast.SelectStatement)
+	if handler == nil || s.Parts[1].Statements[1].TokenLiteral() != "RAISE" {
+		t.Fatal(s.SQL())
+	}
+	set.Variable = "changed"
+	if !strings.Contains(routine.SQL(), "SET changed = (SELECT") {
+		t.Error(routine.SQL())
+	}
+}
+
+func TestBigQueryScriptingNestedBlocks(t *testing.T) {
+	loop := checkedBigQueryStatement(t, "outer_loop: FOR r IN (SELECT a FROM src) DO IF r.a > 1 THEN WHILE x < 2 DO SET x = x + 1; END WHILE; ELSEIF r.a = 0 THEN REPEAT SET x = x - 1; UNTIL x = 0 END REPEAT; ELSE LEAVE outer_loop; END IF; END FOR outer_loop").(*ast.ProcedureStatement)
+	if loop.Names[0] != "r" || loop.EndLabel != "outer_loop" || loop.Label != loop.EndLabel || loop.Children()[0] != loop.Query {
+		t.Fatal(loop.SQL())
+	}
+	if _, ok := loop.Query.(*ast.SelectStatement); !ok {
+		t.Errorf("FOR query %T", loop.Query)
+	}
+	branches := loop.Parts[0].Statements[0].(*ast.ProcedureStatement).Parts
+	if len(branches) != 3 || branches[0].Condition == nil || branches[1].Word != "ELSEIF" || branches[2].Word != "ELSE" {
+		t.Fatal(loop.SQL())
+	}
+	while := branches[0].Statements[0].(*ast.ProcedureStatement)
+	repeat := branches[1].Statements[0].(*ast.ProcedureStatement)
+	if while.Parts[0].Condition == nil || repeat.Parts[1].Condition == nil || repeat.Parts[1].Word != "UNTIL" {
+		t.Fatal(loop.SQL())
+	}
+	leave := branches[2].Statements[0].(*ast.BreakStatement)
+	if leave.Keyword != "LEAVE" || leave.Label != "outer_loop" {
+		t.Fatal(leave.SQL())
+	}
+	if got := bqRender(t, loop.SQL()); got != loop.SQL() {
+		t.Errorf("unstable loop: %s", got)
+	}
+}
+
+func TestBigQueryScriptingInvalidBlocks(t *testing.T) {
+	for _, sql := range []string{
+		"CREATE TEMP PROCEDURE d.p() BEGIN SELECT 1; END",
+		"CREATE PROCEDURE p() BEGIN SELECT FROM; END",
+		"CREATE PROCEDURE p() BEGIN SET x = ; END",
+		"BEGIN SELECT 1; EXCEPTION WHEN OTHERS THEN SELECT 2; END",
+		"BEGIN SELECT 1; DECLARE n INT64; END",
+		"BEGIN IF TRUE THEN SELECT 1; END IF END",
+		"BEGIN BREAK; END", "BEGIN RAISE; END",
+		"IF x THEN SELECT 1; ELSEIF THEN SELECT 2; END IF",
+		"WHILE TRUE DO SET x = 0 END WHILE",
+		"LOOP LEAVE bad; END LOOP", "lbl: LOOP BREAK; END LOOP other",
+		"REPEAT SELECT 1; END REPEAT",
+		"FOR r IN (1) DO SELECT 1; END FOR",
+	} {
+		rejectScript(t, keywords.DialectBigQuery, sql)
+	}
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite} {
+		for _, sql := range []string{
+			"BEGIN SELECT 1; EXCEPTION WHEN ERROR THEN SELECT 2; END",
+			"WHILE x < 10 DO SET x = x + 1; END WHILE",
+			"LOOP SELECT 1; LEAVE; END LOOP",
+			"REPEAT SET x = x + 1; UNTIL x > 3 END REPEAT",
+			"FOR r IN (SELECT 1 AS a) DO SELECT r.a; END FOR",
+			"IF x > 1 THEN SELECT 1; ELSEIF x > 0 THEN SELECT 2; ELSE SELECT 3; END IF",
+		} {
+			rejectScript(t, d, sql)
+		}
+	}
+}

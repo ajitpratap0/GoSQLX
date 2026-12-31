@@ -200,14 +200,20 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
 			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
-		switch current.node.(type) {
-		case *RoutineBody:
+		switch n := current.node.(type) {
+		case *CreateRoutineStatement:
+			if n.BigQuery != nil {
+				current.routine = true
+			} else {
+				current.typed = true
+			}
+		case *ProcedureStatement, *RoutineBody:
 			current.routine = true
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,
-			*LabelStatement, *CreateRoutineStatement, *CreateTriggerStatement, *CreateTaskStatement:
+			*LabelStatement, *CreateTriggerStatement, *CreateTaskStatement:
 			current.typed = true
 		}
 		kids = appendChildren(kids[:0], current.node)

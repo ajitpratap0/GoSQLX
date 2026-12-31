@@ -26,7 +26,7 @@ func (p *Parser) bigQueryScriptStatement() (ast.Statement, error) {
 		if w := p.wordAt(i); w == "TEMP" || w == "TEMPORARY" {
 			i++
 		}
-		if p.wordAt(i) == "FUNCTION" {
+		if kind := p.wordAt(i); (kind == "FUNCTION" || kind == "PROCEDURE") && !p.legacyRoutineBody(i, kind) {
 			return p.bigQueryRoutine()
 		}
 	}
@@ -38,7 +38,10 @@ func (p *Parser) bigQueryVariableName() (string, error) {
 	if !p.isIdentifier() && !p.isNonReservedKeyword() {
 		return "", p.expectedError("variable name")
 	}
-	name := typeNameTokenSQL(p.currentToken.Token)
+	name := p.currentToken.Token.Value
+	if q := p.currentNameQuote(); q != 0 {
+		name = ast.QuoteNameWith(name, q)
+	}
 	p.advance()
 	return name, nil
 }
@@ -83,6 +86,9 @@ func (p *Parser) bigQueryRoutine() (ast.Statement, error) {
 		p.advance()
 	}
 	s.Kind = p.wordAt(0)
+	if s.Kind == "PROCEDURE" && b.Temporary != "" {
+		return nil, p.expectedError("FUNCTION after TEMP")
+	}
 	s.Keyword = s.Kind
 	p.advance()
 	var err error
@@ -101,10 +107,17 @@ func (p *Parser) bigQueryRoutine() (ast.Statement, error) {
 	if !p.matchType(models.TokenTypeRParen) {
 		for {
 			param := &ast.RoutineParam{Pos: p.currentLocation()}
+			if s.Kind == "PROCEDURE" {
+				switch mode := p.wordAt(0); mode {
+				case "IN", "OUT", "INOUT":
+					param.Mode = mode
+					p.advance()
+				}
+			}
 			if param.Name, err = p.bigQueryVariableName(); err != nil {
 				return nil, err
 			}
-			if p.takeWords("ANY", "TYPE") {
+			if s.Kind == "FUNCTION" && p.takeWords("ANY", "TYPE") {
 				param.DataType = "ANY TYPE"
 			} else if param.DataType, err = p.parseDataType(); err != nil {
 				return nil, err
@@ -118,7 +131,19 @@ func (p *Parser) bigQueryRoutine() (ast.Statement, error) {
 			}
 		}
 	}
-	if err = p.bigQueryFunctionBody(b); err != nil {
+	if s.Kind == "PROCEDURE" {
+		if b.Options, err = p.bigQueryRoutineOptions(); err != nil {
+			return nil, err
+		}
+		if !p.isUnquotedWord("BEGIN") {
+			return nil, p.expectedError("BEGIN for procedure body")
+		}
+		block, err := p.bigQueryBlock("BEGIN", nil)
+		if err != nil {
+			return nil, err
+		}
+		s.Body = []ast.Statement{block}
+	} else if err = p.bigQueryFunctionBody(b); err != nil {
 		return nil, err
 	}
 	s.End = p.tokens[p.currentPos-1].End
@@ -226,4 +251,31 @@ func (p *Parser) foreignGoogleSQLFunction(offset int) bool {
 		return true
 	}
 	return p.dialectTyped != dialect.PostgreSQL && as >= end+2 && p.utilityWord(as-2) == "LANGUAGE" && p.utilityWord(as-1) == "JS"
+}
+
+// The compatibility grammar also accepts foreign routines as unchecked
+// units. Leave PL/SQL AS BEGIN, single-statement procedures and SQL/PSM
+// RETURNS ... RETURN/BEGIN with that parser, never the checked GoogleSQL
+// path. A malformed GoogleSQL expression or block still returns its error.
+func (p *Parser) legacyRoutineBody(offset int, kind string) bool {
+	name := p.currentPos + offset + 1
+	if p.utilityWord(name) == "IF" {
+		name += 3
+	}
+	after := p.groupEnd(p.nameEnd(name))
+	if after < 0 {
+		return false
+	}
+	if kind == "PROCEDURE" {
+		switch p.utilityWord(after) {
+		case "AS", "SELECT":
+			return true
+		}
+	} else if p.utilityWord(after) == "RETURNS" {
+		switch p.utilityWord(after + 2) {
+		case "BEGIN", "RETURN":
+			return true
+		}
+	}
+	return false
 }

@@ -310,6 +310,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderExplain(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
+	case *ast.ProcedureStatement:
+		return renderStyled(v, opts)
 	case *ast.DeclareStatement:
 		if v.BigQuery {
 			return renderStyled(v, opts)

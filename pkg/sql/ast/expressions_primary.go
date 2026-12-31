@@ -441,7 +441,10 @@ func (s *SystemVariable) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	buf.WriteString("@@")
-	if sc := keywordOneOf(s.Scope, systemVariableScopes); sc != "" {
+	if strings.EqualFold(s.Scope, "error") {
+		buf.WriteString(s.Scope)
+		buf.WriteByte('.')
+	} else if sc := keywordOneOf(s.Scope, systemVariableScopes); sc != "" {
 		buf.WriteString(sc)
 		buf.WriteByte('.')
 	}

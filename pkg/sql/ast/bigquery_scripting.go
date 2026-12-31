@@ -3,6 +3,8 @@
 
 package ast
 
+import "bytes"
+
 // BigQueryRoutine holds the GoogleSQL clauses of CreateRoutineStatement.
 // Expression is the SQL function body or the JavaScript string literal.
 // Procedures instead use CreateRoutineStatement.Body.
@@ -63,6 +65,13 @@ func (s *CreateRoutineStatement) RenderSQL(st DDLStyle) string {
 	if !b.OptionsAfterBody {
 		writeTableOptions(buf, b.Options, st)
 	}
+	if s.Kind == "PROCEDURE" {
+		for _, child := range s.Body {
+			buf.WriteString(st.sep())
+			st.writeStmt(buf, child)
+		}
+		return buf.String()
+	}
 	st.writeKw(buf, " AS ")
 	if b.Language == "" {
 		buf.WriteByte('(')
@@ -99,4 +108,98 @@ func (s *DeclareStatement) RenderSQL(st DDLStyle) string {
 		}
 	}
 	return buf.String()
+}
+
+// RenderSQL renders GoogleSQL from its operands and statement lists. Other
+// ProcedureStatements are analysis trees for a retained source range.
+func (s *ProcedureStatement) RenderSQL(st DDLStyle) string {
+	if s == nil || !s.BigQuery {
+		return s.SQL()
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	s.writeBigQueryBlock(buf, st, 0)
+	return buf.String()
+}
+
+func (s *ProcedureStatement) writeBigQueryBlock(buf *bytes.Buffer, st DDLStyle, depth int) {
+	if s.Label != "" {
+		buf.WriteString(s.Label)
+		buf.WriteString(": ")
+	}
+	switch s.Kind {
+	case "RAISE", "ASSERT":
+		st.writeKw(buf, s.Kind)
+		for i, e := range s.Exprs {
+			switch {
+			case s.Kind == "RAISE":
+				st.writeKw(buf, " USING MESSAGE = ")
+			case i > 0:
+				st.writeKw(buf, " AS ")
+			default:
+				buf.WriteByte(' ')
+			}
+			st.writeExpr(buf, e)
+		}
+		return
+	case "CASE":
+		st.writeKw(buf, "CASE")
+		if len(s.Exprs) != 0 {
+			buf.WriteByte(' ')
+			st.writeExpr(buf, s.Exprs[0])
+		}
+	}
+	for i, part := range s.Parts {
+		if i > 0 || s.Kind == "CASE" {
+			scriptSeparator(buf, st, depth)
+		}
+		st.writeKw(buf, part.Word)
+		if part.Condition != nil {
+			buf.WriteByte(' ')
+			st.writeExpr(buf, part.Condition)
+		}
+		switch part.Word {
+		case "IF", "ELSEIF", "WHEN":
+			st.writeKw(buf, " THEN")
+		case "EXCEPTION":
+			st.writeKw(buf, " WHEN ERROR THEN")
+		case "WHILE":
+			st.writeKw(buf, " DO")
+		case "FOR":
+			buf.WriteByte(' ')
+			if len(s.Names) > 0 {
+				buf.WriteString(s.Names[0])
+			}
+			st.writeKw(buf, " IN (")
+			st.writeStmt(buf, s.Query)
+			st.writeKw(buf, ") DO")
+		}
+		for _, child := range part.Statements {
+			scriptSeparator(buf, st, depth+1)
+			if block, ok := child.(*ProcedureStatement); ok && block.BigQuery {
+				block.writeBigQueryBlock(buf, st, depth+1)
+			} else {
+				st.writeStmt(buf, child)
+			}
+			buf.WriteByte(';')
+		}
+	}
+	scriptSeparator(buf, st, depth)
+	st.writeKw(buf, "END")
+	if s.Kind != "BEGIN" {
+		st.writeKw(buf, " "+s.Kind)
+	}
+	if s.EndLabel != "" {
+		buf.WriteByte(' ')
+		buf.WriteString(s.EndLabel)
+	}
+}
+
+func scriptSeparator(buf *bytes.Buffer, st DDLStyle, depth int) {
+	buf.WriteString(st.sep())
+	if st.ClauseSep == "\n" {
+		for range depth {
+			buf.WriteString("  ")
+		}
+	}
 }

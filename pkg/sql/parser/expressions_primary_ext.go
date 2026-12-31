@@ -392,7 +392,7 @@ func (p *Parser) parseSystemVariable() ast.Expression {
 	p.advance() // Consume @@
 	name := p.currentToken.Token.Value
 	p.advance()
-	if p.isType(models.TokenTypePeriod) && ast.SystemVariableScopeText(name) != "" {
+	if p.isType(models.TokenTypePeriod) && (ast.SystemVariableScopeText(name) != "" || p.bigQueryErrorScope(name)) {
 		next := p.peekToken().Token
 		if next.Quote == 0 && isBareWord(next.Value) {
 			p.advance() // Consume .

@@ -122,6 +122,11 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		return false
 	}
 	switch len(word) {
+	case 3:
+		// END closes every GoogleSQL compound statement, including labelled loops.
+		return strings.EqualFold(word, "end")
+	case 9:
+		return strings.EqualFold(word, "procedure")
 	case 4:
 		return strings.EqualFold(word, "week") || strings.EqualFold(word, "with") ||
 			strings.EqualFold(word, "view") || strings.EqualFold(word, "copy")
@@ -154,6 +159,15 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		name = clickHouseSyntax(n, w.to)
 	}
 	if name != "" {
+		// The reflection walk only reads direct Pos fields, not embedded StmtSpan.
+		switch s := n.(type) {
+		case *ast.CreateRoutineStatement:
+			pos = s.Pos
+		case *ast.DeclareStatement:
+			pos = s.Pos
+		case *ast.ProcedureStatement:
+			pos = s.Pos
+		}
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
 	}
 }
@@ -221,7 +235,7 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 		if len(s.Options) > 0 {
 			return "BigQuery materialized view OPTIONS"
 		}
-	case *ast.CreateRoutineStatement, *ast.DeclareStatement:
+	case *ast.CreateRoutineStatement, *ast.DeclareStatement, *ast.ProcedureStatement:
 		return googleSQLScriptSyntax(s)
 	case *ast.CreateTableFunctionStatement:
 		return s.TokenLiteral()

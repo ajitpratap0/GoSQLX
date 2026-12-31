@@ -59,6 +59,7 @@ const (
 //   - Keyword hover documentation for 60+ SQL keywords (textDocument/hover)
 //   - Auto-completion with 100+ keywords and 22 snippets (textDocument/completion)
 //   - Document outline and symbol navigation (textDocument/documentSymbol)
+//   - Go to definition, find references and rename in one document (textDocument/definition, references, rename)
 //   - Function signature help for 20+ SQL functions (textDocument/signatureHelp)
 //   - Quick fixes and code actions (textDocument/codeAction)
 //
@@ -431,6 +432,10 @@ func (s *Server) dispatchMessage(msg json.RawMessage) {
 		result, err := s.handler.HandleRequest(req.Method, req.Params)
 		if err != nil {
 			code := InternalError
+			var refusal *renameRefusal
+			if errors.As(err, &refusal) {
+				code = RequestFailed
+			}
 			if errors.Is(err, errMethodNotFound) {
 				code = MethodNotFound
 			}

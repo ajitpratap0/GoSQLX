@@ -23,6 +23,15 @@ Get context-aware suggestions for:
 ### Hover Documentation
 Hover over SQL keywords to see documentation and usage examples.
 
+### Go to Definition, Find References and Rename
+Works for tables, views, table aliases and common table expressions in the open file:
+
+- **Go to Definition**: `F12`
+- **Find All References**: `Shift+F12`
+- **Rename Symbol**: `F2`
+
+Rename checks the new name first and tells you when it is reserved, already used, or would change what a reference means.
+
 ### SQL Analysis
 Analyze query complexity, find potential issues, and get optimization suggestions.
 

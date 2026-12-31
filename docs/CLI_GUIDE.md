@@ -821,6 +821,7 @@ gosqlx lsp [flags]
 - **Hover Documentation**: Keyword and function documentation (60+ keywords)
 - **Code Completion**: SQL autocomplete (100+ keywords, 22 snippets)
 - **Document Symbols**: SQL statement outline navigation
+- **Definition, References and Rename**: Tables, views, aliases and common table expressions in the open file
 - **Signature Help**: Function signatures (20+ SQL functions)
 - **Code Actions**: Quick fixes (add semicolon, uppercase keywords)
 

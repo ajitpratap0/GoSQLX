@@ -39,6 +39,9 @@ func TestExportsRecoverPanics(t *testing.T) {
 		panicCase{"gosqlx_lint", func() string { return lintRaw(*sql, nil) }, "success"},
 		panicCase{"gosqlx_security_scan", func() string { return securityScanRaw(sql) }, "success"},
 		panicCase{"gosqlx_transpile", func() string { return transpileRaw(sql, dialect, dialect) }, "success"},
+		panicCase{"gosqlx_optimize", func() string { return optimizeRaw(sql, dialect) }, "success"},
+		panicCase{"gosqlx_check_schema", func() string { return checkSchemaRaw(sql, sql, dialect) }, "success"},
+		panicCase{"gosqlx_lineage", func() string { return lineageRaw(sql, sql, dialect) }, "success"},
 		panicCase{"gosqlx_dialects", dialectsRaw, ""})
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

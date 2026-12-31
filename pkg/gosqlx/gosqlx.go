@@ -24,7 +24,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
-	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -583,11 +582,12 @@ type FormatOptions struct {
 	// When false: "SELECT * FROM users"  -> "SELECT * FROM users"
 	AddSemicolon bool
 
-	// SingleLineLimit is the maximum line length in characters.
+	// SingleLineLimit is the maximum line length in characters. A longer line
+	// is broken after a comma or before AND and OR; one without such a place
+	// stays long, and so does text kept as written, such as a procedure body.
+	// It needs an IndentSize above 0, because compact output is one line.
 	//
-	// Deprecated: This field currently has no effect on formatting output.
-	// Line-breaking support is planned for a future release. The value is
-	// still accepted to avoid breaking existing callers that set it.
+	// Default: 0 (no limit)
 	SingleLineLimit int
 }
 
@@ -597,7 +597,7 @@ type FormatOptions struct {
 //   - IndentSize: 2 spaces per indent level
 //   - UppercaseKeywords: false (preserve original case)
 //   - AddSemicolon: false (preserve original termination)
-//   - SingleLineLimit: 80 characters
+//   - SingleLineLimit: 0 (no limit)
 //
 // Use the returned value as a starting point and override individual fields
 // to match your project's SQL style guide:
@@ -611,7 +611,7 @@ func DefaultFormatOptions() FormatOptions {
 		IndentSize:        2,
 		UppercaseKeywords: false,
 		AddSemicolon:      false,
-		SingleLineLimit:   80,
+		SingleLineLimit:   0,
 	}
 }
 
@@ -747,7 +747,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		IndentStyle:      ast.IndentSpaces,
 		IndentWidth:      options.IndentSize,
 		KeywordCase:      kwCase,
-		LineWidth:        options.SingleLineLimit,
+		LineWidth:        max(options.SingleLineLimit, 0),
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),
@@ -872,81 +872,6 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 		return nil, newWrap(ErrSyntax, err)
 	}
 	return astNode, nil
-}
-
-// Normalize returns the version-2 token-stream normal form of sql. It redacts
-// data literals to "?", canonicalizes keywords and aliases, and collapses
-// repeated normalized IN-list elements and VALUES rows. Type modifiers,
-// string aliases and predicate constants such as IS TRUE are preserved.
-// Keyword name parts adjacent to a dot retain their case, including ASC.
-// Existing parameter placeholders ($1, ?, :name) are preserved unless
-// WithFingerprintFolding is passed.
-//
-// Pass WithDialect to tokenize with a dialect's quoting and escape rules
-// (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
-// backslash escapes), and WithFingerprintFolding to fold bind parameters and
-// signed numbers. Other options are ignored.
-//
-// Normalize reports tokenization errors and empty input, but does not validate
-// SQL syntax. Call Validate first when syntax validation is required. For the
-// v1.17 parse-and-format output or dialect selection, import
-// pkg/fingerprint and use fingerprint.NormalizeWithOptions.
-//
-// Example:
-//
-//	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
-//	// norm == "SELECT * FROM users WHERE id = ?"
-func Normalize(sql string, opts ...Option) (string, error) {
-	fo := fingerprintOptions(opts)
-	if fo == (fingerprint.Options{}) {
-		return fingerprint.Normalize(sql)
-	}
-	return fingerprint.NormalizeWithOptions(sql, fo)
-}
-
-// fingerprintOptions extracts the dialect that WithDialect selected and the
-// mode that WithFingerprintFolding selected. Other options do not affect
-// normalization.
-func fingerprintOptions(opts []Option) fingerprint.Options {
-	var o parseOptions
-	for _, apply := range opts {
-		if apply != nil {
-			apply(&o)
-		}
-	}
-	fo := fingerprint.Options{Dialect: keywords.SQLDialect(o.dialect)}
-	if o.fold {
-		fo.Mode = fingerprint.ModeFolded
-	}
-	return fo
-}
-
-// Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
-// digest of the version-2 normal form (67 bytes total). Queries that differ
-// only in redacted data literals produce the same fingerprint, making this
-// suitable for query deduplication, caching, and slow-query grouping.
-//
-// Fingerprint does not validate SQL syntax; call Validate first if needed.
-// To reproduce unprefixed v1.17 fingerprints, use
-// fingerprint.FingerprintWithOptions with fingerprint.Options{Mode:
-// fingerprint.ModeLegacy}. Use fingerprint.VersionOf to distinguish versions;
-// recompute stored fingerprints or key on both versions during migration.
-//
-// Example:
-//
-//	fp1, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 1")
-//	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
-//	// fp1 == fp2
-//
-// Pass WithDialect to select the dialect, as for Normalize. With
-// WithFingerprintFolding the result is a "v3:" fingerprint of the folded
-// normal form (fingerprint.ModeFolded).
-func Fingerprint(sql string, opts ...Option) (string, error) {
-	fo := fingerprintOptions(opts)
-	if fo == (fingerprint.Options{}) {
-		return fingerprint.Fingerprint(sql)
-	}
-	return fingerprint.FingerprintWithOptions(sql, fo)
 }
 
 // Transpile converts SQL from one dialect to another.

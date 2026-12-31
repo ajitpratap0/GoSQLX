@@ -110,6 +110,9 @@ type Options struct {
 	Uppercase  bool   // uppercase SQL keywords
 	Compact    bool   // single-line output
 	Dialect    string // target SQL dialect (empty = generic)
+	// LineWidth breaks longer lines after a comma or before AND and OR
+	// (0 = no limit). Compact output ignores it.
+	LineWidth int
 }
 
 // Formatter formats SQL strings.
@@ -210,6 +213,7 @@ func (f *Formatter) format(sql string, masked bool) (string, error) {
 	if f.opts.Uppercase {
 		style.KeywordCase = ast.KeywordUpper
 	}
+	style.LineWidth = max(f.opts.LineWidth, 0)
 	style.Dialect = f.opts.Dialect
 	if useDialect {
 		// The SQL was parsed in this dialect: format it as written.

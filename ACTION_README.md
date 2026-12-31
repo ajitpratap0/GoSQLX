@@ -375,6 +375,14 @@ analyze:
   security: true
   performance: true
   complexity: true
+
+# Lint settings. Releases through v1.20.0 ignore them.
+rules:
+  L005:
+    params:
+      max_length: 120
+ignore:
+  - "migrations/*.sql"
 ```
 
 Then reference it in your workflow:

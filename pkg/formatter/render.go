@@ -149,7 +149,7 @@ func formatASTTokens(a *ast.AST, opts ast.FormatOptions, tokens []models.TokenWi
 		if (i < len(a.ExecuteSlash) && a.ExecuteSlash[i]) || a.IsUnterminated(i) {
 			statementOpts.AddSemicolon = false
 		}
-		part := RestoreUnicodeIdentifiers(a, i, formatStatement(stmt, statementOpts), statementOpts.Dialect)
+		part := RestoreUnicodeIdentifiers(a, i, layoutStatement(stmt, statementOpts), statementOpts.Dialect)
 		if items != nil {
 			part = layoutVerbatimStatement(a, items, i, part, tokens, statementOpts.Dialect)
 		}

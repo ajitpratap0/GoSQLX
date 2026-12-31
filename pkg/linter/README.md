@@ -34,24 +34,17 @@ func main() {
 
 ## Auto-fix
 
-Rules whose `CanAutoFix` returns true rewrite the text. Pass each rule only its own violations.
+`Fix` applies every automatic fix the rules have, except where a comment silences the finding.
 
 ```go
-for _, rule := range l.Rules() {
-	if !rule.CanAutoFix() {
-		continue
-	}
-	var own []linter.Violation
-	for _, v := range result.Violations {
-		if v.Rule == rule.ID() {
-			own = append(own, v)
-		}
-	}
-	if fixed, err := rule.Fix(sql, own); err == nil {
-		sql = fixed
-	}
-}
+fixed, err := l.Fix(sql)
 ```
+
+## Ignore comments and settings
+
+`-- gosqlx:ignore L016` silences L016 on its line, or on the next line of SQL when the comment stands alone. `-- gosqlx:ignore-file L016` covers the file, and leaving out the rule IDs covers every rule.
+
+The [config](config) package applies the `rules`, `ignore` and `default_severity` settings of a `.gosqlx.yml` file. See [Linting Rules](../../docs/LINTING_RULES.md#configuration).
 
 ## Custom rules
 

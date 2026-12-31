@@ -279,9 +279,21 @@ The legend uses only standard LSP token types and modifiers, so editor themes co
 
 The advertised legend is `tokenTypes: ["keyword", "function", "type", "variable", "string", "number", "operator", "comment", "parameter"]` and `tokenModifiers: ["readonly"]`. Punctuation is not reported (there is no standard token type for it), and lexical errors are reported as diagnostics instead. Positions are 0-based lines and UTF-16 characters, and a token that spans several lines (a block comment or multi-line string) is split into one token per line.
 
+### **10. Definition, References and Rename**
+- `textDocument/definition` - Where a name is defined
+- `textDocument/references` - Every use of a name
+- `textDocument/prepareRename` and `textDocument/rename` - Rename a name everywhere in the document
+
+They cover tables, views, table aliases and common table expressions in one document. Columns, column aliases and other files are not covered.
+
+- A position that is not on such a name returns `null` for definition, references and prepareRename. A table with no `CREATE` in the document has references but no definition.
+- `references` includes the definition when `context.includeDeclaration` is `true`.
+- `rename` returns a `WorkspaceEdit` with `changes` for the document. It resolves the renamed text again first, and answers with error `-32803` (`RequestFailed`) and a message for the user when the new name is not valid in the dialect, is already used, would change what a reference names, or when a possible use cannot be decided.
+- `renameProvider` is `{"prepareProvider": true}` for a client that sets `textDocument.rename.prepareSupport`, and `true` otherwise.
+
 ## SQL Dialect
 
-One dialect drives diagnostics, formatting, document symbols, completion, hover and semantic tokens. The default is `generic`. Accepted values are the 12 names from `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` and `duckdb`. Values are trimmed and lower-cased; a missing, non-string, empty or unrecognised value selects `generic`.
+One dialect drives diagnostics, formatting, document symbols, completion, hover, semantic tokens, definition, references and rename. The default is `generic`. Accepted values are the 12 names from `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` and `duckdb`. Values are trimmed and lower-cased; a missing, non-string, empty or unrecognised value selects `generic`.
 
 ### At startup: `initializationOptions`
 

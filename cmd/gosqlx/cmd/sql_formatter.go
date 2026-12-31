@@ -41,10 +41,9 @@ type FormatterOptions struct {
 	Indent      string // Indentation unit for readable output: "  " for 2 spaces, "\t" for a tab, etc.
 	Compact     bool   // Single-line formatting
 	UppercaseKw bool   // Uppercase SQL keywords (lowercase otherwise)
-	// AlignColumns is retained for compatibility; it is ignored because the
-	// layout now comes from pkg/formatter.
-	AlignColumns bool
-	Dialect      string // SQL dialect passed to pkg/formatter (empty for the default)
+	// LineWidth breaks longer lines of readable output (0 = no limit).
+	LineWidth int
+	Dialect   string // SQL dialect passed to pkg/formatter (empty for the default)
 	// SourceDialect is the dialect the formatted tree was parsed in. When
 	// it is Dialect, the SQL is formatted as written; otherwise it is
 	// rewritten for Dialect.
@@ -55,6 +54,7 @@ type FormatterOptions struct {
 // options mapped from opts.
 func NewSQLFormatter(opts FormatterOptions) *SQLFormatter {
 	style := ast.ReadableStyle()
+	style.LineWidth = max(opts.LineWidth, 0)
 	if opts.Compact {
 		style = ast.CompactStyle()
 	} else {

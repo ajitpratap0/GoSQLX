@@ -24,6 +24,8 @@
 | MySQL or MariaDB → SQLite | `TRIM(... FROM ...)` except the default space or one literal character on a string literal, `NULL` or `CAST(value AS CHAR)` | `TRIM(BOTH ' ' FROM CAST(name AS CHAR))` for text |
 | SQLite → PostgreSQL | `ORDER BY` a name that can bind to an unaliased `CASE` or `IIF` result through its `ELSE` column | Qualify the sort key, or alias the result |
 | SQLite → PostgreSQL | Unqualified `ORDER BY` alias after `*` or `t.*` | List the columns, or qualify the sort key |
+| to BigQuery, Redshift, Snowflake | Column types and casts the target has no type for: `ENUM`, `SET`, `ZEROFILL`, arrays, `INET`, `XML`, a cast to `UNSIGNED` or `JSON`; to BigQuery also `AUTO_INCREMENT`, `IDENTITY` and `SERIAL` | Follow the error's `Hint` |
+| between engines that read a start below 1 differently | `SUBSTR(s, n)` where `n` may be below 1 and `n` or `s` cannot be written twice, such as `SUBSTR(s, f(n))` | Use a start that is at least 1, such as `GREATEST(n, 1)` |
 | to BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
 | to BigQuery or Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
 
@@ -36,11 +38,17 @@
   - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **Automatic lint fixes**: `gosqlx lint --auto-fix` now also aligns columns (L006) and moves commas (L008), and with `--profile full` it rewrites `OR` chains as `IN` (L021). To keep one of them as it was, set `enabled: false` for the rule.
+- [ ] **Lint settings**: `gosqlx lint`, `gosqlx action` and the editors now apply `rules`, `ignore` and `default_severity` from `.gosqlx.yml`, which v1.20.0 ignored with a warning. Check that these settings say what you want.
+  - A parameter value the rule cannot use, such as `max_length: wide`, is an error.
+  - In `pkg/linter/config`, `params` take effect, and an unknown key is in `Config.Warnings` instead of an error from `Load`.
+  - The `RULES` setting of `gosqlx action` accepts L011-L030.
 - [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
 
 ### Optional new features
 
 - All 30 lint rules: `gosqlx lint --profile full`, `lint-profile: full` in the Action, `profile` in MCP `lint_sql`. Editors need `gosqlx.lintProfile` (`core` or `full`); the default `off` checks syntax only.
+- Ignore comments: `-- gosqlx:ignore L016` silences one finding. See [Linting Rules](LINTING_RULES.md#ignore-comments).
 - `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies` and `schema.TraceNestedSelectDependencies`.
 
 ## v1.19.0 → v1.20.0 (2026-12-25)

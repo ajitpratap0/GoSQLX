@@ -732,10 +732,10 @@ While error codes (E1xxx-E4xxx) identify parsing and semantic errors, linter rul
 | L003 | Consecutive Blank Lines | Warning | Yes |
 | L004 | Indentation Depth | Warning | No |
 | L005 | Long Lines | Info | No |
-| L006 | Column Alignment | Info | No |
+| L006 | Column Alignment | Info | Yes |
 | L007 | Keyword Case Consistency | Warning | Yes |
-| L008 | Comma Placement | Info | No |
-| L009 | Aliasing Consistency | Warning | No |
+| L008 | Comma Placement | Info | Yes |
+| L009 | Aliasing Consistency | Warning | With `as: explicit` |
 | L010 | Redundant Whitespace | Info | Yes |
 | L011 | Delete Without WHERE | Error | No |
 | L012 | Update Without WHERE | Error | No |
@@ -747,7 +747,7 @@ While error codes (E1xxx-E4xxx) identify parsing and semantic errors, linter rul
 | L018 | Leading Wildcard LIKE | Warning | No |
 | L019 | NOT IN With NULL Risk | Warning | No |
 | L020 | Correlated Subquery in SELECT | Warning | No |
-| L021 | OR Instead of IN | Warning | No |
+| L021 | OR Instead of IN | Warning | Yes |
 | L022 | Function on Indexed Column | Warning | No |
 | L023 | Implicit Cross Join | Warning | No |
 | L024 | Table Alias Required | Warning | No |

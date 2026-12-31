@@ -46,7 +46,7 @@ func TestTranspileFunctionMeaning(t *testing.T) {
 		{name: "CONCAT to an engine where NULL wins", from: dPostgres, to: dMySQL,
 			sql: "SELECT CONCAT(a, '-', b) FROM t", want: "SELECT CONCAT(COALESCE(a, ''), '-', COALESCE(b, '')) FROM t"},
 		{name: "CONCAT to Snowflake", from: dSQLServer, to: dSnowflake,
-			sql: "SELECT CONCAT(a, '-') FROM t", want: "SELECT CONCAT(COALESCE(CAST(a AS VARCHAR), ''), '-') FROM t"},
+			sql: "SELECT CONCAT(a, '-') FROM t", want: "SELECT CONCAT(COALESCE(CAST(a AS VARCHAR(30)), ''), '-') FROM t"},
 		{name: "CONCAT to an engine that skips NULL", from: dMySQL, to: dPostgres,
 			sql: "SELECT CONCAT(a, '-', b), CONCAT(a, b + 1) FROM t", want: "SELECT (a || '-' || b), (CAST(a AS TEXT) || (b + 1)) FROM t"},
 		{name: "CONCAT to SQL Server", from: dMySQL, to: dSQLServer,
@@ -72,7 +72,7 @@ func TestTranspileFunctionMeaning(t *testing.T) {
 			want: "SELECT SUBSTR(a, 1, 2), SUBSTR(a, 1), SUBSTR(a, 1, 0), SUBSTR(a, 1, n - 1) FROM t"},
 		{name: "SUBSTR from 0 in Oracle", from: dOracle, to: dMySQL, sql: "SELECT SUBSTR(a, 0, 3) FROM t", want: "SELECT SUBSTR(a, 1, 3) FROM t"},
 		{name: "SUBSTR from 0 in MySQL", from: dMySQL, to: dPostgres, sql: "SELECT SUBSTR(a, 0, 3) FROM t", refusal: "SUBSTR with start 0"},
-		{name: "SUBSTR with a column start", from: dMySQL, to: dPostgres, sql: "SELECT SUBSTR(a, n) FROM t", want: "SELECT SUBSTR(a, n) FROM t"},
+		{name: "SUBSTR with a column start", from: dMySQL, to: dPostgres, sql: "SELECT SUBSTR(a, n) FROM t", want: "SELECT SUBSTR(a, CASE WHEN n = 0 THEN LENGTH(a) + 1 WHEN n < -LENGTH(a) THEN LENGTH(a) + 1 WHEN n < 0 THEN LENGTH(a) + n + 1 ELSE n END) FROM t"},
 
 		{name: "LIKE gets its escape", from: dPostgres, to: dSQLite,
 			sql: `SELECT a FROM t WHERE a LIKE '%\_%' AND b NOT LIKE 'x%'`, want: `SELECT a FROM t WHERE a LIKE '%\_%' ESCAPE '\' AND b NOT LIKE 'x%'`},

@@ -74,6 +74,7 @@ type FileResult struct {
     Error         error // File read or rule execution failure
     TokenizeError error // SQL could not be tokenized
     ParseError    error // Tokenized SQL could not be parsed
+    Suppressed    int   // Findings left out because an ignore comment covers them
 }
 ```
 
@@ -183,6 +184,14 @@ Recursively lint all SQL files matching pattern in directory.
 result := l.LintDirectory("./sql", "*.sql")
 ```
 
+### `(l *Linter) Fix(sql string) (string, error)`
+Apply every automatic fix the linter's rules have and return the new text. Rules run in order, each on the result of the one before. Findings that a [`gosqlx:ignore` comment](../LINTING_RULES.md#ignore-comments) silences stay as they are. When a rule fails, the other fixes still apply and the error names it.
+
+```go
+fixed, err := l.Fix("select  *  from users")
+// SELECT * FROM users
+```
+
 ### `FormatViolation(v Violation) string`
 Format violation for display.
 
@@ -204,6 +213,21 @@ for _, v := range result.Violations {
 }
 ```
 
+## Optional rule interfaces
+
+- `LineFixer`: `FixLines(content string, include func(line int) bool) (string, error)` fixes only the lines `include` accepts. Implement it when `Fix` rewrites the whole text, so that `Linter.Fix` can keep silenced lines.
+- `Configurable`: `ParamNames() []string` and `WithParams(params map[string]any) (Rule, error)` let `params` in `.gosqlx.yml` configure the rule. `IntParam` and `EnumParam` read a value.
+
+## Configuration
+
+`pkg/linter/config` reads the [lint settings](../LINTING_RULES.md#configuration) of `.gosqlx.yml`:
+
+- `Load(path)` and `LoadDefault()` read a file. `Find(dir)` returns the path the `gosqlx` command would use.
+- `(*Config).BuiltinRules(full, core)` returns the built-in rules of a profile with the settings applied. `(*Config).Select(ids, core)` returns the named rules, and `(*Config).Apply(rules)` configures your own slice.
+- `(*Config).Validate()` checks a `Config` built in Go.
+
+Pass the config to `linter.NewWithIgnore(cfg, rules...)` to skip its ignored files.
+
 ## Built-in Rules
 
 All 30 rules are listed below. The [Linting Rules reference](../LINTING_RULES.md) documents each one with examples.
@@ -215,10 +239,10 @@ All 30 rules are listed below. The [Linting Rules reference](../LINTING_RULES.md
 | **L003** | Consecutive Blank Lines | `whitespace` | Yes | warning |
 | **L004** | Indentation Depth | `whitespace` | No | warning |
 | **L005** | Long Lines | `whitespace` | No | info |
-| **L006** | Column Alignment | `style` | No | info |
+| **L006** | Column Alignment | `style` | Yes | info |
 | **L007** | Keyword Case Consistency | `keywords` | Yes | warning |
-| **L008** | Comma Placement | `style` | No | info |
-| **L009** | Aliasing Consistency | `style` | No | warning |
+| **L008** | Comma Placement | `style` | Yes | info |
+| **L009** | Aliasing Consistency | `style` | With `as: explicit` | warning |
 | **L010** | Redundant Whitespace | `whitespace` | Yes | info |
 | **L011** | Delete Without WHERE | `safety` | No | error |
 | **L012** | Update Without WHERE | `safety` | No | error |
@@ -230,7 +254,7 @@ All 30 rules are listed below. The [Linting Rules reference](../LINTING_RULES.md
 | **L018** | Leading Wildcard LIKE | `performance` | No | warning |
 | **L019** | NOT IN With NULL Risk | `performance` | No | warning |
 | **L020** | Correlated Subquery in SELECT | `performance` | No | warning |
-| **L021** | OR Instead of IN | `performance` | No | warning |
+| **L021** | OR Instead of IN | `performance` | Yes | warning |
 | **L022** | Function on Indexed Column | `performance` | No | warning |
 | **L023** | Implicit Cross Join | `performance` | No | warning |
 | **L024** | Table Alias Required | `naming` | No | warning |
@@ -271,26 +295,15 @@ for _, v := range result.Violations {
 
 **Auto-Fix Example:**
 ```go
-// Get violations that can be auto-fixed
-autoFixableRules := []linter.Rule{
+l := linter.New(
     whitespace.NewTrailingWhitespaceRule(),
     keywords.NewKeywordCaseRule(keywords.CaseUpper),
     whitespace.NewRedundantWhitespaceRule(),
+)
+fixed, err := l.Fix("select  *  from users")
+if err != nil {
+    log.Fatal(err)
 }
-
-l := linter.New(autoFixableRules...)
-result := l.LintString(sql, "test.sql")
-
-// Apply auto-fixes
-fixed := sql
-for _, rule := range autoFixableRules {
-    if rule.CanAutoFix() {
-        violations := filterByRule(result.Violations, rule.ID())
-        fixed, _ = rule.Fix(fixed, violations)
-    }
-}
-
 fmt.Println(fixed)
 // Output: SELECT * FROM users
-// WHERE id=1
 ```

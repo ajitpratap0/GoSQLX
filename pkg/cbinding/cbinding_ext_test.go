@@ -366,6 +366,33 @@ func TestLint_Dialect(t *testing.T) {
 	}
 }
 
+// The full profile runs L011-L030 too; core stays the default, and the two
+// do not share a cached linter.
+func TestLint_Profile(t *testing.T) {
+	const sql = "DELETE FROM users"
+	for _, tc := range []struct {
+		opts string
+		full bool
+	}{
+		{``, false},
+		{`{}`, false},
+		{`{"profile":""}`, false},
+		{`{"profile":"core"}`, false},
+		{`{"profile":"full"}`, true},
+		{`{"profile":"core"}`, false},
+		{`{"profile":"full","dialect":"mysql"}`, true},
+	} {
+		r := decodeLint(t, lintRaw(sql, &tc.opts))
+		if !r.Success || r.Passed == tc.full || hasRule(r, "L011") != tc.full {
+			t.Errorf("options %q: L011 reported = %v, passed = %v, want full = %v", tc.opts, hasRule(r, "L011"), r.Passed, tc.full)
+		}
+	}
+	full := newLinter(defaultLintMaxLineLength, "", lintProfileFull)
+	if n := len(full.Rules()); n != 30 {
+		t.Errorf("full profile has %d rules, want 30", n)
+	}
+}
+
 func TestLint_ErrorPaths(t *testing.T) {
 	cases := []struct {
 		name, opts, code, contains string
@@ -380,6 +407,7 @@ func TestLint_ErrorPaths(t *testing.T) {
 		{"trailing brace", `{} }`, "INVALID_OPTIONS", "trailing data"},
 		{"trailing bracket", `{"dialect":"mysql"} ]`, "INVALID_OPTIONS", "trailing data"},
 		{"trailing value", `{} 1`, "INVALID_OPTIONS", "trailing data"},
+		{"unknown profile", `{"profile":"all"}`, "INVALID_OPTIONS", `profile must be "core" or "full"`},
 		{"unknown dialect", `{"dialect":"fakesql"}`, "E4002", "valid dialects"},
 	}
 	for _, tc := range cases {

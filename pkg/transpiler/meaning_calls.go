@@ -50,6 +50,12 @@ func translateCalls(stmt ast.Statement, from, to keywords.SQLDialect) error {
 			return f, translateConcatWS(f, from, to)
 		case "SUBSTR", "SUBSTRING":
 			return translateSubstring(f, from, to)
+		case "MID":
+			if !mysqlFamily(from) || mysqlFamily(to) || len(f.Arguments) < 2 {
+				return e, nil
+			}
+			f.Name = "SUBSTRING"
+			return translateSubstring(f, from, to)
 		case "TRUNC":
 			return f, refuseDateTrunc(f, from, to)
 		case "MD5", "SHA1", "SHA":
@@ -221,6 +227,8 @@ var repeatableCalls = map[string]bool{
 	"COALESCE": true, "COUNT": true, "SUM": true, "AVG": true, "MIN": true, "MAX": true,
 	"ABS": true, "ROUND": true, "FLOOR": true, "CEIL": true, "CEILING": true,
 	"LOWER": true, "UPPER": true, "LENGTH": true, "NULLIF": true,
+	"CHAR_LENGTH": true, "INSTR": true, "LOCATE": true, "STRPOS": true, "CHARINDEX": true, "POSITION": true,
+	"SUBSTR": true, "SUBSTRING": true, "REPLACE": true, "TRIM": true, "LTRIM": true, "RTRIM": true,
 }
 
 // repeatable reports whether e can be written more than once with one result:
@@ -252,6 +260,8 @@ func repeatable(e ast.Expression) bool {
 		}
 	case *ast.CastExpression:
 		return x != nil && repeatable(x.Expr)
+	case *ast.PositionExpression:
+		return x != nil && repeatable(x.Substr) && repeatable(x.Str)
 	case *ast.FunctionCall:
 		if x == nil || x.NameQuote != 0 || x.Over != nil || x.Filter != nil || !repeatableCalls[strings.ToUpper(x.Name)] ||
 			len(x.OrderBy) > 0 || len(x.WithinGroup) > 0 || len(x.Parameters) > 0 || x.Extras != nil {

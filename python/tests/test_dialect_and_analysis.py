@@ -166,6 +166,11 @@ class TestArgumentValidation:
         with pytest.raises(ValueError):
             pygosqlx.lint("SELECT 1", max_line_length=value)
 
+    @pytest.mark.parametrize("value", ["", "Full", "all", 1])
+    def test_lint_rejects_bad_profile(self, value):
+        with pytest.raises(ValueError):
+            pygosqlx.lint("SELECT 1", profile=value)
+
     @pytest.mark.parametrize("name,call", DIALECT_CALLS)
     def test_non_string_dialect_rejected(self, name, call):
         with pytest.raises(TypeError):
@@ -372,6 +377,14 @@ class TestLint:
     def test_lint_unparseable_sql_still_linted(self):
         result = pygosqlx.lint("select * from  ")
         assert any(v.rule == "L001" for v in result.violations)
+
+    def test_lint_full_profile(self):
+        sql = "DELETE FROM users"
+        for core_profile in (None, "core"):
+            assert pygosqlx.lint(sql, profile=core_profile).violations == []
+        result = pygosqlx.lint(sql, profile="full")
+        assert [v.rule for v in result.violations] == ["L011"]
+        assert not result.passed
 
     def test_lint_max_line_length(self):
         sql = "SELECT " + "a" * 60 + " FROM t"

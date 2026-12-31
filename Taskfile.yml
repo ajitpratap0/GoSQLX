@@ -135,6 +135,16 @@ tasks:
     vars:
       BASE: '{{default "origin/main" .BASE}}'
 
+  engines:
+    desc: Run translated SQL on PostgreSQL, MySQL, MariaDB, SQLite and ClickHouse and compare with scripts/enginecheck/baseline.tsv (needs Docker)
+    cmds:
+      - go run ./scripts/enginecheck {{.CLI_ARGS}}
+
+  engines:update:
+    desc: Rewrite scripts/enginecheck/baseline.tsv; explain each changed result in the PR (needs Docker)
+    cmds:
+      - go run ./scripts/enginecheck -update
+
   # =============================================================================
   # COVERAGE TASKS
   # =============================================================================

@@ -13,6 +13,9 @@ Welcome! This guide will get you parsing SQL in under 5 minutes. No prior experi
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
 
+No Go toolchain? [Download the command](CLI_GUIDE.md#download-a-release) from a
+release (v1.21.0 or later).
+
 ### Option B: Library Only
 ```bash
 go get github.com/ajitpratap0/GoSQLX

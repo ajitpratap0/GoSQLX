@@ -30,6 +30,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
@@ -42,16 +43,6 @@ var actionCoreConfig = rules.CoreConfig{
 	MaxIndentDepth:           10,
 	IndentSize:               4,
 	MaxLineLength:            120,
-}
-
-// builtinRules returns all built-in lint rules (the core rules L001-L010 from
-// rules.CoreRules), sorted by rule ID so violations keep the action's
-// established L001..L010 output order. This is the single source of truth -
-// both defaultLinter() and allRules() derive from it.
-func builtinRules() []linter.Rule {
-	rs := rules.CoreRules(actionCoreConfig)
-	slices.SortFunc(rs, func(a, b linter.Rule) int { return strings.Compare(a.ID(), b.ID()) })
-	return rs
 }
 
 // actionFlags holds the flag values for the action subcommand,
@@ -109,7 +100,7 @@ func envDefault(flagVal, envKey, fallback string) string {
 
 func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 	pattern := envDefault(f.files, "SQL_FILES", "**/*.sql")
-	rules := envDefault(f.rules, "RULES", "")
+	ruleNames := envDefault(f.rules, "RULES", "")
 	severity := envDefault(f.severity, "SEVERITY", "warning")
 	cfgPath := envDefault(f.config, "CONFIG", "")
 
@@ -139,10 +130,12 @@ func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 			cfgPath = ""
 		}
 	}
-	maxFileSize, err := configuredMaxFileSize(cfgPath, config.NewWarnings(cmd.ErrOrStderr()))
+	cfg, err := loadConfig(cfgPath, config.NewWarnings(cmd.ErrOrStderr()))
 	if err != nil {
 		return err
 	}
+	maxFileSize := cfg.Validation.Security.MaxFileSize
+	settings := cfg.LintSettings()
 
 	files, err := findSQLFiles(pattern)
 	if err != nil {
@@ -155,8 +148,8 @@ func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 	fmt.Printf("Found %d SQL file(s)\n", len(files))
 
 	var ruleList []string
-	if rules != "" {
-		for r := range strings.SplitSeq(rules, ",") {
+	if ruleNames != "" {
+		for r := range strings.SplitSeq(ruleNames, ",") {
 			r = strings.TrimSpace(r)
 			if r != "" {
 				ruleList = append(ruleList, r)
@@ -196,7 +189,10 @@ func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 			totalValid++
 		}
 
-		violations := lintFile(file, ruleList, maxFileSize)
+		if settings.ShouldIgnore(file) {
+			continue
+		}
+		violations := lintFile(file, newLinter(settings, ruleList), maxFileSize)
 		for _, v := range violations {
 			level := "notice"
 			if strings.EqualFold(v.Severity, "error") {
@@ -239,20 +235,14 @@ func runAction(cmd *cobra.Command, _ []string, f *actionFlags) error {
 	return nil
 }
 
-// configuredMaxFileSize returns validate.security.max_file_size from the given
-// configuration file, or from the default one (.gosqlx.yml) when path is empty.
-func configuredMaxFileSize(path string, warn *config.Warnings) (int64, error) {
-	var cfg *config.Config
-	var err error
+// loadConfig loads the given configuration file, or the default one
+// (.gosqlx.yml) when path is empty.
+func loadConfig(path string, warn *config.Warnings) (*config.Config, error) {
 	if path != "" {
-		cfg, err = config.LoadWith(path, warn)
-	} else {
-		cfg, _, err = config.LoadDefaultWith(warn)
+		return config.LoadWith(path, warn)
 	}
-	if err != nil {
-		return 0, err
-	}
-	return cfg.Validation.Security.MaxFileSize, nil
+	cfg, _, err := config.LoadDefaultWith(warn)
+	return cfg, err
 }
 
 func ghAnnotation(level, file string, line int, msg string) {
@@ -341,40 +331,20 @@ type lintViolation struct {
 	Message  string
 }
 
-// defaultLinter creates a linter with all built-in rules.
-func defaultLinter() *linter.Linter {
-	return linter.New(builtinRules()...)
+// newLinter returns a linter with the rules named in ruleList, or the core
+// rules (L001-L010) when it is empty, configured by the lint settings.
+func newLinter(settings *lintconfig.Config, ruleList []string) *linter.Linter {
+	if len(ruleList) > 0 {
+		return linter.New(settings.Select(ruleList, actionCoreConfig)...)
+	}
+	rs := settings.BuiltinRules(false, actionCoreConfig)
+	// By ID, the action's established output order.
+	slices.SortFunc(rs, func(a, b linter.Rule) int { return strings.Compare(a.ID(), b.ID()) })
+	return linter.New(rs...)
 }
 
-// allRules returns every built-in rule keyed by its ID.
-func allRules() map[string]linter.Rule {
-	all := builtinRules()
-	m := make(map[string]linter.Rule, len(all))
-	for _, r := range all {
-		m[r.ID()] = r
-	}
-	return m
-}
-
-// lintFile runs the linter on a file and returns violations.
-// When ruleList is non-empty only the rules whose IDs match are executed.
-func lintFile(filePath string, ruleList []string, maxFileSize int64) []lintViolation {
-	var l *linter.Linter
-	if len(ruleList) == 0 {
-		l = defaultLinter()
-	} else {
-		available := allRules()
-		var selected []linter.Rule
-		for _, id := range ruleList {
-			if r, ok := available[id]; ok {
-				selected = append(selected, r)
-			}
-		}
-		if len(selected) == 0 {
-			return nil
-		}
-		l = linter.New(selected...)
-	}
+// lintFile runs l on a file and returns its violations.
+func lintFile(filePath string, l *linter.Linter, maxFileSize int64) []lintViolation {
 	content, err := validate.ReadFileLimit(filePath, maxFileSize)
 	if err != nil {
 		return []lintViolation{{Line: 0, Severity: "error", Message: fmt.Sprintf("lint error: failed to read file: %v", err)}}

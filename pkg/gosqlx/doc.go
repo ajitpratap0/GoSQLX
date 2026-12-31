@@ -416,6 +416,7 @@
 //   - Intelligent autocomplete with 100+ keywords and 22 snippets
 //   - SQL code formatting with customizable options
 //   - Document symbols for SQL statement navigation
+//   - Go to definition, find references and rename in the open file
 //   - Function signature help for 20+ SQL functions
 //   - Quick fixes (add semicolon, uppercase keywords)
 //

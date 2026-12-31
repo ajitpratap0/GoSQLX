@@ -191,7 +191,7 @@ func TestCBindingScratchReuse(t *testing.T) {
 }
 
 func freshLintReference(sql string, maxLen int, dialect string) LintResult {
-	return lintResultFrom(newLinter(maxLen, dialect).LintString(sql, "<input>"))
+	return lintResultFrom(newLinter(maxLen, dialect, lintProfileCore).LintString(sql, "<input>"))
 }
 
 func resetLintCacheForTest() {

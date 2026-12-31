@@ -665,8 +665,8 @@ func TestDefaultFormatOptions(t *testing.T) {
 		t.Error("DefaultFormatOptions() AddSemicolon should be false")
 	}
 
-	if opts.SingleLineLimit != 80 {
-		t.Errorf("DefaultFormatOptions() SingleLineLimit = %d, want 80", opts.SingleLineLimit)
+	if opts.SingleLineLimit != 0 {
+		t.Errorf("DefaultFormatOptions() SingleLineLimit = %d, want 0", opts.SingleLineLimit)
 	}
 }
 

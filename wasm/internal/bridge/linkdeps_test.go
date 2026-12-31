@@ -41,11 +41,18 @@ func TestWASMBuildOmitsJSONEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal("go command not found")
 	}
+	for _, tags := range []string{"", "gosqlx_npm"} {
+		t.Run("tags="+tags, func(t *testing.T) { checkWASMLinks(t, goBin, tags) })
+	}
+}
+
+func checkWASMLinks(t *testing.T, goBin, tags string) {
+	t.Helper()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(goBin, "build", "-trimpath", "-ldflags=-dumpdep", "-o", filepath.Join(t.TempDir(), "out.wasm"), "./wasm") // #nosec G204 -- fixed arguments
+	cmd := exec.Command(goBin, "build", "-trimpath", "-tags", tags, "-ldflags=-dumpdep", "-o", filepath.Join(t.TempDir(), "out.wasm"), "./wasm") // #nosec G204 -- fixed arguments
 	cmd.Dir = root
 	// Clear inherited flags: -race, -cover or build tags would change or break
 	// the js/wasm build this test is meant to inspect.

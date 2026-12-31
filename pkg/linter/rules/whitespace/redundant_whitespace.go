@@ -148,6 +148,11 @@ func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation
 //
 // Returns the fixed content with redundant whitespace removed, and nil error.
 func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *RedundantWhitespaceRule) FixLines(content string, include func(line int) bool) (string, error) {
 	kept, ok := findLiterals(content, nil, r.dialect)
 	if !ok {
 		return content, nil
@@ -156,7 +161,9 @@ func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violat
 
 	next := 0
 	for i, line := range lines {
-		lines[i] = r.fixLine(line, next, &kept)
+		if include(i + 1) {
+			lines[i] = r.fixLine(line, next, &kept)
+		}
 		next += len(line) + 1
 	}
 

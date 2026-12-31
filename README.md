@@ -65,6 +65,8 @@ go get github.com/ajitpratap0/GoSQLX
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
 
+Without Go: from v1.21.0, each [release](https://github.com/ajitpratap0/GoSQLX/releases) has a `gosqlx_<version>_<os>_<arch>` archive for Linux, macOS and Windows (x86_64 and arm64). [Steps](docs/CLI_GUIDE.md#download-a-release).
+
 ### VS Code
 
 ```bash

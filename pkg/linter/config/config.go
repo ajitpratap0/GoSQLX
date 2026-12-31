@@ -44,24 +44,40 @@
 //	rules := cfg.Apply(allRules)
 //	l := linter.NewWithIgnore(cfg, rules...)
 //
-// Unknown rule IDs in the config file are reported via Config.Warnings but do
+// The file is the one the gosqlx command reads, so it may also hold the
+// command's own sections (format, validate, output, analyze), which this package
+// skips.
+//
+// Unknown rule IDs, parameters and keys are reported via Config.Warnings but do
 // not cause Load to fail. This allows forward compatibility when older
-// installations read configs that reference newer rules.
+// installations read configs that reference newer rules. A parameter whose value
+// the rule cannot use is an error.
 package config
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"gopkg.in/yaml.v3"
 )
 
 // DefaultFilename is the conventional name for the linter configuration file.
 const DefaultFilename = ".gosqlx.yml"
+
+// EnvPath is the environment variable that names the configuration file to use
+// instead of searching for one. Find and the gosqlx command honor it.
+const EnvPath = "GOSQLX_CONFIG"
 
 // ErrNotFound is returned by LoadDefault when no .gosqlx.yml is found while
 // walking up from the current working directory. Callers that want to treat a
@@ -70,21 +86,23 @@ var ErrNotFound = errors.New("gosqlx: no .gosqlx.yml found")
 
 // RuleConfig represents per-rule configuration entries.
 //
-// A rule entry may set Enabled (default true if the rule appears at all),
-// override Severity (error | warning | info), and supply rule-specific Params.
-// Unknown params are preserved and may be consumed by rules that understand
-// them; rules that don't read params simply ignore them.
+// A rule entry may set Enabled, override Severity (error | warning | info), and
+// supply rule-specific Params. Rules that take params implement
+// linter.Configurable: L003 max_consecutive, L004 max_depth and indent_size,
+// L005 max_length, L007 case (upper | lower), L008 style (trailing | leading) and L009 as
+// (any | explicit).
 type RuleConfig struct {
 	// Enabled is an optional pointer so the zero value ("not set") differs
-	// from an explicit `enabled: false`.
-	Enabled *bool `yaml:"enabled"`
+	// from an explicit `enabled: false`. An explicit true also adds the rule to
+	// a profile that does not have it (see BuiltinRules).
+	Enabled *bool `yaml:"enabled,omitempty"`
 
 	// Severity overrides the rule's default severity. Empty means "no override".
-	Severity string `yaml:"severity"`
+	Severity string `yaml:"severity,omitempty"`
 
 	// Params are rule-specific parameters (e.g. max_length for L005).
 	// The types are whatever YAML produces (int, string, bool, []interface{}, map).
-	Params map[string]any `yaml:"params"`
+	Params map[string]any `yaml:"params,omitempty"`
 }
 
 // Config represents the parsed contents of a .gosqlx.yml file.
@@ -97,7 +115,8 @@ type Config struct {
 	// Ignore is a list of glob patterns for file paths to skip during linting.
 	// Patterns support "*" (single path segment) and "**" (any number of
 	// segments). Patterns are matched against the filename passed to the
-	// linter (LintFile, LintString's filename arg, or LintDirectory entries).
+	// linter (LintFile or LintDirectory entries) and, when Path is set, against
+	// its path relative to the directory of the configuration file.
 	Ignore []string `yaml:"ignore"`
 
 	// DefaultSeverity, if set, is applied to rules whose RuleConfig.Severity
@@ -117,9 +136,10 @@ type Config struct {
 
 // Load reads and parses the configuration file at the given path.
 //
-// Returns an error if the file cannot be read or contains invalid YAML.
-// Unknown rule IDs and unknown severity values become Warnings rather than
-// errors so the linter can keep running against newer configs.
+// Returns an error if the file cannot be read, contains invalid YAML or gives a
+// rule a parameter value it cannot use. Unknown keys, rule IDs, parameters and
+// severity values become Warnings rather than errors so the linter can keep
+// running against newer configs.
 func Load(path string) (*Config, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -170,53 +190,120 @@ func loadDefaultFrom(start string) (*Config, error) {
 	return nil, ErrNotFound
 }
 
-// parse parses YAML bytes into a *Config. It attaches Path for diagnostics
-// and populates Warnings for unknown rule IDs / unknown severities. Invalid
-// YAML or unknown top-level keys produce a hard error.
-func parse(data []byte, path string) (*Config, error) {
-	cfg := &Config{Path: path}
-
-	dec := yaml.NewDecoder(strings.NewReader(string(data)))
-	dec.KnownFields(true) // reject unknown top-level keys to catch typos
-
-	if err := dec.Decode(cfg); err != nil {
-		// Empty file is fine; yaml returns io.EOF on empty input.
-		if strings.TrimSpace(string(data)) == "" {
-			return cfg, nil
+// Find returns the path of the configuration file that applies to a project in
+// dir, or "" when there is none: the file named by GOSQLX_CONFIG, then
+// dir/.gosqlx.yml, ~/.gosqlx.yml and /etc/gosqlx.yml. The gosqlx command uses
+// this order with its working directory as dir.
+func Find(dir string) string {
+	if path := os.Getenv(EnvPath); path != "" {
+		return path
+	}
+	paths := []string{filepath.Join(dir, DefaultFilename)}
+	if home, err := os.UserHomeDir(); err == nil {
+		paths = append(paths, filepath.Join(home, DefaultFilename))
+	}
+	for _, path := range append(paths, "/etc/gosqlx.yml") {
+		if _, err := os.Stat(path); err == nil {
+			return path
 		}
+	}
+	return ""
+}
+
+// file is what a .gosqlx.yml may hold: the lint settings and the sections that
+// only the gosqlx command reads.
+type file struct {
+	Config   `yaml:",inline"`
+	Format   any `yaml:"format"`
+	Validate any `yaml:"validate"`
+	Output   any `yaml:"output"`
+	Analyze  any `yaml:"analyze"`
+}
+
+// parse parses YAML bytes into a *Config. It attaches Path for diagnostics and
+// populates Warnings for everything unknown. Invalid YAML and unusable
+// parameter values are errors.
+func parse(data []byte, path string) (*Config, error) {
+	var f file
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	err := dec.Decode(&f)
+	var unknown []string
+	var typeErr *yaml.TypeError
+	if errors.As(err, &typeErr) {
+		// Decoding again without the check tells unknown keys, which the
+		// gosqlx command only warns about too, from values of the wrong type.
+		unknown = typeErr.Errors
+		f = file{}
+		err = yaml.Unmarshal(data, &f)
+	}
+	if err != nil && !errors.Is(err, io.EOF) { // EOF: empty or only comments
 		return nil, fmt.Errorf("gosqlx config: parse %s: %w", path, err)
 	}
 
-	// Validate default_severity.
-	if cfg.DefaultSeverity != "" && !isValidSeverity(cfg.DefaultSeverity) {
-		cfg.Warnings = append(cfg.Warnings,
-			fmt.Sprintf("unknown default_severity %q (valid: error, warning, info)", cfg.DefaultSeverity))
+	cfg := &f.Config
+	cfg.Path = path
+	for _, u := range unknown {
+		// "line 3: field foo not found in type config.file"
+		u, _, _ = strings.Cut(u, " not found in type ")
+		cfg.Warnings = append(cfg.Warnings, "unknown key ignored: "+u)
+	}
+	warnings, err := cfg.Validate()
+	if err != nil {
+		return nil, fmt.Errorf("gosqlx config: %s: %w", path, err)
+	}
+	cfg.Warnings = append(cfg.Warnings, warnings...)
+	if !isValidSeverity(cfg.DefaultSeverity) {
 		cfg.DefaultSeverity = ""
 	}
+	return cfg, nil
+}
 
-	// Warn on unknown rule IDs and unknown per-rule severities.
-	for id, rc := range cfg.Rules {
+// Validate checks the settings against the built-in rules. It returns a warning
+// for each setting that has no effect (unknown rule, parameter or severity,
+// malformed ignore pattern) and an error when a rule cannot use the value of one
+// of its parameters. Load calls it; call it for a Config built in Go.
+func (c *Config) Validate() (warnings []string, err error) {
+	warn := func(format string, args ...any) { warnings = append(warnings, fmt.Sprintf(format, args...)) }
+
+	if c.DefaultSeverity != "" && !isValidSeverity(c.DefaultSeverity) {
+		warn("unknown default_severity %q (valid: error, warning, info)", c.DefaultSeverity)
+	}
+
+	builtin := make(map[string]linter.Rule)
+	for _, r := range rules.FullRules(rules.DefaultCoreConfig()) {
+		builtin[r.ID()] = r
+	}
+	for _, id := range slices.Sorted(maps.Keys(c.Rules)) {
+		rc := c.Rules[id]
 		if !linter.IsValidRuleID(id) {
-			cfg.Warnings = append(cfg.Warnings,
-				fmt.Sprintf("unknown rule ID %q (forward-compat: ignored)", id))
+			warn("unknown rule ID %q (forward-compat: ignored)", id)
+			continue
 		}
 		if rc.Severity != "" && !isValidSeverity(rc.Severity) {
-			cfg.Warnings = append(cfg.Warnings,
-				fmt.Sprintf("rule %s: unknown severity %q (valid: error, warning, info)", id, rc.Severity))
+			warn("rule %s: unknown severity %q (valid: error, warning, info)", id, rc.Severity)
+		}
+		var names []string
+		if r, ok := builtin[id].(linter.Configurable); ok {
+			names = r.ParamNames()
+			if _, err := r.WithParams(rc.Params); err != nil {
+				return warnings, fmt.Errorf("rules.%s.params: %w", id, err)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(rc.Params)) {
+			if !slices.Contains(names, name) {
+				warn("rule %s: unknown parameter %q (valid: %s)", id, name, cmp.Or(strings.Join(names, ", "), "none"))
+			}
 		}
 	}
 
-	// Validate ignore patterns compile as globs. We test via matchGlob against
-	// a probe string so malformed patterns get surfaced as warnings now rather
-	// than later.
-	for _, pat := range cfg.Ignore {
+	// Test the patterns against a probe so malformed ones surface now.
+	for _, pat := range c.Ignore {
 		if _, err := matchGlob(pat, "probe.sql"); err != nil {
-			cfg.Warnings = append(cfg.Warnings,
-				fmt.Sprintf("invalid ignore pattern %q: %v", pat, err))
+			warn("invalid ignore pattern %q: %v", pat, err)
 		}
 	}
-
-	return cfg, nil
+	return warnings, nil
 }
 
 // isValidSeverity reports whether s is one of the three accepted severity
@@ -238,6 +325,9 @@ func isValidSeverity(s string) bool {
 //     returns the override, and emitted Violations carry that severity.
 //   - A rule with no entry uses DefaultSeverity if set and valid; otherwise
 //     the rule's built-in severity.
+//   - Params are applied to rules that implement linter.Configurable. A rule
+//     that cannot use its params keeps its own values; Validate and Load report
+//     that as an error.
 //   - Rules in the config that don't appear in the input slice are ignored
 //     (no rule is instantiated from nothing).
 //
@@ -257,29 +347,72 @@ func (c *Config) Apply(rules []linter.Rule) []linter.Rule {
 			continue
 		}
 
-		// Determine effective severity override.
-		sev := ""
-		switch {
-		case hasEntry && rc.Severity != "" && isValidSeverity(rc.Severity):
-			sev = rc.Severity
-		case c.DefaultSeverity != "" && isValidSeverity(c.DefaultSeverity):
-			// Only apply default if rule has no explicit override.
-			if !(hasEntry && rc.Severity != "") {
-				sev = c.DefaultSeverity
+		out = append(out, c.configure(r))
+	}
+	return out
+}
+
+// configure applies the params and the severity override of r's entry.
+func (c *Config) configure(r linter.Rule) linter.Rule {
+	if c == nil {
+		return r
+	}
+	rc := c.Rules[r.ID()]
+	if cr, ok := r.(linter.Configurable); ok && len(rc.Params) > 0 {
+		if with, err := cr.WithParams(rc.Params); err == nil {
+			r = with
+		}
+	}
+	sev := rc.Severity
+	if sev == "" {
+		sev = c.DefaultSeverity
+	}
+	if isValidSeverity(sev) && linter.Severity(sev) != r.Severity() {
+		r = &configuredRule{Rule: r, sev: linter.Severity(sev)}
+	}
+	return r
+}
+
+// BuiltinRules returns the built-in rules a tool runs, with these settings
+// applied. The profile is L001-L010, or all rules when full is set. An entry
+// with `enabled: false` removes its rule and one with `enabled: true` adds it
+// even when the profile does not have it. Params take precedence over core.
+// A nil Config returns the profile.
+func (c *Config) BuiltinRules(full bool, core rules.CoreConfig) []linter.Rule {
+	inCore := len(rules.CoreRules(core))
+	var out []linter.Rule
+	for i, r := range rules.FullRules(core) {
+		on := full || i < inCore
+		if c != nil {
+			if e := c.Rules[r.ID()].Enabled; e != nil {
+				on = *e
 			}
 		}
-
-		if sev != "" && linter.Severity(sev) != r.Severity() {
-			r = wrapWithSeverity(r, linter.Severity(sev))
+		if on {
+			out = append(out, c.configure(r))
 		}
-		out = append(out, r)
+	}
+	return out
+}
+
+// Select returns the built-in rules with the given IDs, in that order, with
+// their params and severity applied. The caller asked for them by name, so
+// `enabled: false` does not remove them. Unknown IDs are skipped.
+func (c *Config) Select(ids []string, core rules.CoreConfig) []linter.Rule {
+	all := rules.FullRules(core)
+	var out []linter.Rule
+	for _, id := range ids {
+		if i := slices.IndexFunc(all, func(r linter.Rule) bool { return r.ID() == id }); i >= 0 {
+			out = append(out, c.configure(all[i]))
+		}
 	}
 	return out
 }
 
 // ShouldIgnore reports whether filename matches any Ignore pattern.
 //
-// Matching is performed against both the raw filename and its cleaned form.
+// Matching is performed against the raw filename, its cleaned form and, when
+// Path is set, the path relative to the configuration file's directory.
 // Patterns use "**" for "any number of path segments" and "*" for a single
 // path segment. A nil or empty config returns false.
 func (c *Config) ShouldIgnore(filename string) bool {
@@ -292,8 +425,17 @@ func (c *Config) ShouldIgnore(filename string) bool {
 	target := strings.ReplaceAll(filepath.ToSlash(filename), `\`, "/")
 	cleanTarget := strings.ReplaceAll(filepath.ToSlash(filepath.Clean(filename)), `\`, "/")
 
+	candidates := []string{target, cleanTarget}
+	if c.Path != "" {
+		dir, dirErr := filepath.Abs(filepath.Dir(c.Path))
+		abs, absErr := filepath.Abs(filename)
+		if rel, err := filepath.Rel(dir, abs); dirErr == nil && absErr == nil && err == nil && filepath.IsLocal(rel) {
+			candidates = append(candidates, filepath.ToSlash(rel))
+		}
+	}
+
 	for _, pat := range c.Ignore {
-		for _, candidate := range []string{target, cleanTarget} {
+		for _, candidate := range candidates {
 			match, err := matchGlob(pat, candidate)
 			if err == nil && match {
 				return true
@@ -311,8 +453,16 @@ type configuredRule struct {
 	sev linter.Severity
 }
 
-func wrapWithSeverity(r linter.Rule, sev linter.Severity) linter.Rule {
-	return &configuredRule{Rule: r, sev: sev}
+// Unwrap returns the wrapped rule, so the linter finds the optional interfaces
+// it implements.
+func (c *configuredRule) Unwrap() linter.Rule { return c.Rule }
+
+// WithDialect implements linter.DialectAware by binding the wrapped rule.
+func (c *configuredRule) WithDialect(dialect keywords.SQLDialect) linter.Rule {
+	if da, ok := c.Rule.(linter.DialectAware); ok {
+		return &configuredRule{Rule: da.WithDialect(dialect), sev: c.sev}
+	}
+	return c
 }
 
 // Severity returns the override severity.

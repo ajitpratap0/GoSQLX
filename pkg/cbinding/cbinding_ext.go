@@ -53,6 +53,12 @@ const errCodeInvalidOptions = "INVALID_OPTIONS"
 // defaultLintMaxLineLength mirrors the default of `gosqlx lint --max-length`.
 const defaultLintMaxLineLength = 100
 
+// The values of the "profile" option, as in `gosqlx lint --profile`.
+const (
+	lintProfileCore = "core"
+	lintProfileFull = "full"
+)
+
 // unsupportedDialectError is the error resolveDialect returns, so callers can
 // tell an unknown dialect apart from a parse failure.
 type unsupportedDialectError struct{ dialect string }
@@ -468,6 +474,9 @@ type LintOptions struct {
 	// MaxLineLength is the L005 limit; omitted or null means 100, the
 	// `gosqlx lint --max-length` default. It must be positive when set.
 	MaxLineLength *int `json:"max_line_length"`
+	// Profile is "core" (L001-L010, also when empty) or "full" (L001-L030),
+	// as in `gosqlx lint --profile`.
+	Profile string `json:"profile"`
 }
 
 // LintViolationJSON is one lint violation in the gosqlx_lint result.
@@ -506,6 +515,7 @@ type LintResult struct {
 func parseLintOptions(raw string) (LintOptions, error) {
 	var opts LintOptions
 	if strings.TrimSpace(raw) == "" {
+		opts.Profile = lintProfileCore
 		return opts, nil
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
@@ -520,16 +530,27 @@ func parseLintOptions(raw string) (LintOptions, error) {
 	if opts.MaxLineLength != nil && *opts.MaxLineLength <= 0 {
 		return opts, fmt.Errorf("invalid options_json: max_line_length must be positive, got %d", *opts.MaxLineLength)
 	}
+	switch opts.Profile {
+	case "":
+		opts.Profile = lintProfileCore
+	case lintProfileCore, lintProfileFull:
+	default:
+		return opts, fmt.Errorf("invalid options_json: profile must be \"core\" or \"full\", got %q", opts.Profile)
+	}
 	return opts, nil
 }
 
-// newLinter builds the rule set of the `gosqlx lint` CLI command: the core
-// rules L001-L010 from rules.CoreRules with the CLI's configuration and the
-// given L005 limit.
-func newLinter(maxLineLength int, dialect string) *linter.Linter {
+// newLinter builds the rule set of `gosqlx lint --profile`: rules.CoreRules
+// (L001-L010) or, for the full profile, rules.FullRules (L001-L030), with the
+// CLI's configuration and the given L005 limit.
+func newLinter(maxLineLength int, dialect, profile string) *linter.Linter {
 	cfg := lintrules.DefaultCoreConfig()
 	cfg.MaxLineLength = maxLineLength
-	l := linter.New(lintrules.CoreRules(cfg)...)
+	ruleSet := lintrules.CoreRules
+	if profile == lintProfileFull {
+		ruleSet = lintrules.FullRules
+	}
+	l := linter.New(ruleSet(cfg)...)
 	if d, err := resolveDialect(dialect); err == nil && d != "" {
 		l.SetDialect(keywords.SQLDialect(d))
 	}
@@ -539,6 +560,7 @@ func newLinter(maxLineLength int, dialect string) *linter.Linter {
 type lintKey struct {
 	maxLineLength int
 	dialect       string
+	profile       string
 }
 
 const maxCachedLinters = 64
@@ -553,14 +575,14 @@ var lintCacheLen atomic.Int32
 // that rules must not retain AST/token references after Check. Stored linters
 // are never mutated. The cap bounds retention because max_line_length can be
 // any positive int.
-func cachedLinter(maxLen int, dialect string) *linter.Linter {
-	key := lintKey{maxLineLength: maxLen, dialect: dialect}
+func cachedLinter(maxLen int, dialect, profile string) *linter.Linter {
+	key := lintKey{maxLineLength: maxLen, dialect: dialect, profile: profile}
 	if value, found := lintCache.Load(key); found {
 		if cached, ok := value.(*linter.Linter); ok {
 			return cached
 		}
 	}
-	l := newLinter(maxLen, dialect)
+	l := newLinter(maxLen, dialect, profile)
 	if lintCacheLen.Add(1) > maxCachedLinters {
 		lintCacheLen.Add(-1)
 		return l
@@ -598,7 +620,7 @@ func lintFor(sql, optionsJSON string) LintResult {
 		maxLen = *opts.MaxLineLength
 	}
 
-	return lintResultFrom(cachedLinter(maxLen, opts.Dialect).LintString(sql, "<input>"))
+	return lintResultFrom(cachedLinter(maxLen, opts.Dialect, opts.Profile).LintString(sql, "<input>"))
 }
 
 func lintResultFrom(fileResult linter.FileResult) LintResult {
@@ -640,13 +662,14 @@ func lintResultFrom(fileResult linter.FileResult) LintResult {
 }
 
 // gosqlx_lint lints a SQL string with the rule set of the `gosqlx lint` CLI
-// command (L001-L010, L005 limit 100 by default).
+// command (by default the core profile, L001-L010, with an L005 limit of 100).
 //
 // Parameters:
 //   - sql: a C string containing the SQL to lint.
 //   - options_json: NULL, "" or a JSON object with the optional fields
-//     "dialect" (a name from gosqlx_dialects) and "max_line_length" (positive
-//     integer, default 100). Unknown fields are rejected.
+//     "dialect" (a name from gosqlx_dialects), "max_line_length" (positive
+//     integer, default 100) and "profile" ("core", the default, or "full" for
+//     all 30 rules L001-L030). Unknown fields are rejected.
 //
 // The result is {"success": true, "violation_count": N, "violations": [...],
 // "error_count": E, "warning_count": W, "info_count": I, "passed": bool}

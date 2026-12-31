@@ -128,3 +128,15 @@ func (r *LongLinesRule) Fix(content string, violations []linter.Violation) (stri
 	// No automatic fix available
 	return content, nil
 }
+
+// ParamNames implements linter.Configurable.
+func (r *LongLinesRule) ParamNames() []string { return []string{"max_length"} }
+
+// WithParams implements linter.Configurable.
+func (r *LongLinesRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.IntParam(params, "max_length", &c.MaxLength); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}

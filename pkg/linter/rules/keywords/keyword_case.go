@@ -586,6 +586,11 @@ func (x *lineIndex) offset(src string, loc models.Location) (int, bool) {
 //
 // Returns the fixed content and nil error.
 func (r *KeywordCaseRule) Fix(content string, _ []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *KeywordCaseRule) FixLines(content string, include func(line int) bool) (string, error) {
 	toks, ok := r.tokenize(content)
 	if !ok {
 		return content, nil
@@ -595,7 +600,7 @@ func (r *KeywordCaseRule) Fix(content string, _ []linter.Violation) (string, err
 	r.keywordHits(content, toks, func(h keywordHit) {
 		word := content[h.start:h.end]
 		fixed := r.convert(word)
-		if fixed == word {
+		if fixed == word || !include(h.line) {
 			return
 		}
 		if out.Len() == 0 {
@@ -785,4 +790,16 @@ func isOperandPosition(prev, next *models.TokenWithSpan) bool {
 		return false // PRIMARY KEY, CURRENT ROW, CREATE TABLE, ADD COLUMN
 	}
 	return true
+}
+
+// ParamNames implements linter.Configurable.
+func (r *KeywordCaseRule) ParamNames() []string { return []string{"case"} }
+
+// WithParams implements linter.Configurable.
+func (r *KeywordCaseRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.EnumParam(params, "case", &c.preferredStyle, CaseUpper, CaseLower); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }

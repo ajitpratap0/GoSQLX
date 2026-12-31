@@ -11,7 +11,7 @@ Input: `$ARGUMENTS` - usually a dialect name and SQL (string or `.sql` path). If
 
 ## MCP tool
 
-Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Every MCP tool except `security_scan` takes the same optional `dialect` argument. The 11 dialects are:
+Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Every MCP tool except `security_scan` takes the same optional `dialect` argument. The 12 dialects are:
 
 `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
 

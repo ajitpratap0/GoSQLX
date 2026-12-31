@@ -358,7 +358,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		if err := applyRules(ruleList, stmt); err != nil {
 			refused.add(i, err)
-			continue
+			if _, ok := errors.AsType[rules.TypeErrors](err); !ok {
+				continue
+			}
 		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
 		// Its formKeep regrouping is repeated by the formatter's dialect pass.
@@ -472,14 +474,19 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	return out, nil
 }
 
-// applyRules runs rules over stmt in order and stops at the first error.
-func applyRules(rules []RewriteRule, stmt ast.Statement) error {
-	for _, rule := range rules {
+// applyRules runs rules over stmt in order and stops at the first error, but
+// for refused types: those are returned once the other rules have run.
+func applyRules(list []RewriteRule, stmt ast.Statement) error {
+	var types error
+	for _, rule := range list {
 		if err := rule(stmt); err != nil {
-			return err
+			if _, ok := errors.AsType[rules.TypeErrors](err); !ok {
+				return err
+			}
+			types = err
 		}
 	}
-	return nil
+	return types
 }
 
 // refusal returns err as an *UnsupportedConstructError for target to, the one

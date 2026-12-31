@@ -246,7 +246,7 @@ spans := highlight.Spans(sql, highlight.WithDialect(keywords.DialectMySQL))
 
 Accepted dialect names, as listed by `keywords.AllDialects()`, are `generic`,
 `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`,
-`bigquery`, `redshift` and `clickhouse`. The CLI `--dialect` flag and the LSP
+`bigquery`, `redshift`, `clickhouse` and `duckdb`. The CLI `--dialect` flag and the LSP
 `initializationOptions.dialect` setting take the same names.
 
 The dialect changes classification where the languages differ, for example:

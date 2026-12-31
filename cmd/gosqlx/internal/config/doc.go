@@ -27,7 +27,7 @@
 //	format:
 //	  indent: 2
 //	  uppercase_keywords: true
-//	  max_line_length: 80
+//	  max_line_length: 100
 //	  compact: false
 //
 //	validate:
@@ -130,13 +130,13 @@
 //	format:
 //	  indent: 2                    # Indentation size in spaces (0-8)
 //	  uppercase_keywords: true     # Uppercase SQL keywords
-//	  max_line_length: 80          # Maximum line length (0-500)
+//	  max_line_length: 0           # Break longer lines (0-500, 0 = no limit)
 //	  compact: false               # Compact format (minimal whitespace)
 //
 // Fields:
 //   - Indent: Number of spaces for indentation (default: 2)
 //   - UppercaseKeywords: Convert keywords to uppercase (default: true)
-//   - MaxLineLength: Maximum line length for wrapping (default: 80)
+//   - MaxLineLength: Break longer lines (default: 0, no limit)
 //   - Compact: Use compact format with minimal whitespace (default: false)
 //
 // ## Validation Configuration
@@ -301,7 +301,7 @@
 //	format:
 //	  indent: 2
 //	  uppercase_keywords: true
-//	  max_line_length: 80
+//	  max_line_length: 100
 //	  compact: false
 //
 //	validate:

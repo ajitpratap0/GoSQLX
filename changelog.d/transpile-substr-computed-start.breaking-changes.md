@@ -1,0 +1,1 @@
+- Transpiling `SUBSTR(s, n)` between engines that read a start below 1 differently now returns an `UnsupportedConstructError` when `n` may be below 1 and `n` or `s` cannot be written twice, such as `SUBSTR(s, f(n))`, and from MySQL, MariaDB, SQLite, ClickHouse, Oracle, Snowflake or BigQuery to SQL Server. To migrate, use a start that is at least 1, for example `GREATEST(n, 1)`.

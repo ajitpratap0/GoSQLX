@@ -23,6 +23,15 @@ Get context-aware suggestions for:
 ### Hover Documentation
 Hover over SQL keywords to see documentation and usage examples.
 
+### Go to Definition, Find References and Rename
+Works for tables, views, table aliases and common table expressions in the open file:
+
+- **Go to Definition**: `F12`
+- **Find All References**: `Shift+F12`
+- **Rename Symbol**: `F2`
+
+Rename checks the new name first and tells you when it is reserved, already used, or would change what a reference means.
+
 ### SQL Analysis
 Analyze query complexity, find potential issues, and get optimization suggestions.
 
@@ -100,7 +109,7 @@ This extension contributes the following settings:
 | `gosqlx.format.indentSize` | `null` | Window | Number of spaces for indentation (1–16). When unset, the editor's tab size applies |
 | `gosqlx.format.uppercaseKeywords` | `true` | Window | Write keywords in uppercase, or in lowercase when `false` |
 | `gosqlx.validation.enable` | `true` | Window | Show syntax and lint diagnostics. Changes apply to open documents immediately. |
-| `gosqlx.lintProfile` | `off` | Window | Choose syntax only (`off`), style rules (`core`, L001–L010) or all rules (`full`, L001–L030). Changes recheck open documents immediately. |
+| `gosqlx.lintProfile` | `off` | Window | Choose syntax only (`off`), style rules (`core`, L001–L010) or all rules (`full`, L001–L030). Changes recheck open documents immediately. The `rules` and `ignore` settings in the workspace's `.gosqlx.yml` apply, and a `-- gosqlx:ignore L016` comment silences a finding. |
 | `gosqlx.dialect` | `generic` | Resource | SQL dialect for validation and analysis: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 | `gosqlx.timeouts.startup` | `10000` | Window | Language server startup timeout (ms) |
 | `gosqlx.timeouts.validation` | `5000` | Window | Executable validation timeout (ms) |

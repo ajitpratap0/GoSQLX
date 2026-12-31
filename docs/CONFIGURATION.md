@@ -22,7 +22,7 @@ gosqlx config show
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 100
 
 validate:
   dialect: postgresql
@@ -36,6 +36,14 @@ analyze:
   security: true
   performance: true
   complexity: true
+
+rules:
+  L005:
+    params:
+      max_length: 120
+
+ignore:
+  - "migrations/*.sql"
 ```
 
 ---
@@ -48,7 +56,7 @@ analyze:
 format:
   indent: <int>                 # Indentation size (0-8)
   uppercase_keywords: <bool>    # Convert keywords to uppercase
-  max_line_length: <int>        # Maximum line length (0-500)
+  max_line_length: <int>        # Break longer lines (0-500, 0 = no limit)
   compact: <bool>               # Use compact formatting
 
 validate:
@@ -68,6 +76,15 @@ analyze:
   performance: <bool>           # Enable performance analysis
   complexity: <bool>            # Enable complexity analysis
   all: <bool>                   # Enable all analysis features
+
+rules:                          # Lint settings per rule, L001 to L030
+  <rule ID>:
+    enabled: <bool>             # Add the rule to the profile, or remove it
+    severity: <string>          # error, warning or info
+    params: <map>               # Settings of the rule, such as max_length for L005
+
+ignore: <list of globs>         # Files that are not linted
+default_severity: <string>      # Severity of the rules that do not set one
 ```
 
 ---
@@ -92,7 +109,7 @@ GoSQLX searches for configuration files in this order:
 |--------|---------|------|-------|
 | `format.indent` | `2` | int | 0-8 |
 | `format.uppercase_keywords` | `true` | bool | - |
-| `format.max_line_length` | `80` | int | 0-500 |
+| `format.max_line_length` | `0` | int | 0-500 |
 | `format.compact` | `false` | bool | - |
 
 ### Validation Configuration
@@ -116,10 +133,10 @@ GoSQLX searches for configuration files in this order:
 
 | Option | Default | Type | Purpose |
 |--------|---------|------|---------|
-| `analyze.security` | `true` | bool | SQL injection detection |
-| `analyze.performance` | `true` | bool | Optimization suggestions |
-| `analyze.complexity` | `true` | bool | Complexity metrics |
-| `analyze.all` | `false` | bool | Enable all features |
+| `analyze.security` | `true` | bool | Show the security part |
+| `analyze.performance` | `true` | bool | Show the performance part |
+| `analyze.complexity` | `true` | bool | Show the complexity metrics |
+| `analyze.all` | `false` | bool | Show every part, also those set to `false` |
 
 ---
 
@@ -152,10 +169,11 @@ format:
 
 #### `format.max_line_length`
 
-Maximum line length before wrapping.
+Break lines longer than this after a comma or before `AND` / `OR`. A line with
+no such place stays long. The CLI in v1.20.0 and earlier ignores this setting.
 
-- **Range**: 0-500 (0 = unlimited)
-- **Default**: 80
+- **Range**: 0-500 (0 = no limit)
+- **Default**: 0
 
 ```yaml
 format:
@@ -238,6 +256,21 @@ Enable verbose output.
 ```yaml
 output:
   verbose: true
+```
+
+### Lint Options
+
+`rules`, `ignore` and `default_severity` apply to `gosqlx lint`, `gosqlx action` and the editors. [Linting Rules](LINTING_RULES.md#configuration) describes them and lists the parameters of each rule.
+
+```yaml
+rules:
+  L007:
+    params:
+      case: lower
+  L011:
+    enabled: true     # check DELETE without WHERE in the core profile too
+ignore:
+  - "vendor/**"
 ```
 
 ### Analyze Options
@@ -382,6 +415,10 @@ analyze:
 ### Dialect Validation
 
 Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
+
+### Lint Validation
+
+A severity must be `error`, `warning` or `info`, and a rule ID one of `L001` to `L030`. Other values have no effect and are warnings, as is an unknown parameter. A parameter value the rule cannot use is an error, for example "rules.L005.params: max_length must be a whole number of at least 1, got wide".
 
 ### Output Format Validation
 

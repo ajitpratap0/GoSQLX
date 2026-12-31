@@ -60,6 +60,8 @@ import (
 //   - textDocument/didSave: Document saved to disk
 //
 // Code Intelligence:
+//   - textDocument/definition and textDocument/references: Local SQL symbols
+//   - textDocument/prepareRename and textDocument/rename: Single-file rename
 //   - textDocument/hover: Show keyword documentation (60+ SQL keywords)
 //   - textDocument/completion: Auto-complete keywords and snippets (100+ items)
 //   - textDocument/formatting: Format SQL with intelligent indentation
@@ -161,11 +163,15 @@ type Handler struct {
 //
 // Returns a fully initialized Handler ready to process LSP requests.
 func NewHandler(server *Server) *Handler {
+	files := &lintConfigFiles{warn: func(message string) {
+		server.Logger().Print(message)
+		server.SendNotification("window/showMessage", ShowMessageParams{Type: MessageWarning, Message: message})
+	}}
 	return &Handler{
 		server:         server,
 		keywords:       keywords.New(keywords.DialectGeneric, true),
 		debounceTimers: make(map[string]*time.Timer),
-		settings:       diagnosticSettings{dialect: keywords.DialectGeneric, profile: "off"},
+		settings:       diagnosticSettings{dialect: keywords.DialectGeneric, profile: "off", files: files},
 	}
 }
 
@@ -178,6 +184,8 @@ func (h *Handler) HandleRequest(method string, params json.RawMessage) (any, err
 		return h.handleInitialize(params)
 	case "shutdown":
 		return h.handleShutdown()
+	case "textDocument/definition", "textDocument/references", "textDocument/prepareRename", "textDocument/rename":
+		return h.navigation(method, params)
 	case "textDocument/hover":
 		return h.handleHover(params)
 	case "textDocument/completion":
@@ -218,6 +226,8 @@ func (h *Handler) HandleNotification(method string, params json.RawMessage) {
 		h.handleDidSave(params)
 	case "workspace/didChangeConfiguration":
 		h.handleDidChangeConfiguration(params)
+	case "workspace/didChangeWatchedFiles":
+		h.handleDidChangeWatchedFiles(params)
 	}
 }
 
@@ -229,6 +239,7 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	}
 
 	h.server.Logger().Printf("Initialize request from client, rootURI: %s", initParams.RootURI)
+	h.settings.files.setFolders(&initParams)
 	initDialect, dialectErr := dialectFromInitOptions(initParams.InitializationOptions)
 	h.setDialect(initDialect)
 	h.configure("", initParams.InitializationOptions)
@@ -239,6 +250,10 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	}
 
 	posEnc := h.negotiatePositionEncoding(initParams.Capabilities.General.PositionEncodings)
+	var renameProvider any = true
+	if initParams.Capabilities.TextDocument.Rename.PrepareSupport {
+		renameProvider = RenameOptions{PrepareProvider: true}
+	}
 
 	return &InitializeResult{
 		Capabilities: ServerCapabilities{
@@ -254,7 +269,8 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 				TriggerCharacters: []string{" ", ".", "("},
 				ResolveProvider:   false,
 			},
-			HoverProvider:              true,
+			HoverProvider:      true,
+			DefinitionProvider: true, ReferencesProvider: true, RenameProvider: renameProvider,
 			DocumentFormattingProvider: true,
 			DocumentSymbolProvider:     true,
 			SignatureHelpProvider: &SignatureHelpOptions{

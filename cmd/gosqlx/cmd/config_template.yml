@@ -12,9 +12,9 @@ format:
   # Default: true
   uppercase_keywords: true
 
-  # Maximum line length for formatted SQL (0-500, 0 = unlimited)
-  # Default: 80
-  max_line_length: 80
+  # Break longer lines after a comma or before AND/OR (0-500, 0 = no limit)
+  # Default: 0
+  max_line_length: 0
 
   # Use compact formatting with minimal whitespace
   # Default: false
@@ -74,6 +74,26 @@ analyze:
   # Enable all analysis features
   # Default: false
   all: false
+
+# Lint settings - used by lint, action and the editors
+# (docs/LINTING_RULES.md lists the rules and their parameters)
+#
+# rules:
+#   L005:
+#     params:
+#       max_length: 120
+#   L007:
+#     enabled: false
+#   L016:
+#     enabled: true      # adds a rule to the core profile (L001-L010)
+#     severity: error    # error, warning, info
+#
+# Files that are not linted:
+# ignore:
+#   - "migrations/*.sql"
+#
+# Severity of the rules that do not set one:
+# default_severity: warning
 
 # Configuration Precedence:
 # 1. CLI flags (highest priority)

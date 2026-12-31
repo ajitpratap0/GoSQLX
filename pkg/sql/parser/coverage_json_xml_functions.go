@@ -385,15 +385,15 @@ func (p *Parser) jsonActionAllowed(name string, b *ast.JSONBehavior) bool {
 
 func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expression, error) {
 	if entry, ok := arg.(*ast.JSONObjectEntry); ok {
+		if p.wordAt(2) != "ENCODING" && p.takeWords("FORMAT", "JSON") {
+			entry.FormatJSON = true
+			return entry, nil
+		}
 		format, err := p.parseJSONFormat(entry.Value)
 		if err != nil {
 			return nil, err
 		}
-		if format.Encoding == "" {
-			entry.FormatJSON = true
-		} else {
-			entry.Value = format
-		}
+		entry.Value = format
 		return entry, nil
 	}
 	value, err := p.parseJSONFormat(arg)

@@ -56,7 +56,7 @@ func (p *Parser) jsonXMLForm(name string) specialForm {
 	case 't':
 		if p.dialectTyped == dialect.Oracle && name[2] == '_' {
 			switch strings.ToUpper(name) {
-			case "TO_NUMBER", "TO_DATE", "TO_TIMESTAMP", "TO_TIMESTAMP_TZ", "TO_BINARY_FLOAT", "TO_BINARY_DOUBLE":
+			case "TO_NUMBER", "TO_DATE", "TO_TIMESTAMP", "TO_TIMESTAMP_TZ", "TO_BINARY_FLOAT", "TO_BINARY_DOUBLE", "TO_DSINTERVAL", "TO_YMINTERVAL":
 				return formOracleConversion
 			}
 		}
@@ -224,7 +224,7 @@ func (p *Parser) oracleConversion(form specialForm) ([]ast.Expression, error) {
 		if !p.matchType(models.TokenTypeAs) {
 			return nil, p.expectedError("AS type in VALIDATE_CONVERSION")
 		}
-		typ, err := p.parseDataType()
+		typ, err := p.oracleConversionType()
 		if err != nil {
 			return nil, err
 		}
@@ -256,4 +256,30 @@ func (p *Parser) postgresXMLPredicate() string {
 		return "DOCUMENT"
 	}
 	return p.postgresNormalized()
+}
+
+// The interval qualifiers belong to the target type. They are also
+// accepted by VALIDATE_CONVERSION without a format model.
+func (p *Parser) oracleConversionType() (string, error) {
+	if p.isWord("INTERVAL") {
+		typ, err := p.parseColumnType()
+		if err != nil {
+			return "", err
+		}
+		switch strings.ToUpper(typ) {
+		case "INTERVAL DAY TO SECOND", "INTERVAL YEAR TO MONTH":
+			return typ, nil
+		}
+		return "", p.expectedError("INTERVAL DAY TO SECOND or INTERVAL YEAR TO MONTH")
+	}
+	typ, err := p.parseDataType()
+	if err != nil {
+		return "", err
+	}
+	base, _, _ := strings.Cut(typ, "(")
+	switch strings.ToUpper(base) {
+	case "NUMBER", "BINARY_FLOAT", "BINARY_DOUBLE", "DATE", "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH LOCAL TIME ZONE":
+		return typ, nil
+	}
+	return "", p.expectedError("VALIDATE_CONVERSION target type")
 }

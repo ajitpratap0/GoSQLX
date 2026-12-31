@@ -39,6 +39,7 @@ func TestJSONXMLRefusals(t *testing.T) {
 		{dPostgres, `SELECT json_exists(js, '$' PASSING a AS x)`, "PASSING"},
 		{dPostgres, `SELECT json_array(SELECT a FROM t)`, "JSON_ARRAY"},
 		{dPostgres, `SELECT json_scalar(1)`, "JSON_SCALAR"},
+		{dPostgres, `SELECT JSON_OBJECT('x': x FORMAT JSON ENCODING UTF8) FROM t`, "FORMAT JSON"},
 		{dPostgres, `SELECT json_object('k': a FORMAT JSON)`, "FORMAT JSON"},
 		{dOracle, `SELECT JSON_ARRAY(a FORMAT JSON,b)`, "JSON_ARRAY"},
 		{dSQLServer, `SELECT * FROM OPENJSON(@j) WITH (a nvarchar(50) COLLATE Latin1_General_BIN2 '$.a')`, "OPENJSON"},

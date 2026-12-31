@@ -158,3 +158,11 @@ func (c *JSONTableColumn) writeSQL(b *bytes.Buffer) {
 	}
 	c.Handlers.writeSQL(b)
 }
+
+func (f *FunctionCall) hasJSONTable() bool {
+	if len(f.Arguments) == 0 {
+		return false
+	}
+	arg, ok := f.Arguments[len(f.Arguments)-1].(*ClauseArgument)
+	return ok && arg != nil && arg.Table != nil
+}

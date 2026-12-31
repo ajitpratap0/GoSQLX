@@ -288,7 +288,10 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
-	found := t.AliasAS
+	// An explicit AS on JSON_TABLE is part of the row source spelling
+	// we retain when preparing a tree for the formatter.
+	keepAlias := t.AliasAS && t.TableFunc != nil && t.TableFunc.hasJSONTable()
+	found := t.AliasAS && !keepAlias
 	if st := t.ForSystemTime; st != nil && st.AfterAlias {
 		found = true
 		if reset {
@@ -301,7 +304,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 			m.ValuesBare, m.HintsNoWith = false, false
 		}
 	}
-	if reset {
+	if reset && !keepAlias {
 		t.AliasAS = false
 	}
 	return found

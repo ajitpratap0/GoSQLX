@@ -1092,7 +1092,7 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 	}
 	name := strings.ToUpper(f.Name)
 	switch name {
-	case "XMLROOT", "XMLPI", "XMLSERIALIZE", "XMLPARSE", "VALIDATE_CONVERSION", "TO_NUMBER", "TO_DATE", "TO_TIMESTAMP", "TO_TIMESTAMP_TZ", "TO_BINARY_FLOAT", "TO_BINARY_DOUBLE":
+	case "XMLROOT", "XMLPI", "XMLSERIALIZE", "XMLPARSE", "VALIDATE_CONVERSION", "TO_NUMBER", "TO_DATE", "TO_TIMESTAMP", "TO_TIMESTAMP_TZ", "TO_BINARY_FLOAT", "TO_BINARY_DOUBLE", "TO_DSINTERVAL", "TO_YMINTERVAL":
 		for _, a := range f.Arguments {
 			if k, ok := a.(*ast.KeywordArgument); ok {
 				if strings.HasPrefix(name, "TO_") {
@@ -1117,6 +1117,9 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 				return name + " PASSING"
 			}
 			if len(x.Tail) > 0 {
+				if b, ok := x.Tail[0].(*ast.JSONBehavior); ok {
+					return name + " " + b.Action + " ON " + b.Target
+				}
 				return name + " " + x.Tail[0].TokenLiteral()
 			}
 		}
@@ -1125,7 +1128,7 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 			case *ast.JSONFormat:
 				return name + " FORMAT JSON"
 			case *ast.JSONObjectEntry:
-				if arg.FormatJSON {
+				if _, encoded := arg.Value.(*ast.JSONFormat); arg.FormatJSON || encoded {
 					return name + " FORMAT JSON"
 				}
 			case *ast.SubqueryExpression:

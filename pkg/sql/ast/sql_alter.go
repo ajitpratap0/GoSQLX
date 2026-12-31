@@ -308,6 +308,14 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 	}
 	switch op.Type {
+	case RedshiftAlterDistStyle, RedshiftAlterDistKey, RedshiftAlterSortKey:
+		w.writeRedshiftLayout(op)
+	case DropExternalPartition:
+		w.kwStr("DROP ")
+		if op.IfExists {
+			w.kwStr("IF EXISTS ")
+		}
+		w.externalPartitionValues(op.PartitionValues)
 	case AddExternalPartition:
 		w.kwStr("ADD ")
 		if op.IfNotExists {
@@ -773,6 +781,12 @@ func alterClusterText(c string) string {
 }
 
 func (w alterWriter) externalPartition(values []Expression, location string) {
+	w.externalPartitionValues(values)
+	w.kwStr(" LOCATION ")
+	w.str("'" + strings.ReplaceAll(location, "'", "''") + "'")
+}
+
+func (w alterWriter) externalPartitionValues(values []Expression) {
 	w.kwStr("PARTITION (")
 	for i, e := range values {
 		if i > 0 {
@@ -780,6 +794,5 @@ func (w alterWriter) externalPartition(values []Expression, location string) {
 		}
 		w.expr(e)
 	}
-	w.kwStr(") LOCATION ")
-	w.str("'" + strings.ReplaceAll(location, "'", "''") + "'")
+	w.str(")")
 }

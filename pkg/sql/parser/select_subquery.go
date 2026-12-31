@@ -191,7 +191,8 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef) ||
+				tableRef.Modifiers != nil && tableRef.Modifiers.UnpivotObject)
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()

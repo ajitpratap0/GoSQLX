@@ -43,6 +43,9 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 		switch {
 		case x == nil:
 		case x.Bare:
+			if r.to == "redshift" && redshiftSubscriptedField(x) {
+				return nil
+			}
 			form, targets = "member access on a call result", " "
 		case x.IsCall:
 			// (subquery).value(..) keeps its existing handling.

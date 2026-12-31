@@ -1141,3 +1141,26 @@ func bigQueryWarehouseSyntax(n ast.Node) string {
 	}
 	return ""
 }
+
+func redshiftWarehouseSyntax(n ast.Node) string {
+	switch x := n.(type) {
+	case *ast.AlterTableOperation:
+		switch x.Type {
+		case ast.RedshiftAlterDistStyle:
+			return "Redshift ALTER DISTSTYLE"
+		case ast.RedshiftAlterDistKey:
+			return "Redshift ALTER DISTKEY"
+		case ast.RedshiftAlterSortKey:
+			return "Redshift ALTER SORTKEY"
+		case ast.DropExternalPartition:
+			return "Redshift DROP PARTITION (values)"
+		}
+	case *ast.RedshiftUnpivotSource:
+		return "Redshift UNPIVOT SUPER path"
+	case *ast.RedshiftCreateModelStatement:
+		return "Redshift CREATE MODEL"
+	case *ast.RedshiftIAMGrantStatement:
+		return "Redshift " + x.TokenLiteral() + " IAM_ROLE"
+	}
+	return ""
+}

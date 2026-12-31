@@ -48,6 +48,10 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		switch from {
 		case dSQLite:
 			return containsFold(sql, "conflict") && (containsFold(sql, "asc") || containsFold(sql, "desc"))
+		case dRedshift:
+			return containsFold(sql, "unpivot") || containsFold(sql, "iam") && containsFold(sql, "role") ||
+				containsFold(sql, "alter") && (containsFold(sql, "diststyle") || containsFold(sql, "distkey") ||
+					containsFold(sql, "sortkey") || containsFold(sql, "partition"))
 		case keywords.DialectDuckDB:
 			return containsFold(sql, "with") && containsFold(sql, "view") ||
 				containsFold(sql, "all") && containsFold(sql, "order")
@@ -186,6 +190,8 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		name = sqliteConflictSyntax(n)
 	case keywords.DialectDuckDB:
 		name = duckDBWarehouseSyntax(n)
+	case dRedshift:
+		name = redshiftWarehouseSyntax(n)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

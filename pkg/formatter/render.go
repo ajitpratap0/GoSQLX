@@ -264,6 +264,10 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderSetOperation(v, opts)
 	case *ast.RedshiftPolicyStatement:
 		return renderStyled(v, opts)
+	case *ast.RedshiftCreateModelStatement:
+		return renderStyled(v, opts)
+	case *ast.RedshiftIAMGrantStatement:
+		return renderStyled(v, opts)
 	case *ast.DatashareStatement:
 		return renderStyled(v, opts)
 	case *ast.CreateGroupStatement:
@@ -1644,9 +1648,14 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(tableSubqueryForDialect(d.Pipe, f))
 		sb.WriteString(")")
 	} else if d.Query != nil {
-		sb.WriteString("(")
-		sb.WriteString(tableSubqueryForDialect(d.Query, f))
-		sb.WriteString(")")
+		if source, ok := d.Query.(*ast.RedshiftUnpivotSource); ok {
+			sb.WriteString(f.kw("UNPIVOT "))
+			sb.WriteString(f.exprSQL(source.Path))
+		} else {
+			sb.WriteString("(")
+			sb.WriteString(tableSubqueryForDialect(d.Query, f))
+			sb.WriteString(")")
+		}
 	} else if d.File {
 		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
 	} else {

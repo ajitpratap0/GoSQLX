@@ -2684,9 +2684,13 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		d.Pipe.writeSQL(buf)
 		buf.WriteByte(')')
 	} else if d.Query != nil {
-		buf.WriteByte('(')
-		writeStmt(buf, d.Query)
-		buf.WriteByte(')')
+		if source, ok := d.Query.(*RedshiftUnpivotSource); ok {
+			source.writeSQL(buf)
+		} else {
+			buf.WriteByte('(')
+			writeStmt(buf, d.Query)
+			buf.WriteByte(')')
+		}
 	} else if d.File {
 		writeStringLiteral(buf, t.Name)
 	} else {

@@ -47,6 +47,9 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.isUnquotedWord("MODEL") && p.isRedshiftModelForm() {
+		return nil, p.expectedError("the Redshift dialect for CREATE MODEL with IAM_ROLE")
+	}
 	if p.duckDB() {
 		if kind := p.duckDBObjectKind(); kind != "" {
 			return p.parseVerbatimFrom(createIdx, "CREATE "+kind)

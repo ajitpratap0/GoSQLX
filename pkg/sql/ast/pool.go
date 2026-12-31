@@ -742,6 +742,16 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseSetOperationOperands(s, mode)
 	case *Values:
 		releaseValues(s, mode)
+	case *RedshiftUnpivotSource:
+		releaseExpression(s.Path, mode)
+		s.Path = nil
+	case *RedshiftCreateModelStatement:
+		s.release(mode)
+	case *RedshiftIAMGrantStatement:
+		for _, role := range s.Roles {
+			releaseExpression(role, mode)
+		}
+		s.Roles = nil
 	case *RedshiftPolicyStatement:
 		releaseExpression(s.Using, mode)
 		s.Using = nil
@@ -1067,6 +1077,10 @@ func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
 	if op.Type == SetDefaultCollate {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
+	}
+	if op.RedshiftLayout != nil {
+		op.RedshiftLayout.release(mode)
+		op.RedshiftLayout = nil
 	}
 	releaseAlterPartitionFields(op, mode)
 }

@@ -166,7 +166,8 @@ type AlterTableOperation struct {
 	MorePartitions   []ExternalPartition
 	Conjunction      string // Redshift RLS conjunction type (AND or OR)
 	ForDatashares    bool
-	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
+	Encoding         string // Redshift ALTER COLUMN ... ENCODE
+	RedshiftLayout   *RedshiftLayoutChange
 	PartitionValues  []Expression // Redshift external table partition assignments
 	Location         string       // LOCATION of an external partition
 	Type             AlterTableOpType
@@ -358,6 +359,10 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	DropExternalPartition
+	RedshiftAlterDistStyle
+	RedshiftAlterDistKey
+	RedshiftAlterSortKey
 )
 
 // RoleOption represents an option in ROLE statement

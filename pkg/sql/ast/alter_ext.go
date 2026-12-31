@@ -65,5 +65,8 @@ func (a *AlterTableOperation) extChildren() []Node {
 			children = append(children, v)
 		}
 	}
+	if a.RedshiftLayout != nil {
+		children = append(children, a.RedshiftLayout.Children()...)
+	}
 	return children
 }

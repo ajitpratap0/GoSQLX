@@ -111,6 +111,9 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if (word == "ALTER" || word == "DROP") && p.IsRedshift() && p.redshiftWarehouseAlterStart(word) {
+		return p.parseRedshiftWarehouseAlter(op, word)
+	}
 	if p.redshiftActionStart(word) {
 		if !p.IsRedshift() {
 			return nil, p.expectedError("Redshift table action")

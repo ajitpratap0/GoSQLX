@@ -38,6 +38,7 @@
   - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **Automatic lint fixes**: `gosqlx lint --auto-fix` now also aligns columns (L006) and moves commas (L008), and with `--profile full` it rewrites `OR` chains as `IN` (L021). To keep one of them as it was, set `enabled: false` for the rule.
 - [ ] **Lint settings**: `gosqlx lint`, `gosqlx action` and the editors now apply `rules`, `ignore` and `default_severity` from `.gosqlx.yml`, which v1.20.0 ignored with a warning. Check that these settings say what you want.
   - A parameter value the rule cannot use, such as `max_length: wide`, is an error.
   - In `pkg/linter/config`, `params` take effect, and an unknown key is in `Config.Warnings` instead of an error from `Load`.

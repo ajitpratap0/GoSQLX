@@ -60,7 +60,7 @@ GoSQLX also has rules for risky statements, such as [L011](../LINTING_RULES.md#l
 Two differences matter when you plan the move:
 
 - **Which rules run:** `gosqlx lint` runs the style rules L001 to L010. Add `--profile full` to run all 30.
-- **Which rules can fix:** L001, L002, L003, L007 and L010 can change the file. `gosqlx format` takes care of most other layout.
+- **Which rules can fix:** L001, L002, L003, L006, L007, L008 and L010 can change the file, L021 too with `--profile full`, and L009 inserts `AS` when you set `as: explicit`. `gosqlx format` takes care of most other layout.
 
 ## Configuration
 

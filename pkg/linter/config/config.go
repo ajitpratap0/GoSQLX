@@ -89,7 +89,8 @@ var ErrNotFound = errors.New("gosqlx: no .gosqlx.yml found")
 // A rule entry may set Enabled, override Severity (error | warning | info), and
 // supply rule-specific Params. Rules that take params implement
 // linter.Configurable: L003 max_consecutive, L004 max_depth and indent_size,
-// L005 max_length, L007 case (upper | lower) and L008 style (trailing | leading).
+// L005 max_length, L007 case (upper | lower), L008 style (trailing | leading) and L009 as
+// (any | explicit).
 type RuleConfig struct {
 	// Enabled is an optional pointer so the zero value ("not set") differs
 	// from an explicit `enabled: false`. An explicit true also adds the rule to

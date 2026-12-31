@@ -47,9 +47,9 @@
 //   - L010: Redundant Whitespace - removes multiple consecutive spaces (auto-fix)
 //
 // Style Rules:
-//   - L006: Column Alignment - checks SELECT column alignment (no auto-fix)
-//   - L008: Comma Placement - enforces trailing/leading comma style (no auto-fix)
-//   - L009: Aliasing Consistency - checks consistent table alias usage (no auto-fix)
+//   - L006: Column Alignment - checks SELECT column alignment (auto-fix)
+//   - L008: Comma Placement - enforces trailing/leading comma style (auto-fix)
+//   - L009: Aliasing Consistency - checks consistent table alias usage (auto-fix of missing AS)
 //
 // Keyword Rules:
 //   - L007: Keyword Case - enforces uppercase/lowercase keywords (auto-fix)
@@ -105,7 +105,8 @@
 //
 // # Auto-Fix Support
 //
-// Five rules support automatic fixing (L001, L002, L003, L007, L010):
+// Nine rules support automatic fixing (L001, L002, L003, L006, L007, L008, L009,
+// L010, L021). They set Violation.CanAutoFix on the findings they can fix:
 //
 //	sql := "select  *  from  users"  // Multiple spaces, lowercase keywords
 //

@@ -45,10 +45,10 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L003](#l003-consecutive-blank-lines) | Consecutive Blank Lines | Warning | Yes | Enabled |
 | [L004](#l004-indentation-depth) | Indentation Depth | Warning | No | Enabled |
 | [L005](#l005-long-lines) | Long Lines | Info | No | Enabled |
-| [L006](#l006-column-alignment) | Column Alignment | Info | No | Enabled |
+| [L006](#l006-column-alignment) | Column Alignment | Info | Yes | Enabled |
 | [L007](#l007-keyword-case-consistency) | Keyword Case Consistency | Warning | Yes | Enabled |
-| [L008](#l008-comma-placement) | Comma Placement | Info | No | Enabled |
-| [L009](#l009-aliasing-consistency) | Aliasing Consistency | Warning | No | Enabled |
+| [L008](#l008-comma-placement) | Comma Placement | Info | Yes | Enabled |
+| [L009](#l009-aliasing-consistency) | Aliasing Consistency | Warning | [Optional](#l009-aliasing-consistency) | Enabled |
 | [L010](#l010-redundant-whitespace) | Redundant Whitespace | Info | Yes | Enabled |
 | [L011](#l011-delete-without-where) | Delete Without WHERE | Error | No | Enabled |
 | [L012](#l012-update-without-where) | Update Without WHERE | Error | No | Enabled |
@@ -60,7 +60,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L018](#l018-leading-wildcard-like) | Leading Wildcard LIKE | Warning | No | Enabled |
 | [L019](#l019-not-in-with-null-risk) | NOT IN With NULL Risk | Warning | No | Enabled |
 | [L020](#l020-correlated-subquery-in-select) | Correlated Subquery in SELECT | Warning | No | Enabled |
-| [L021](#l021-or-instead-of-in) | OR Instead of IN | Warning | No | Enabled |
+| [L021](#l021-or-instead-of-in) | OR Instead of IN | Warning | Yes | Enabled |
 | [L022](#l022-function-on-indexed-column) | Function on Indexed Column | Warning | No | Enabled |
 | [L023](#l023-implicit-cross-join) | Implicit Cross Join | Warning | No | Enabled |
 | [L024](#l024-table-alias-required) | Table Alias Required | Warning | No | Enabled |
@@ -71,7 +71,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L029](#l029-subquery-can-be-join) | Subquery Can Be JOIN | Warning | No | Enabled |
 | [L030](#l030-distinct-on-many-columns) | Distinct on Many Columns | Warning | No | Enabled |
 
-Severity and auto-fix values are the defaults declared by each rule. The [`rules` settings](#configuration) of `.gosqlx.yml` change the severity, enable or disable a rule, and set its parameters. A [comment](#ignore-comments) silences single findings.
+Severity and auto-fix values are the defaults declared by each rule. Some findings of a fixable rule are only reported, when no single correction is safe; each rule below says when. The [`rules` settings](#configuration) of `.gosqlx.yml` change the severity, enable or disable a rule, and set its parameters. A [comment](#ignore-comments) silences single findings.
 
 ---
 
@@ -233,7 +233,7 @@ Ensures columns in SELECT statements are consistently aligned.
 Only the SELECT lists of statements the parser understood are checked. A list ends at its first `FROM`, `INTO`, `WHERE`, ... or `;` token, and only a column that starts its own line outside parentheses counts. A `SELECT` inside a PL/SQL or PL/pgSQL body, a `$$` body or any other verbatim or procedural text is not a column list and is skipped. SQL that does not parse falls back to a line-based scan.
 
 **Severity**: Info
-**Auto-Fix**: No
+**Auto-Fix**: Yes. A misaligned column gets the indentation most columns of the list have. The finding is only reported when the line continues an expression, such as a `CASE` branch, when the first column makes another indentation just as common, and for SQL that does not parse
 
 #### Example
 
@@ -260,7 +260,7 @@ When comparing indentation, a tab counts as 4 spaces, so a tab-indented column a
 Enforces consistent comma placement (trailing or leading style).
 
 **Severity**: Info
-**Auto-Fix**: No
+**Auto-Fix**: Yes. The comma moves across the line break, past any comments, which stay where they are
 **Default**: Trailing commas
 
 #### Trailing Style (Default)
@@ -292,7 +292,7 @@ Ensures consistent use of table and column aliases.
 A table function such as `UNNEST(arr)` or `generate_series(...)` without an alias names no table, so it never makes the aliasing inconsistent.
 
 **Severity**: Warning
-**Auto-Fix**: No
+**Auto-Fix**: Only for the `AS` check of `as: explicit`. Mixed aliasing is reported, not changed
 
 #### Example
 
@@ -311,6 +311,27 @@ SELECT
 FROM users u
 JOIN orders o ON u.id = o.user_id;
 ```
+
+#### Explicit AS
+
+Set `as: explicit` in the [configuration](#configuration) to also require `AS` before every table and column alias. `--auto-fix` inserts it.
+
+```yaml
+rules:
+  L009:
+    params:
+      as: explicit
+```
+
+```sql
+-- VIOLATION with as: explicit
+SELECT u.id user_id FROM users u;
+
+-- FIXED
+SELECT u.id AS user_id FROM users AS u;
+```
+
+Oracle does not allow `AS` before a table alias, so only column aliases are checked there. SQL that does not parse is not checked for `AS`.
 
 ---
 
@@ -526,7 +547,7 @@ GROUP BY u.id;
 Several equality conditions on the same column joined with `OR` should use `IN`. A chain is reported once, however long it is.
 
 **Severity**: Warning
-**Auto-Fix**: No
+**Auto-Fix**: Yes, when every value is a whole number, or every value is a string. The finding is only reported for other values (decimals, `NULL`, parameters, columns, mixed types), when a comment sits inside the chain, and in ClickHouse, where `IN` can treat `NULL` differently. Oracle chains of more than 1000 values are only reported too
 
 ```sql
 -- VIOLATION
@@ -715,6 +736,9 @@ gosqlx lint --auto-fix query.sql
 
 # Auto-fix directory
 gosqlx lint --auto-fix -r ./queries/
+
+# Also rewrite OR chains as IN (L021 is in the full profile)
+gosqlx lint --auto-fix --profile full query.sql
 ```
 
 ### Options
@@ -783,6 +807,7 @@ These rules take parameters:
 | L005 | `max_length` | Bytes per line, 1 or more | `100` |
 | L007 | `case` | `upper` or `lower` | `upper` |
 | L008 | `style` | `trailing` or `leading` | `trailing` |
+| L009 | `as` | `any`, or `explicit` to require `AS` before aliases | `any` |
 
 An unknown rule ID, parameter, severity or key is a warning and has no effect, so a file can name rules of newer releases. A parameter value the rule cannot use, such as `max_length: wide`, is an error.
 

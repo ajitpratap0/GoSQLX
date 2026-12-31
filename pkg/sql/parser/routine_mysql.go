@@ -591,7 +591,14 @@ func (r *routineParser) mysqlOperands(s *ast.ProcedureStatement) bool {
 
 func (r *routineParser) mysqlAssignments(s *ast.ProcedureStatement) bool {
 	for {
-		if !r.matchType(models.TokenTypePlaceholder) {
+		if r.wordAt(0) == "NEW" && r.tokenAt(1).Token.Type == models.TokenTypePeriod {
+			// A column of the trigger's table; other targets are variables.
+			target, err := r.parseAssignmentTarget()
+			if err != nil {
+				return false
+			}
+			s.Exprs = append(s.Exprs, target)
+		} else if !r.matchType(models.TokenTypePlaceholder) {
 			if _, ok := r.decodeObjectName(); !ok {
 				return false
 			}

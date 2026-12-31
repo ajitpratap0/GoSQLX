@@ -76,6 +76,10 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		}
 	}
 
+	if (p.isType(models.TokenTypeEOF) || p.isType(models.TokenTypeSemicolon)) && p.dialectTyped.IsMySQLFamily() {
+		return stmt, nil
+	}
+	noComma := false
 	for {
 		opPos, opStart := p.currentLocation(), p.currentPos
 		var op *ast.AlterTableOperation
@@ -87,15 +91,18 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		if err != nil {
 			return nil, err
 		}
-		op.Pos = opPos
+		op.Pos, op.NoComma = opPos, noComma
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
 			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
 		}
 		stmt.Operations = append(stmt.Operations, op)
-		if !p.isType(models.TokenTypeComma) {
+		if p.matchType(models.TokenTypeComma) {
+			noComma = false
+		} else if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBAlterContinues(op) {
+			noComma = true
+		} else {
 			break
 		}
-		p.advance()
 	}
 	stmt.Operation = stmt.Operations[0]
 	// The statement ends at ';', EOF, or (as for every other statement, and
@@ -215,6 +222,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 			return p.parseAlterMutation(op, ast.DeleteMutation)
 		}
 	}
+	if name := p.mysqlMariaDBAlterStatsName(); name != "" {
+		return p.mysqlMariaDBAlterStats(op, name)
+	}
 	if word != "" && p.alterGenericAllowed("", word) {
 		return p.parseAlterGeneric(op, "")
 	}
@@ -331,6 +341,9 @@ func (p *Parser) parseAlterAddColumns(op *ast.AlterTableOperation, withIfNotExis
 // comma-separated list that follows ADD without repeating it.
 func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
+		if op.Type == ast.AddColumn && p.dialectTyped.IsMySQLFamily() {
+			return p.mysqlMariaDBAlterAddElements(op)
+		}
 		p.advance()
 		for {
 			def, err := p.parseColumnDef()
@@ -442,7 +455,7 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 		if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
 			c, err = p.parseDefaultForConstraint()
 		} else {
-			c, err = p.parseTableConstraintMode(false)
+			c, err = p.parseTableConstraintMode(p.dialectTyped.IsMySQLFamily())
 		}
 		if err != nil {
 			return nil, err
@@ -705,6 +718,8 @@ func (p *Parser) parseAlterDropNames(op *ast.AlterTableOperation, what string, s
 func (p *Parser) parseAlterRename(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
 	word := p.utilityWord(p.currentPos)
 	switch {
+	case p.isType(models.TokenTypeEq) && p.dialectTyped.IsMySQLFamily():
+		return p.mysqlMariaDBAlterRenameEquals(op)
 	case p.isType(models.TokenTypeTo) || (word == "AS" && p.alterDialect(dialectMySQLFamily)):
 		p.advance()
 		return p.parseAlterRenameTable(op)
@@ -832,6 +847,8 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	w3 := p.utilityWord(p.currentPos + 2)
 	var sub ast.AlterColumnOperation
 	switch {
+	case w1 == "SET" && (w2 == "VISIBLE" || w2 == "INVISIBLE"):
+		return p.mysqlAlterColumnVisibility(op, w2)
 	case w1 == "ENCODE":
 		return p.redshiftEncoding(op)
 	case w1 == "SET" && w2 == "DEFAULT", w1 == "DROP" && w2 == "DEFAULT":

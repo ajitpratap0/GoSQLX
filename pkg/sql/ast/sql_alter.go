@@ -118,7 +118,7 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 		if !ok || op == nil {
 			continue
 		}
-		if !first {
+		if !first && !op.NoComma {
 			w.str(",")
 		}
 		w.str(w.st.sep())
@@ -166,6 +166,10 @@ func (w alterWriter) columnKeyword(verb string, op *AlterTableOperation) string 
 
 // writeColumnDefs renders the column definition(s) of an ADD / MODIFY.
 func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
+	if len(op.AddedConstraints) > 0 {
+		w.writeAddedElements(op)
+		return
+	}
 	defs := op.ColumnDefs
 	if len(defs) == 0 && op.ColumnDef != nil {
 		defs = []*ColumnDef{op.ColumnDef}
@@ -190,6 +194,30 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 		}
 		w.str(op.Period.SQL())
 	}
+}
+
+func (w alterWriter) writeAddedElements(op *AlterTableOperation) {
+	w.str("(")
+	index := 0
+	wrote := false
+	for i := 0; i <= len(op.ColumnDefs); i++ {
+		for index < len(op.AddedConstraints) && (i == len(op.ColumnDefs) || int(op.AddedConstraints[index].BeforeColumn) == i+1) {
+			if wrote {
+				w.str(", ")
+			}
+			writeTableConstraint(w.buf, &op.AddedConstraints[index])
+			index++
+			wrote = true
+		}
+		if i < len(op.ColumnDefs) {
+			if wrote {
+				w.str(", ")
+			}
+			w.str(columnDefSQL(op.ColumnDefs[i]))
+			wrote = true
+		}
+	}
+	w.str(")")
 }
 
 // writeColumnPosition renders FIRST / AFTER column.
@@ -269,6 +297,10 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.str(" ")
 			w.expr(op.Using)
 		}
+	case AlterColumnSetVisible:
+		w.kwStr("SET VISIBLE")
+	case AlterColumnSetInvisible:
+		w.kwStr("SET INVISIBLE")
 	case AlterColumnOther:
 		if op.Keyword == "ENCODE" && isShowWord(op.Encoding) {
 			w.kwStr("ENCODE ")
@@ -324,7 +356,7 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.str(" ")
 			w.kwStr("IF NOT EXISTS")
 		}
-		if op.ColumnDef != nil || len(op.ColumnDefs) > 0 {
+		if op.ColumnDef != nil || len(op.ColumnDefs) > 0 || len(op.AddedConstraints) > 0 {
 			w.str(" ")
 			w.writeColumnDefs(op)
 		}
@@ -419,7 +451,11 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 		w.str(QuoteColumnNameWith(op.IndexName, w.st.nq(op.IndexNameQuote)))
 	case RenameTable:
-		w.kwStr("RENAME TO")
+		if op.RenameEquals {
+			w.kwStr("RENAME =")
+		} else {
+			w.kwStr("RENAME TO")
+		}
 		w.str(" ")
 		w.str(QuoteQualifiedNameDots(op.NewTableName.Name, w.st.nq(op.NewTableName.Quote), op.NewTableName.NameDots()))
 	case RenameColumn:
@@ -472,6 +508,12 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.writeColumnPosition(op)
 	case AlterPartitioning:
 		w.writePartitionAction(op)
+	case SetTableOption:
+		if o := op.TableOption; o != nil {
+			if name := TableOptionNameText(o.Name); name != "" && OptionRenderable(o) {
+				writeTableOption(w.buf, o, w.kw(name), w.st)
+			}
+		}
 	case SetDefaultCollate:
 		w.kwStr("SET DEFAULT COLLATE")
 		w.str(" ")

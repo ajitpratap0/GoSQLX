@@ -206,6 +206,15 @@ type AlterTableOperation struct {
 	// MODIFY (SQL Server ADD a INT, b INT; Oracle ADD (a INT, b INT)); it is
 	// nil for a single column. ColumnDef is its first element.
 	ColumnDefs []*ColumnDef
+	// AddedConstraints are the table constraints and indexes within ADD (...).
+	AddedConstraints []TableConstraint
+	// NoComma records an action appended without a comma (such as REMOVE
+	// PARTITIONING after ADD COLUMN).
+	NoComma bool
+	// RenameEquals preserves ALTER TABLE ... RENAME = name.
+	RenameEquals bool
+	// TableOption is the typed option of a SetTableOption action.
+	TableOption *TableOption
 	// Period is the PERIOD FOR SYSTEM_TIME (start, end) that ends a SQL
 	// Server ADD list (ADD vf ..., vt ..., PERIOD FOR SYSTEM_TIME (vf, vt));
 	// nil when absent.
@@ -307,6 +316,12 @@ func (a AlterTableOperation) Children() []Node {
 	if a.Constraint != nil {
 		children = append(children, a.Constraint)
 	}
+	for i := range a.AddedConstraints {
+		children = append(children, &a.AddedConstraints[i])
+	}
+	if a.TableOption != nil {
+		children = append(children, a.TableOption)
+	}
 	if a.Period != nil {
 		children = append(children, a.Period)
 	}
@@ -358,6 +373,7 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	SetTableOption    // MySQL/MariaDB table option
 )
 
 // RoleOption represents an option in ROLE statement

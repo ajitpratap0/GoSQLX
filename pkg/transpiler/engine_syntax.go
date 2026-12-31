@@ -1077,6 +1077,31 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // target unchanged. It runs before the transpiler rewrites the source tree.
 func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.AlterStatement:
+		if !mysqlFamily(to) && s.Type == ast.AlterTypeTable && s.Operation == nil && len(s.Operations) == 0 {
+			return "ALTER TABLE without an action"
+		}
+	case *ast.AlterTableOperation:
+		if s.AlterColumnOp != nil && to != dMySQL {
+			switch *s.AlterColumnOp {
+			case ast.AlterColumnSetVisible:
+				return "ALTER COLUMN SET VISIBLE"
+			case ast.AlterColumnSetInvisible:
+				return "ALTER COLUMN SET INVISIBLE"
+			}
+		}
+		if !mysqlFamily(to) {
+			switch {
+			case s.NoComma && s.Type == ast.AlterPartitioning:
+				return "ALTER TABLE " + s.Keyword
+			case s.RenameEquals:
+				return "ALTER TABLE RENAME ="
+			case s.Type == ast.SetTableOption && s.TableOption != nil:
+				return "ALTER TABLE " + s.TableOption.Name
+			case len(s.AddedConstraints) > 0:
+				return "ALTER TABLE ADD (columns and constraints)"
+			}
+		}
 	case *ast.TableOption:
 		switch s.Name {
 		case "ENGINE_ATTRIBUTE", "SECONDARY_ENGINE_ATTRIBUTE":

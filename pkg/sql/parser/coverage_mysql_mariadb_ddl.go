@@ -57,6 +57,11 @@ func (p *Parser) mysqlMariaDBColumnMode(c *ast.ColumnConstraint, modes ...string
 }
 
 func (p *Parser) mysqlMariaDBIndexName(c *ast.TableConstraint) {
+	// Keep the SQL Server key modifiers out of the MySQL grammar. They
+	// can still be used as delimited index names.
+	if c.Type == "PRIMARY KEY" && (p.isUnquotedWord("CLUSTERED") || p.isUnquotedWord("NONCLUSTERED")) {
+		return
+	}
 	if p.isWordToken() && !p.isUnquotedWord("USING") {
 		c.IndexName = p.currentToken.Token.Value
 		c.IndexNameQuote = p.currentNameQuote()

@@ -24,6 +24,8 @@ const (
 	// SET STATISTICS n, DROP IDENTITY, ...), kept as AlterTableOperation.Keyword
 	// and AlterTableOperation.Text.
 	AlterColumnOther
+	AlterColumnSetVisible
+	AlterColumnSetInvisible
 )
 
 // extChildren returns the expression children contributed by the extended

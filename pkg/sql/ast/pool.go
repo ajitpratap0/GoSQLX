@@ -1065,6 +1065,21 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	for i := range op.AddedConstraints {
+		releaseTableConstraint(&op.AddedConstraints[i], mode)
+	}
+	if len(op.AddedConstraints) > 0 {
+		for _, def := range op.ColumnDefs {
+			for i := range def.Constraints {
+				releaseColumnConstraint(&def.Constraints[i], mode)
+			}
+		}
+	}
+	if op.TableOption != nil {
+		putExpressions(op.TableOption.Args, mode)
+		putExpressions(op.TableOption.ValueArgs, mode)
+		op.TableOption = nil
+	}
 	if op.Type == SetDefaultCollate {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil

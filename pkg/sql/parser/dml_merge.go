@@ -472,9 +472,6 @@ func (p *Parser) parseMergeSetColumn() (string, ast.NameQuote, ast.NameDots, err
 // VALUES list (WHERE c). A WHERE here cannot start anything else: WHEN
 // clauses begin with WHEN.
 func (p *Parser) parseMergeActionWhere(action *ast.MergeAction, isUpdate bool) error {
-	if p.dialectTyped != dialect.Oracle {
-		return nil
-	}
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
 		where, err := p.parseExpression()

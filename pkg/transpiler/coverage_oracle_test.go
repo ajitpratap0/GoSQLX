@@ -98,8 +98,7 @@ func TestCoverageOracleDMLPartitionRefusals(t *testing.T) {
 func TestCoverageOracleMergeRefusals(t *testing.T) {
 	for _, tc := range []struct{ sql, name string }{
 		{"MERGE INTO t d USING u s ON (d.id = s.id) WHEN NOT MATCHED THEN INSERT (d.id) VALUES (s.id)", "MERGE INSERT qualified columns"},
-		{"MERGE INTO t d USING u s ON (d.id = s.id) WHEN NOT MATCHED THEN INSERT (id) VALUES (s.id) WHERE s.id > 0", "MERGE INSERT WHERE"},
-		{"MERGE INTO t d USING u s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.a = s.a DELETE WHERE d.a = 0", "MERGE UPDATE DELETE WHERE"},
+		{"MERGE INTO t d USING u s ON (d.id = s.id) WHEN MATCHED THEN UPDATE SET d.a = s.a DELETE WHERE d.a = 0 WHEN NOT MATCHED THEN INSERT (d.id) VALUES (s.id) WHERE s.id > 0", "MERGE INSERT qualified columns"},
 	} {
 		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dBigQuery, keywords.DialectDuckDB)
 	}

@@ -11,6 +11,9 @@ import (
 func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.TableOption) ([]ast.TableOption, error) {
 	for {
 		word := p.wordAt(0)
+		if word == "" {
+			return opts, nil
+		}
 		switch word {
 		case "LOCAL", "GLOBAL":
 			loc := p.currentLocation()
@@ -19,7 +22,7 @@ func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement,
 			if stmt.OptionsBeforePartitioning != 0 {
 				return opts, p.expectedError("a single index partitioning clause")
 			}
-			stmt.OptionsBeforePartitioning = len(opts)
+			placement := len(opts)
 			if word == "GLOBAL" && p.takeWords("PARTITION", "BY") {
 				if p.wordAt(0) != "HASH" && p.wordAt(0) != "RANGE" {
 					return opts, p.expectedError("RANGE or HASH after GLOBAL PARTITION BY")
@@ -29,6 +32,7 @@ func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement,
 					return opts, err
 				}
 				stmt.Partitioning = pb
+				stmt.OptionsBeforePartitioning = placement
 				if pb.Type == "HASH" && pb.Partitions != nil {
 					if p.wordAt(0) == "STORE" {
 						opt, err := p.parseCoverageOracleStoreIn()
@@ -56,6 +60,7 @@ func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement,
 					return opts, err
 				}
 				stmt.PartitionDefs = defs
+				stmt.OptionsBeforePartitioning = placement
 			} else if stmt.Partitioning != nil {
 				return opts, p.expectedError("partition definitions")
 			}
@@ -66,9 +71,6 @@ func (p *Parser) parseCoverageOracleIndexOptions(stmt *ast.CreateIndexStatement,
 			}
 			if !ok {
 				// Retain the shared index options already supported here.
-				if word == "" {
-					return opts, nil
-				}
 				spec := p.matchOptionSpec(p.indexSpecs())
 				if spec == nil {
 					return opts, nil

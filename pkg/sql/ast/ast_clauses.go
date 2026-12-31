@@ -1039,6 +1039,8 @@ type PartitionDefinition struct {
 	// NameQuote records the delimiters of Name when they must be kept (see
 	// NameQuote).
 	NameQuote NameQuote
+	// TablespaceQuote records the delimiters of Tablespace.
+	TablespaceQuote NameQuote
 	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
 	// parentheses. It shares NameQuote's word.
 	LessThanBare bool            `astjson:"after=LessThan"`

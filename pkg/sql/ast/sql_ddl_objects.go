@@ -710,7 +710,7 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 	if d.Tablespace != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
-		writeColumnName(buf, d.Tablespace)
+		writeTableAliasQ(buf, d.Tablespace, st.nq(d.TablespaceQuote))
 	}
 	if kw == "PARTITION " && len(d.SubPartitions) > 0 {
 		buf.WriteString(" (")

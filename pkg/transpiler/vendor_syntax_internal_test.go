@@ -31,7 +31,7 @@ import (
 // TestVendorSyntaxPrefilter checks that vendorSyntaxNeeded never skips a
 // statement in which checkVendorSyntax would have found something.
 func TestVendorSyntaxPrefilter(t *testing.T) {
-	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dOracle} {
 		data, err := os.ReadFile("../formatter/testdata/vendor_guides/" + string(from) + ".sql")
 		if err != nil {
 			t.Fatal(err)

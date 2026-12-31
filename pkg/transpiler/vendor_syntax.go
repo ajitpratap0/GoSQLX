@@ -73,7 +73,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			end++
 		}
 		if word := sql[i:end]; vendorWord(word, from) {
-			if from == dOracle && strings.EqualFold(word, "table") && !oracleTableCallAhead(sql[end:]) {
+			if from == dOracle && !oracleCoverageWordContext(word, sql[:i], sql[end:]) {
 				continue
 			}
 			return true
@@ -106,7 +106,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("abdimnpsty", vendorFirstOracle)
+	mark("abcdgimnprstuy", vendorFirstOracle)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -132,29 +132,81 @@ func nthValueOriginNeeded(sql string) bool {
 	return false
 }
 
-// oracleTableCallAhead avoids a walk for the TABLE keyword in ordinary DDL.
-func oracleTableCallAhead(rest string) bool {
-	for i := 0; i < len(rest); i++ {
-		switch c := rest[i]; c {
-		case ' ', '\t', '\r', '\n', '\f', '\v':
-		case '(', '/', '-':
+// oracleCoverageWordContext distinguishes the new uses of common words
+// from ordinary Oracle statements. A comment can hide the next token;
+// leave those cases to the tree walk.
+func oracleCoverageWordContext(word, before, after string) bool {
+	const whitespace = " \t\r\n\f\v"
+	after = strings.TrimLeft(after, whitespace)
+	commentOrUnicode := len(after) > 0 && (after[0] == '/' || after[0] == '-' || after[0] >= utf8.RuneSelf)
+	switch {
+	case strings.EqualFold(word, "TABLE"):
+		return commentOrUnicode || strings.HasPrefix(after, "(")
+	case strings.EqualFold(word, "PARTITION"), strings.EqualFold(word, "SUBPARTITION"):
+		return commentOrUnicode || strings.HasPrefix(after, "(") || hasPrefixFold(after, "for")
+	case strings.EqualFold(word, "GLOBAL"):
+		return commentOrUnicode || hasPrefixFold(after, "partition")
+	case strings.EqualFold(word, "USING"):
+		return commentOrUnicode || hasPrefixFold(after, "index")
+	case strings.EqualFold(word, "INSERT"):
+		// A qualified MERGE INSERT column contributes a period between
+		// this opening parenthesis and the list's closing parenthesis.
+		if commentOrUnicode {
 			return true
-		default:
-			return c >= utf8.RuneSelf
 		}
+		if !strings.HasPrefix(after, "(") {
+			return false
+		}
+		end := strings.IndexByte(after, ')')
+		if end < 0 {
+			return true
+		}
+		// Delimited names and comments can contain a closing parenthesis.
+		return strings.ContainsAny(after[:end], `."/-`)
+	case strings.EqualFold(word, "DAY"), strings.EqualFold(word, "YEAR"):
+		before = strings.TrimRight(before, whitespace)
+		if len(before) == 0 {
+			return false
+		}
+		last := before[len(before)-1]
+		return last == ')' || last >= utf8.RuneSelf || strings.Contains(before, "--") || strings.Contains(before, "/*")
+	default:
+		return true
 	}
-	return false
 }
 
 // vendorWord reports whether word belongs to a form of vendorSyntaxNeeded. The
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dOracle {
-		return strings.EqualFold(word, "index") || strings.EqualFold(word, "modify") ||
-			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition") ||
-			strings.EqualFold(word, "day") || strings.EqualFold(word, "year") ||
-			strings.EqualFold(word, "table") || strings.EqualFold(word, "nth_value") || strings.EqualFold(word, "merge") ||
-			strings.EqualFold(word, "annotations") || strings.EqualFold(word, "blockchain") || strings.EqualFold(word, "automatic")
+		switch len(word) {
+		case 3:
+			return strings.EqualFold(word, "day")
+		case 4:
+			return strings.EqualFold(word, "year")
+		case 5:
+			return strings.EqualFold(word, "store") || strings.EqualFold(word, "table") || strings.EqualFold(word, "using")
+		case 6:
+			return strings.EqualFold(word, "global") || strings.EqualFold(word, "insert") ||
+				strings.EqualFold(word, "modify") || strings.EqualFold(word, "nosort") || strings.EqualFold(word, "rename")
+		case 7:
+			return strings.EqualFold(word, "compute") || strings.EqualFold(word, "pctfree") ||
+				strings.EqualFold(word, "storage")
+		case 8:
+			return strings.EqualFold(word, "advanced") || strings.EqualFold(word, "compress") ||
+				strings.EqualFold(word, "initrans") || strings.EqualFold(word, "maxtrans") ||
+				strings.EqualFold(word, "parallel") || strings.EqualFold(word, "unusable")
+		case 9:
+			return strings.EqualFold(word, "automatic") || strings.EqualFold(word, "nth_value") ||
+				strings.EqualFold(word, "partition")
+		case 10:
+			return strings.EqualFold(word, "blockchain")
+		case 11:
+			return strings.EqualFold(word, "annotations")
+		case 12:
+			return strings.EqualFold(word, "subpartition")
+		}
+		return false
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {

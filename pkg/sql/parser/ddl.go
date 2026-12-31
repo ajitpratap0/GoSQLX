@@ -683,6 +683,9 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 			return nil, p.expectedError("tablespace name")
 		}
 		partDef.Tablespace = p.currentToken.Token.Value
+		if p.dialectTyped == dialect.Oracle && p.isQuotedIdentifierToken() {
+			partDef.TablespaceQuote = ast.QuotedName(p.currentIdentQuote())
+		}
 		p.advance()
 	}
 

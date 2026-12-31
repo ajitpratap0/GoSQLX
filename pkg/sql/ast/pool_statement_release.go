@@ -741,6 +741,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Partitions[i].NameQuote = 0
 		stmt.Partitions[i].Type = ""
 		stmt.Partitions[i].Tablespace = ""
+		stmt.Partitions[i].TablespaceQuote = 0
 		stmt.Partitions[i].Engine = PartitionEngineDefault
 		stmt.Partitions[i].SubPartitions = nil
 	}

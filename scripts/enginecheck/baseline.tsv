@@ -372,6 +372,10 @@ mysql	same	-	same	same	refused	UPDATE orders o JOIN users u ON o.user_id = u.id 
 mysql	same	-	same	same	refused	UPDATE orders SET status = 'x' ORDER BY amount DESC, id LIMIT 2
 mysql	same	-	same	same	refused	DELETE o FROM orders o JOIN users u ON o.user_id = u.id WHERE u.dept = 'eng'
 mysql	same	-	same	same	refused	DELETE FROM orders ORDER BY id LIMIT 2
+mysql	same	-	same	same	refused	UPDATE parts SET v = 'x' ORDER BY id LIMIT 2
+mysql	same	-	same	same	refused	DELETE FROM parts ORDER BY id LIMIT 2
+mysql	same	-	same	same	refused	DELETE FROM parts LIMIT 2
+mysql	same	-	same	same	refused	UPDATE parts p SET p.v = 'x' WHERE p.id > 1 ORDER BY p.id DESC LIMIT 4
 mysql	same	-	refused	refused	refused	SELECT u.id, x.amount FROM users u LEFT JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ON TRUE ORDER BY u.id
 mysql	same	-	same	same	same	SELECT o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id
 oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
@@ -718,3 +722,5 @@ sqlserver	same	same	same	same	same	SELECT id, N'a ' + name FROM users WHERE name
 sqlserver	same	same	same	same	same	SELECT id, CONVERT(VARCHAR(10), ordered_on, 23) FROM orders ORDER BY id
 sqlserver	same	same	same	same	same	SELECT DATEPART(quarter, ordered_on), DATEPART(dayofyear, ordered_on) FROM orders ORDER BY id
 sqlserver	same	same	same	refused	same	CREATE TABLE marks (id INT PRIMARY KEY, made DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), code VARCHAR(9) DEFAULT LOWER('X')); INSERT INTO marks (id) VALUES (1)
+sqlserver	same	same	same	same	refused	DELETE TOP (2) FROM parts
+sqlserver	same	same	same	same	refused	UPDATE TOP (2) parts SET v = 'x'

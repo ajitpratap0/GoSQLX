@@ -160,5 +160,13 @@ DELETE o FROM orders o JOIN users u ON o.user_id = u.id WHERE u.dept = 'eng'
 ? SELECT id, user_id, amount, status FROM orders ORDER BY id
 DELETE FROM orders ORDER BY id LIMIT 2
 ? SELECT id, user_id, amount, status FROM orders ORDER BY id
+UPDATE parts SET v = 'x' ORDER BY id LIMIT 2
+? SELECT id, v FROM parts ORDER BY id
+DELETE FROM parts ORDER BY id LIMIT 2
+? SELECT id, v FROM parts ORDER BY id
+DELETE FROM parts LIMIT 2
+? SELECT COUNT(*) FROM parts
+UPDATE parts p SET p.v = 'x' WHERE p.id > 1 ORDER BY p.id DESC LIMIT 4
+? SELECT id, v FROM parts ORDER BY id
 SELECT u.id, x.amount FROM users u LEFT JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ON TRUE ORDER BY u.id
 SELECT o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id

@@ -66,25 +66,26 @@ func (d *change) limit() {
 		d.orderedTop(top, order)
 	case dPostgres, dSQLite, dOracle:
 		// The row identifier selects the physical rows chosen by the ordered
-		// query. SQLite requires a rowid table with an unshadowed rowid.
+		// query. A ctid is unique only within one physical table, so partitions
+		// and child tables need their tableoid too. SQLite requires a rowid table with an unshadowed rowid.
 		// https://www.postgresql.org/docs/current/sql-update.html
 		// https://www.postgresql.org/docs/current/ddl-system-columns.html
 		// https://www.sqlite.org/rowidtable.html
 		// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ROWID-Pseudocolumn.html
 		// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/SELECT.html
-		key := "ctid"
+		keys := []string{"tableoid", "ctid"}
 		q := &ast.SelectStatement{From: []ast.TableReference{d.target}, Where: d.where, OrderBy: order}
 		if d.to == dOracle {
-			key = "ROWID"
+			keys = []string{"ROWID"}
 			q.Fetch = &ast.FetchClause{FetchType: "FIRST", FetchValue: &n}
 		} else {
 			if d.to == dSQLite {
-				key = "rowid"
+				keys = []string{"rowid"}
 			}
 			size := int(n)
 			q.Limit = &size
 		}
-		column := func() *ast.Identifier {
+		column := func(key string) ast.Expression {
 			id := &ast.Identifier{Name: key}
 			dmlQualifier(id, d.target.Alias, d.target.AliasQuote)
 			// ROWID is already in Oracle spelling. Keep its name part bare
@@ -94,8 +95,16 @@ func (d *change) limit() {
 			}
 			return id
 		}
-		q.Columns = []ast.Expression{column()}
-		d.where = &ast.InExpression{Expr: column(), Subquery: q}
+		row := make([]ast.Expression, len(keys))
+		for i, key := range keys {
+			q.Columns = append(q.Columns, column(key))
+			row[i] = column(key)
+		}
+		target := row[0]
+		if len(row) > 1 {
+			target = &ast.TupleExpression{Expressions: row}
+		}
+		d.where = &ast.InExpression{Expr: target, Subquery: q}
 	default:
 		d.refuse(what, "select the affected keys in a separate query")
 	}

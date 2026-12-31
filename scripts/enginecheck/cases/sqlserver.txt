@@ -66,3 +66,9 @@ SELECT DATEPART(quarter, ordered_on), DATEPART(dayofyear, ordered_on) FROM order
 CREATE TABLE marks (id INT PRIMARY KEY, made DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(), code VARCHAR(9) DEFAULT LOWER('X')); INSERT INTO marks (id) VALUES (1)
 = CREATE TABLE marks (id INT PRIMARY KEY, made TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'), code VARCHAR(9) DEFAULT lower('X')); INSERT INTO marks (id) VALUES (1)
 ? SELECT id, code FROM marks WHERE made IS NOT NULL ORDER BY id
+DELETE TOP (2) FROM parts
+= DELETE FROM parts WHERE id IN (1, 2)
+? SELECT COUNT(*) FROM parts
+UPDATE TOP (2) parts SET v = 'x'
+= UPDATE parts SET v = 'x' WHERE id IN (1, 2)
+? SELECT COUNT(*) FROM parts WHERE v = 'x'

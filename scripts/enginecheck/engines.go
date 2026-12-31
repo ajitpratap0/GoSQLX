@@ -27,30 +27,40 @@ type engine interface {
 	run(ctx context.Context, jobs []job) ([]rows, error)
 }
 
-// Every database holds the same three tables. The types in the %-verbs differ.
+// Every database holds the same four tables. The types in the %-verbs differ,
+// and parts has partitions in PostgreSQL.
 const tables = `create table users(id %[1]s primary key, name %[2]s(50), email %[2]s(80), dept %[2]s(20), salary decimal(10,2), manager_id int, created_at %[3]s, active %[4]s);
 create table orders(id %[1]s primary key, user_id int, amount decimal(10,2), status %[2]s(20), ordered_on %[5]s, qty int);
 create table nums(k %[1]s primary key, a int, b int, f %[6]s, s %[2]s(20));
+create table parts(id int, grp int, v %[2]s(20))%[7]s;
 `
 
 const clickhouseTables = `create table users(id Int32, name Nullable(String), email Nullable(String), dept Nullable(String), salary Nullable(Decimal(10,2)), manager_id Nullable(Int32), created_at Nullable(DateTime), active Nullable(Bool)) engine=MergeTree order by id;
 create table orders(id Int32, user_id Nullable(Int32), amount Nullable(Decimal(10,2)), status Nullable(String), ordered_on Nullable(Date), qty Nullable(Int32)) engine=MergeTree order by id;
 create table nums(k Int32, a Nullable(Int32), b Nullable(Int32), f Nullable(Float64), s Nullable(String)) engine=MergeTree order by k;
+create table parts(id Int32, grp Nullable(Int32), v Nullable(String)) engine=MergeTree order by id;
 `
 
 const tableData = `insert into users values (1,'Ada','ada@x.io','eng',120000.50,NULL,'2026-01-15 09:30:00',true),(2,'bob','BOB@x.io','eng',95000.00,1,'2026-02-28 23:59:59',true),(3,'Cleo',NULL,'ops',70000.25,1,'2026-03-01 00:00:00',false),(4,'dan','dan@y.org','ops',70000.25,3,'2025-12-31 12:00:00',true),(5,'Eve_1','eve@y.org',NULL,NULL,3,'2026-01-31 08:15:30',NULL);
 insert into orders values (10,1,250.00,'paid','2026-01-31',3),(11,1,99.99,'open','2026-02-01',1),(12,2,10.50,'paid','2026-02-28',7),(13,3,0.00,'void','2025-12-31',0),(14,NULL,75.25,'paid','2026-03-15',2),(15,4,250.00,NULL,NULL,NULL);
 insert into nums values (1,7,2,2.5,'abc'),(2,-7,2,-2.5,'ABC'),(3,7,-2,0.125,'a%b'),(4,NULL,3,NULL,NULL),(5,0,5,1e3,''),(6,10,4,3.14159,'  pad ');
+insert into parts values (1,0,'a'),(2,1,'b'),(3,2,'c'),(4,0,'d'),(5,1,'e'),(6,2,'f');
 `
+
+// The first row of each partition has the same ctid.
+const postgresParts = ` partition by list (grp);
+create table parts0 partition of parts for values in (0);
+create table parts1 partition of parts for values in (1);
+create table parts2 partition of parts for values in (2)`
 
 var (
 	postgresSetup = `set client_min_messages = error; drop schema if exists enginecheck cascade; create schema enginecheck; set search_path = enginecheck;
-` + fmt.Sprintf(tables, "int", "varchar", "timestamp", "boolean", "date", "double precision") + tableData
+` + fmt.Sprintf(tables, "int", "varchar", "timestamp", "boolean", "date", "double precision", postgresParts) + tableData
 	mysqlSetup = `drop database if exists enginecheck; create database enginecheck; use enginecheck;
-` + fmt.Sprintf(tables, "int", "varchar", "datetime", "boolean", "date", "double") + tableData
+` + fmt.Sprintf(tables, "int", "varchar", "datetime", "boolean", "date", "double", "") + tableData
 	// The date columns are text, as SQLite has no date type and its driver
 	// would convert them.
-	sqliteSetup = fmt.Sprintf(tables, "integer", "varchar", "text", "int", "text", "double") + tableData
+	sqliteSetup = fmt.Sprintf(tables, "integer", "varchar", "text", "int", "text", "double", "") + tableData
 )
 
 // The images are pinned, so that a changed result comes from this repository.

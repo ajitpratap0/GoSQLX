@@ -53,6 +53,7 @@ type FormatOptions struct {
 	// (NewlinePerClause) should have; 0 means no limit. A longer line is broken
 	// after a comma or before AND and OR; one without such a place stays long.
 	// Text kept as written, such as a procedure body, is not broken.
+	// A tab counts as one character.
 	LineWidth int
 	// NewlinePerClause puts each major clause (FROM, WHERE, etc.) on its own line.
 	NewlinePerClause bool

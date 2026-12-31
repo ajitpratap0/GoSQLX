@@ -257,11 +257,11 @@ func TestCLI_OutputFile(t *testing.T) {
 		"POOL":      {"stats"},
 		"\"gets\"":  {"stats", "--json"},
 	} {
-		path := filepath.Join(t.TempDir(), "out")
-		if stdout := mustRunCLI(t, append(args, "-o", path)...); strings.Contains(stdout, want) {
+		t.Chdir(t.TempDir())
+		if stdout := mustRunCLI(t, append(args, "-o", "out")...); strings.Contains(stdout, want) {
 			t.Errorf("%v: printed to standard output as well", args)
 		}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile("out")
 		if err != nil || !strings.Contains(strings.ToLower(string(data)), strings.ToLower(want)) {
 			t.Errorf("%v: file holds %q, %v", args, data, err)
 		}

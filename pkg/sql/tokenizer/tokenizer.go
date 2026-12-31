@@ -1290,6 +1290,11 @@ func (t *Tokenizer) executableCommentOpener() (end int, live bool) {
 	for _, c := range t.input[i : i+n] {
 		version = version*10 + int(c-'0')
 	}
+	// MariaDB ignores MySQL 5.7 through 9.x directives, even when
+	// numerically older than the server. MariaDB's own /*M! is exempt.
+	if t.dialect == keywords.DialectMariaDB && t.input[t.pos.Index+2] == '!' && version >= 50700 && version <= 99999 {
+		return i + n, false
+	}
 	limit := maxExecutableVersion5
 	if n == 6 {
 		limit = maxExecutableVersion6

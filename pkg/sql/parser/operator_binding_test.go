@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -230,4 +231,27 @@ func TestOperatorBindingIndex(t *testing.T) {
 			t.Fatalf("%s: %+v", d, c)
 		}
 	}
+}
+
+func TestOperatorBindingMariaDBComments(t *testing.T) {
+	for _, version := range []string{"50700", "80000", "90999", "99999"} {
+		sql := "SELECT 1 /*!" + version + " + 2 */"
+		s := bindingSelect(t, "mariadb", sql)
+		if s.Columns[0].(*ast.LiteralValue).Value != "1" {
+			t.Fatal(s.SQL())
+		}
+		opts := gosqlx.DefaultFormatOptions()
+		out, err := gosqlx.FormatWithDialect(sql, opts, "mariadb")
+		if err != nil || !strings.Contains(out, "/*!"+version+" + 2 */") {
+			t.Fatalf("%s: %q %v", sql, out, err)
+		}
+		again, err := gosqlx.FormatWithDialect(out, opts, "mariadb")
+		if err != nil || again != out {
+			t.Fatalf("%s: %q %v", out, again, err)
+		}
+	}
+	for _, sql := range []string{"SELECT 1 /*!50699 + 2 */", "SELECT 1 /*!100000 + 2 */", "SELECT 1 /*M!50700 + 2 */"} {
+		bindingBinary(t, bindingSelect(t, "mariadb", sql).Columns[0], "+")
+	}
+	bindingBinary(t, bindingSelect(t, "mysql", "SELECT 1 /*!50700 + 2 */").Columns[0], "+")
 }

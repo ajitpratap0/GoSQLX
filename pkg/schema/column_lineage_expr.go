@@ -103,6 +103,18 @@ func (t *columnTracer) walk(node ast.Node, scope *lineageScope, self int, set *l
 		children(x.Children())
 
 	case *ast.LiteralValue, *ast.TypedLiteral, *ast.SystemVariable, *ast.UnicodeEscapeExpression:
+	case *ast.ObjectLiteral:
+		if x.Wildcard != nil {
+			t.walk(x.Wildcard, scope, self, set)
+			return
+		}
+		for _, entry := range x.Entries {
+			// In DuckDB's {a: b}, a names the field. The keys of a map are values.
+			if _, name := entry.Key.(*ast.Identifier); !name || x.Map || x.JSON {
+				t.walk(entry.Key, scope, self, set)
+			}
+			t.walk(entry.Value, scope, self, set)
+		}
 	case *ast.ClauseArgument:
 		// A COLUMNS clause holds only paths. PASSING can hold columns, as text.
 		if !strings.HasPrefix(strings.ToUpper(x.Clause), "COLUMNS") {
@@ -120,7 +132,7 @@ func (t *columnTracer) walk(node ast.Node, scope *lineageScope, self int, set *l
 	// Children returns every operand of these. Those of the first group can
 	// have none.
 	case *ast.ArrayConstructorExpression, *ast.IntervalExpression, *ast.KeywordArgument, *ast.ListExpression,
-		*ast.NextValueForExpression, *ast.ObjectLiteral,
+		*ast.NextValueForExpression,
 		*ast.TupleExpression, *ast.WindowFrame, *ast.WindowFrameBound:
 		children(node.Children())
 	case *ast.AliasedExpression, *ast.AllExpression, *ast.AnyAllExpression, *ast.AnyExpression,

@@ -183,6 +183,8 @@ func TestDuckDB_BoundNamesAreNotColumns(t *testing.T) {
 		"SELECT [x + y FOR x IN l IF x > 1] FROM t",
 		"SELECT list_transform(l, lambda x: x + y) FROM t",
 		"SELECT list_transform(l, x -> x + y) FROM t",
+		"SELECT {id: l, \"name\": y} FROM t",
+		"SELECT MAP {l: y} FROM t",
 	} {
 		tree, err := ParseWithDialect(sql, keywords.DialectDuckDB)
 		if err != nil {

@@ -55,6 +55,9 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 	first := true
 	if name != "" {
 		sb.WriteString(ast.QuoteQualifiedNameDots(name, f.nq(nameQ), dots))
+		if d.HasTargetStar(0) {
+			sb.WriteString(".*")
+		}
 		if po := d.PortionOf; po != nil {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("FOR PORTION OF"))
@@ -78,6 +81,9 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 			}
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
 		}
+		if d.MySQL != nil {
+			ast.WriteIndexHints(sb, d.MySQL.IndexHints, f.kw)
+		}
 		first = false
 	}
 	for i := range d.Tables {
@@ -85,6 +91,9 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 			sb.WriteString(", ")
 		}
 		sb.WriteString(tableRefSQL(&d.Tables[i], f))
+		if d.HasTargetStar(i + 1) {
+			sb.WriteString(".*")
+		}
 		first = false
 	}
 }

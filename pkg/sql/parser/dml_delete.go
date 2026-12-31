@@ -61,7 +61,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 			p.advance() // Consume ONLY
 		}
 		// MySQL: DELETE FROM t1, t2 USING t1 JOIN t2 ...
-		if _, err := p.parseDMLTargets(&stmt.TableName, &stmt.Alias, &q, &x, p.isMySQLFamily(), nil); err != nil {
+		if err := p.parseMySQLMariaDBDeleteTargets(stmt, &q, &x); err != nil {
 			return nil, err
 		}
 		if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
@@ -83,7 +83,7 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		// MariaDB: DELETE `history` FROM history deletes the rows of the
 		// table history; only the bare word is the HISTORY modifier.
 		historyQuote := p.historyTableQuote()
-		if _, err := p.parseDMLTargets(&stmt.TableName, &stmt.Alias, &q, &x, p.isMySQLFamily(), nil); err != nil {
+		if err := p.parseMySQLMariaDBDeleteTargets(stmt, &q, &x); err != nil {
 			return nil, err
 		}
 		if historyQuote != 0 && stmt.Alias == "" && strings.EqualFold(stmt.TableName, "history") {

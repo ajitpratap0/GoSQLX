@@ -229,8 +229,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.Query = qe
-	case p.isType(models.TokenTypeValues):
-		p.advance() // Consume VALUES
+	case p.isType(models.TokenTypeValues), p.mysqlMariaDBSingularValue():
+		if !p.isType(models.TokenTypeValues) {
+			stmt.EnsureExtras().SingularValue = true
+		}
+		p.advance() // VALUES or VALUE
 		if p.isHostListParam() {
 			// VALUES %s, which the driver replaces by all the rows.
 			rows, err := p.parsePrimaryExpression()
@@ -279,9 +282,12 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VALUES or SELECT after a column list")
 		}
 		p.advance() // Consume SET
-		cols, row, err := p.parseInsertSetList()
+		cols, row, colons, err := p.parseInsertSetList()
 		if err != nil {
 			return nil, err
+		}
+		if len(colons) > 0 {
+			stmt.EnsureExtras().SetColons = colons
 		}
 		stmt.Columns = cols
 		stmt.Values = [][]ast.Expression{row}
@@ -661,7 +667,7 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+		if p.isInsertQualifiedColumn() {
 			col, err := p.parseAssignmentColumn()
 			if err != nil {
 				return nil, err
@@ -769,33 +775,6 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 			return nil, false, goerrors.ExpectedTokenError(
 				"a row after ',' in VALUES", p.currentToken.Token.Type.String(), commaLoc, "")
 		}
-	}
-}
-
-// parseInsertSetList parses the MySQL "col = expr, ..." list of INSERT/REPLACE
-// ... SET; the current token is the first column.
-func (p *Parser) parseInsertSetList() ([]ast.Expression, []ast.Expression, error) {
-	var columns []ast.Expression
-	row := make([]ast.Expression, 0)
-	for {
-		if !p.isWordToken() {
-			return nil, nil, p.expectedError("column name")
-		}
-		columns = append(columns, p.currentColumnIdent())
-		p.advance()
-		if !p.isType(models.TokenTypeEq) {
-			return nil, nil, p.expectedError("=")
-		}
-		p.advance() // Consume =
-		expr, err := p.parseDMLValue()
-		if err != nil {
-			return nil, nil, err
-		}
-		row = append(row, expr)
-		if !p.isType(models.TokenTypeComma) {
-			return columns, row, nil
-		}
-		p.advance() // Consume comma
 	}
 }
 

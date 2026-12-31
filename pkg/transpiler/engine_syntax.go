@@ -1077,6 +1077,59 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // target unchanged. It runs before the transpiler rewrites the source tree.
 func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.InsertStatement:
+		if x := s.Extras; x != nil {
+			switch {
+			case x.ValuesRow && to != dMySQL:
+				return "INSERT VALUES ROW"
+			case x.SingularValue && !mysqlFamily(to):
+				return "INSERT VALUE"
+			case len(x.SetColons) > 0 && !mysqlFamily(to):
+				return "INSERT SET :="
+			}
+		}
+		if !mysqlFamily(to) {
+			for _, c := range s.Columns {
+				if id, ok := c.(*ast.Identifier); ok && id.Table != "" {
+					return "qualified INSERT column"
+				}
+			}
+		}
+	case *ast.ReplaceStatement:
+		switch {
+		case s.ValuesRow && to != dMySQL:
+			return "REPLACE VALUES ROW"
+		case s.SingularValue && !mysqlFamily(to):
+			return "REPLACE VALUE"
+		case len(s.SetColons) > 0 && !mysqlFamily(to):
+			return "REPLACE SET :="
+		case len(s.Partitions) > 0 && !mysqlFamily(to):
+			return "REPLACE PARTITION"
+		case s.Modifier != "" && !mysqlFamily(to):
+			return "REPLACE " + s.Modifier
+		}
+		if !mysqlFamily(to) {
+			for _, c := range s.Columns {
+				if id, ok := c.(*ast.Identifier); ok && id.Table != "" {
+					return "qualified REPLACE column"
+				}
+			}
+		}
+	case *ast.DeleteStatement:
+		if !mysqlFamily(to) && s.Extras != nil && s.Extras.MySQL != nil && len(s.Extras.MySQL.Stars) > 0 {
+			return "DELETE target .*"
+		}
+	case *ast.UpdateStatement:
+		if !mysqlFamily(to) && s.Extras != nil {
+			if len(s.Extras.FirstIndexHints()) > 0 {
+				return "UPDATE index hint"
+			}
+			for _, t := range s.Extras.Tables {
+				if t.Modifiers != nil && len(t.Modifiers.IndexHints) > 0 {
+					return "UPDATE index hint"
+				}
+			}
+		}
 	case *ast.AlterStatement:
 		if !mysqlFamily(to) && s.Type == ast.AlterTypeTable && s.Operation == nil && len(s.Operations) == 0 {
 			return "ALTER TABLE without an action"

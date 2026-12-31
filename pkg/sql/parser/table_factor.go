@@ -617,12 +617,7 @@ func (p *Parser) parseIndexHint() (ast.IndexHint, error) {
 		p.advance()
 		return hint, nil
 	}
-	names, err := p.parseParenthesizedWordList("index name")
-	if err != nil {
-		return hint, err
-	}
-	hint.Names = names
-	return hint, nil
+	return p.mysqlMariaDBIndexHintNames(hint)
 }
 
 // parseParenthesizedWordList parses "(name [, name ...])" where each name is

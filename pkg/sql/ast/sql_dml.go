@@ -68,6 +68,9 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 	first := true
 	if name != "" {
 		writeQualifiedNameDots(buf, name, nameQ, dots)
+		if d.HasTargetStar(0) {
+			buf.WriteString(".*")
+		}
 		if d.PortionOf != nil {
 			buf.WriteString(" FOR PORTION OF ")
 			writeTableAliasQ(buf, d.PortionOf.Period, d.PortionOf.PeriodQuote)
@@ -80,6 +83,9 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 			buf.WriteByte(' ')
 			writeTableAliasQ(buf, alias, aliasQ)
 		}
+		if d.MySQL != nil {
+			WriteIndexHints(buf, d.MySQL.IndexHints, identityKeyword)
+		}
 		first = false
 	}
 	for i := range d.Tables {
@@ -87,6 +93,9 @@ func (d *DMLTargetFields) writeDMLTargets(buf *bytes.Buffer, name string, nameQ 
 			buf.WriteString(", ")
 		}
 		writeTableRef(buf, &d.Tables[i])
+		if d.HasTargetStar(i + 1) {
+			buf.WriteString(".*")
+		}
 		first = false
 	}
 }
@@ -190,15 +199,19 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 		writeTableAliasQ(buf, x.TableAlias, x.TableAliasQuote)
 	}
 	if parts := i.extrasRO().Partitions; len(parts) > 0 {
-		buf.WriteString(" PARTITION (")
-		for k, part := range parts {
-			if k > 0 {
-				buf.WriteString(", ")
-			}
-			part.writeSQL(buf)
-		}
-		buf.WriteByte(')')
+		writeDMLPartitions(buf, parts)
 	}
+}
+
+func writeDMLPartitions(buf *bytes.Buffer, parts []*Identifier) {
+	buf.WriteString(" PARTITION (")
+	for k, part := range parts {
+		if k > 0 {
+			buf.WriteString(", ")
+		}
+		part.writeSQL(buf)
+	}
+	buf.WriteByte(')')
 }
 
 // writeInsertBeforeSource writes the clauses between the column list and the
@@ -320,14 +333,28 @@ func MergeActionWhereSQL(a *MergeAction) string {
 	return mergeActionWhereSQL(a)
 }
 
+// InsertValuesKeyword returns the spelling of the INSERT or REPLACE row clause.
+func InsertValuesKeyword(singular bool) string {
+	if singular {
+		return "VALUE"
+	}
+	return "VALUES"
+}
+
 // writeReplaceSQL writes a REPLACE statement in the form it was parsed.
 func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
-	if r.NoInto {
-		buf.WriteString("REPLACE ")
-	} else {
-		buf.WriteString("REPLACE INTO ")
+	buf.WriteString("REPLACE ")
+	if m := r.Modifier; m == "LOW_PRIORITY" || m == "DELAYED" {
+		buf.WriteString(m)
+		buf.WriteByte(' ')
+	}
+	if !r.NoInto {
+		buf.WriteString("INTO ")
 	}
 	writeQualifiedNameDots(buf, r.TableName, r.TableNameQuote, r.TableNameDots())
+	if len(r.Partitions) > 0 {
+		writeDMLPartitions(buf, r.Partitions)
+	}
 	if r.SetSyntax && r.Query == nil && len(r.Values) == 1 && len(r.Values[0]) == len(r.Columns) && len(r.Columns) > 0 {
 		buf.WriteString(" SET ")
 		for idx, col := range r.Columns {
@@ -335,7 +362,9 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 				buf.WriteString(", ")
 			}
 			writeColumnRef(buf, col)
-			buf.WriteString(" = ")
+			buf.WriteByte(' ')
+			buf.WriteString(InsertSetOperator(r.SetColons, idx))
+			buf.WriteByte(' ')
 			writeExpr(buf, r.Values[0][idx])
 		}
 	} else {
@@ -348,8 +377,14 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 			buf.WriteByte(' ')
 			writeStmt(buf, r.Query)
 		} else if len(r.Values) > 0 {
-			buf.WriteString(" VALUES ")
-			writeValueRows(buf, r.Values)
+			buf.WriteByte(' ')
+			buf.WriteString(InsertValuesKeyword(r.SingularValue))
+			buf.WriteByte(' ')
+			if r.ValuesRow {
+				writeRowConstructorRows(buf, r.Values)
+			} else {
+				writeValueRows(buf, r.Values)
+			}
 		}
 	}
 	writeReturning(buf, r.Returning, nil, nil)

@@ -1807,7 +1807,9 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 				buf.WriteString(", ")
 			}
 			writeColumnRef(buf, col)
-			buf.WriteString(" = ")
+			buf.WriteByte(' ')
+			buf.WriteString(InsertSetOperator(i.extrasRO().SetColons, idx))
+			buf.WriteByte(' ')
 			writeExpr(buf, i.Values[0][idx])
 		}
 	} else {
@@ -1827,7 +1829,9 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 			buf.WriteByte(' ')
 			writeStmt(buf, i.Query)
 		} else if len(i.Values) > 0 {
-			buf.WriteString(" VALUES ")
+			buf.WriteByte(' ')
+			buf.WriteString(InsertValuesKeyword(i.extrasRO().SingularValue))
+			buf.WriteByte(' ')
 			if i.extrasRO().ValuesParam && len(i.Values) == 1 {
 				writeExprList(buf, i.Values[0])
 			} else if i.extrasRO().ValuesRow {

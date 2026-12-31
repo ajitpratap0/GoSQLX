@@ -176,6 +176,9 @@ func (p *Parser) isDMLTargetAliasAt() bool {
 	if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
 		return false
 	}
+	if p.dialectTyped.IsMySQLFamily() && p.isIndexHintStartAt() {
+		return false
+	}
 	if !p.isIdentifier() {
 		return false
 	}
@@ -307,11 +310,21 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		}
 		isParen = true
 	}
+	if paren != nil && !isParen && p.isIndexHintStart() {
+		if err := p.mysqlMariaDBFirstUpdateHints(d); err != nil {
+			return false, err
+		}
+	}
 	for multi && p.isType(models.TokenTypeComma) {
 		p.advance() // Consume ,
 		ref, err := p.parseDMLTargetRef()
 		if err != nil {
 			return isParen, err
+		}
+		if paren != nil && p.isIndexHintStart() {
+			if err := p.mysqlMariaDBUpdateRefHints(&ref); err != nil {
+				return isParen, err
+			}
 		}
 		d.Tables = append(d.Tables, ref)
 	}

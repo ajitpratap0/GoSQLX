@@ -696,7 +696,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sets := make([]string, len(i.Columns))
 		for k, col := range i.Columns {
-			sets[k] = ast.ColumnRefSQL(col) + " = " + f.exprSQL(i.Values[0][k])
+			sets[k] = ast.ColumnRefSQL(col) + " " + ast.InsertSetOperator(insertExtras(i).SetColons, k) + " " + f.exprSQL(i.Values[0][k])
 		}
 		sb.WriteString(strings.Join(sets, ", "))
 	} else if exec := insertExtras(i).Exec; exec != nil {
@@ -708,7 +708,7 @@ func renderInsert(i *ast.InsertStatement, opts ast.FormatOptions) string {
 		sb.WriteString(formatStatement(i.Query, nestedOpts(opts)))
 	} else if len(i.Values) > 0 {
 		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("VALUES"))
+		sb.WriteString(f.kw(ast.InsertValuesKeyword(insertExtras(i).SingularValue)))
 		sb.WriteString(" ")
 		rowOpen := "("
 		if insertExtras(i).ValuesRow {

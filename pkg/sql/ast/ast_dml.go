@@ -59,6 +59,28 @@ type DMLTargetFields struct {
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+	// MySQL holds the extra target modifiers of MySQL and MariaDB.
+	MySQL *MySQLDMLTargets
+}
+
+// MySQLDMLTargets extends the ordinary named targets of UPDATE and DELETE.
+type MySQLDMLTargets struct {
+	// Stars records which DELETE targets end in .* (including the first).
+	Stars []bool
+	// IndexHints belongs to the first UPDATE target. Later hints are carried
+	// by the corresponding TableReference.
+	IndexHints []IndexHint
+}
+
+func (d *DMLTargetFields) HasTargetStar(i int) bool {
+	return d.MySQL != nil && i < len(d.MySQL.Stars) && d.MySQL.Stars[i]
+}
+
+func (d *DMLTargetFields) FirstIndexHints() []IndexHint {
+	if d.MySQL != nil {
+		return d.MySQL.IndexHints
+	}
+	return nil
 }
 
 // ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
@@ -131,7 +153,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
 		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil && d.MySQL == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -240,6 +262,10 @@ type InsertDialectFields struct {
 	Partitions []*Identifier
 	// ValuesRow marks the MySQL VALUES ROW(...), ROW(...) row spelling.
 	ValuesRow bool
+	// SingularValue keeps the MySQL/MariaDB spelling VALUE.
+	SingularValue bool
+	// SetColons marks the assignments written with := within INSERT ... SET.
+	SetColons []bool
 	// ValuesParam marks VALUES followed by one application parameter that
 	// the driver replaces by all the rows (psycopg2 execute_values: VALUES
 	// %s). Values then holds that parameter as its single row.
@@ -249,6 +275,14 @@ type InsertDialectFields struct {
 	// the format name and the data: a space, or a line feed when the data
 	// started on a later line.
 	InlineData string
+}
+
+// InsertSetOperator returns the operator written for one INSERT or REPLACE SET assignment.
+func InsertSetOperator(colons []bool, index int) string {
+	if index < len(colons) && colons[index] {
+		return ":="
+	}
+	return "="
 }
 
 // LogErrorsClause is the Oracle DML error logging clause:

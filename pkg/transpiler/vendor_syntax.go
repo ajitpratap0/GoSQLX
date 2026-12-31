@@ -145,10 +145,14 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 func mysqlMariaDBSyntaxNeeded(sql string, to keywords.SQLDialect) bool {
 	if mysqlFamily(to) {
 		return containsFold(sql, "column_format") || containsFold(sql, "engine_attribute") ||
+			containsFold(sql, "row") && containsFold(sql, "values") ||
 			containsFold(sql, "drop") && (containsFold(sql, "algorithm") || containsFold(sql, "lock")) ||
 			containsFold(sql, "visible") && containsFold(sql, "alter")
 	}
-	if containsFold(sql, "alter") {
+	if containsFold(sql, "alter") || containsFold(sql, "replace") ||
+		containsFold(sql, "insert") && (containsFold(sql, "value") || strings.ContainsAny(sql, ".:")) ||
+		containsFold(sql, "update") && (containsFold(sql, "index") || containsFold(sql, "key")) ||
+		containsFold(sql, "delete") && strings.ContainsRune(sql, '.') && strings.ContainsRune(sql, '*') {
 		return true
 	}
 	if !containsFold(sql, "create") && !containsFold(sql, "drop") {

@@ -117,6 +117,8 @@ type IndexHint struct {
 	For string
 	// Names are the index names; empty for USE INDEX ().
 	Names []string
+	// NameQuotes retains the delimiters of named indexes.
+	NameQuotes []NameQuote
 }
 
 // DialectTable holds the forms of a FROM entry that a single dialect has. At
@@ -752,6 +754,13 @@ func writeFlashback(w textWriter, f *FlashbackClause, kw func(string) string) {
 	w.WriteString(exprSQL(f.Point))
 }
 
+// WriteIndexHints writes MySQL/MariaDB hints using the supplied keyword style.
+func WriteIndexHints(w textWriter, hints []IndexHint, kw func(string) string) {
+	for _, hint := range hints {
+		writeIndexHint(w, hint, kw)
+	}
+}
+
 func writeIndexHint(w textWriter, h IndexHint, kw func(string) string) {
 	action := keywordOneOf(h.Action, indexHintActions)
 	if action == "" {
@@ -776,7 +785,11 @@ func writeIndexHint(w textWriter, h IndexHint, kw func(string) string) {
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		writeBareOrQuoted(w, n)
+		if q := nameQuoteAt(h.NameQuotes, i); q != 0 {
+			w.WriteString(QuoteTableAliasWith(n, q))
+		} else {
+			writeBareOrQuoted(w, n)
+		}
 	}
 	w.WriteByte(')')
 }

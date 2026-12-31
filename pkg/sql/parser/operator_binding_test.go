@@ -130,7 +130,7 @@ func TestOperatorBindingOracle(t *testing.T) {
 	}
 	const sql = "SELECT * FROM t SUBPARTITION (p)"
 	ref := bindingSelect(t, "oracle", sql).From[0]
-	if ref.Alias != "" || ref.Modifiers == nil || !ref.Modifiers.Subpartition || ref.Modifiers.Partitions[0] != "p" {
+	if ref.Alias != "" || ref.Modifiers == nil || ref.Modifiers.Dialect == nil || !ref.Modifiers.Dialect.Subpartition || ref.Modifiers.Partitions[0] != "p" {
 		t.Fatalf("%+v", ref)
 	}
 	// SUBPARTITION is a valid alias with a column alias list in PostgreSQL.

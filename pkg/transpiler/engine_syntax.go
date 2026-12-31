@@ -1082,7 +1082,7 @@ func bindingSyntax(n ast.Node, to keywords.SQLDialect) string {
 			return "index column prefix length"
 		}
 	case *ast.TableReference:
-		if x.Modifiers != nil && x.Modifiers.Subpartition && to != dOracle {
+		if x.Modifiers != nil && x.Modifiers.Dialect != nil && x.Modifiers.Dialect.Subpartition && to != dOracle {
 			return "Oracle SUBPARTITION"
 		}
 	case *ast.KeywordArgument:

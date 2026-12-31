@@ -65,6 +65,10 @@ func (p *Parser) parseSubpartition(ref *ast.TableReference) error {
 		return p.expectedError("one subpartition name")
 	}
 	m := tableModifiers(ref)
-	m.Partitions, m.Subpartition = names, true
+	m.Partitions = names
+	if m.Dialect == nil {
+		m.Dialect = &ast.DialectTable{}
+	}
+	m.Dialect.Subpartition = true
 	return nil
 }

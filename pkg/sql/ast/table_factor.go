@@ -131,6 +131,8 @@ type DialectTable struct {
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
 	File bool
+	// Subpartition distinguishes Oracle SUBPARTITION (name) from PARTITION.
+	Subpartition bool
 }
 
 var noDialectTable DialectTable
@@ -176,8 +178,6 @@ type TableModifiers struct {
 	IndexedBy string
 	// NotIndexed is the SQLite NOT INDEXED modifier.
 	NotIndexed bool
-	// Subpartition distinguishes Oracle SUBPARTITION (name) from PARTITION.
-	Subpartition bool
 	// nameDots marks the dots of the table's name inside a delimited part,
 	// FROM s."a.b" (see NameDots). It takes NotIndexed's padding.
 	nameDots NameDots
@@ -402,7 +402,7 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 	}
 	if m := t.Modifiers; m != nil && len(m.Partitions) > 0 {
 		w.WriteByte(' ')
-		if m.Subpartition {
+		if m.dialectTable().Subpartition {
 			w.WriteString(kw("SUBPARTITION"))
 		} else {
 			w.WriteString(kw("PARTITION"))

@@ -964,7 +964,8 @@ func (r *operatorRetargeter) rewriteXor(x *BinaryExpression, inOperator bool) (E
 	case "snowflake":
 		return &FunctionCall{Name: "BITXOR", Arguments: []Expression{x.Left, x.Right}}, nil
 	case "clickhouse":
-		return &FunctionCall{Name: "bitXor", Arguments: []Expression{x.Left, x.Right}}, nil
+		left, right := r.clickHouseBits("^", x.Left, x.Right)
+		return &FunctionCall{Name: "bitXor", Arguments: []Expression{left, right}}, nil
 	}
 	return nil, fmt.Errorf("the bitwise XOR operator ^ has no equivalent in %s", r.target())
 }
@@ -1025,7 +1026,8 @@ func (r *operatorRetargeter) rewritePGPrefix(x *UnaryExpression) (Expression, er
 		case "snowflake":
 			return call("BITNOT"), nil
 		case "clickhouse":
-			return call("bitNot"), nil
+			operand, _ := r.clickHouseBits("~", x.Expr, nil)
+			return &FunctionCall{Name: "bitNot", Arguments: []Expression{operand}}, nil
 		case "oracle":
 			return nil, fmt.Errorf("the bitwise NOT operator ~ has no equivalent in %s", r.target())
 		}

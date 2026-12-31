@@ -21,7 +21,7 @@ func TestRedshiftOperatorOrder(t *testing.T) {
 			{dMySQL, "1 | 6 # 3", "(1 | 6) ^ 3"},
 			{dMySQL, "1 | 6 & 3", "(1 | 6) & 3"},
 			{dMySQL, "1 & 6 + 3", "1 & 6 + 3"},
-			{dClickHouse, "5 # 3 << 1", "bitShiftLeft(bitXor(5, 3), 1)"},
+			{dClickHouse, "5 # 3 << 1", "bitShiftLeft(bitXor(toInt32(5), 3), 1)"},
 			{dSnowflake, "1 | 6 & 3", "BITAND(BITOR(1, 6), 3)"},
 			{dSQLite, "a & b || 'x'", "(a & b) || 'x'"},
 		} {

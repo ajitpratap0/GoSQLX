@@ -636,7 +636,7 @@ sqlite	failed	failed	failed	-	failed	SELECT typeof(1), typeof('a')
 sqlite	failed	failed	failed	-	failed	SELECT hex('a'), quote('it''s'), char(65), unicode('A')
 sqlite	failed	failed	failed	-	different	SELECT printf('%05d', 42), format('%.2f', 3.14159)
 sqlite	same	same	same	-	same	SELECT COALESCE(a, b, 0), NULLIF(a, 7) FROM nums ORDER BY k
-sqlite	same	different	different	-	different	SELECT 5 & 3, 5 | 3, ~5, 1 << 3
+sqlite	same	different	different	-	same	SELECT 5 & 3, 5 | 3, ~5, 1 << 3
 sqlite	same	same	same	-	same	SELECT id FROM users WHERE id IN (SELECT user_id FROM orders) ORDER BY id
 sqlite	same	same	same	-	same	SELECT "name" FROM users WHERE [id] = 1
 sqlite	same	same	same	-	same	SELECT name FROM users WHERE `id` = 1

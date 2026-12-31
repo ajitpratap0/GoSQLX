@@ -1,0 +1,1 @@
+- `transpile` to ClickHouse gives the operand of `<<` and `~` the width of the source, `bitShiftLeft(toInt32(1), 10)`. ClickHouse computed `1 << 10` in 8 bits, so the result was 0 instead of 1024.

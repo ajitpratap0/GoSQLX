@@ -1643,6 +1643,7 @@ without one is refused, and the error's `Hint` says what to change.
 | `CROSS APPLY`, `OUTER APPLY`, `LATERAL` | Each other, where the target has either |
 | Oracle `(+)` | `LEFT JOIN` or `RIGHT JOIN` |
 | `generate_series(1, n)`, `numbers(n)`, `TABLE(GENERATOR(ROWCOUNT => n))` | The target's row generator, or a recursive query |
+| `1 << n`, `~1` and other bit operators to ClickHouse | `bitShiftLeft(toInt32(1), n)`: ClickHouse computes in the width of the operand, 8 bits for a small literal. `toInt64` or, from MySQL and MariaDB, `toUInt64` for sources that compute in 64 bits |
 | `a <=> b`, `IS NOT DISTINCT FROM`, SQLite `a IS b`, `XOR`, `==`, `!a` | The target's operator or an equal condition |
 | `= ANY(ARRAY[...])` and `<> ALL(ARRAY[...])` | `IN (...)` and `NOT IN (...)` |
 | `NEXTVAL('s')`, `s.NEXTVAL`, `NEXT VALUE FOR s` | Each other, for the targets with sequences |
@@ -1857,6 +1858,7 @@ function.
 |---|---|---|
 | Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite, Redshift (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
 | `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). A cast whose operand shows a fraction (a literal, a decimal cast, an exact division), or whose column type comes from `--schema`, is rewritten with `TRUNC(x)` or `ROUND(x, 0)` (`ROUND(toDecimal128(x, 10), 0)` for ClickHouse, which reports an error for a value outside that type); any other is copied, except to MySQL and MariaDB | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, `a << n` with a negative number, to or from MySQL and MariaDB | Every result is an unsigned 64-bit number there: `7 ^ -1` is `18446744073709551608`, and `-8` elsewhere. The bits are the same. A right shift of a negative number and a shift by a negative count differ too | `CAST(a ^ b AS SIGNED)` on MySQL and MariaDB |
 | `GROUP_CONCAT` result length | MySQL cuts the result at `group_concat_max_len` bytes (1024 by default) and MariaDB at 1 MB, with a warning; SQLite, PostgreSQL `STRING_AGG` and Oracle `LISTAGG` do not cut it (SQL Server and Oracle raise an error past 8000 / 4000 bytes for non-`MAX` types) | `SET SESSION group_concat_max_len = ...` before the query on MySQL and MariaDB |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
 | `LEFT JOIN` and `NOT IN` with NULL to and from ClickHouse | ClickHouse fills the columns of a row without a match with `0` or `''`, unless `join_use_nulls = 1` is set, and `NOT IN` ignores a NULL in the list | Set `join_use_nulls = 1`; add `IS NOT NULL` to the subquery of a `NOT IN` |

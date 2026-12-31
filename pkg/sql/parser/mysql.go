@@ -169,6 +169,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	if p.IsSnowflake() && keyword != "EXPLAIN" && p.isUnquotedWord("TRANSACTION") && p.peekTypeAt(1) != models.TokenTypeEOF && p.peekTypeAt(1) != models.TokenTypeSemicolon {
 		return p.parseSnowflakeDescribeTransaction(keyword)
 	}
+	if p.isMySQLFamily() && keyword != "ANALYZE" && p.formattedExplainConnectionAhead() {
+		return p.parseFormattedExplainForConnection(keyword)
+	}
 	if n := p.explainOptionTokens(); n >= 0 {
 		explain := &ast.ExplainStatement{Keyword: keyword}
 		parts := make([]string, 0, n)

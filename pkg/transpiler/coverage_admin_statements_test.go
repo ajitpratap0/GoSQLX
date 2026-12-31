@@ -67,3 +67,12 @@ func TestOracleAdministrativeRefusal(t *testing.T) {
 	assertAdministrativeRefusal(t, dOracle, "ALTER DISKGROUP d MOUNT", "ALTER DISKGROUP", dPostgres, dBigQuery, dGeneric)
 	assertAdministrativeRefusal(t, dOracle, "ADMINISTER KEY MANAGEMENT SET KEYSTORE CLOSE", "ADMINISTER KEY MANAGEMENT", dPostgres, dGeneric)
 }
+
+func TestMySQLAdministrativeRefusal(t *testing.T) {
+	assertAdministrativeRefusal(t, dMySQL, "RESIGNAL", "RESIGNAL", dSQLServer, dPostgres, dGeneric)
+	assertAdministrativeRefusal(t, dMySQL, "ALTER EVENT e DISABLE", "ALTER EVENT", dPostgres, dSnowflake)
+	assertAdministrativeRefusal(t, dMySQL, "ALTER EVENT e DISABLE ON REPLICA", "ALTER EVENT", dMariaDB)
+	assertAdministrativeRefusal(t, dMySQL, "EXPLAIN FORMAT=JSON FOR CONNECTION 1", "EXPLAIN FOR CONNECTION", dPostgres, dRedshift, dGeneric)
+	assertAdministrativeRefusal(t, dMySQL, "EXPLAIN FORMAT=TRADITIONAL FOR CONNECTION 1", "EXPLAIN FOR CONNECTION", dMariaDB)
+	assertAdministrativeRefusal(t, dMySQL, "CREATE LOGFILE GROUP g ADD UNDOFILE 'u.dat' ENGINE = NDB", "CREATE LOGFILE GROUP", dMariaDB, dPostgres, dGeneric)
+}

@@ -1201,18 +1201,21 @@ func (d DescribeStatement) Children() []Node {
 // "EXPLAIN QUERY PLAN ..." (SQLite) or "DESCRIBE PIPELINE ..." (ClickHouse).
 // DESCRIBE of a table name is a DescribeStatement instead.
 type ExplainStatement struct {
-	Keyword   string    // EXPLAIN, DESCRIBE or DESC, upper-cased
-	Options   string    // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
-	Statement Statement // the explained statement
+	Keyword          string     // EXPLAIN, DESCRIBE or DESC, upper-cased
+	Options          string     // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
+	Statement        Statement  // the explained statement
+	ConnectionID     Expression // MySQL and MariaDB EXPLAIN ... FOR CONNECTION
+	ConnectionFormat string
 }
 
 func (e *ExplainStatement) statementNode()      {}
 func (e ExplainStatement) TokenLiteral() string { return e.Keyword }
 func (e ExplainStatement) Children() []Node {
-	if e.Statement == nil {
-		return nil
+	children := appendExprChild(nil, e.ConnectionID)
+	if e.Statement != nil {
+		children = append(children, e.Statement)
 	}
-	return []Node{e.Statement}
+	return children
 }
 
 // UnsupportedStatement represents a SQL statement that was parsed but not

@@ -191,6 +191,16 @@ func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect
 			}
 		}
 	}
+	if mysqlFamily(from) && mysqlFamily(to) {
+		switch u.Kind {
+		case "ALTER PROCEDURE", "ALTER FUNCTION":
+			return nil
+		case "ALTER EVENT":
+			if to == dMySQL || !slices.Contains(sqlWords(u.Text), "REPLICA") {
+				return nil
+			}
+		}
+	}
 	return &UnsupportedConstructError{Construct: u.Kind, Pos: u.Pos, Target: to}
 }
 
@@ -220,11 +230,18 @@ func administrativeVendorCandidate(stmt ast.Statement, from keywords.SQLDialect)
 				}
 			}
 		}
+	case dMySQL, dMariaDB:
+		switch s := stmt.(type) {
+		case *ast.ExplainStatement:
+			return s.ConnectionID != nil
+		case *ast.SignalStatement:
+			return s.Resignal
+		}
 	}
 	return false
 }
 
-func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) string {
+func administrativeVendorConstruct(node ast.Node, from, to keywords.SQLDialect) string {
 	switch from {
 	case dRedshift:
 		switch s := node.(type) {
@@ -264,6 +281,17 @@ func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) stri
 					return "ALTER TABLE NO FLASHBACK ARCHIVE"
 				}
 				return "ALTER TABLE FLASHBACK ARCHIVE"
+			}
+		}
+	case dMySQL, dMariaDB:
+		switch s := node.(type) {
+		case *ast.ExplainStatement:
+			if s.ConnectionID != nil && (!mysqlFamily(to) || to == dMariaDB && s.ConnectionFormat != "JSON") {
+				return s.Keyword + " FOR CONNECTION"
+			}
+		case *ast.SignalStatement:
+			if s.Resignal && !mysqlFamily(to) {
+				return "RESIGNAL"
 			}
 		}
 	}

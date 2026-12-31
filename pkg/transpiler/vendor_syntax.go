@@ -35,10 +35,8 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	return allFound(w.found)
 }
 
-// vendorSyntaxNeeded reports whether checkVendorSyntax can find something in a
-// statement of sql: it holds a word or a number that one of the forms in
-// bigQuerySyntax or clickHouseSyntax is written with. A false positive only
-// costs a walk. A new form there needs its word in vendorWord.
+// vendorSyntaxNeeded reports whether the SQL contains a word or number used
+// by a vendor-specific form. False positives only cost a walk.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 	if from == to {
 		return false
@@ -76,12 +74,23 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 // statement type, so ordinary queries do not need this extra text scan.
 func administrativeVendorSyntaxNeeded(sql string, from keywords.SQLDialect) bool {
 	switch from {
+	case dSQLServer, dPostgres, dRedshift, dSnowflake, dOracle, dMySQL, dMariaDB:
+		if containsFold(sql, "alter") || containsFold(sql, "create") || containsFold(sql, "drop") {
+			return true
+		}
+	}
+	switch from {
+	case dPostgres:
+		return containsFold(sql, "declare")
 	case dRedshift:
-		return containsFold(sql, "refresh") || containsFold(sql, "datashare")
+		return containsFold(sql, "refresh") || containsFold(sql, "desc") || containsFold(sql, "declare")
 	case dSnowflake:
-		return containsFold(sql, "desc") || containsFold(sql, "truncate")
+		return containsFold(sql, "desc") || containsFold(sql, "truncate") || containsFold(sql, "rm")
 	case dOracle:
-		return containsFold(sql, "inmemory") || containsFold(sql, "flashback")
+		return containsFold(sql, "inmemory") || containsFold(sql, "flashback") ||
+			containsFold(sql, "administer") || containsFold(sql, "associate")
+	case dMySQL, dMariaDB:
+		return containsFold(sql, "resignal") || containsFold(sql, "connection")
 	}
 	return false
 }
@@ -171,7 +180,7 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
 	default:
-		name = administrativeVendorConstruct(n, w.from)
+		name = administrativeVendorConstruct(n, w.from, w.to)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

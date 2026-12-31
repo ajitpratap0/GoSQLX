@@ -280,3 +280,52 @@ func TestOracleAdministrativeTableTree(t *testing.T) {
 		assertAdministrativeRejection(t, keywords.DialectSnowflake, sql)
 	}
 }
+
+func TestMySQLAdministrativeStatements(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind string
+		unchecked bool
+	}{
+		{"ALTER EVENT e DISABLE", "ALTER EVENT", false},
+		{"ALTER EVENT e ON SCHEDULE EVERY 2 DAY RENAME TO e2 ENABLE", "ALTER EVENT", false},
+		{"ALTER PROCEDURE p SQL SECURITY INVOKER COMMENT 'x'", "ALTER PROCEDURE", false},
+		{"ALTER FUNCTION f READS SQL DATA", "ALTER FUNCTION", false},
+		{"CREATE LOGFILE GROUP g ADD UNDOFILE 'u.dat' ENGINE = NDB", "CREATE LOGFILE GROUP", false},
+		{"ALTER EVENT e nonsense", "ALTER EVENT", true},
+		{"ALTER PROCEDURE p nonsense", "ALTER PROCEDURE", true},
+		{"CREATE LOGFILE GROUP g nonsense", "CREATE LOGFILE GROUP", true},
+	} {
+		assertAdministrativeUtility(t, keywords.DialectMySQL, tc.sql, tc.kind, tc.unchecked)
+		assertAdministrativeRejection(t, keywords.DialectSQLite, tc.sql)
+	}
+	assertAdministrativeUtility(t, keywords.DialectMariaDB, "ALTER EVENT e DISABLE ON SLAVE", "ALTER EVENT", false)
+	assertAdministrativeUtility(t, keywords.DialectMariaDB, "ALTER EVENT e DISABLE ON REPLICA", "ALTER EVENT", true)
+	assertAdministrativeRejection(t, keywords.DialectMariaDB, "CREATE LOGFILE GROUP g ADD UNDOFILE 'u.dat' ENGINE = NDB")
+}
+
+func TestMySQLAdministrativeTree(t *testing.T) {
+	const mysql = keywords.DialectMySQL
+	for _, sql := range []string{"RESIGNAL", "RESIGNAL declared_condition", "RESIGNAL SQLSTATE VALUE '45000' SET MESSAGE_TEXT = 'context'"} {
+		s := utilParseOne(t, mysql, sql).(*ast.SignalStatement)
+		if !s.Resignal || s.SQL() != sql {
+			t.Errorf("%q parsed as %+v, rendering %q", sql, s, s.SQL())
+		}
+		if sql != "RESIGNAL" && len(s.Children()) != 1 {
+			t.Errorf("%q lost its condition name or diagnostic child", sql)
+		}
+		ast.ReleaseStatements([]ast.Statement{s})
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, sql)
+	}
+	const explain = "EXPLAIN FORMAT = JSON FOR CONNECTION 1"
+	for _, d := range []keywords.SQLDialect{mysql, keywords.DialectMariaDB} {
+		s := utilParseOne(t, d, explain).(*ast.ExplainStatement)
+		if s.ConnectionFormat != "JSON" || s.ConnectionID == nil || len(s.Children()) != 1 || s.SQL() != explain {
+			t.Errorf("%q parsed as %+v, rendering %q", explain, s, s.SQL())
+		}
+		ast.ReleaseStatements([]ast.Statement{s})
+		if s.ConnectionID != nil {
+			t.Fatal("release kept EXPLAIN connection ID")
+		}
+	}
+	assertAdministrativeRejection(t, keywords.DialectPostgreSQL, explain)
+}

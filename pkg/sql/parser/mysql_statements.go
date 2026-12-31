@@ -39,6 +39,8 @@ func (p *Parser) mysqlStandalone() (ast.Statement, error) {
 	switch {
 	case p.isWord("SIGNAL"):
 		return p.mysqlSignal()
+	case p.isUnquotedWord("RESIGNAL"):
+		return p.parseMySQLResignal()
 	case p.isWord("GET") && p.mysqlDiagnosticsAhead():
 		return p.mysqlDiagnostics()
 	case p.IsMySQL() && p.isWord("IMPORT"):

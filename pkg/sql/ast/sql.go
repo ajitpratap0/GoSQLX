@@ -3261,6 +3261,9 @@ func (e *ExplainStatement) SQL() string {
 	if e == nil {
 		return ""
 	}
+	if e.ConnectionID != nil {
+		return e.Keyword + " " + e.ConnectionSQL(DDLStyle{})
+	}
 	out := e.Keyword
 	if e.Options != "" {
 		out += " " + e.Options

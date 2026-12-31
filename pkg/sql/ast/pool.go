@@ -644,6 +644,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 			releaseExpression(item.Value, mode)
 		}
 		s.Items = nil
+	case *ExplainStatement:
+		releaseExpression(s.ConnectionID, mode)
+		s.ConnectionID = nil
 	case *GetDiagnosticsStatement:
 		releaseExpression(s.Condition, mode)
 		for _, item := range s.Items {

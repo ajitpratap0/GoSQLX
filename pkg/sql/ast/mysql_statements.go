@@ -71,28 +71,47 @@ func diagnosticChildren(cond Expression, items []DiagnosticItem) []Node {
 	return children
 }
 
-// SignalStatement raises an SQLSTATE with optional condition information.
+// SignalStatement raises or re-raises a condition with optional diagnostics.
 type SignalStatement struct {
 	SQLState     string
 	ValueKeyword bool
+	Resignal     bool
+	Condition    ObjectName // optional named condition in RESIGNAL
 	Items        []DiagnosticItem
 }
 
 func (s *SignalStatement) statementNode() {}
 
-func (s *SignalStatement) TokenLiteral() string { return "SIGNAL" }
+func (s *SignalStatement) TokenLiteral() string {
+	if s.Resignal {
+		return "RESIGNAL"
+	}
+	return "SIGNAL"
+}
 
 func (s *SignalStatement) SQL() string { return s.RenderSQL(DDLStyle{}) }
 
-func (s *SignalStatement) Children() []Node { return diagnosticChildren(nil, s.Items) }
+func (s *SignalStatement) Children() []Node {
+	nodes := diagnosticChildren(nil, s.Items)
+	if s.Condition.Name != "" {
+		nodes = append(nodes, &s.Condition)
+	}
+	return nodes
+}
 
 func (s *SignalStatement) RenderSQL(r DDLStyle) string {
 	var b bytes.Buffer
-	r.writeKw(&b, "SIGNAL SQLSTATE ")
-	if s.ValueKeyword {
-		r.writeKw(&b, "VALUE ")
+	r.writeKw(&b, s.TokenLiteral())
+	if s.SQLState != "" || !s.Resignal {
+		r.writeKw(&b, " SQLSTATE ")
+		if s.ValueKeyword {
+			r.writeKw(&b, "VALUE ")
+		}
+		writeStringLiteral(&b, s.SQLState)
+	} else if s.Condition.Name != "" {
+		b.WriteByte(' ')
+		writeQualifiedNameDots(&b, s.Condition.Name, r.nq(s.Condition.Quote), s.Condition.NameDots())
 	}
-	writeStringLiteral(&b, s.SQLState)
 	if len(s.Items) > 0 {
 		r.writeKw(&b, " SET ")
 		writeDiagnosticItems(&b, r, s.Items, true, true)
@@ -191,4 +210,10 @@ func (s *AlterInstanceStatement) RenderSQL(r DDLStyle) string {
 		return r.kw("ALTER INSTANCE ROTATE " + s.KeyType + " MASTER KEY")
 	}
 	return ""
+}
+
+// ConnectionSQL renders the options and target of a formatted EXPLAIN FOR CONNECTION.
+func (s *ExplainStatement) ConnectionSQL(st DDLStyle) string {
+	return st.kw("FORMAT") + " = " + st.kw(s.ConnectionFormat) +
+		st.kw(" FOR CONNECTION ") + st.exprText(s.ConnectionID)
 }

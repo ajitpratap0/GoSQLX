@@ -106,6 +106,10 @@ func renderExplain(s *ast.ExplainStatement, opts ast.FormatOptions) string {
 	sb := f.sb
 
 	sb.WriteString(f.kw(s.Keyword))
+	if s.ConnectionID != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(s.ConnectionSQL(f.ddlStyle()))
+	}
 	if s.Options != "" {
 		sb.WriteString(" ")
 		sb.WriteString(s.Options)

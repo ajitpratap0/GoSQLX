@@ -60,6 +60,9 @@ func (p *Parser) administrativeDDLKind(verb, word string, i int) (string, bool) 
 	if kind := p.oracleAdministrativeKind(verb, word, i); kind != "" {
 		return kind, p.dialectTyped == dialect.Oracle
 	}
+	if kind := p.mysqlAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.MySQL
+	}
 	return "", false
 }
 

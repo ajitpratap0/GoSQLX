@@ -300,8 +300,9 @@ func stringDoubleQuotes(d keywords.SQLDialect) bool {
 // by a field that Node.Children omits is still checked.
 type hazardWalk struct {
 	from, to     keywords.SQLDialect
-	vendorOnly   bool // source syntax that must be checked before any rewrites
-	translate    bool // true: source-side rewrites; false: target-side checks
+	vendorOnly   bool          // source syntax that must be checked before any rewrites
+	vendor       vendorSources // the flag of vendorSource, set by run
+	translate    bool          // true: source-side rewrites; false: target-side checks
 	found        []*UnsupportedConstructError
 	late         []*UnsupportedConstructError // reported only when found is empty
 	changed      bool
@@ -383,10 +384,11 @@ type fieldFlags struct{ slotOK, konst bool }
 // structFlags is the walk table of one struct plan, computed once from
 // nameFields and constFields (which stay the source of truth).
 type structFlags struct {
-	pos    int          // field index of a models.Location Pos field, or -1
-	engine engineNode   // the type's number for checkEngineSyntax
-	gap    uint8        // checkGap looks at the type
-	fields []fieldFlags // parallel to Plan.Fields
+	pos    int           // field index of a models.Location Pos field, or -1
+	engine engineNode    // the type's number for checkEngineSyntax
+	vendor vendorSources // the sources whose vendor check looks at the type
+	gap    uint8         // checkGap looks at the type
+	fields []fieldFlags  // parallel to Plan.Fields
 }
 
 // structFlagsOf returns the walk table of the struct plan p, building it on
@@ -398,7 +400,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 		}
 	}
 	t := p.Type
-	sf := &structFlags{pos: -1, engine: engineNodes[t], gap: gapTypes[t], fields: make([]fieldFlags, len(p.Fields))}
+	sf := &structFlags{pos: -1, engine: engineNodes[t], vendor: vendorTypes[t], gap: gapTypes[t], fields: make([]fieldFlags, len(p.Fields))}
 	if f, ok := t.FieldByName("Pos"); ok && f.Type == locationType && len(f.Index) == 1 {
 		sf.pos = f.Index[0]
 	}
@@ -416,6 +418,7 @@ func structFlagsOf(p *reflplan.Plan) *structFlags {
 }
 
 func (w *hazardWalk) run(root reflect.Value) {
+	w.vendor = w.vendorSource()
 	w.seen = getSeen()
 	defer func() {
 		putSeen(w.seen)
@@ -774,7 +777,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		return
 	}
 	if w.translate {
-		if w.from != w.to && (w.from == dSQLServer || w.from == dOracle) && v.CanAddr() && v.Addr().CanInterface() {
+		if sf.vendor&w.vendor != 0 && v.CanAddr() && v.Addr().CanInterface() {
 			if name := w.vendorConstruct(v.Addr().Interface()); name != "" {
 				w.found = append(w.found, &UnsupportedConstructError{Construct: name, Pos: pos, Target: w.to})
 			}
@@ -783,7 +786,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		return
 	}
 	// These clauses must also be checked for targets without a full support table.
-	if (w.from == dSnowflake || w.from == dRedshift) && v.CanAddr() && v.CanInterface() {
+	if sf.vendor&w.vendor != 0 && v.CanAddr() && v.CanInterface() {
 		w.checkWarehouseSyntax(v.Addr().Interface(), pos)
 	}
 	if sf.engine != engineNone {

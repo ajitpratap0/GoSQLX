@@ -466,6 +466,7 @@ type AlterRoleOperation struct {
 	ConfigName      string
 	ConfigValue     Expression
 	InDatabase      string
+	ClickHouse      *ClickHouseAlterRoleOptions
 }
 
 func (a *AlterRoleOperation) alterOperationNode() {}
@@ -480,6 +481,9 @@ func (a AlterRoleOperation) Children() []Node {
 	if a.ConfigValue != nil {
 		children = append(children, a.ConfigValue)
 	}
+	if a.ClickHouse != nil {
+		children = a.ClickHouse.appendChildren(children)
+	}
 	return children
 }
 
@@ -493,6 +497,7 @@ const (
 	SetConfig
 	ResetConfig
 	WithOptions
+	AlterClickHouseRole
 )
 
 // AlterPolicyOperation represents operations that can be performed on a policy

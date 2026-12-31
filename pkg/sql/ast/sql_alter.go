@@ -570,6 +570,10 @@ func (w alterWriter) writeOther(a *AlterStatement) bool {
 		if a.Type != AlterTypeRole || op == nil {
 			return false
 		}
+		if op.ClickHouse != nil {
+			w.writeClickHouseAlterRole(op.ClickHouse, a.IfExists)
+			return true
+		}
 		w.kwStr("ALTER ROLE")
 		w.str(" ")
 		w.str(QuoteColumnNameWith(a.Name, w.st.nq(a.NameQuote)))

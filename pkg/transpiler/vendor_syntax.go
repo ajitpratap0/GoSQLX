@@ -91,7 +91,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcdsa", vendorFirstClickHouse)
+	mark("0123456789nivpcdsae", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -117,7 +117,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 6:
 			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile") || strings.EqualFold(word, "create")
 		case 7:
-			return strings.EqualFold(word, "cluster")
+			return strings.EqualFold(word, "cluster") || strings.EqualFold(word, "execute")
 		case 8:
 			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "settings")
 		}

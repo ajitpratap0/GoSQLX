@@ -66,3 +66,16 @@ func TestClickHouseCreateTableFormsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseAccessAndSchedulingRefused(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"ALTER ROLE r SETTINGS max_threads = 1", "ALTER ROLE SETTINGS"},
+		{"CREATE WORKLOAD w IN all SETTINGS max_concurrent_threads = 1", "CREATE WORKLOAD"},
+		{"CREATE RESOURCE r (READ DISK d, WRITE DISK d)", "CREATE RESOURCE"},
+		{"EXECUTE AS u SELECT 1", "EXECUTE AS"},
+	} {
+		for _, to := range chFormTargets {
+			wantRefusal(t, tc.sql, dClickHouse, to, tc.name)
+		}
+	}
+}

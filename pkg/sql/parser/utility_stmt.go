@@ -245,6 +245,9 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if word == "" {
 		return nil, false, nil
 	}
+	if word == "EXECUTE" && p.peekTypeAt(1) == models.TokenTypeAs {
+		return p.parseUtilityExecuteAs()
+	}
 	if m, gated := utilityDialects(word); gated && m&p.alterMask() == 0 {
 		return nil, false, nil // not a statement of this dialect
 	}

@@ -639,6 +639,19 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *CreateWorkloadStatement:
+		releaseExpression(s.Cluster, mode)
+		for _, setting := range s.Settings {
+			releaseExpression(setting.Value, mode)
+		}
+		*s = CreateWorkloadStatement{}
+	case *CreateResourceStatement:
+		releaseExpression(s.Cluster, mode)
+		*s = CreateResourceStatement{}
+	case *ClickHouseExecuteAsStatement:
+		releaseExpression(s.User, mode)
+		releaseStatement(s.Body, mode)
+		*s = ClickHouseExecuteAsStatement{}
 	case *SignalStatement:
 		for _, item := range s.Items {
 			releaseExpression(item.Value, mode)
@@ -1098,6 +1111,8 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 		}
 	} else if op, ok := stmt.Operation.(*AlterTableOperation); ok && op != nil {
 		releaseAlterOperation(op, mode)
+	} else if op, ok := stmt.Operation.(*AlterRoleOperation); ok && op != nil && op.ClickHouse != nil {
+		releaseClickHouseAlterRole(op.ClickHouse, mode)
 	}
 
 	stmt.Type = 0

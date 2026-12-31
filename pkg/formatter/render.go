@@ -315,6 +315,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderTSQLBlock(v, opts)
 	case *ast.CreateTableFunctionStatement:
 		return renderStyled(v, opts)
+	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement:
+		return renderStyled(v.(styledStatement), opts)
 	case *ast.ModelOptionsStatement:
 		return renderStyled(v, opts)
 	case *ast.UndropSchemaStatement:

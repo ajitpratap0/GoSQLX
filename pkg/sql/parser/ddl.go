@@ -58,7 +58,13 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if p.dialectTyped == dialect.ClickHouse && p.isClickHouseSchedulerCreate() {
+		return p.parseClickHouseSchedulerCreate()
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
+		if kind == "CREATE RESOURCE" && p.isClickHouseResourceOperations() {
+			return nil, p.expectedError("CREATE RESOURCE clause")
+		}
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
 

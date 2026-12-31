@@ -341,6 +341,15 @@ func postgresTargetPart(e ast.Expression) string {
 // target spelling. The vendor walk checks them before any rewrites.
 func clickHouseStatementSyntax(n ast.Node) string {
 	switch s := n.(type) {
+	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement:
+		return n.TokenLiteral()
+	case *ast.AlterRoleOperation:
+		if s.ClickHouse != nil {
+			if len(s.ClickHouse.Changes) > 0 {
+				return "ALTER ROLE SETTINGS"
+			}
+			return "ClickHouse ALTER ROLE"
+		}
 	case *ast.InsertStatement:
 		if s.Extras != nil && len(s.Extras.TrailingSettings) > 0 {
 			return "INSERT SELECT SETTINGS"

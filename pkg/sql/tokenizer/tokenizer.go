@@ -2988,8 +2988,17 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		// Just a standalone @ symbol
 		return setToken(out, models.Token{Type: models.TokenTypeAtSign, Value: "@"})
 	case '#':
-		// SQL Server dialect: #temp and ##global temp table identifiers
-		if t.dialect == keywords.DialectSQLServer {
+		// Redshift and SQL Server #temp names. Only SQL Server has ##global.
+		redshiftTemp := false
+		if t.dialect == keywords.DialectRedshift {
+			next, _ := utf8.DecodeRune(t.input[t.pos.Index+size:])
+			// A hash adjacent to a left operand is bitwise XOR, even
+			// when the right operand starts with an identifier.
+			prev, _ := utf8.DecodeLastRune(t.input[:t.pos.Index])
+			redshiftTemp = isIdentifierStart(next) && !isIdentifierChar(prev) &&
+				prev != '\'' && prev != '"' && prev != '`' && prev != ')' && prev != ']'
+		}
+		if t.dialect == keywords.DialectSQLServer || redshiftTemp {
 			start := t.pos.Index
 			t.pos.AdvanceRune(r, size) // consume first #
 			// Check for ## (global temp table)

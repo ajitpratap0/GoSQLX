@@ -60,7 +60,7 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 		}
 	case *AtTimeZoneExpression:
 		if x != nil && x.Local {
-			form, targets = "AT LOCAL", " oracle "
+			form, targets = "AT LOCAL", " oracle postgresql "
 		}
 	case *NextValueForExpression:
 		if x != nil && x.Previous {
@@ -88,12 +88,18 @@ func functionFormTargets(x *FunctionCall) (form, targets string) {
 		return "TREAT(x AS type) function", " oracle "
 	}
 	if x.Extras != nil && len(x.Extras.Tail) > 0 {
+		if strings.EqualFold(x.Name, "JSON_OBJECT") || strings.EqualFold(x.Name, "JSON_ARRAY") || strings.EqualFold(x.Name, "JSON") {
+			return x.Name + " constructor clause", " postgresql "
+		}
 		return "SQL/JSON function clause (RETURNING, ON EMPTY/ERROR, WRAPPER, PRETTY)", " "
 	}
 	for _, a := range x.Arguments {
 		k, ok := a.(*KeywordArgument)
 		if !ok || k == nil {
 			continue
+		}
+		if k.Keyword == "VARIADIC" {
+			return "VARIADIC argument", " postgresql "
 		}
 		if k.Comma {
 			return "JSON_TRANSFORM operation", " "

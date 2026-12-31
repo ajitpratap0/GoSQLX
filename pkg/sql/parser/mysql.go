@@ -158,6 +158,9 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 // "QUERY PLAN" or "PLAN FOR") it returns an ExplainStatement wrapping it;
 // otherwise it parses DESCRIBE [object kind] table_name.
 func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
+	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
+		return p.snowflakeResult(keyword)
+	}
 	if n := p.explainOptionTokens(); n >= 0 {
 		explain := &ast.ExplainStatement{Keyword: keyword}
 		parts := make([]string, 0, n)
@@ -181,6 +184,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	}
 
 	kind := p.describeObjectKind()
+	if p.IsClickHouse() && (keyword == "DESCRIBE" || keyword == "DESC") && (kind == "" || kind == "TABLE") && (p.isType(models.TokenTypeLParen) || p.peekTypeAt(1) == models.TokenTypeLParen) {
+		return p.parseClickHouseDescribe(keyword, kind)
+	}
 
 	name, err := p.parseQualifiedName()
 	if err != nil {

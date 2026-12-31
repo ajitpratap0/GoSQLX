@@ -32,7 +32,7 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
-	if f.Bare && bareAccessBase(f.Expr) {
+	if f.DynamicType || f.Subobject || f.Bare && bareAccessBase(f.Expr) {
 		writeExpr(buf, f.Expr)
 	} else {
 		f.writeBase(buf)
@@ -69,6 +69,14 @@ func (f *FieldAccessExpression) writeBase(buf *bytes.Buffer) {
 
 func (f *FieldAccessExpression) writeMember(buf *bytes.Buffer) {
 	buf.WriteByte('.')
+	if f.DynamicType {
+		buf.WriteByte(':')
+		writeDataType(buf, f.Field)
+		return
+	}
+	if f.Subobject {
+		buf.WriteByte('^')
+	}
 	// Any keyword, reserved or not, is a valid field label after the dot
 	// ((a).order), so an unquoted field is quoted only when its characters
 	// could not form a bare word; quoting a reserved word here would turn

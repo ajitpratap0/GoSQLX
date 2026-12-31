@@ -501,12 +501,12 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 	}
 }
 
-// isAtLocal reports whether the current tokens spell Oracle's AT LOCAL.
+// isAtLocal reports whether the current tokens spell Oracle or PostgreSQL AT LOCAL.
 func (p *Parser) isAtLocal() bool {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
 		return false
 	}
-	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
+	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -616,6 +616,9 @@ func (p *Parser) parseCollateSuffix(left ast.Expression) (ast.Expression, error)
 //	IS [NOT] DISTINCT FROM expr     IS [NOT] DISTINCT FROM
 //	IS [NOT] expr                   SQLite only: null-safe equality
 func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot bool) (ast.Expression, error) {
+	if p.IsOracle() && p.isType(models.TokenTypeOf) {
+		return p.parseOracleTypeTest(left, isPos, isNot)
+	}
 	if p.isType(models.TokenTypeNull) {
 		p.advance() // Consume NULL
 		return &ast.BinaryExpression{
@@ -693,6 +696,10 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 func (p *Parser) parseIsKeywordPredicate() string {
 	oracleLike := p.IsOracle() || p.isGenericOrUnknownDialect()
 	switch {
+	case p.IsOracle() && p.takeWords("A", "SET"):
+		return "A SET"
+	case p.IsOracle() && p.takeWords("EMPTY"):
+		return "EMPTY"
 	case oracleLike && p.isUnquotedWord("NAN"):
 		p.advance()
 		return "NAN"
@@ -702,6 +709,8 @@ func (p *Parser) parseIsKeywordPredicate() string {
 	case (oracleLike || p.IsPostgreSQL()) && p.isUnquotedWord("JSON"):
 		p.advance() // Consume JSON
 		return p.parseIsJSONOptions(oracleLike)
+	case p.IsPostgreSQL():
+		return p.postgresNormalized()
 	}
 	return ""
 }

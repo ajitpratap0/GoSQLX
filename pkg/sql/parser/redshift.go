@@ -67,6 +67,9 @@ func redshiftHierarchyRefusal(s *ast.SelectStatement) error {
 		var err error
 		ast.Inspect(col, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.SelectStatement:
+				// A subquery has its own CONNECT BY scope and is checked separately.
+				return false
 			case *ast.AliasedExpression:
 				// "PRIOR id" and "CONNECT_BY_ROOT name" parse as aliases.
 				if id, ok := x.Expr.(*ast.Identifier); ok && id.Table == "" && !id.Quotes.Part(0) &&
@@ -92,24 +95,27 @@ func redshiftHierarchyRefusal(s *ast.SelectStatement) error {
 	return nil
 }
 
-// isApproximateCount reports whether the current tokens start Redshift's
-// APPROXIMATE COUNT(DISTINCT x):
+// isApproximateAggregate recognizes Redshift APPROXIMATE COUNT and PERCENTILE_DISC.
 // https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html
-func (p *Parser) isApproximateCount() bool {
+func (p *Parser) isApproximateAggregate() bool {
 	return p.IsRedshift() && p.isUnquotedWord("APPROXIMATE") &&
-		p.peekValueIs(1, "COUNT") && p.peekTypeAt(2) == models.TokenTypeLParen
+		(p.peekValueIs(1, "COUNT") || p.peekValueIs(1, "PERCENTILE_DISC")) && p.peekTypeAt(2) == models.TokenTypeLParen
 }
 
-func (p *Parser) parseApproximateCount() (ast.Expression, error) {
+func (p *Parser) parseApproximateAggregate() (ast.Expression, error) {
 	p.advance() // APPROXIMATE
 	pos := p.currentLocation()
 	name := p.currentToken.Token.Value
-	p.advance() // COUNT
+	p.advance() // COUNT or PERCENTILE_DISC
 	call, err := p.parseFunctionCall(name)
 	if err != nil {
 		return nil, err
 	}
-	if !call.Distinct || len(call.Arguments) != 1 || call.Over != nil || call.Filter != nil || len(call.OrderBy) > 0 {
+	if equalsUpper(name, "PERCENTILE_DISC") {
+		if call.Distinct || len(call.Arguments) != 1 || len(call.WithinGroup) != 1 || call.Over != nil || call.Filter != nil || len(call.OrderBy) > 0 {
+			return nil, p.expectedError("APPROXIMATE PERCENTILE_DISC(fraction) WITHIN GROUP (ORDER BY expression)")
+		}
+	} else if !call.Distinct || len(call.Arguments) != 1 || call.Over != nil || call.Filter != nil || len(call.OrderBy) > 0 {
 		return nil, goerrors.InvalidSyntaxError("APPROXIMATE is only valid in APPROXIMATE COUNT(DISTINCT expression)", pos, "")
 	}
 	call.Pos = pos

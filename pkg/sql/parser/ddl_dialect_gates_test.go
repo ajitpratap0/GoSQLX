@@ -158,7 +158,7 @@ func TestDDLDialectGates(t *testing.T) {
 		{"CREATE TABLE t (a INT NOT NULL ON CONFLICT IGNORE)", "...........", "......1...."},
 		{"CREATE TABLE t (a INT, PRIMARY KEY (a) ON fg)", "...........", "....1......"},
 		{"CREATE TABLE t (a INT, UNIQUE KEY (a) USING BTREE COMMENT 'x')", "...........", "..11......."},
-		{"CREATE TABLE t (a INT, PRIMARY KEY (a WITHOUT OVERLAPS))", "...........", "...1......."},
+		{"CREATE TABLE t (a INT, PRIMARY KEY (a WITHOUT OVERLAPS))", "...........", ".1.1......."},
 		{"CREATE TABLE t (a INT) AS NODE", "...........", "....1......"},
 		{"CREATE TABLE t (a INT) AS EDGE", "...........", "....1......"},
 		{"CREATE TABLE t (LIKE s INCLUDING ALL)", ".111.....1.", "1111.....1."},

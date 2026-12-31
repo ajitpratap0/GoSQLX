@@ -156,12 +156,6 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	} else {
 		// The target decides which names are delimited.
 		tree, err = parsehook.ParseForRetarget(sql, from, to)
-		if err != nil && from == dSQLite {
-			if fixed := sqlitePostfixNull(sql); fixed != "" {
-				sql = fixed
-				tree, err = parsehook.ParseForRetarget(sql, from, to)
-			}
-		}
 	}
 	if err != nil {
 		// Input with no statements (empty, whitespace, comments or only ";")
@@ -225,9 +219,10 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// PipesOr and ||; no rewrite rule creates either.
 	ruleList := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
-	// BigQuery and Redshift have no hazard table, so screen for grouping
-	// and the few other checks they share with the named targets.
-	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	// BigQuery and Redshift have no hazard table, so screen for grouping,
+	// the engine syntax and the few other checks they share with the named
+	// targets.
+	checkTargets := !prefilter || targetCheckNeeded(sql, to) || warehouseCheckNeeded(sql, from, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	words := ^wordSet(0) // skips nothing
@@ -276,7 +271,15 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
+	vendorForms := vendorSyntaxNeeded(sql, from, to) || !prefilter && from != to && (from == dBigQuery || from == dClickHouse)
 	for i, stmt := range tree.Statements {
+		_, describe := stmt.(*ast.DescribeStatement)
+		if vendorForms || describe && from == dClickHouse && to != from {
+			if err := checkVendorSyntax(stmt, from, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			refused.add(i, err)
 			continue
@@ -760,14 +763,22 @@ func containsILike(sql string) bool {
 
 // targetCheckNeeded reports whether checkTarget must walk a statement of
 // sql for target to: always for a target with a support table, and for
-// BigQuery and Redshift, which have only grouping rows, when sql may hold a
-// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// BigQuery and Redshift when sql may hold a grouping or vendor-specific
+// form (checkOpenSourceSyntax), in any letter case. Other SQL keeps
 // the fast path.
 func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
 	if hazardKnown(to) {
 		return true
 	}
-	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
+	if !groupingKnown(to) {
+		return false
+	}
+	for _, word := range [...]string{"group", "totals", "create", "alter", "using", "variadic", "json", "interval", "not", "insert", "update", "delete", "merge", "{"} {
+		if containsFold(sql, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries

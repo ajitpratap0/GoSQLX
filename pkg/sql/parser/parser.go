@@ -173,7 +173,9 @@ func (p *Parser) Reset() {
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.lent = false
+	p.scope = scopeNone
 	p.names, p.target = namesEngine, 0
+	p.sqliteDefaultDepth = 0
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -392,6 +394,16 @@ const (
 	insertClauseOnDuplicate
 )
 
+// parseScope is a context that changes how one dialect reads a word
+// (Parser.scope). No dialect has two of them, so they share one byte.
+type parseScope uint8
+
+const (
+	scopeNone     parseScope = iota
+	scopeFlowStep            // Snowflake ->> step: FROM $n names an earlier result
+	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
+)
+
 // Parser is a recursive-descent SQL parser that converts a token stream into an
 // Abstract Syntax Tree (AST).
 //
@@ -417,8 +429,11 @@ type Parser struct {
 	// per word). The pointee is read-only: tokens are never mutated while
 	// parsing, and nothing may write through currentToken (see eof).
 	currentToken *models.TokenWithSpan
-	depth        int             // Current recursion depth
-	ctx          context.Context // Optional context for cancellation support
+	depth        int32 // Current recursion depth
+	// sqliteDefaultDepth is the expression depth at which a SQLite column
+	// DEFAULT leaves NOT NULL to the column (0: none).
+	sqliteDefaultDepth int32
+	ctx                context.Context // Optional context for cancellation support
 	// dialect holds the SQL dialect for dialect-aware parsing as a raw
 	// string (default: "" which the string-returning Dialect() method
 	// reports as "postgresql" for v1.x backward compatibility).
@@ -508,7 +523,8 @@ type Parser struct {
 	implicitEnd int32
 	// lent is set while p.tokens is a slice lent to the parser (parseLent),
 	// which it may write to. It sits here to use the padding.
-	lent bool
+	lent  bool
+	scope parseScope // the dialect-only context being parsed
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
@@ -676,6 +692,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	}
 	startPos := p.currentPos
 	stmt, err := p.parseStatement()
+	if err == nil && p.IsSnowflake() && p.isType(models.TokenTypeLongArrow) {
+		stmt, err = p.snowflakeFlow(stmt)
+	}
 	if err == nil {
 		result.Statements = append(result.Statements, stmt)
 		result.StatementStarts = append(result.StatementStarts, start)
@@ -1072,6 +1091,32 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 	return stmt, nil
 }
 
+// warehouseStatement parses the statements whose opening words are special to
+// BigQuery, Snowflake or Redshift. It returns nil and no error, with nothing
+// consumed, when the statement is none of them.
+func (p *Parser) warehouseStatement() (ast.Statement, error) {
+	switch p.dialectTyped {
+	case dialect.Redshift:
+		return p.redshiftStatement()
+	case dialect.BigQuery:
+		if p.isUnquotedWord("UNDROP") && p.peekValueIs(1, "SCHEMA") {
+			return p.parseBigQueryUndrop()
+		}
+		if p.isUnquotedWord("EXPORT") && p.wordAt(1) == "MODEL" {
+			p.advance()
+			return p.parseBigQueryModel(true)
+		}
+	case dialect.Snowflake:
+		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
+			return p.snowflakeProcedure()
+		}
+		if p.isUnquotedWord("COMMENT") && p.peekValueIs(1, "IF") {
+			return p.snowflakeComment()
+		}
+	}
+	return nil, nil
+}
+
 // dispatchStatement is parseStatement without the draw cleanup.
 func (p *Parser) dispatchStatement() (ast.Statement, error) {
 	// Check context if available
@@ -1083,6 +1128,12 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	// Statements one dialect alone starts this way. SELECT never does.
+	if !p.isType(models.TokenTypeSelect) && (p.IsBigQuery() || p.IsSnowflake() || p.IsRedshift()) {
+		if stmt, err := p.warehouseStatement(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	// O(1) switch dispatch on Token.Type (compiles to jump table).
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
@@ -1324,6 +1375,17 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 				return p.parseSnowflakeStageStatement(upper)
 			}
 		}
+	}
+	if p.isMySQLFamily() {
+		if stmt, err := p.mysqlStandalone(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	if (p.isUnquotedWord("GRANT") || p.isUnquotedWord("REVOKE")) && p.peekValueIs(1, "USAGE") && p.peekValueIs(2, "ON") && p.peekValueIs(3, "DATASHARE") {
+		return nil, p.expectedError("Redshift for DATASHARE")
+	}
+	if stmt, err := p.parseSQLServerCommand(); stmt != nil || err != nil {
+		return stmt, err
 	}
 	// Utility statements (BEGIN, COMMIT, SET, USE, CALL, GRANT, ...) are
 	// dispatched by value, after every typed statement has been ruled out.
@@ -1893,7 +1955,7 @@ func (p *Parser) isDialectJoinKeyword() bool {
 		// ClickHouse: ANY / ALL as join strictness prefix (ANY LEFT JOIN,
 		// ALL INNER JOIN), and GLOBAL JOIN — GLOBAL is TokenTypeKeyword,
 		// not a dedicated join token.
-		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") {
+		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") || p.isPasteJoin() {
 			return true
 		}
 		return p.isExtJoinStart()

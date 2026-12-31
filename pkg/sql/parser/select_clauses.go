@@ -66,6 +66,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 			!p.isType(models.TokenTypeSemicolon) &&
 			!p.isType(models.TokenTypeRParen) &&
 			!p.isAnyType(models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect) &&
+			!(p.IsSnowflake() && p.isType(models.TokenTypeLongArrow)) &&
 			!p.isMinusSetOp() &&
 			!p.isDMLReturningKeyword() &&
 			!p.isAnyType(models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch) &&
@@ -181,6 +182,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 // joined table. Joins found inside the parentheses are returned in source
 // order so the caller can continue the join chain after them.
 func (p *Parser) parseFromItem() (ast.TableReference, []ast.JoinClause, error) {
+	if p.isType(models.TokenTypeLBrace) && p.isMySQLFamily() && p.peekValueIs(1, "OJ") {
+		return p.mysqlOJ()
+	}
 	if p.isParenthesizedJoinStart() {
 		return p.parseParenthesizedJoin()
 	}
@@ -295,7 +299,7 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 	defer func() { p.depth-- }()
 	if p.depth > MaxRecursionDepth {
 		return ast.TableReference{}, nil, goerrors.RecursionDepthLimitError(
-			p.depth, MaxRecursionDepth, p.currentLocation(), "")
+			int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
 	}
 
 	p.advance() // Consume (
@@ -427,8 +431,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 
 		var joinCondition ast.Expression
 		var joinUsing []ast.Expression
-		// MySQL / MariaDB / SQLite: [INNER] JOIN without ON is a cross join.
-		if !p.joinConditionOptional(joinType, &jc) || p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) {
+		// An optional condition is consumed only when it immediately follows this table.
+		unnest := p.bigQueryLeftUnnest(joinType, &joinedTableRef)
+		jc.Outer = jc.Outer && unnest
+		optional := p.joinConditionOptional(joinType, &jc) || unnest
+		if joinType != "PASTE" && (!optional || p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing)) {
 			if joinCondition, joinUsing, err = p.parseJoinCondition(joinType, isNatural, isApply); err != nil {
 				return nil, err
 			}
@@ -455,6 +462,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 		jc.Right = joinedTableRef
 		jc.Condition = joinCondition
 		jc.Using = joinUsing
+		if len(joinUsing) > 0 && p.IsPostgreSQL() && p.isType(models.TokenTypeAs) {
+			if err := p.postgresUsingAlias(&jc); err != nil {
+				return nil, err
+			}
+		}
 		jc.Pos = joinPos
 		joins = append(joins, jc)
 	}
@@ -464,7 +476,7 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 // joinConditionOptional reports whether a join of this type may omit ON /
 // USING: MySQL, MariaDB and SQLite treat [INNER] JOIN and STRAIGHT_JOIN
 // without a condition as a cross join, and a Snowflake ASOF JOIN needs only
-// its MATCH_CONDITION.
+// its MATCH_CONDITION. ClickHouse PASTE JOIN pairs rows by position.
 func (p *Parser) joinConditionOptional(joinType string, jc *ast.JoinClause) bool {
 	if jc.MatchCondition != nil {
 		return true
@@ -544,6 +556,10 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	isNatural := false
 	explicitType := false // tracks whether a join-type keyword was explicitly given
 
+	if p.isPasteJoin() {
+		p.advance()
+		return "PASTE", false, nil
+	}
 	// ClickHouse GLOBAL JOIN (distributed join).
 	if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("GLOBAL") {
 		jc.Global = true
@@ -572,6 +588,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 		explicitType = true
 		p.advance()
 		if p.isType(models.TokenTypeOuter) {
+			jc.Outer = p.IsBigQuery()
 			p.advance()
 		}
 	case p.isType(models.TokenTypeRight):
@@ -1157,6 +1174,9 @@ func (p *Parser) parseFetchClause() (*ast.FetchClause, error) {
 	// Consume FETCH keyword (already checked by caller)
 	p.advance()
 
+	if p.IsOracle() {
+		fetchClause.Approx = p.takeWords("APPROX")
+	}
 	// Parse FIRST or NEXT
 	if p.isType(models.TokenTypeFirst) {
 		fetchClause.FetchType = "FIRST"

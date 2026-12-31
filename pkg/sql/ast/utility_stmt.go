@@ -147,6 +147,7 @@ func (s *SetStatement) SQL() string {
 // USE app (MySQL, SQL Server, ClickHouse), USE [Northwind] (SQL Server),
 // USE WAREHOUSE compute_wh / USE SCHEMA db.s (Snowflake).
 type UseStatement struct {
+	NameQuote NameQuote // database delimiter for structured USE
 	// ObjectKind is the Snowflake object kind, upper-cased: WAREHOUSE,
 	// DATABASE, SCHEMA, ROLE or SECONDARY ROLES; empty for a plain USE.
 	ObjectKind string
@@ -177,7 +178,7 @@ func (u *UseStatement) SQL() string {
 	if u.ObjectKind != "" {
 		out += u.ObjectKind + " "
 	}
-	return out + QuoteQualifiedName(u.Name)
+	return out + QuoteQualifiedNameWith(u.Name, u.NameQuote)
 }
 
 // CallStatement invokes a stored procedure: CALL name(arg, ...).

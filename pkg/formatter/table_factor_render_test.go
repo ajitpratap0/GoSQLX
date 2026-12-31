@@ -321,6 +321,8 @@ func TestRender_TableReferenceRendersEveryField(t *testing.T) {
 func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 	num := func(v string) *ast.LiteralValue { return &ast.LiteralValue{Value: v, Type: "int"} }
 	samples := map[string]func(*ast.TableModifiers){
+		"FlowResult":    func(m *ast.TableModifiers) { m.FlowResult = true },
+		"UnpivotObject": func(m *ast.TableModifiers) { m.UnpivotObject = true },
 		"RowsFrom": func(m *ast.TableModifiers) {
 			m.RowsFrom = []ast.RowsFromItem{{Function: &ast.FunctionCall{Name: "generate_series", Arguments: []ast.Expression{num("1"), num("3")}}}}
 		},
@@ -365,6 +367,7 @@ func TestRender_TableModifiersRendersEveryField(t *testing.T) {
 	// Some samples need a companion field set in the baseline too, so that
 	// only the field under test differs.
 	baseFor := map[string]func(*ast.TableReference){
+		"FlowResult": func(r *ast.TableReference) { r.Name = "$1" },
 		"ValuesBare": func(r *ast.TableReference) {
 			r.Name = ""
 			r.Modifiers.Values = &ast.Values{Rows: [][]ast.Expression{{num("1")}}}

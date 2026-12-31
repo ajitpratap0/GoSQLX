@@ -168,6 +168,23 @@ func writeObjectNames(sb *strings.Builder, names []ObjectName, r DDLStyle) {
 func releaseTypedUtility(stmt Statement, mode releaseMode) {
 	var children []Node
 	switch s := stmt.(type) {
+	case *CreateTableFunctionStatement:
+		if s == nil {
+			return
+		}
+		releaseStatement(s.Query, mode)
+		resetTableOptions(s.Options, mode)
+		*s = CreateTableFunctionStatement{}
+	case *ModelOptionsStatement:
+		if s == nil {
+			return
+		}
+		resetTableOptions(s.Options, mode)
+		*s = ModelOptionsStatement{}
+	case *UndropSchemaStatement:
+		if s != nil {
+			*s = UndropSchemaStatement{}
+		}
 	case *CopyIntoStatement:
 		if s == nil {
 			return

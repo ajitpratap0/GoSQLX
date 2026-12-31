@@ -360,8 +360,8 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 	// Check for schema.table or db.schema.table
 	for p.isType(models.TokenTypePeriod) {
 		p.advance() // Consume .
-		if p.isEmptyNamePart() && n < maxQualifiedNameParts {
-			// SQL Server db..t: the default schema, written as an empty part.
+		if (p.isEmptyNamePart() || (p.IsSnowflake() && n == 1 && p.isType(models.TokenTypePeriod))) && n < maxQualifiedNameParts {
+			// Snowflake and SQL Server db..t omit the schema.
 			if q != 0 {
 				q = p.appendBarePart(q)
 			}

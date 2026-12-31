@@ -22,6 +22,10 @@ import (
 // aliasCheckTypes lists the Node types exercised by the aliasing test. Add new
 // Node types that implement Children() here.
 var aliasCheckTypes = []any{
+	(*WriteExpression)(nil),
+	(*SymmetricKeyStatement)(nil),
+	(*ReceiveStatement)(nil),
+	(*SendStatement)(nil),
 	(*AliasedExpression)(nil),
 	(*AllExpression)(nil),
 	(*AlterColumnOperation)(nil),

@@ -363,6 +363,16 @@ func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 		seq.SequenceQuote = quotes
 		seq.SetSequenceDots(dots)
 	}
+	if p.IsSQLServer() && p.matchType(models.TokenTypeOver) {
+		w, err := p.parseWindowSpec()
+		if err != nil {
+			return nil, err
+		}
+		if len(w.OrderBy) == 0 || len(w.PartitionBy) > 0 || w.BaseWindow != "" || w.FrameClause != nil {
+			return nil, p.expectedError("OVER (ORDER BY ...) after NEXT VALUE FOR")
+		}
+		seq.Over = w
+	}
 	return seq, nil
 }
 

@@ -103,6 +103,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsSQLServer() && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		hints, err := p.parseTableHints()
+		if err != nil {
+			return nil, err
+		}
+		stmt.EnsureExtras().TableHints = hints
+	}
 	// PostgreSQL: INSERT INTO t AS u [(cols)] ... — the target-table alias.
 	// AS is required (a bare alias is invalid SQL for INSERT), so AS here is
 	// unambiguous and accepted regardless of dialect.
@@ -171,6 +178,9 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 				return nil, err
 			}
 			stmt.EnsureExtras().Settings = settings
+		}
+		if p.isType(models.TokenTypeFrom) && p.wordAt(1) == "INFILE" {
+			return p.parseClickHouseInfile(stmt)
 		}
 		// ClickHouse-only: INSERT INTO t [(cols)] FORMAT <name> with the
 		// data payload being external (network / file). There is no VALUES
@@ -302,6 +312,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			if err != nil {
 				return nil, err
 			}
+			if p.IsSQLite() {
+				if err := p.sqliteConflicts(stmt); err != nil {
+					return nil, err
+				}
+			}
 		} else if equalsUpper(next, "DUPLICATE") {
 			p.advance() // Consume ON
 			p.advance() // Consume DUPLICATE
@@ -327,7 +342,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	if p.isReturningKeyword() {
 		var err error
 		var into []ast.Expression
-		stmt.Returning, into, err = p.parseReturningClause()
+		var aliases []ast.ReturningAlias
+		stmt.Returning, into, err = p.parseReturningClause(&aliases)
+		if aliases != nil {
+			stmt.EnsureExtras().ReturningAliases = aliases
+		}
 		if len(into) > 0 {
 			stmt.EnsureExtras().ReturningInto = into
 		}
@@ -362,6 +381,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 // list it leaves a following FORMAT clause to the caller, which stores it.
 func (p *Parser) parseInsertSettings() ([]ast.QuerySetting, error) {
 	p.advance() // Consume SETTINGS
+	return p.parseSettingPairs()
+}
+
+func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 	var settings []ast.QuerySetting
 	for {
 		if !p.isQuerySettingName() {
@@ -619,6 +642,9 @@ func (p *Parser) parseInsertQuery() (ast.QueryExpression, error) {
 // column names, since a column list holds only names.
 func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 	p.advance() // Consume (
+	if p.IsClickHouse() && p.isAnyType(models.TokenTypeAsterisk, models.TokenTypeMul) {
+		return p.parseClickHouseInsertStar()
+	}
 	columns := make([]ast.Expression, 0)
 	if p.isType(models.TokenTypeRParen) && p.isMySQLFamily() {
 		p.advance() // Consume )
@@ -628,8 +654,16 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		columns = append(columns, p.currentColumnIdent())
-		p.advance()
+		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+			col, err := p.parseAssignmentColumn()
+			if err != nil {
+				return nil, err
+			}
+			columns = append(columns, col)
+		} else {
+			columns = append(columns, p.currentColumnIdent())
+			p.advance()
+		}
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}

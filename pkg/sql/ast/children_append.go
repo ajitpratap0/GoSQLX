@@ -154,11 +154,7 @@ func appendChildren(dst []Node, n Node) []Node {
 		return dst
 
 	case *WithClause:
-		for _, cte := range t.CTEs {
-			dst = append(dst, cte)
-		}
-		return dst
-
+		return t.appendChildren(dst)
 	case *CommonTableExpr:
 		if t.Statement != nil {
 			dst = append(dst, t.Statement)
@@ -248,6 +244,9 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
+		if t.ConversionDefault != nil {
+			dst = append(dst, t.ConversionDefault)
+		}
 		if t.Format != nil {
 			dst = append(dst, t.Format)
 		}
@@ -487,6 +486,9 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.With != nil {
 		dst = append(dst, s.With)
 	}
+	if s.Privacy != NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
+	}
 	if s.Top != nil {
 		dst = append(dst, s.Top)
 	}
@@ -545,10 +547,8 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.For != nil {
 		dst = append(dst, s.For)
 	}
-	for i := range s.Settings {
-		if v := s.Settings[i].Value; v != nil {
-			dst = append(dst, v)
-		}
+	if s.Privacy == NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
 	}
 	return s.appendSelectExtChildren(dst)
 }

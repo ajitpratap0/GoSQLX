@@ -270,6 +270,11 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.expr(op.Using)
 		}
 	case AlterColumnOther:
+		if op.Keyword == "ENCODE" && isShowWord(op.Encoding) {
+			w.kwStr("ENCODE ")
+			w.str(op.Encoding)
+			return
+		}
 		w.writeKeywordText(op.Keyword, op.Text)
 	}
 }
@@ -303,6 +308,16 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 	}
 	switch op.Type {
+	case AddExternalPartition:
+		w.kwStr("ADD ")
+		if op.IfNotExists {
+			w.kwStr("IF NOT EXISTS ")
+		}
+		w.externalPartition(op.PartitionValues, op.Location)
+		for _, part := range op.MorePartitions {
+			w.str(" ")
+			w.externalPartition(part.Values, part.Location)
+		}
 	case AddColumn:
 		w.str(w.columnKeyword("ADD", op))
 		if op.IfNotExists {
@@ -348,7 +363,18 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.str(op.Text)
 		}
 	case DropColumn:
-		w.str(w.columnKeyword("DROP", op))
+		if op.Parenthesized {
+			w.kwStr("DROP (")
+			w.str(w.colNames(op.ColumnName, op.ExtraNames))
+			w.str(")")
+			w.writeDropTail(op)
+			return
+		}
+		if op.DropContinuation {
+			w.kwStr("COLUMN")
+		} else {
+			w.str(w.columnKeyword("DROP", op))
+		}
 		if op.IfExists {
 			w.str(" ")
 			w.kwStr("IF EXISTS")
@@ -361,7 +387,11 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		if k := alterWordsText(op.ConstraintKind); k != "" {
 			kind = k
 		}
-		w.kwStr("DROP " + kind)
+		if op.DropContinuation {
+			w.kwStr(kind)
+		} else {
+			w.kwStr("DROP " + kind)
+		}
 		if op.ConstraintKind == "PRIMARY KEY" {
 			return
 		}
@@ -442,8 +472,18 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.writeColumnPosition(op)
 	case AlterPartitioning:
 		w.writePartitionAction(op)
+	case SetDefaultCollate:
+		w.kwStr("SET DEFAULT COLLATE")
+		w.str(" ")
+		w.expr(op.DefaultValue)
 	case AlterTableOther:
 		w.writeKeywordText(op.Keyword, op.Text)
+		if op.Conjunction == "AND" || op.Conjunction == "OR" {
+			w.kwStr(" CONJUNCTION TYPE " + op.Conjunction)
+		}
+		if op.ForDatashares {
+			w.kwStr(" FOR DATASHARES")
+		}
 	case UpdateMutation:
 		w.kwStr("UPDATE")
 		w.str(" ")
@@ -730,4 +770,16 @@ func alterClusterText(c string) string {
 		}
 	}
 	return QuoteQualifiedName(c)
+}
+
+func (w alterWriter) externalPartition(values []Expression, location string) {
+	w.kwStr("PARTITION (")
+	for i, e := range values {
+		if i > 0 {
+			w.str(", ")
+		}
+		w.expr(e)
+	}
+	w.kwStr(") LOCATION ")
+	w.str("'" + strings.ReplaceAll(location, "'", "''") + "'")
 }

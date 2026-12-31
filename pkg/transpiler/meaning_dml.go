@@ -36,6 +36,14 @@ func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect, i int, re
 			}
 			splitUpdateRows(s, from, to, i, refused)
 			check(checkSetOrder(s, from, to))
+		case *ast.UpdateExpression:
+			// Check the source before adaptUpdateFrom qualifies MySQL SET
+			// columns. Those generated qualifiers are not PostgreSQL fields.
+			if from == dPostgres && s != nil {
+				if name := postgresAssignmentForm(s.Column); name != "" {
+					check(&UnsupportedConstructError{Construct: name, Target: to})
+				}
+			}
 		case *ast.DeleteStatement:
 			if from == dSQLServer && !directWrite(stmt, s, to) {
 				check(checkDeleteFrom(s, from, to))

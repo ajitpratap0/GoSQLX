@@ -166,6 +166,9 @@ func (p *Parser) isDMLTargetAlias() bool {
 
 // isDMLTargetAliasAt is isDMLTargetAlias past its inline screen (an alias is an identifier).
 func (p *Parser) isDMLTargetAliasAt() bool {
+	if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
+		return false
+	}
 	if !p.isIdentifier() {
 		return false
 	}
@@ -398,7 +401,7 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	}
 	bareReserved := q == 0 && p.isBareReservedWord()
 	p.advance()
-	for p.isType(models.TokenTypePeriod) {
+	for p.isType(models.TokenTypePeriod) && !p.isWriteSuffix() {
 		p.advance() // Consume .
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name after .")
@@ -425,6 +428,9 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	}
 	if ident.Quotes != 0 && strings.IndexByte(ident.Table, '.') >= 0 {
 		p.identifierNameDots(ident, start) // SET "a.b".c = 1
+	}
+	if p.IsPostgreSQL() && p.isType(models.TokenTypeLBracket) {
+		return p.postgresSubscriptTarget(ident)
 	}
 	return ident, nil
 }
@@ -453,6 +459,17 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 		col, err := p.parseAssignmentTarget()
 		if err != nil {
 			return nil, err
+		}
+		if p.isType(models.TokenTypePeriod) && context == "SET" && p.isWriteSuffix() {
+			write, err := p.parseSQLServerWrite(col)
+			if err != nil {
+				return nil, err
+			}
+			updates = append(updates, write)
+			if !p.matchType(models.TokenTypeComma) {
+				return updates, nil
+			}
+			continue
 		}
 		compound, err := p.parseAssignmentOperator()
 		if err != nil {
@@ -538,8 +555,15 @@ func (p *Parser) parseDMLOutputClause() ([]ast.Expression, *ast.OutputInto, erro
 
 // parseReturningClause parses "RETURNING items [INTO targets]"; the current
 // token must be RETURNING. Items may carry aliases (RETURNING id AS new_id).
-func (p *Parser) parseReturningClause() ([]ast.Expression, []ast.Expression, error) {
+func (p *Parser) parseReturningClause(aliases *[]ast.ReturningAlias) ([]ast.Expression, []ast.Expression, error) {
 	p.advance() // Consume RETURNING
+	if aliases != nil && p.IsPostgreSQL() && p.isWord("WITH") {
+		var err error
+		*aliases, err = p.postgresReturningAliases()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	items, err := p.parseSelectColumnList()
 	if err != nil {
 		return nil, nil, goerrors.InvalidSyntaxError(

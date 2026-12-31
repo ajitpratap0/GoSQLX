@@ -86,6 +86,7 @@ func (c *ClauseArgument) writeSQL(buf *bytes.Buffer) {
 //	JSON_OBJECT('id' VALUE employee_id, KEY 'name' VALUE last_name)
 //	JSON_OBJECT('id': employee_id)
 type JSONObjectEntry struct {
+	FormatJSON bool
 	// Key is the member name expression.
 	Key Expression
 	// Value is the member value expression.
@@ -137,4 +138,7 @@ func (j *JSONObjectEntry) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(" VALUE ")
 	}
 	writeExpr(buf, j.Value)
+	if j.FormatJSON {
+		buf.WriteString(" FORMAT JSON")
+	}
 }

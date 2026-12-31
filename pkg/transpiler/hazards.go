@@ -149,7 +149,7 @@ var (
 	// does (checked on a live server). Oracle stays refused: the supported
 	// Oracle target is 19c, and QUALIFY needs 23ai.
 	hzQualify   = &hazard{name: "QUALIFY", accepts: []keywords.SQLDialect{dSnowflake, dClickHouse}, hint: "filter on the window function in an enclosing SELECT"}
-	hzConnectBy = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "use WITH RECURSIVE"}
+	hzConnectBy = &hazard{name: "CONNECT BY / START WITH", accepts: []keywords.SQLDialect{dOracle, dMariaDB, dSnowflake, dRedshift}, hint: "use WITH RECURSIVE"}
 	hzSiblings  = &hazard{name: "ORDER SIBLINGS BY", accepts: []keywords.SQLDialect{dOracle}}
 	hzOuterJoin = &hazard{name: "Oracle outer join operator (+)", accepts: []keywords.SQLDialect{dOracle}, hint: "use LEFT/RIGHT JOIN"}
 	hzSysdate   = &hazard{name: "Oracle SYSDATE", accepts: []keywords.SQLDialect{dOracle}, hint: "use CURRENT_TIMESTAMP and check any date arithmetic: Oracle adds days as numbers"}
@@ -300,6 +300,7 @@ func stringDoubleQuotes(d keywords.SQLDialect) bool {
 // by a field that Node.Children omits is still checked.
 type hazardWalk struct {
 	from, to     keywords.SQLDialect
+	vendorOnly   bool // source syntax that must be checked before any rewrites
 	translate    bool // true: source-side rewrites; false: target-side checks
 	found        []*UnsupportedConstructError
 	late         []*UnsupportedConstructError // reported only when found is empty
@@ -331,11 +332,12 @@ func (w *hazardWalk) require(h *hazard, pos models.Location) {
 }
 
 type hazardFrame struct {
-	v      reflect.Value
-	p      *reflplan.Plan
-	pos    models.Location
-	slotOK bool // an Identifier stored here is a value, not a name
-	konst  bool // ORDER BY / GROUP BY key: a string here is a constant
+	v         reflect.Value
+	p         *reflplan.Plan
+	pos       models.Location
+	hierarchy bool // innermost SELECT has CONNECT BY
+	slotOK    bool // an Identifier stored here is a value, not a name
+	konst     bool // ORDER BY / GROUP BY key: a string here is a constant
 }
 
 var (
@@ -419,6 +421,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 		putSeen(w.seen)
 		w.seen = nil
 	}()
+	checkHierarchy := !w.translate && (w.from == dOracle || w.from == dMariaDB) && (w.to == dSnowflake || w.to == dRedshift)
 	var small [64]hazardFrame
 	stack := append(small[:0], hazardFrame{v: root, p: reflplan.Of(root.Type())})
 	for len(stack) > 0 {
@@ -440,7 +443,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 					}
 				}
 			}
-			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, slotOK: f.slotOK})
+			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, hierarchy: f.hierarchy, slotOK: f.slotOK})
 		case reflect.Pointer:
 			if v.IsNil() {
 				continue
@@ -448,7 +451,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 			if !w.seen.add(seenPtr{f.p.Type, v.Pointer()}) {
 				continue
 			}
-			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos})
+			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy})
 		case reflect.Struct:
 			sf := structFlagsOf(f.p)
 			if sf.pos >= 0 {
@@ -456,18 +459,28 @@ func (w *hazardWalk) run(root reflect.Value) {
 					f.pos = loc
 				}
 			}
+			if checkHierarchy {
+				switch f.p.Type {
+				case selectType:
+					f.hierarchy = w.checkHierarchy(addr[ast.SelectStatement](v))
+				case identType:
+					if f.hierarchy {
+						w.checkHierarchyColumn(addr[ast.Identifier](v))
+					}
+				}
+			}
 			w.visit(f.p.Type, sf, v, f.pos)
 			for i := len(f.p.Fields) - 1; i >= 0; i-- {
 				fp, ff := f.p.Fields[i], sf.fields[i]
 				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
-					slotOK: ff.slotOK, konst: ff.konst})
+					hierarchy: f.hierarchy, slotOK: ff.slotOK, konst: ff.konst})
 			}
 		case reflect.Slice, reflect.Array:
 			if !f.p.Elem.Reach {
 				continue
 			}
 			for i := v.Len() - 1; i >= 0; i-- {
-				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, slotOK: f.slotOK, konst: f.konst})
+				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy, slotOK: f.slotOK, konst: f.konst})
 			}
 		case reflect.Map:
 			if !f.p.Elem.Reach {
@@ -475,7 +488,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 			}
 			iter := v.MapRange()
 			for iter.Next() {
-				stack = append(stack, hazardFrame{v: iter.Value(), p: f.p.Elem, pos: f.pos})
+				stack = append(stack, hazardFrame{v: iter.Value(), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy})
 			}
 		}
 	}
@@ -675,6 +688,8 @@ func (w *hazardWalk) dropDual(s *ast.SelectStatement) {
 		switch {
 		case mysqlFamily(w.to):
 			// DUAL is valid as written.
+		case w.to == dSnowflake && s.ConnectBy != nil:
+			// CONNECT BY needs a FROM clause, and Snowflake reads DUAL too.
 		case len(s.From) == 1 && len(s.Joins) == 0 && r.Alias == "" && len(r.TableHints) == 0:
 			s.From = nil
 			s.TableName = ""
@@ -754,9 +769,25 @@ var (
 // before the rewrite rules; target-side checks run after them, so a rule that
 // fixes a construct (LIMIT, ILIKE, ARRAY for SQLite) is never second-guessed.
 func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos models.Location) {
+	if w.vendorOnly {
+		w.checkVendorNode(v, pos)
+		return
+	}
 	if w.translate {
+		if w.from != w.to && (w.from == dSQLServer || w.from == dOracle) && v.CanAddr() && v.Addr().CanInterface() {
+			if name := w.vendorConstruct(v.Addr().Interface()); name != "" {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: name, Pos: pos, Target: w.to})
+			}
+		}
 		w.visitSource(t, v)
 		return
+	}
+	// These clauses must also be checked for targets without a full support table.
+	if (w.from == dSnowflake || w.from == dRedshift) && v.CanAddr() && v.CanInterface() {
+		w.checkWarehouseSyntax(v.Addr().Interface(), pos)
+	}
+	if sf.engine != engineNone {
+		w.checkOpenSourceSyntax(sf.engine, v, pos)
 	}
 	if w.groupingOnly {
 		w.checkSharedSyntax(t, v, pos)
@@ -995,12 +1026,12 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			w.require(hzCastFormat, pos)
 		}
 	case funcCallType:
-		if f := addr[ast.FunctionCall](v); f != nil && f.Extras != nil && f.Extras.Approximate {
+		if f := addr[ast.FunctionCall](v); f != nil && f.Extras != nil && f.Extras.Approximate && !strings.EqualFold(f.Name, "PERCENTILE_DISC") {
 			w.require(hzApproximate, pos)
 		}
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
-			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {
+			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil && w.from != dMariaDB) {
 				w.require(hzBQAggClause, pos)
 			}
 			if x := f.Extras; x != nil && x.DBLink != "" {
@@ -1632,7 +1663,9 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, oracleClo
 	// identifier it would become a column.
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
 	full = full || oracleClocks
-	if !full && !stringDoubleQuotes(from) {
+	// The source walk also checks vendor-only syntax for targets without
+	// a hazard table. Keep rewrites off for those targets.
+	if !full && !stringDoubleQuotes(from) && (from == to || from != dSQLServer && from != dOracle) {
 		return nil
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}

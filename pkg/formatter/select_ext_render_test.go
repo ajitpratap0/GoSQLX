@@ -210,6 +210,7 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		"OutputFormat": func(s *ast.SelectStatement) { s.EnsureExtras().OutputFormat = "JSONEachRow" },
 		"LimitComma":   func(s *ast.SelectStatement) { s.EnsureExtras().LimitComma = true },
 		"OffsetFirst":  func(s *ast.SelectStatement) { s.EnsureExtras().OffsetFirst = true },
+		"Privacy":      func(s *ast.SelectStatement) { s.Privacy = ast.DifferentialPrivacy },
 		"FromFirst":    func(s *ast.SelectStatement) { s.FromFirst = true },
 		"DistinctWord": func(s *ast.SelectStatement) { s.EnsureExtras().DistinctWord = ast.DistinctRow },
 		"Parens":       func(s *ast.SelectStatement) { s.EnsureExtras().Parens = 1 },
@@ -242,6 +243,9 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 	// Some samples need a companion field set in the baseline too, so that
 	// only the field under test differs.
 	baseFor := map[string]func(*ast.SelectStatement){
+		"Privacy": func(s *ast.SelectStatement) {
+			s.Settings = []ast.QuerySetting{{Name: "epsilon", Value: &ast.LiteralValue{Type: "int", Value: "1"}}}
+		},
 		"GroupByModifiers": func(s *ast.SelectStatement) { s.GroupBy = []ast.Expression{&ast.Identifier{Name: "g"}} },
 		"OrderSiblings": func(s *ast.SelectStatement) {
 			s.OrderBy = []ast.OrderByExpression{{Expression: &ast.Identifier{Name: "o"}, Ascending: true}}

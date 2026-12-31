@@ -109,7 +109,7 @@ func (p *Parser) parseUpdateStatement() (ast.Statement, error) {
 
 	// Parse RETURNING clause if present (PostgreSQL, SQLite, Oracle INTO)
 	if p.isReturningKeyword() {
-		stmt.Returning, x.ReturningInto, err = p.parseReturningClause()
+		stmt.Returning, x.ReturningInto, err = p.parseReturningClause(&x.ReturningAliases)
 		if err != nil {
 			return nil, err
 		}

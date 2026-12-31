@@ -28,7 +28,7 @@ import (
 )
 
 // parseCreateView parses CREATE [OR REPLACE] [TEMPORARY] VIEW statement
-func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStatement, error) {
+func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.CreateViewStatement, error) {
 	stmt := &ast.CreateViewStatement{
 		OrReplace: orReplace,
 		Temporary: temporary,
@@ -73,6 +73,16 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 			stmt.ColumnQuotes = nameQuoteList(stmt.ColumnQuotes, len(stmt.Columns), p.currentNameQuote())
 			stmt.Columns = append(stmt.Columns, p.currentToken.Token.Value)
 			p.advance()
+			if p.IsSnowflake() {
+				if err := p.snowflakeViewColumn(stmt); err != nil {
+					return nil, err
+				}
+			}
+			if p.IsBigQuery() && p.isUnquotedWord("OPTIONS") {
+				if err := p.parseBigQueryViewColumnOptions(stmt); err != nil {
+					return nil, err
+				}
+			}
 
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
@@ -90,10 +100,28 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	if stmt.Attributes, err = p.parseViewAttributes(); err != nil {
 		return nil, err
 	}
+	if p.IsPostgreSQL() && p.isWord("WITH") {
+		if stmt.Options, err = p.parseTableOptions(postgresViewOptions, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
 	// Snowflake: COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = ...
 	if p.alterDialect(dialectSnowflake) {
 		if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
 			return nil, err
+		}
+	}
+	if p.IsSnowflake() {
+		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
+			return nil, err
+		}
+		if stmt.Tags, err = p.snowflakeObjectTags(); err != nil {
+			return nil, err
+		}
+		if stmt.RowAccess != nil || stmt.Tags != nil {
+			if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// BigQuery: OPTIONS (name = value, ...)
@@ -132,6 +160,10 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 		)
 	}
 	stmt.Query = query
+	if duality {
+		stmt.Duality = true
+		return stmt, p.parseDualityActions(stmt)
+	}
 
 	// Oracle: WITH READ ONLY [CONSTRAINT name]
 	if p.isType(models.TokenTypeWith) && p.wordAt(1) == "READ" && p.wordAt(2) == "ONLY" {
@@ -289,6 +321,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	}
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
 
+	if clickhouse && p.isUnquotedWord("REFRESH") {
+		if stmt.RefreshEvery, err = p.parseClickHouseRefresh(); err != nil {
+			return nil, err
+		}
+	}
 	// ClickHouse: optional TO <table> before the column list / ENGINE / AS
 	if clickhouse && p.isType(models.TokenTypeTo) {
 		p.advance() // Consume TO
@@ -360,6 +397,9 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		}
 	}
 	if p.IsBigQuery() {
+		if err = p.parseBigQueryViewLayout(stmt); err != nil {
+			return nil, err
+		}
 		if stmt.Options, err = p.parseTableOptions(bigQueryOptionSpecs, stmt.Options); err != nil {
 			return nil, err
 		}

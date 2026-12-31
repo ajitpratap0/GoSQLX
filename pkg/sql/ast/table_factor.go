@@ -160,7 +160,9 @@ type TableModifiers struct {
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
-	ForPath bool `astjson:"after=InheritStar"`
+	ForPath       bool `astjson:"after=InheritStar"`
+	FlowResult    bool // Snowflake result reference ($1, $2, ...) in a flow
+	UnpivotObject bool // Redshift PartiQL UNPIVOT before the object path
 	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
 	WithSchema []OpenJSONColumn
 	// QueryPartition is the Oracle query partition clause of a partitioned
@@ -179,9 +181,10 @@ type TableModifiers struct {
 	Pipe *PipeQuery
 }
 
-// WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
-// UNNEST table function.
+// WithOffsetClause names the index or key produced by expanding a collection
+// (BigQuery WITH OFFSET [AS alias] or Redshift AT alias).
 type WithOffsetClause struct {
+	At bool // Redshift AT alias for the element index or object key
 	// Alias is the name of the offset column ("" when it keeps the default,
 	// offset), with the delimiters the source gave it in AliasQuote.
 	Alias      string
@@ -215,6 +218,7 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
+	ODBC bool // MySQL and MariaDB { OJ ... } escape
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -274,7 +278,11 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 // writeJoinGroup writes g in parentheses: its tables separated by ", ", then
 // its joins.
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
-	buf.WriteByte('(')
+	if g.ODBC {
+		buf.WriteString("{ OJ ")
+	} else {
+		buf.WriteByte('(')
+	}
 	writeOpenParens(buf, g.Joins)
 	writeTableRefList(buf, g.Tables)
 	for i := range g.Joins {
@@ -283,7 +291,11 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 		}
 		writeJoin(buf, &g.Joins[i])
 	}
-	buf.WriteByte(')')
+	if g.ODBC {
+		buf.WriteString(" }")
+	} else {
+		buf.WriteByte(')')
+	}
 }
 
 // OpenJSONColumn is one column of a SQL Server OPENJSON WITH schema:
@@ -451,7 +463,10 @@ func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(st
 		}
 		w.WriteByte(')')
 	}
-	if o := m.WithOffset; o != nil {
+	if o := m.WithOffset; o != nil && o.At {
+		w.WriteString(kw(" AT "))
+		w.WriteString(QuoteNameWith(o.Alias, o.AliasQuote))
+	} else if o != nil {
 		w.WriteByte(' ')
 		w.WriteString(kw("WITH OFFSET"))
 		if o.Alias != "" {

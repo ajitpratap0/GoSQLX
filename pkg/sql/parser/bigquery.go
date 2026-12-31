@@ -103,12 +103,12 @@ func (p *Parser) isBigQuerySubscriptOffset() bool {
 	return p.IsBigQuery()
 }
 
-// parseBigQuerySubscriptOffset parses OFFSET(i) or ORDINAL(i) as a function
+// parseBigQueryBareCall parses COLLATE, OFFSET or ORDINAL as a function
 // call named after the word.
-func (p *Parser) parseBigQuerySubscriptOffset() (ast.Expression, error) {
+func (p *Parser) parseBigQueryBareCall() (ast.Expression, error) {
 	pos := p.currentLocation()
 	name := p.currentToken.Token.Value
-	p.advance() // Consume OFFSET / ORDINAL
+	p.advance() // Consume OFFSET / ORDINAL / COLLATE
 	call, err := p.parseFunctionCall(name)
 	if err != nil {
 		return nil, err

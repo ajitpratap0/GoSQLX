@@ -2654,14 +2654,12 @@ func tableRefSQL(t *TableReference) string {
 }
 
 func writeTableRef(buf *bytes.Buffer, t *TableReference) {
-	if g := t.joinGroup(); g != nil {
-		writeJoinGroup(buf, g)
-		return
-	}
 	if t.Lateral {
 		buf.WriteString("LATERAL ")
 	}
-	if t.Subquery != nil {
+	if g := t.joinGroup(); g != nil {
+		writeJoinGroup(buf, g)
+	} else if t.Subquery != nil {
 		buf.WriteByte('(')
 		t.Subquery.writeSQL(buf)
 		buf.WriteByte(')')
@@ -2716,9 +2714,8 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
 		writeTableColumnAliases(buf, t)
-	} else if alias, q := tableRefSourceAlias(t); alias != "" {
-		buf.WriteByte(' ')
-		writeTableAliasQ(buf, alias, q)
+	} else {
+		buf.WriteString(TableRefSourceAliasSQL(t))
 	}
 	writeTableRefPostAlias(buf, t, identityKeyword)
 	// Parser order: table hints, then PIVOT/UNPIVOT, then its AS alias (#604).

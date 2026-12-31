@@ -336,6 +336,9 @@ func (p *Parser) parseDuckDBLambda() (ast.Expression, error) {
 			break
 		}
 		p.advance() // Consume ,
+		if p.isType(models.TokenTypeColon) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeColon) {
 		return nil, p.expectedError(": after the lambda parameters")
@@ -510,6 +513,9 @@ func (p *Parser) parseDuckDBComprehension(element ast.Expression, pos models.Loc
 			break
 		}
 		p.advance() // Consume ,
+		if p.isType(models.TokenTypeIn) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeIn) {
 		return nil, p.expectedError("IN after the loop variable")

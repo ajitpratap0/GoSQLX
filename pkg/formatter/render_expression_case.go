@@ -392,10 +392,11 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		for i := range v.Exclude {
 			copy.Exclude[i] = c.slot(v.ExcludeSQL(i))
 		}
+		copy.ReplaceQualifiers = nil
 		copy.Replace = make([]*ast.AliasedExpression, len(v.Replace))
 		for i, item := range v.Replace {
 			if item != nil {
-				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(ast.QuoteName(item.Alias))}
+				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(v.ReplaceNameSQL(i))}
 			}
 		}
 		copy.Rename = append([]ast.StarRename(nil), v.Rename...)

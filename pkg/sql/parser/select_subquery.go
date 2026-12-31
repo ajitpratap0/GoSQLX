@@ -33,6 +33,9 @@ import (
 func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	var tableRef ast.TableReference
 
+	if p.duckDB() && p.isParenthesizedJoinStart() {
+		return p.parseJoinGroup()
+	}
 	if p.duckDB() && p.isAliasPrefix() {
 		return p.parseDuckDBPrefixedTable(p.parseFromTableReference)
 	}
@@ -578,7 +581,7 @@ func (p *Parser) isBareTableHintToken() bool {
 // Unlike a group at the left-most position of a FROM clause, which
 // parseParenthesizedJoin flattens, the group is kept whole: the ON condition
 // after it may only see the group as a unit, and outer joins inside and
-// outside it do not associate freely. It takes no alias.
+// outside it do not associate freely. DuckDB also permits an alias.
 func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	p.depth++
 	defer func() { p.depth-- }()
@@ -592,7 +595,7 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	if err != nil {
 		return ast.TableReference{}, err
 	}
-	tables, joins, err := p.parseTableListAndJoins(&first, joins, nil)
+	tables, joins, err := p.parseTableListAndJoins(&first, joins, nil, false)
 	if err != nil {
 		return ast.TableReference{}, err
 	}
@@ -601,6 +604,9 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	}
 	p.advance() // Consume )
 
+	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
+		return p.parseDuckDBJoinAlias(tables, joins)
+	}
 	if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
 		return ast.TableReference{}, goerrors.UnsupportedFeatureError(
 			"alias after a parenthesized join group",

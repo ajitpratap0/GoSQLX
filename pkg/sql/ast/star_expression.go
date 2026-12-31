@@ -52,6 +52,9 @@ type StarExpression struct {
 	// ClickHouse REPLACE STRICT.
 	Replace       []*AliasedExpression
 	ReplaceStrict bool
+	// ReplaceQualifiers[i] contains the name parts before Replace[i].Alias
+	// in DuckDB REPLACE (expr AS t.col). Trailing empty entries are omitted.
+	ReplaceQualifiers [][]string
 	// Rename holds RENAME (col AS new_name, ...) items.
 	Rename []StarRename
 	// Apply holds the ClickHouse APPLY (function) transformers, in order. The
@@ -175,7 +178,7 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 			}
 			writeExpr(buf, r.Expr)
 			buf.WriteString(" AS ")
-			writeName(buf, r.Alias)
+			s.writeReplaceName(buf, i)
 		}
 		buf.WriteByte(')')
 	}
@@ -208,6 +211,24 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 func (s *StarExpression) AddExclude(name string, dots NameDots) {
 	setDotsAt(&s.excludeDots, len(s.Exclude), dots)
 	s.Exclude = append(s.Exclude, name)
+}
+
+// ReplaceNameSQL renders the qualified target of a REPLACE item.
+func (s *StarExpression) ReplaceNameSQL(i int) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	s.writeReplaceName(buf, i)
+	return buf.String()
+}
+
+func (s *StarExpression) writeReplaceName(buf *bytes.Buffer, i int) {
+	if i < len(s.ReplaceQualifiers) {
+		for _, part := range s.ReplaceQualifiers[i] {
+			writeName(buf, part)
+			buf.WriteByte('.')
+		}
+	}
+	writeName(buf, s.Replace[i].Alias)
 }
 
 // ExcludeSQL renders one EXCLUDE or EXCEPT name.

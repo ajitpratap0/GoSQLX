@@ -1077,8 +1077,14 @@ func (p *Parser) parsePivotSuffix(ref *ast.TableReference) error {
 		return nil
 	}
 	if ref.ColumnAliases != nil {
-		// A column list of the source alias has no PIVOT form to keep.
-		return p.expectedError("PIVOT or UNPIVOT after a table alias without a column list")
+		if !p.duckDB() {
+			return p.expectedError("PIVOT or UNPIVOT after a table alias without a column list")
+		}
+		m := ref.EnsureModifiers()
+		if m.Dialect == nil {
+			m.Dialect = &ast.DialectTable{}
+		}
+		m.Dialect.SourceColumns, ref.ColumnAliases = ref.ColumnAliases, nil
 	}
 	p.parsePivotAlias(ref)
 	if ref.Alias != "" {

@@ -133,6 +133,26 @@ func TestJinjaFixSkipsUnsafe(t *testing.T) {
 			"select a from t where (k = 1 or k = 2 or k = 3) and {% if x %} id = 2 or id = 3 or id = 4 {% endif %}  \n",
 			"SELECT a FROM t WHERE (k IN (1, 2, 3)) AND {% if x %} id = 2 OR id = 3 OR id = 4 {% endif %}\n",
 		},
+		{
+			"operator after OR chain",
+			"select a from t where id = 1 or id = 2 or id = 3 {{ extra }}  \n",
+			"SELECT a FROM t WHERE id = 1 OR id = 2 OR id = 3 {{ extra }}\n",
+		},
+		{
+			"operator before OR chain",
+			"select a from t where {{ p }} id = 1 or id = 2 or id = 3  \n",
+			"SELECT a FROM t WHERE {{ p }} id = 1 OR id = 2 OR id = 3\n",
+		},
+		{
+			"parentheses around OR chain",
+			"select a from t where {{ p }} (id = 1 or id = 2 or id = 3) {{ q }} order by a\n",
+			"SELECT a FROM t WHERE {{ p }} (id IN (1, 2, 3)) {{ q }} ORDER BY a\n",
+		},
+		{
+			"construct in another clause",
+			"select a {{ x }} from t where id = 1 or id = 2 or id = 3 order by {{ y }}\n",
+			"SELECT a {{ x }} FROM t WHERE id IN (1, 2, 3) ORDER BY {{ y }}\n",
+		},
 	} {
 		if err := os.WriteFile("model.sql", []byte(tc.sql), 0600); err != nil {
 			t.Fatal(err)

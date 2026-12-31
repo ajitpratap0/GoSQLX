@@ -125,56 +125,71 @@ func (t *Template) locate(out string) ([]span, error) {
 	return found, nil
 }
 
-// neighbors tracks the two significant SQL tokens bracketing each tag.
-// Comments, optional keywords and statement terminators are transparent.
+type token struct {
+	span
+	text string
+}
+
+// sqlTokens yields the significant SQL tokens. Comments, optional keywords and
+// statement terminators are left out.
 // With escapes set, a backslash in a literal escapes the character after it.
 // With brackets set, [name] is one token, as in SQL Server and SQLite.
+func sqlTokens(sql string, escapes, brackets bool) iter.Seq[token] {
+	return func(yield func(token) bool) {
+		for i := 0; i < len(sql); {
+			if space(sql[i]) || sql[i] == ';' {
+				i++
+				continue
+			}
+			if end := skipComment(sql, i); end > i {
+				i = end
+				continue
+			}
+			start := i
+			text := ""
+			if end, literal := literalAt(sql, i, escapes); end > i {
+				i, text = end, literal
+			} else if n := bracketName(sql[i:]); brackets && n > 0 {
+				i += n
+			} else if nameByte(sql[i]) {
+				i += len(prefixWord(sql[i:]))
+			} else {
+				i++
+				if i < len(sql) {
+					switch sql[start : i+1] {
+					case "<=", ">=", "!=", "<>", "||", "::", "->", "=>", "&&", ":=":
+						i++
+					}
+				}
+			}
+			if text == "" {
+				text = sql[start:i]
+			}
+			if strings.EqualFold(text, "AS") || strings.EqualFold(text, "INNER") || strings.EqualFold(text, "OUTER") {
+				continue
+			}
+			if !yield(token{span{start, i}, text}) {
+				return
+			}
+		}
+	}
+}
+
+// neighbors returns the two SQL tokens around each construct.
 func neighbors(sql string, spans []span, escapes, brackets bool) [][2]string {
 	result := make([][2]string, len(spans))
 	left, right := 0, 0
 	prev := ""
-	for i := 0; i < len(sql); {
-		if space(sql[i]) || sql[i] == ';' {
-			i++
-			continue
-		}
-		if end := skipComment(sql, i); end > i {
-			i = end
-			continue
-		}
-		start := i
-		text := ""
-		if end, literal := literalAt(sql, i, escapes); end > i {
-			i, text = end, literal
-		} else if n := bracketName(sql[i:]); brackets && n > 0 {
-			i += n
-		} else if nameByte(sql[i]) {
-			i += len(prefixWord(sql[i:]))
-		} else {
-			i++
-			if i < len(sql) {
-				switch sql[start : i+1] {
-				case "<=", ">=", "!=", "<>", "||", "::", "->", "=>", "&&", ":=":
-					i++
-				}
-			}
-		}
-		tok := text
-		if tok == "" {
-			tok = sql[start:i]
-		}
-		if strings.EqualFold(tok, "AS") || strings.EqualFold(tok, "INNER") || strings.EqualFold(tok, "OUTER") {
-			continue
-		}
-		for left < len(spans) && spans[left].start < i {
+	for tok := range sqlTokens(sql, escapes, brackets) {
+		for left < len(spans) && spans[left].start < tok.end {
 			result[left][0] = prev
 			left++
 		}
-		for right < len(spans) && spans[right].end <= start {
-			result[right][1] = tok
+		for right < len(spans) && spans[right].end <= tok.start {
+			result[right][1] = tok.text
 			right++
 		}
-		prev = tok
+		prev = tok.text
 	}
 	for ; left < len(spans); left++ {
 		result[left][0] = prev
@@ -278,11 +293,11 @@ func (t *Template) Restore(out string) (string, error) {
 		if p.role == name && p.start > 0 && t.src[p.start-1] == '[' && (a == 0 || out[a-1] != '[') {
 			return "", fmt.Errorf("brackets around Jinja construct %d changed", i+1)
 		}
-		if p.role == comment {
+		if p.role == comment || p.role == query {
 			if !kept(i) {
 				return "", fmt.Errorf("tokens around Jinja tag %d changed", i+1)
 			}
-			if p.start > 0 && p.end < len(t.src) && nameByte(t.src[p.start-1]) && nameByte(t.src[p.end]) {
+			if p.role == comment && p.start > 0 && p.end < len(t.src) && nameByte(t.src[p.start-1]) && nameByte(t.src[p.end]) {
 				a, z = glue(out, cursor, a, z, t.src, p.span)
 				nextName := i+1 < len(spans) && spans[i+1].start == z && t.parts[i+1].role == name
 				if a == 0 || z == len(out) || !nameByte(out[a-1]) || (!nameByte(out[z]) && !nextName) {

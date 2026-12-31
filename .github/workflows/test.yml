@@ -93,9 +93,16 @@ jobs:
       if: matrix.os == 'ubuntu-latest'
       run: go test -coverpkg=./pkg/transpiler/... -coverprofile coverage-transpiler.txt ./pkg/transpiler
 
+    # This test creates a SQL Server LocalDB instance. Next to the other
+    # packages' race tests that alone can take more than its 60 s limit, so it
+    # runs before them.
+    - name: Run translated SQL on SQL Server LocalDB
+      if: matrix.os == 'windows-latest'
+      run: go test -v -race -run '^TestTranspileSQLServerRows$' ./pkg/gosqlx
+
     - name: Run tests with the race detector
       if: matrix.os != 'ubuntu-latest'
-      run: go test -v -race ./pkg/...
+      run: go test -v -race -skip '^TestTranspileSQLServerRows$' ./pkg/...
 
     # Packages whose race runs sample or skip work, run in full without -race
     # (list and rationale in the script; release.yml runs it too).

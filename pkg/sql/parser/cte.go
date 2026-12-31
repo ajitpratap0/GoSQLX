@@ -555,7 +555,7 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 		return q, nil
 	}
 
-	// The first SELECT of the whole expression takes the WITH clause.
+	// The first SELECT or DuckDB PIVOT of the expression takes the WITH clause.
 	var first ast.Statement = stmt
 	for {
 		op, ok := first.(*ast.SetOperation)
@@ -564,19 +564,27 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 		}
 		first = op.Left
 	}
-	sel, ok := first.(*ast.SelectStatement)
-	if !ok || sel == nil || sel.With != nil {
+	sel, isSelect := first.(*ast.SelectStatement)
+	pivot, isPivot := first.(*ast.PivotStatement)
+	switch {
+	case isSelect && sel != nil && sel.With == nil:
+		sel.With = with
+	case isPivot && pivot != nil && pivot.With == nil:
+		pivot.With = with
+	default:
 		return nil, goerrors.UnsupportedFeatureError(
 			"WITH clause before a parenthesized query that is not a SELECT or already has its own WITH clause",
 			p.currentLocation(),
 			"",
 		)
 	}
-	sel.With = with
 
 	// The parentheses enclose the whole query: WITH c AS (...) (A UNION B)
 	// ORDER BY x, WITH c AS (...) (SELECT ...).
 	switch q := stmt.(type) {
+	case *ast.PivotStatement:
+		q.WithBeforeParens = true
+		return stmt, nil
 	case *ast.SetOperation:
 		if q.Parens > 0 || q.OuterParens > 0 {
 			q.WithBeforeParens = true

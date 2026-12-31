@@ -1053,6 +1053,8 @@ func leftmostWith(s ast.Statement) *ast.WithClause {
 			s = q
 		case *ast.SelectStatement:
 			return t.With
+		case *ast.PivotStatement:
+			return t.With
 		default:
 			return nil
 		}
@@ -1239,7 +1241,7 @@ func (c *metadataCollector) collectObjectNameFunction(fc *ast.FunctionCall, alia
 	}
 }
 
-// collectLambda walks a ClickHouse lambda (x, y) -> body with its parameters
+// collectLambda walks a lambda (x, y) -> body with its parameters
 // bound, so uses of them in the body are not columns. node selects the
 // generic node walk (which also reaches subqueries inside the body) over the
 // expression walk.
@@ -1621,7 +1623,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		if c.sc != nil {
 			aliasMark = len(c.sc.aliasBuf)
 		}
-		if c.want&(extractColumns|extractColumnsQualified) != 0 && (n.Having != nil || len(n.OrderBy) != 0) {
+		if c.want&(extractColumns|extractColumnsQualified) != 0 && (n.Having != nil || n.Qualify != nil || len(n.OrderBy) != 0) {
 			aliases = c.pushAliases(n)
 		}
 		if n.ConnectBy != nil {
@@ -1641,6 +1643,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			c.collectFromExpression(gb, c.want, nil)
 		}
 		c.collectFromExpression(n.Having, c.want, aliases)
+		c.collectFromExpression(n.Qualify, c.want, aliases)
 		for i := range n.OrderBy {
 			if !isOrderByAll(&n.OrderBy[i]) {
 				c.collectFromExpression(n.OrderBy[i].Expression, c.want, aliases)
@@ -1653,7 +1656,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 				continue
 			}
 			_, orderBy := child.(*ast.OrderByExpression)
-			if orderBy || (n.Having != nil && child == n.Having) {
+			if orderBy || child == n.Having || child == n.Qualify {
 				c.collectFromNode(child, aliases)
 			} else {
 				c.collectFromNode(child, nil)
@@ -1705,6 +1708,13 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		c.addTableRef(&n.Source)
 		for i := range n.Joins {
 			c.addTableRef(&n.Joins[i].Right)
+		}
+		// INTO NAME and VALUE declare output names. Keep the input
+		// expressions and tail in the walk even when they use those names.
+		if n.NameColumn != nil {
+			input := *n
+			input.NameColumn, input.ValueColumns = nil, nil
+			node = &input
 		}
 	case *ast.InsertStatement:
 		if n.With != nil {
@@ -1840,7 +1850,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 
 // collectFromExpression walks an expression tree collecting the kinds in want
 // (restricted to the expression-level kinds). aliases applies only within the
-// current ORDER BY or HAVING expression, never across a query-block boundary.
+// current ORDER BY, HAVING or QUALIFY expression, never across a query-block boundary.
 func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extractKind, aliases nameList) {
 	want &= extractExprKinds
 	if expr == nil || want == 0 {

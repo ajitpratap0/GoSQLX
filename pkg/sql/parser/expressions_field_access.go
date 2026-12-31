@@ -317,7 +317,11 @@ func (p *Parser) parseMemberArgs(trailingComma bool) ([]ast.Expression, error) {
 // geography::Point(*) alike. A bracketed name ([*]) is a column and stays.
 func (p *Parser) parseMemberArg() (ast.Expression, error) {
 	if p.duckDB() {
-		return p.parseDuckDBArg()
+		arg, err := p.parseDuckDBArg()
+		if err == nil {
+			markDuckDBLambda(arg)
+		}
+		return arg, err
 	}
 	start := p.currentPos
 	arg, err := p.parseExpression()

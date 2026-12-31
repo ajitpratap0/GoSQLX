@@ -35,7 +35,8 @@ import (
 // and any subsequent JOIN clauses.  Returns the primary table name (for compatibility),
 // the full table-reference slice, and the join slice. buf, which may be nil, is
 // zero-length spare capacity the table list is built in (see newSelectStatement).
-func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, tables []ast.TableReference, joins []ast.JoinClause, err error) {
+// Only in a DuckDB FROM-first query can SELECT follow a trailing comma.
+func (p *Parser) parseFromClause(buf []ast.TableReference, fromFirst bool) (tableName string, tables []ast.TableReference, joins []ast.JoinClause, err error) {
 	// FROM is optional (e.g. SELECT 1).  Validate that the next token makes sense.
 	if !p.isType(models.TokenTypeFrom) {
 		// advance() sets a zero-value sentinel (TokenType == TokenTypeEOF == 0) when
@@ -110,7 +111,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 		p.advance() // consume FINAL
 	}
 
-	tables, joins, err = p.parseTableListAndJoins(&firstRef, joins, buf)
+	tables, joins, err = p.parseTableListAndJoins(&firstRef, joins, buf, fromFirst)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -122,7 +123,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 // references, then the JOIN clauses, including a comma after an explicit join.
 // joins holds the joins already read from a parenthesized group that opened
 // the list, or nil.
-func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.JoinClause, buf []ast.TableReference) (tables []ast.TableReference, _ []ast.JoinClause, err error) {
+func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.JoinClause, buf []ast.TableReference, fromFirst bool) (tables []ast.TableReference, _ []ast.JoinClause, err error) {
 	firstRef := *first
 	tables = buf[:0]
 	tables = append(tables, firstRef)
@@ -139,6 +140,10 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 			)
 		}
 		p.advance()
+		if fromFirst && p.isType(models.TokenTypeSelect) {
+			// Finish the FROM list normally, including the empty join list.
+			break
+		}
 		if p.duckDB() && p.atDuckDBSelectListEnd() {
 			return tables, nil, nil // FROM a, b, WHERE ...
 		}
@@ -160,7 +165,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 	for len(joins) > 0 && p.isType(models.TokenTypeComma) {
 		joinPos := p.currentLocation()
 		p.advance() // Consume ,
-		if p.duckDB() && p.atDuckDBSelectListEnd() {
+		if p.duckDB() && (p.atDuckDBSelectListEnd() || fromFirst && p.isType(models.TokenTypeSelect)) {
 			break // FROM a JOIN b ON ..., WHERE ...
 		}
 		ref, e2 := p.parseFromTableReference()
@@ -325,7 +330,7 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 				"",
 			)
 		}
-		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil)
+		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil, false)
 		if err != nil {
 			return ast.TableReference{}, nil, err
 		}
@@ -352,6 +357,11 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
+		// An alias names the whole group, so it cannot be flattened.
+		group, err := p.parseDuckDBJoinAlias([]ast.TableReference{first}, joins)
+		return group, nil, err
+	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++
@@ -968,6 +978,9 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 			break
 		}
 		p.advance()
+		if p.duckDB() && p.atDuckDBListEnd() {
+			break
+		}
 	}
 
 	// MySQL / SQL Server / ClickHouse: GROUP BY col1 WITH ROLLUP / WITH CUBE / WITH TOTALS
@@ -1138,6 +1151,9 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			break
 		}
 		p.advance()
+		if p.duckDB() && p.atDuckDBListEnd() {
+			break
+		}
 	}
 	return p.orderPop(base), nil
 }

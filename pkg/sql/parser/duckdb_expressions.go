@@ -35,9 +35,8 @@ func (p *Parser) isDuckDBMatchOperator() bool {
 
 // parseDuckDBArrowTail parses the -> operators after a comparison. -> binds
 // looser than the comparisons and tighter than NOT, and is both the JSON
-// extraction operator and the arrow of a lambda, x -> x + 1. It is marked as a
-// lambda when its left side can be a parameter list and its right side is not
-// a constant path.
+// extraction operator and the arrow of a lambda, x -> x + 1. Only the enclosing
+// call knows whether the arrow is a direct argument.
 func (p *Parser) parseDuckDBArrowTail(left ast.Expression) (ast.Expression, error) {
 	for p.isType(models.TokenTypeArrow) {
 		pos := p.currentLocation()
@@ -46,10 +45,17 @@ func (p *Parser) parseDuckDBArrowTail(left ast.Expression) (ast.Expression, erro
 		if err != nil {
 			return nil, err
 		}
-		_, constant := right.(*ast.LiteralValue)
-		left = &ast.BinaryExpression{Left: left, Operator: "->", Right: right, Lambda: !constant && isLambdaParameters(left), Pos: pos}
+		left = &ast.BinaryExpression{Left: left, Operator: "->", Right: right, Pos: pos}
 	}
 	return left, nil
+}
+
+// markDuckDBLambda marks only the outer arrow of a direct call argument.
+// An arrow inside another expression (including a lambda body) is JSON access.
+func markDuckDBLambda(arg ast.Expression) {
+	if b, ok := arg.(*ast.BinaryExpression); ok && b.Operator == "->" && !b.Lambda && isLambdaParameters(b.Left) {
+		b.Lambda = true
+	}
 }
 
 // isLambdaParameters reports whether e is a name or a parenthesized list of
@@ -121,6 +127,26 @@ func (p *Parser) parseDuckDBOperand() (ast.Expression, error) {
 			return operand, nil
 		}
 	}
+}
+
+// duckDBLambdaMethod recognizes .method(x -> ...), .method((x, i) -> ...)
+// and .method(lambda x: ...). Leave other dotted calls to the qualified
+// function parser, which also handles aggregate and window clauses.
+func (p *Parser) duckDBLambdaMethod() bool {
+	if p.peekTypeAt(2) != models.TokenTypeLParen {
+		return false
+	}
+	if p.peekTypeAt(4) == models.TokenTypeArrow || p.peekValueIs(3, "LAMBDA") {
+		return true
+	}
+	if p.peekTypeAt(3) != models.TokenTypeLParen {
+		return false
+	}
+	i := 5
+	for p.peekTypeAt(i) == models.TokenTypeComma {
+		i += 2
+	}
+	return p.peekTypeAt(i) == models.TokenTypeRParen && p.peekTypeAt(i+1) == models.TokenTypeArrow
 }
 
 // parseDuckDBField parses ".name", ".*" or the method call ".name(args)"
@@ -310,6 +336,9 @@ func (p *Parser) parseDuckDBLambda() (ast.Expression, error) {
 			break
 		}
 		p.advance() // Consume ,
+		if p.isType(models.TokenTypeColon) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeColon) {
 		return nil, p.expectedError(": after the lambda parameters")
@@ -484,6 +513,9 @@ func (p *Parser) parseDuckDBComprehension(element ast.Expression, pos models.Loc
 			break
 		}
 		p.advance() // Consume ,
+		if p.isType(models.TokenTypeIn) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeIn) {
 		return nil, p.expectedError("IN after the loop variable")

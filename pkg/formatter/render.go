@@ -1584,6 +1584,10 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 // so PIVOT/UNPIVOT/FOR/IN/AS/LATERAL keywords honor the caller's case policy.
 func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	var sb strings.Builder
+	if t.Lateral {
+		sb.WriteString(f.kw("LATERAL"))
+		sb.WriteString(" ")
+	}
 	if g := ast.TableRefJoinGroup(t); g != nil {
 		if g.ODBC {
 			sb.WriteString(f.kw("{ OJ "))
@@ -1608,13 +1612,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		} else {
 			sb.WriteString(")")
 		}
-		return sb.String()
-	}
-	if t.Lateral {
-		sb.WriteString(f.kw("LATERAL"))
-		sb.WriteString(" ")
-	}
-	if t.Subquery != nil {
+	} else if t.Subquery != nil {
 		sb.WriteString("(")
 		sb.WriteString(tableSubqueryForDialect(t.Subquery, f))
 		sb.WriteString(")")
@@ -1648,7 +1646,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(tableSubqueryForDialect(d.Query, f))
 		sb.WriteString(")")
 	} else if d.File {
-		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
+		sb.WriteString(ast.DuckDBFileSQL(t.Name))
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

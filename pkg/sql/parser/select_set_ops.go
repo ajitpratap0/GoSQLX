@@ -112,6 +112,12 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 		} else {
 			q.Parens += m
 		}
+	case *ast.PivotStatement:
+		if q.Tail != nil || q.OuterParens > 0 {
+			q.OuterParens += m
+		} else {
+			q.Parens += m
+		}
 	case *ast.PipeQuery:
 		q.Parens += n
 	case *ast.SelectStatement:
@@ -380,6 +386,10 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	var target *ast.SelectStatement
 	var owner *ast.SetOperation
 	switch s := stmt.(type) {
+	case *ast.PivotStatement:
+		if s.Tail == nil {
+			return p.parseQueryTail(&s.Tail)
+		}
 	case *ast.Values:
 		// (VALUES (1), (2)) ORDER BY 1: the clauses apply to the rows of
 		// the constructor, as they do written without the parentheses.
@@ -417,7 +427,7 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 		// (A) UNION (B) ORDER BY x and (A UNION B) ORDER BY x: the clauses
 		// are kept as the tail of the operation, so the parentheses are
 		// written back.
-		return p.parseQueryTail(op)
+		return p.parseQueryTail(&op.Tail)
 	}
 	if targetBusy {
 		// The clauses cannot move into the last operand without changing
@@ -430,7 +440,7 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 		// written in an order that changes the result.
 		if op, ok := stmt.(*ast.SetOperation); ok && op.Tail == nil && owner != nil {
 			if _, isSelect := owner.Right.(*ast.SelectStatement); owner.RightParenthesized || !isSelect {
-				return p.parseQueryTail(op)
+				return p.parseQueryTail(&op.Tail)
 			}
 		}
 		return goerrors.UnsupportedFeatureError(
@@ -458,9 +468,8 @@ func (p *Parser) attachParenthesizedQueryTail(stmt ast.Statement) error {
 	return nil
 }
 
-// parseQueryTail parses an ORDER BY / LIMIT / OFFSET / FETCH into the Tail of
-// the set operation op, whose last operand keeps its parentheses.
-func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
+// parseQueryTail reads the clauses after a set operation, VALUES or PIVOT.
+func (p *Parser) parseQueryTail(dst **ast.QueryTail) error {
 	tmp := &ast.SelectStatement{}
 	var err error
 	if tmp.OrderBy, err = p.parseOrderByClause(); err != nil {
@@ -474,7 +483,7 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 			return err
 		}
 	}
-	op.Tail = ast.QueryTailFrom(tmp)
+	*dst = ast.QueryTailFrom(tmp)
 	return nil
 }
 
@@ -495,28 +504,14 @@ func (p *Parser) attachValuesTail(v *ast.Values, stmt ast.Statement) error {
 	}
 	if op, ok := stmt.(*ast.SetOperation); ok {
 		if _, last := lastSetOperation(op).Right.(*ast.Values); last && op.Tail == nil {
-			return p.parseQueryTail(op)
+			return p.parseQueryTail(&op.Tail)
 		}
 		return nil
 	}
 	if sv, ok := stmt.(*ast.Values); !ok || sv != v {
 		return nil
 	}
-	tmp := &ast.SelectStatement{}
-	var err error
-	if tmp.OrderBy, err = p.parseOrderByClause(); err != nil {
-		return err
-	}
-	if err = p.parseLimitOffsetInto(tmp); err != nil {
-		return err
-	}
-	if p.isFetchClauseStart() {
-		if tmp.Fetch, err = p.parseFetchClause(); err != nil {
-			return err
-		}
-	}
-	v.Tail = ast.QueryTailFrom(tmp)
-	return nil
+	return p.parseQueryTail(&v.Tail)
 }
 
 // lastSetOperation returns the set operation that holds the last operand of

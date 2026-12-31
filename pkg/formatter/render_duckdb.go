@@ -23,9 +23,19 @@ func renderPivot(s *ast.PivotStatement, opts ast.FormatOptions) string {
 	}
 	f := newNodeFormatter(opts)
 	sb := f.sb
+	if !s.WithBeforeParens {
+		for range s.Parens + s.OuterParens {
+			sb.WriteByte('(')
+		}
+	}
 	if s.With != nil {
 		sb.WriteString(renderWith(s.With, f))
 		sb.WriteString(f.clauseSep())
+	}
+	if s.WithBeforeParens {
+		for range s.Parens + s.OuterParens {
+			sb.WriteByte('(')
+		}
 	}
 	sb.WriteString(f.kw(s.Keyword()))
 	sb.WriteString(" ")
@@ -65,6 +75,12 @@ func renderPivot(s *ast.PivotStatement, opts ast.FormatOptions) string {
 			sb.WriteString(f.exprSQL(c))
 		}
 	}
+	for range s.Parens {
+		sb.WriteByte(')')
+	}
 	writeSetOperationTail(f, s.Tail, opts)
+	for range s.OuterParens {
+		sb.WriteByte(')')
+	}
 	return f.finishDDL()
 }

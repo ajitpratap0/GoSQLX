@@ -146,12 +146,13 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	if fromFirst != nil && p.isType(models.TokenTypeFrom) {
 		return nil, p.expectedError("one FROM clause")
 	}
-	tableName, tables, joins, err := p.parseFromClause(fromBuf)
-	if err != nil {
-		return nil, err
-	}
+	var tableName string
+	var tables []ast.TableReference
+	var joins []ast.JoinClause
 	if fromFirst != nil {
 		tableName, tables, joins = fromFirst.tableName, fromFirst.tables, fromFirst.joins
+	} else if tableName, tables, joins, err = p.parseFromClause(fromBuf, false); err != nil {
+		return nil, err
 	}
 
 	// Initialise the statement early so clause parsers can check dialect etc.
@@ -628,6 +629,9 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinct
 					break
 				}
 				p.advance()
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break
+				}
 			}
 
 			if !p.isType(models.TokenTypeRParen) {

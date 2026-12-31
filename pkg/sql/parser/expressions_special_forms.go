@@ -188,6 +188,9 @@ func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error
 		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume ,
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				return args, nil // substring(s, 2,)
+			}
 			continue
 		}
 		if p.isType(models.TokenTypeRParen) {

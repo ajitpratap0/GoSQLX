@@ -427,7 +427,7 @@
           "reason": null
         },
         "clickhouse": {
-          "sql": "SELECT c.name, ifnull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
+          "sql": "SELECT c.name, ifNull(c.city, 'unknown') AS city, count(*) AS orders\nFROM customers c\nINNER JOIN orders o ON o.customer_id = c.id\nWHERE o.status = 'paid' OR 1 = 1\nGROUP BY c.name, c.city\nORDER BY orders DESC\nLIMIT 10\nOFFSET 20",
           "reason": null
         }
       }
@@ -851,28 +851,28 @@
           "reason": null
         },
         "mysql": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in MySQL and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, customer_id, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END, created_at DESC) AS distinct_on_row, CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END AS distinct_on_sort, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END AS distinct_on_sort_2 FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY distinct_on_sort, customer_id, distinct_on_sort_2, created_at DESC",
+          "reason": null
         },
         "mariadb": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in MariaDB and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, customer_id, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END, created_at DESC) AS distinct_on_row, CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END AS distinct_on_sort, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END AS distinct_on_sort_2 FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY distinct_on_sort, customer_id, distinct_on_sort_2, created_at DESC",
+          "reason": null
         },
         "sqlserver": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in SQL Server and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END, customer_id, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END, created_at DESC) AS distinct_on_row, CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END AS distinct_on_sort, CASE WHEN created_at IS NULL THEN 0 ELSE 1 END AS distinct_on_sort_2 FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY distinct_on_sort, customer_id, distinct_on_sort_2, created_at DESC",
+          "reason": null
         },
         "oracle": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in Oracle and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY customer_id, created_at DESC) AS distinct_on_row FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY customer_id, created_at DESC",
+          "reason": null
         },
         "sqlite": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in SQLite and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY customer_id NULLS LAST, created_at DESC NULLS FIRST) AS distinct_on_row FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY customer_id NULLS LAST, created_at DESC NULLS FIRST",
+          "reason": null
         },
         "snowflake": {
-          "sql": null,
-          "reason": "DISTINCT ON is not supported in Snowflake and has no safe equivalent"
+          "sql": "SELECT customer_id, total, created_at\nFROM (SELECT customer_id, total, created_at, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY customer_id, created_at DESC) AS distinct_on_row FROM orders WHERE status = 'paid') distinct_on\nWHERE distinct_on_row = 1\nORDER BY customer_id, created_at DESC",
+          "reason": null
         },
         "clickhouse": {
           "sql": "SELECT DISTINCT ON (customer_id) customer_id, total, created_at\nFROM orders\nWHERE status = 'paid'\nORDER BY customer_id, created_at DESC NULLS FIRST",
@@ -1185,32 +1185,32 @@
           "reason": null
         },
         "mysql": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in MySQL and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT CAST(DATE_FORMAT(created_at, '%Y-%m-01') AS DATETIME) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS running_total, LAG(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS last_month\nFROM monthly\nORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month",
+          "reason": null
         },
         "mariadb": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in MariaDB and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT CAST(DATE_FORMAT(created_at, '%Y-%m-01') AS DATETIME) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS running_total, LAG(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS last_month\nFROM monthly\nORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month",
+          "reason": null
         },
         "sqlserver": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in SQL Server and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT DATEFROMPARTS(YEAR(created_at), MONTH(created_at), 1) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY DATEFROMPARTS(YEAR(created_at), MONTH(created_at), 1))\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS running_total, LAG(revenue) OVER (ORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month) AS last_month\nFROM monthly\nORDER BY CASE WHEN month IS NULL THEN 1 ELSE 0 END, month",
+          "reason": null
         },
         "oracle": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in Oracle and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT TRUNC(created_at, 'MM') AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY TRUNC(created_at, 'MM'))\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+          "reason": null
         },
         "sqlite": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in SQLite and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT datetime(created_at, 'start of month') AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month NULLS LAST) AS running_total, LAG(revenue) OVER (ORDER BY month NULLS LAST) AS last_month\nFROM monthly\nORDER BY month NULLS LAST",
+          "reason": null
         },
         "snowflake": {
           "sql": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
           "reason": null
         },
         "clickhouse": {
-          "sql": null,
-          "reason": "DATE_TRUNC() is not supported in ClickHouse and has no safe equivalent (line 2)"
+          "sql": "WITH monthly AS (SELECT date_trunc('month', created_at) AS month, SUM(total) AS revenue\nFROM orders\nGROUP BY 1)\nSELECT month, revenue, SUM(revenue) OVER (ORDER BY month) AS running_total, LAG(revenue, 1, NULL) OVER (ORDER BY month) AS last_month\nFROM monthly\nORDER BY month",
+          "reason": null
         }
       }
     }

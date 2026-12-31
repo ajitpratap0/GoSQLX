@@ -35,8 +35,8 @@ func TestCoverageSQLServerKeyAndTargetHints(t *testing.T) {
 	}
 	update := parseOne(t, d, "UPDATE t WITH (ROWLOCK, UPDLOCK) SET a = 1").(*ast.UpdateStatement)
 	del := parseOne(t, d, "DELETE t WITH (TABLOCKX) WHERE a = 1").(*ast.DeleteStatement)
-	if !slices.Equal(update.Extras.TableHints, []string{"ROWLOCK", "UPDLOCK"}) || !slices.Equal(del.Extras.TableHints, []string{"TABLOCKX"}) {
-		t.Fatalf("unexpected target hints: %v, %v", update.Extras.TableHints, del.Extras.TableHints)
+	if !slices.Equal(update.Extras.SQLServerHints.Items, []string{"ROWLOCK", "UPDLOCK"}) || !slices.Equal(del.Extras.SQLServerHints.Items, []string{"TABLOCKX"}) {
+		t.Fatalf("unexpected target hints: %v, %v", update.Extras.SQLServerHints.Items, del.Extras.SQLServerHints.Items)
 	}
 	for _, stmt := range []ast.Statement{s, table, update, del} {
 		first := sqlOf(t, stmt)
@@ -213,6 +213,16 @@ func TestCoverageSQLServerRowsetSchemas(t *testing.T) {
 	if r.Alias != "T" || !slices.Equal(r.ColumnAliases.Names, []string{"c"}) || m.Field != "nodes" ||
 		!m.IsCall || m.Expr.TokenLiteral() != "@x" || len(m.Args) != 1 || !slices.Contains(r.Children(), ast.Node(m)) {
 		t.Fatalf("unexpected XML rowset: %+v", r)
+	}
+	seenMethod := false
+	ast.Inspect(s, func(n ast.Node) bool {
+		if n == m {
+			seenMethod = true
+		}
+		return true
+	})
+	if !seenMethod {
+		t.Fatal("AST traversal did not visit the XML rowset method")
 	}
 	q := parseOne(t, d, "SELECT * FROM OPENROWSET(BULK 'file.csv', FORMAT = 'CSV') WITH (region varchar(100) COLLATE Latin1_General_BIN2, n int 2, p varchar(20) '$.path') AS r").(*ast.SelectStatement)
 	bulk := &q.From[0]

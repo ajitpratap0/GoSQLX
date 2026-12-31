@@ -24,12 +24,14 @@ func (p *Parser) parseSQLServerTargetHints(d *ast.DMLTargetFields) error {
 	if !p.matchType(models.TokenTypeLParen) {
 		return p.expectedError("( after WITH")
 	}
+	hints := &ast.SQLServerTargetHints{}
+	d.SQLServerHints = hints
 	for {
 		hint := p.wordAt(0)
 		if !ast.IsSQLServerTargetHint(hint) {
 			return p.expectedError("UPDATE or DELETE table hint")
 		}
-		d.TableHints = append(d.TableHints, hint)
+		hints.Items = append(hints.Items, hint)
 		p.advance()
 		if p.matchType(models.TokenTypeRParen) {
 			return nil

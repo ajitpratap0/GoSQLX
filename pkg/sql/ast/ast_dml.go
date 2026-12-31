@@ -25,9 +25,10 @@ package ast
 // or all of them when TableName is empty (a derived-table target such as
 // Oracle UPDATE (SELECT ...) SET ...).
 type DMLTargetFields struct {
-	TableHints []string // SQL Server WITH (table_hint_limited, ...)
-	IndexedBy  string   // SQLite DELETE FROM ... INDEXED BY
+	IndexedBy  string // SQLite DELETE FROM ... INDEXED BY
 	IndexQuote NameQuote
+	// Only is the PostgreSQL ONLY modifier (UPDATE ONLY t, DELETE FROM ONLY t).
+	Only bool `astjson:"after=Top"`
 	// Modifiers are the keywords written between the verb and the target,
 	// upper-cased and in source order: MySQL LOW_PRIORITY, QUICK, IGNORE;
 	// SQLite OR ROLLBACK / OR ABORT / OR REPLACE / OR FAIL / OR IGNORE.
@@ -35,8 +36,6 @@ type DMLTargetFields struct {
 	Modifiers []string
 	// Top is the SQL Server TOP (n) [PERCENT] row limit.
 	Top *TopClause
-	// Only is the PostgreSQL ONLY modifier (UPDATE ONLY t, DELETE FROM ONLY t).
-	Only bool
 	// Tables are the targets after TableName/Alias (see the type comment).
 	Tables []TableReference
 	// Joins are the JOIN clauses of a multi-table statement: MySQL
@@ -60,6 +59,13 @@ type DMLTargetFields struct {
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+	// SQLServerHints is WITH (table_hint_limited, ...) on the target.
+	SQLServerHints *SQLServerTargetHints
+}
+
+// SQLServerTargetHints is the limited table-hint list on an UPDATE or DELETE.
+type SQLServerTargetHints struct {
+	Items []string
 }
 
 // ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
@@ -131,7 +137,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 // IsZero reports whether no field of d is set.
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
-		len(d.Joins) == 0 && len(d.TableHints) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
+		len(d.Joins) == 0 && d.SQLServerHints == nil && len(d.Output) == 0 && d.OutputInto == nil &&
 		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
 }
 

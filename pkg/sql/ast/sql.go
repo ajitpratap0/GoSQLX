@@ -1934,7 +1934,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString("DELETE ")
 	writeDMLModifiers(buf, x.Modifiers)
 	writeDMLTop(buf, x.Top)
-	if !d.NoFrom && (len(d.From) == 0 || len(x.TableHints) > 0 || x.OutputInto != nil && x.OutputInto.Following != nil) {
+	if !d.NoFrom && (len(d.From) == 0 || x.SQLServerHints != nil || x.OutputInto != nil && x.OutputInto.Following != nil) {
 		buf.WriteString("FROM ")
 	}
 	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)

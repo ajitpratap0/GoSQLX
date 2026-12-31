@@ -1165,8 +1165,8 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 			}
 		}
 	case engineDMLTarget:
-		if d := addr[ast.DMLTargetFields](v); d != nil && len(d.TableHints) > 0 {
-			return "SQL Server table hint " + d.TableHints[0]
+		if d := addr[ast.DMLTargetFields](v); d != nil && d.SQLServerHints != nil && len(d.SQLServerHints.Items) > 0 {
+			return "SQL Server table hint " + d.SQLServerHints.Items[0]
 		}
 	case engineTableRef:
 		if r := addr[ast.TableReference](v); r != nil {

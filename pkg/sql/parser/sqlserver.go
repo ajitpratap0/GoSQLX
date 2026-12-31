@@ -443,7 +443,7 @@ func (p *Parser) parseSQLServerCommand() (ast.Statement, error) {
 	}
 	if p.IsSQLServer() {
 		switch {
-		case p.isUnquotedWord("COPY") && p.peekTypeAt(1) == models.TokenTypeInto:
+		case p.isUnquotedWord("COPY") && p.peekTypeAt(1) == models.TokenTypeInto && p.sqlServerCopySourceAhead():
 			return p.parseSQLServerCopy()
 		case p.isUnquotedWord("SEND") && p.peekValueIs(1, "ON"):
 			return p.parseBrokerSend()

@@ -21,8 +21,34 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+// sqlServerCopySourceAhead distinguishes a load from the other dialects'
+// stage and query forms. The optional target column mappings can contain
+// parenthesized expressions.
+func (p *Parser) sqlServerCopySourceAhead() bool {
+	depth := 0
+	for i := p.currentPos + 2; i < len(p.tokens); i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			depth--
+			if depth < 0 {
+				return false
+			}
+		case models.TokenTypeSemicolon, models.TokenTypeEOF:
+			return false
+		case models.TokenTypeFrom:
+			if depth == 0 {
+				t := p.tokenAt(i - p.currentPos + 1).Token.Type
+				return t == models.TokenTypeSingleQuotedString || t == models.TokenTypeString
+			}
+		}
+	}
+	return false
+}
+
 // SQL Server's dialect includes the COPY INTO load form used by Azure
-// Synapse and Fabric. Sources are quoted external paths, not stages.
+// Synapse and Fabric. Sources are quoted external paths.
 func (p *Parser) parseSQLServerCopy() (ast.Statement, error) {
 	s := &ast.CopyIntoStatement{SQLServer: &ast.SQLServerCopySource{}}
 	s.Pos = p.currentLocation()

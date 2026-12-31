@@ -69,7 +69,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		arguments = args
-	} else if !p.isType(models.TokenTypeRParen) && !(p.isWord("RETURNING") && p.postgresEmptyConstructor(funcName)) {
+	} else if !p.isType(models.TokenTypeRParen) && !(p.isWord("RETURNING") && p.emptyJSONConstructor(funcName)) {
 		// Arguments are collected on the parser's scratch stack and copied once
 		// into the call's co-allocated storage (see newFunctionCall). Every
 		// error return in the loop drops the stack back to argBase first: a
@@ -122,7 +122,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			if form == argWhole {
 				err = p.expectedError(", or )")
 			} else {
-				err = p.endArguments(funcName, quirky, arg)
+				err = p.endArguments(funcName, quirky, arg, argBase)
 			}
 			if err != nil {
 				p.exprDrop(argBase)

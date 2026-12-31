@@ -41,10 +41,6 @@ func postgresConstructor(name string) bool {
 	return equalsUpper(name, "JSON_OBJECT") || equalsUpper(name, "JSON_ARRAY") || equalsUpper(name, "JSON")
 }
 
-func (p *Parser) postgresEmptyConstructor(name string) bool {
-	return p.IsPostgreSQL() && (equalsUpper(name, "JSON_OBJECT") || equalsUpper(name, "JSON_ARRAY")) && p.peekTypeAt(1) != models.TokenTypeRParen
-}
-
 func (p *Parser) postgresNormalized() string {
 	if p.isWord("NORMALIZED") {
 		p.advance()

@@ -28,6 +28,14 @@ func jsonFunctionArgs(name string) bool {
 	return postgresConstructor(name) || hasJSONTail(name) || equalsUpper(name, "JSON_TABLE")
 }
 
+// RETURNING can follow the opening parenthesis of a constructor with no
+// elements. A lone identifier named returning remains an ordinary argument.
+func (p *Parser) emptyJSONConstructor(name string) bool {
+	return (p.IsPostgreSQL() || p.IsOracle() || p.IsSQLServer()) &&
+		(equalsUpper(name, "JSON_OBJECT") || equalsUpper(name, "JSON_ARRAY")) &&
+		p.peekTypeAt(1) != models.TokenTypeRParen
+}
+
 func (p *Parser) jsonTailAllowed(name string) bool {
 	if len(name) < 4 || name[0]|32 != 'j' {
 		return false
@@ -67,8 +75,8 @@ func (p *Parser) parseJSONArrayQuery() (ast.Expression, argForm, error) {
 	pos := p.currentLocation()
 	// As in INSERT ... SELECT, a trailing RETURNING belongs to the
 	// enclosing construct. Do not consume it as a table alias.
-	prev := p.dmlReturning
-	p.dmlReturning = true
+	prev, scope := p.dmlReturning, p.scope
+	p.dmlReturning, p.scope = true, scopeJSONArray
 	var q ast.Statement
 	var err error
 	if p.isType(models.TokenTypeValues) {
@@ -76,7 +84,7 @@ func (p *Parser) parseJSONArrayQuery() (ast.Expression, argForm, error) {
 	} else {
 		q, err = p.parseQuerySource()
 	}
-	p.dmlReturning = prev
+	p.dmlReturning, p.scope = prev, scope
 	if err != nil {
 		return nil, argLast, err
 	}
@@ -414,7 +422,7 @@ func (p *Parser) jsonArgumentFormat(name string, arg ast.Expression) (ast.Expres
 // FORMAT JSON ends a JSON_ARRAY query. In particular, FORMAT is not an
 // implicit table or select-list alias here.
 func (p *Parser) isJSONArrayFormat() bool {
-	return p.dmlReturning && len(p.currentToken.Token.Value) == 6 && p.dialectTyped == dialect.PostgreSQL && p.isUnquotedWord("FORMAT") && p.wordAt(1) == "JSON"
+	return p.scope == scopeJSONArray && p.isUnquotedWord("FORMAT") && p.wordAt(1) == "JSON"
 }
 
 // JSON_TABLE has one path argument carrying the row clauses. Oracle can
@@ -431,7 +439,10 @@ func (p *Parser) isJSONTableClause() bool {
 	return false
 }
 
-func (p *Parser) jsonTableArgument(head ast.Expression) (*ast.ClauseArgument, error) {
+func (p *Parser) jsonTableArgument(head ast.Expression, argc int) (*ast.ClauseArgument, error) {
+	if argc != 2 && !(argc == 1 && p.IsOracle()) {
+		return nil, p.expectedError("document and row path in JSON_TABLE")
+	}
 	arg := &ast.ClauseArgument{Head: head, Pos: p.currentLocation()}
 	t, err := p.parseJSONTable(false)
 	if err != nil {

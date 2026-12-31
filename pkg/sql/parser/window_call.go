@@ -186,7 +186,7 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 // endArguments accepts the argument list when something other than , ) or
 // ORDER follows its last argument arg, which is on top of the scratch stack:
 // a clause that parseFunctionCall reads next, or one that belongs to arg.
-func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression) error {
+func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression, argBase int) error {
 	switch {
 	case p.isWord("SEPARATOR"): // MySQL GROUP_CONCAT SEPARATOR clause
 	case p.jsonTailAllowed(funcName) && p.isJSONTailStart(): // JSON_VALUE(doc, path RETURNING type ...)
@@ -195,7 +195,7 @@ func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression) 
 		// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
 		// COLUMNS ...): the argument and its clause words are one
 		// argument.
-		last, err := p.parseClauseArgument(funcName, arg)
+		last, err := p.parseClauseArgument(funcName, arg, len(p.exprScratch)-argBase)
 		if err != nil {
 			return err
 		}

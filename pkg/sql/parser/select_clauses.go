@@ -1073,7 +1073,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 		}
 
 		if p.isType(models.TokenTypeAsc) {
-			entry.ExplicitAsc = p.duckDB() || p.dmlReturning && p.IsPostgreSQL()
+			entry.ExplicitAsc = p.duckDB() || p.scope == scopeJSONArray
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			entry.Ascending = false

@@ -651,9 +651,9 @@ func (p *Parser) isClauseArgument(funcName string) bool {
 }
 
 // parseClauseArgument reads JSON_TABLE columns or the XMLTABLE clause.
-func (p *Parser) parseClauseArgument(funcName string, head ast.Expression) (*ast.ClauseArgument, error) {
+func (p *Parser) parseClauseArgument(funcName string, head ast.Expression, argc int) (*ast.ClauseArgument, error) {
 	if equalsUpper(funcName, "JSON_TABLE") {
-		return p.jsonTableArgument(head)
+		return p.jsonTableArgument(head, argc)
 	}
 	pos := p.currentLocation()
 	clause, err := p.parseRawUntilClose()

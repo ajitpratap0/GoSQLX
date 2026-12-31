@@ -399,10 +399,11 @@ const (
 type parseScope uint8
 
 const (
-	scopeNone     parseScope = iota
-	scopeFlowStep            // Snowflake ->> step: FROM $n names an earlier result
-	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
-	scopePLSQL               // PL/SQL routine body, read for Body only: PL/SQL operands
+	scopeNone      parseScope = iota
+	scopeFlowStep             // Snowflake ->> step: FROM $n names an earlier result
+	scopeIndexKey             // MySQL functional key part: CAST(... AS type ARRAY)
+	scopePLSQL                // PL/SQL routine body, read for Body only: PL/SQL operands
+	scopeJSONArray            // PostgreSQL JSON_ARRAY query, followed by FORMAT or RETURNING
 )
 
 // flavor names the dialects that the expression levels and the string

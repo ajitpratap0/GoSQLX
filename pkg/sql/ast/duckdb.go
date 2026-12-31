@@ -127,6 +127,13 @@ func (b *BinaryExpression) writeLambda(buf *bytes.Buffer) {
 	writeExpr(buf, b.Right)
 }
 
+// DuckDBFileSQL quotes a file reference as a standard string literal.
+// Backslashes in the path are ordinary characters.
+func DuckDBFileSQL(path string) string {
+	lit := LiteralValue{Value: path, Type: "string", extras: &LiteralExtras{RawBackslash: true}}
+	return lit.SQL()
+}
+
 // DuckDBSelect holds the parts of a SELECT that only DuckDB has.
 type DuckDBSelect struct {
 	// NoSelect records a FromFirst query without a SELECT clause, which

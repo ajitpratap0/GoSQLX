@@ -31,6 +31,10 @@ type QueryTail struct {
 	LimitExpr     Expression
 	LimitAll      bool
 	LimitWithTies bool
+	LimitPercent  bool
+	PercentSign   bool
+	LimitBy       *LimitByClause
+	MySQL         *MySQLSelect
 	Offset        *int
 	OffsetExpr    Expression
 	OffsetRows    bool
@@ -46,14 +50,23 @@ func (t *QueryTail) Select() *SelectStatement {
 		return nil
 	}
 	s := &SelectStatement{OrderBy: t.OrderBy, Limit: t.Limit, Offset: t.Offset, Fetch: t.Fetch}
-	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil || t.OffsetRows || t.LimitComma || t.OffsetFirst {
-		s.Extras = &SelectExtras{LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies, OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma, OffsetFirst: t.OffsetFirst}
+	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil ||
+		t.OffsetRows || t.LimitComma || t.OffsetFirst || t.LimitBy != nil || t.MySQL != nil {
+		s.Extras = &SelectExtras{
+			LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies,
+			OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma,
+			OffsetFirst: t.OffsetFirst, LimitBy: t.LimitBy, MySQL: t.MySQL,
+		}
+	}
+	if t.LimitPercent || t.PercentSign {
+		d := s.EnsureDuckDB()
+		d.LimitPercent, d.PercentSign = t.LimitPercent, t.PercentSign
 	}
 	return s
 }
 
-// QueryTailFrom returns the tail clauses of s as a QueryTail and removes them
-// from s: the parser reads them into a scratch SelectStatement first.
+// QueryTailFrom returns the tail clauses of s as a QueryTail sharing its
+// expressions: the parser reads them into a scratch SelectStatement first.
 func QueryTailFrom(s *SelectStatement) *QueryTail {
 	return &QueryTail{
 		OrderBy:       s.OrderBy,
@@ -61,6 +74,10 @@ func QueryTailFrom(s *SelectStatement) *QueryTail {
 		LimitExpr:     s.extrasRO().LimitExpr,
 		LimitAll:      s.extrasRO().LimitAll,
 		LimitWithTies: s.extrasRO().LimitWithTies,
+		LimitPercent:  s.duckDB().LimitPercent,
+		PercentSign:   s.duckDB().PercentSign,
+		LimitBy:       s.extrasRO().LimitBy,
+		MySQL:         s.extrasRO().MySQL,
 		Offset:        s.Offset,
 		OffsetExpr:    s.extrasRO().OffsetExpr,
 		OffsetRows:    s.extrasRO().OffsetRows,
@@ -83,12 +100,7 @@ func (t *QueryTail) Children() []Node {
 	for i := range t.OrderBy {
 		nodes = append(nodes, &t.OrderBy[i])
 	}
-	if t.LimitExpr != nil {
-		nodes = append(nodes, t.LimitExpr)
-	}
-	if t.OffsetExpr != nil {
-		nodes = append(nodes, t.OffsetExpr)
-	}
+	nodes = t.Select().appendSelectExtChildren(nodes)
 	if t.Fetch != nil {
 		nodes = append(nodes, t.Fetch)
 	}
@@ -118,8 +130,7 @@ func (t *QueryTail) release(mode releaseMode) {
 	for i := range t.OrderBy {
 		releaseExpression(t.OrderBy[i].Expression, mode)
 	}
-	releaseExpression(t.LimitExpr, mode)
-	releaseExpression(t.OffsetExpr, mode)
+	releaseSelectExt(t.Select(), mode)
 	if t.Fetch != nil {
 		releaseExpression(t.Fetch.FetchExpr, mode)
 	}

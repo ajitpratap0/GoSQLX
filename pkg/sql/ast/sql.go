@@ -1436,8 +1436,13 @@ func (a *ArraySliceExpression) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('[')
 	writeExpr(buf, a.Start)
 	buf.WriteByte(':')
-	if a.End == nil && a.OpenEnd {
-		buf.WriteByte('-')
+	if a.End == nil {
+		if a.OpenEnd {
+			buf.WriteByte('-')
+		} else if a.Step != nil {
+			// Adjacent colons would be read as the cast operator.
+			buf.WriteByte(' ')
+		}
 	}
 	writeExpr(buf, a.End)
 	if a.Step != nil {
@@ -2688,7 +2693,7 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		writeStmt(buf, d.Query)
 		buf.WriteByte(')')
 	} else if d.File {
-		writeStringLiteral(buf, t.Name)
+		buf.WriteString(DuckDBFileSQL(t.Name))
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")

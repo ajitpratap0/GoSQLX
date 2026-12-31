@@ -1648,7 +1648,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(tableSubqueryForDialect(d.Query, f))
 		sb.WriteString(")")
 	} else if d.File {
-		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
+		sb.WriteString(ast.DuckDBFileSQL(t.Name))
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

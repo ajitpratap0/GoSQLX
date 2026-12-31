@@ -452,9 +452,10 @@ func (p *Parser) parseDuckDBStarModifiers(star ast.Expression) (ast.Expression, 
 		se.ExcludeKeyword = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance() // Consume EXCLUDE / EXCEPT
 		err := p.parseDuckDBItems(func() error {
+			from := p.currentPos
 			name, err := p.parseDuckDBColumnName()
 			if err == nil {
-				se.Exclude = append(se.Exclude, name)
+				se.AddExclude(name, p.starColumnDots(from, name))
 			}
 			return err
 		})
@@ -482,13 +483,15 @@ func (p *Parser) parseDuckDBStarModifiers(star ast.Expression) (ast.Expression, 
 	if p.isUnquotedWord("RENAME") && p.isStarModifierStart() {
 		p.advance() // Consume RENAME
 		err := p.parseDuckDBItems(func() error {
+			from := p.currentPos
 			column, err := p.parseDuckDBColumnName()
 			if err != nil {
 				return err
 			}
+			dots := p.starColumnDots(from, column)
 			name, err := p.parseDuckDBAsName()
 			if err == nil {
-				se.Rename = append(se.Rename, ast.StarRename{Column: column, Alias: name})
+				se.Rename = append(se.Rename, ast.StarRename{Column: column, ColumnDots: dots, Alias: name})
 			}
 			return err
 		})

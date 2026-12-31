@@ -1,0 +1,1 @@
+- Preserve dots inside quoted wildcard EXCLUDE names in Snowflake and retain ClickHouse LIMIT BY and MariaDB ROWS EXAMINED after parenthesized set operands.

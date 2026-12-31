@@ -389,8 +389,8 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
 		copy.Exclude = make([]string, len(v.Exclude))
-		for i, name := range v.Exclude {
-			copy.Exclude[i] = c.slot(ast.QuoteQualifiedName(name))
+		for i := range v.Exclude {
+			copy.Exclude[i] = c.slot(v.ExcludeSQL(i))
 		}
 		copy.Replace = make([]*ast.AliasedExpression, len(v.Replace))
 		for i, item := range v.Replace {
@@ -400,7 +400,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Rename = append([]ast.StarRename(nil), v.Rename...)
 		for i := range copy.Rename {
-			copy.Rename[i].Column = c.slot(ast.QuoteName(copy.Rename[i].Column))
+			copy.Rename[i].Column = c.slot(v.Rename[i].ColumnSQL())
 			copy.Rename[i].Alias = c.slot(ast.QuoteName(copy.Rename[i].Alias))
 		}
 		return c.result(&copy)

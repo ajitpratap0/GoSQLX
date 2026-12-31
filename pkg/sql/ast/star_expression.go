@@ -41,6 +41,7 @@ type StarExpression struct {
 	// ExcludeKeyword is EXCLUDE or EXCEPT; Exclude lists the excluded columns.
 	ExcludeKeyword string
 	Exclude        []string
+	excludeDots    []NameDots
 	// ExcludeStrict is the ClickHouse EXCEPT STRICT, which fails when an
 	// excluded column does not exist.
 	ExcludeStrict bool
@@ -70,8 +71,9 @@ func (s *StarExpression) applyBareAt(i int) bool {
 
 // StarRename is one RENAME (old AS new) item of a StarExpression.
 type StarRename struct {
-	Column string
-	Alias  string
+	Column     string
+	ColumnDots NameDots // dots inside delimited parts of Column
+	Alias      string
 }
 
 func (s *StarExpression) expressionNode()     {}
@@ -154,7 +156,7 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
-			writeStarColumnName(buf, n)
+			writeStarColumnName(buf, n, dotsAt(s.excludeDots, i))
 		}
 		buf.WriteByte(')')
 	}
@@ -193,7 +195,7 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
-			writeName(buf, r.Column)
+			writeStarColumnName(buf, r.Column, r.ColumnDots)
 			buf.WriteString(" AS ")
 			writeName(buf, r.Alias)
 		}
@@ -201,19 +203,41 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 	}
 }
 
-// writeStarColumnName writes an EXCLUDE / EXCEPT column name. The parser
-// stores a qualified name (t.col) joined with dots, so each dot-separated
-// part is quoted on its own: t.col must not become the single identifier
-// "t.col".
-func writeStarColumnName(buf *bytes.Buffer, name string) {
-	for {
-		dot := strings.IndexByte(name, '.')
-		if dot < 0 {
-			writeName(buf, name)
+// AddExclude keeps the joined spelling available to callers while recording
+// which dots belong to a delimited column name.
+func (s *StarExpression) AddExclude(name string, dots NameDots) {
+	setDotsAt(&s.excludeDots, len(s.Exclude), dots)
+	s.Exclude = append(s.Exclude, name)
+}
+
+// ExcludeSQL renders one EXCLUDE or EXCEPT name.
+func (s *StarExpression) ExcludeSQL(i int) string {
+	return starColumnSQL(s.Exclude[i], dotsAt(s.excludeDots, i))
+}
+
+// ColumnSQL renders the source name of a RENAME item.
+func (r StarRename) ColumnSQL() string {
+	return starColumnSQL(r.Column, r.ColumnDots)
+}
+
+func starColumnSQL(name string, d NameDots) string {
+	if d == 0 && !strings.Contains(name, ".") {
+		return QuoteName(name)
+	}
+	buf := getBuf()
+	defer putBuf(buf)
+	writeStarColumnName(buf, name, d)
+	return buf.String()
+}
+
+func writeStarColumnName(buf *bytes.Buffer, name string, d NameDots) {
+	for dots := strings.Count(name, "."); ; {
+		part, rest, left, more := d.cutPart(name, dots, 0)
+		writeName(buf, part)
+		if !more {
 			return
 		}
-		writeName(buf, name[:dot])
 		buf.WriteByte('.')
-		name = name[dot+1:]
+		name, dots = rest, left
 	}
 }

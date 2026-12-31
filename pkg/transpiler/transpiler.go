@@ -462,14 +462,18 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 // applyRules runs rules over stmt in order and stops at the first error, but
 // for refused types: those are returned once the other rules have run.
 func applyRules(list []RewriteRule, stmt ast.Statement) error {
-	var types error
+	var types rules.TypeErrors
 	for _, rule := range list {
 		if err := rule(stmt); err != nil {
-			if _, ok := errors.AsType[rules.TypeErrors](err); !ok {
+			more, ok := errors.AsType[rules.TypeErrors](err)
+			if !ok {
 				return err
 			}
-			types = err
+			types = append(types, more...)
 		}
+	}
+	if len(types) == 0 {
+		return nil
 	}
 	return types
 }

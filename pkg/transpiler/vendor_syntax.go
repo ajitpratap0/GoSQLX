@@ -96,7 +96,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("i", vendorFirstOracle)
+	mark("imps", vendorFirstOracle)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -108,7 +108,8 @@ var vendorBytes = func() (t [256]uint8) {
 // first letters of the words are in vendorBytes.
 func vendorWord(word string, from keywords.SQLDialect) bool {
 	if from == dOracle {
-		return strings.EqualFold(word, "index")
+		return strings.EqualFold(word, "index") || strings.EqualFold(word, "modify") ||
+			strings.EqualFold(word, "partition") || strings.EqualFold(word, "subpartition")
 	}
 	if from == dClickHouse {
 		if word[0] <= '9' {

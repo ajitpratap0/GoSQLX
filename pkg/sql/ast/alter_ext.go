@@ -51,6 +51,14 @@ func (a *AlterTableOperation) extChildren() []Node {
 	for i := range a.PartitionDefinitions {
 		children = append(children, &a.PartitionDefinitions[i])
 	}
+	if a.Type == RenamePartition {
+		if a.OldName != nil {
+			children = append(children, a.OldName)
+		}
+		if a.NewName != nil {
+			children = append(children, a.NewName)
+		}
+	}
 	for _, name := range a.PartitionNames {
 		children = append(children, name)
 	}

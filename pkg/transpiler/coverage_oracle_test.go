@@ -36,3 +36,13 @@ func coverageOracleRefuses(t *testing.T, sql, name string, targets ...keywords.S
 		}
 	}
 }
+
+func TestCoverageOracleAlterRefusals(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"ALTER TABLE t MODIFY (a NOT NULL ENABLE)", "ALTER TABLE MODIFY"},
+		{"ALTER TABLE t RENAME PARTITION p TO q", "RENAME PARTITION"},
+		{"ALTER TABLE t RENAME SUBPARTITION FOR (1, 'a') TO q", "RENAME SUBPARTITION"},
+	} {
+		coverageOracleRefuses(t, tc.sql, tc.name, dPostgres, dMySQL, dBigQuery, keywords.DialectDuckDB)
+	}
+}

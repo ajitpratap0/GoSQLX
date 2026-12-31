@@ -438,6 +438,8 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.kwStr("TO")
 		w.str(" ")
 		w.str(w.identName(op.NewColumnName))
+	case RenamePartition:
+		w.writeOracleRenamePartition(op)
 	case RenameConstraint:
 		w.kwStr("RENAME CONSTRAINT")
 		w.str(" ")

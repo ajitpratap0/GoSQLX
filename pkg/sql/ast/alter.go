@@ -358,6 +358,9 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	// RenamePartition is Oracle RENAME {PARTITION | SUBPARTITION} name or
+	// FOR (values), TO NewName. Keyword holds PARTITION or SUBPARTITION.
+	RenamePartition
 )
 
 // RoleOption represents an option in ROLE statement

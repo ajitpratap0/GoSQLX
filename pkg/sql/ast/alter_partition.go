@@ -121,3 +121,25 @@ func releaseAlterPartitionFields(op *AlterTableOperation, mode releaseMode) {
 	releaseExpression(op.PartitionCount, mode)
 	op.PartitionCount = nil
 }
+
+func (w alterWriter) writeOracleRenamePartition(op *AlterTableOperation) {
+	if op.Keyword == "SUBPARTITION" {
+		w.kwStr("RENAME SUBPARTITION")
+	} else {
+		w.kwStr("RENAME PARTITION")
+	}
+	if len(op.PartitionValues) > 0 {
+		w.str(" ")
+		w.kwStr("FOR")
+		w.str(" (")
+		w.st.writeExprList(w.buf, op.PartitionValues)
+		w.str(")")
+	} else {
+		w.str(" ")
+		w.str(w.identName(op.OldName))
+	}
+	w.str(" ")
+	w.kwStr("TO")
+	w.str(" ")
+	w.str(w.identName(op.NewName))
+}

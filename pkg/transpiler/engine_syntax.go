@@ -1098,6 +1098,20 @@ func oracleCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 				}
 			}
 		}
+	case *ast.AlterTableOperation:
+		switch s.Type {
+		case ast.RenamePartition:
+			return "Oracle ALTER TABLE RENAME " + s.Keyword
+		case ast.ModifyColumn:
+			if s.ColumnDef != nil && s.ColumnDef.Type == "" {
+				return "Oracle ALTER TABLE MODIFY column without a data type"
+			}
+			for _, def := range s.ColumnDefs {
+				if def.Type == "" {
+					return "Oracle ALTER TABLE MODIFY column without a data type"
+				}
+			}
+		}
 	case *ast.ColumnConstraint:
 		return oracleCoverageUsingIndex(s.Tail)
 	case *ast.TableConstraint:

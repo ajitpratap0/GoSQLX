@@ -98,3 +98,34 @@ func TestCoverageOracleIndex(t *testing.T) {
 		coverageOracleRejectOtherDialects(t, sql)
 	}
 }
+
+func TestCoverageOracleAlter(t *testing.T) {
+	const modify = "ALTER TABLE t MODIFY (a NOT NULL ENABLE)"
+	stmt := coverageOracleStatement(t, modify).(*ast.AlterStatement)
+	op := stmt.Operations[0].(*ast.AlterTableOperation)
+	def := op.ColumnDef
+	if op.Type != ast.ModifyColumn || !op.Parenthesized || def.Name != "a" ||
+		def.Type != "" || len(def.Constraints) != 1 || def.Constraints[0].Type != "NOT NULL" ||
+		def.Constraints[0].Tail.State != "ENABLE" || stmt.SQL() != modify {
+		t.Fatalf("MODIFY = %+v, SQL = %s", op, stmt.SQL())
+	}
+
+	const rename = "ALTER TABLE t RENAME PARTITION p TO q"
+	stmt = coverageOracleStatement(t, rename).(*ast.AlterStatement)
+	op = stmt.Operations[0].(*ast.AlterTableOperation)
+	if op.Type != ast.RenamePartition || op.Keyword != "PARTITION" || op.OldName.Name != "p" ||
+		op.NewName.Name != "q" || len(op.Children()) != 2 || stmt.SQL() != rename {
+		t.Fatalf("RENAME = %+v, SQL = %s", op, stmt.SQL())
+	}
+
+	const values = `ALTER TABLE t RENAME SUBPARTITION FOR (1, 'x') TO "new"`
+	stmt = coverageOracleStatement(t, values).(*ast.AlterStatement)
+	op = stmt.Operations[0].(*ast.AlterTableOperation)
+	if op.Type != ast.RenamePartition || op.Keyword != "SUBPARTITION" ||
+		len(op.PartitionValues) != 2 || len(op.Children()) != 3 || stmt.SQL() != values {
+		t.Fatalf("RENAME FOR = %+v, SQL = %s", op, stmt.SQL())
+	}
+	for _, sql := range []string{modify, rename, values} {
+		coverageOracleRejectOtherDialects(t, sql)
+	}
+}

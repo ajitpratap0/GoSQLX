@@ -199,13 +199,17 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 		return ok, err
 	}
 	switch c.Type {
+	case "NULL":
+		if p.dialectTyped == dialect.Oracle {
+			c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
+		}
 	case "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "REFERENCES":
 		c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
 		if err != nil {
 			return false, err
 		}
 	}
-	return true, nil
+	return err == nil, err
 }
 
 // parseColumnConstraintKind parses the constraint itself into constraint,

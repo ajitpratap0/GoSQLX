@@ -333,7 +333,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
 		p.advance()
 		for {
-			def, err := p.parseColumnDef()
+			def, err := p.parseAlterCoverageOracleColumnDef(op)
 			if err != nil {
 				return err
 			}
@@ -351,7 +351,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		op.ColumnDef = op.ColumnDefs[0]
 		return nil
 	}
-	def, err := p.parseColumnDef()
+	def, err := p.parseAlterCoverageOracleColumnDef(op)
 	if err != nil {
 		return err
 	}
@@ -711,6 +711,8 @@ func (p *Parser) parseAlterRename(op *ast.AlterTableOperation) (*ast.AlterTableO
 	case word == "COLUMN":
 		p.advance()
 		return p.parseAlterRenameColumn(op)
+	case (word == "PARTITION" || word == "SUBPARTITION") && p.IsOracle():
+		return p.parseCoverageOracleRenamePartition(op, word)
 	case word == "CONSTRAINT":
 		p.advance()
 		op.Type = ast.RenameConstraint
@@ -812,7 +814,7 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 	}
 	// A full column definition: ALTER COLUMN c INT NOT NULL, MODIFY c INT.
 	p.currentPos, p.currentToken = start, startTok
-	def, err := p.parseColumnDef()
+	def, err := p.parseAlterCoverageOracleColumnDef(op)
 	if err != nil {
 		return nil, err
 	}

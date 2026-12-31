@@ -409,13 +409,16 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 	if err := checkIndentSize(f.Opts.IndentSize); err != nil {
 		return "", true, err
 	}
+	if err := config.ValidateMaxLineLength(f.Opts.MaxLine); err != nil {
+		return "", true, err
+	}
 	indentStr := strings.Repeat(" ", f.Opts.IndentSize)
 	formatterOpts := FormatterOptions{
-		Indent:       indentStr,
-		Compact:      f.Opts.Compact,
-		UppercaseKw:  f.Opts.Uppercase,
-		AlignColumns: !f.Opts.Compact, // Align columns unless in compact mode
-		Dialect:      f.Opts.Dialect,
+		Indent:      indentStr,
+		Compact:     f.Opts.Compact,
+		UppercaseKw: f.Opts.Uppercase,
+		LineWidth:   f.Opts.MaxLine,
+		Dialect:     f.Opts.Dialect,
 		// The SQL was parsed in the dialect it is rendered for, so it is
 		// formatted as written rather than rewritten for the dialect.
 		SourceDialect: f.Opts.Dialect,

@@ -1495,7 +1495,7 @@ func initCompiledPatterns() {
 ```bash
 # CLI usage
 $ gosqlx analyze query.sql
-$ gosqlx analyze --security query.sql     # focus on security findings
+$ gosqlx analyze --security query.sql     # only the security part
 $ gosqlx lint --security query.sql        # style rules plus the security scanner
 
 # Programmatic usage

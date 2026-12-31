@@ -583,11 +583,12 @@ type FormatOptions struct {
 	// When false: "SELECT * FROM users"  -> "SELECT * FROM users"
 	AddSemicolon bool
 
-	// SingleLineLimit is the maximum line length in characters.
+	// SingleLineLimit is the maximum line length in characters. A longer line
+	// is broken after a comma or before AND and OR; one without such a place
+	// stays long, and so does text kept as written, such as a procedure body.
+	// It needs an IndentSize above 0, because compact output is one line.
 	//
-	// Deprecated: This field currently has no effect on formatting output.
-	// Line-breaking support is planned for a future release. The value is
-	// still accepted to avoid breaking existing callers that set it.
+	// Default: 0 (no limit)
 	SingleLineLimit int
 }
 
@@ -597,7 +598,7 @@ type FormatOptions struct {
 //   - IndentSize: 2 spaces per indent level
 //   - UppercaseKeywords: false (preserve original case)
 //   - AddSemicolon: false (preserve original termination)
-//   - SingleLineLimit: 80 characters
+//   - SingleLineLimit: 0 (no limit)
 //
 // Use the returned value as a starting point and override individual fields
 // to match your project's SQL style guide:
@@ -611,7 +612,7 @@ func DefaultFormatOptions() FormatOptions {
 		IndentSize:        2,
 		UppercaseKeywords: false,
 		AddSemicolon:      false,
-		SingleLineLimit:   80,
+		SingleLineLimit:   0,
 	}
 }
 
@@ -747,7 +748,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		IndentStyle:      ast.IndentSpaces,
 		IndentWidth:      options.IndentSize,
 		KeywordCase:      kwCase,
-		LineWidth:        options.SingleLineLimit,
+		LineWidth:        max(options.SingleLineLimit, 0),
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),

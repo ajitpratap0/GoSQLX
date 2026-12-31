@@ -153,8 +153,8 @@ func TestGetSchema(t *testing.T) {
 	if schema.Format.MaxLineLength.Max != 500 {
 		t.Errorf("expected format.max_line_length.max to be 500, got %d", schema.Format.MaxLineLength.Max)
 	}
-	if schema.Format.MaxLineLength.Default != 80 {
-		t.Errorf("expected format.max_line_length.default to be 80, got %d", schema.Format.MaxLineLength.Default)
+	if schema.Format.MaxLineLength.Default != 0 {
+		t.Errorf("expected format.max_line_length.default to be 0, got %d", schema.Format.MaxLineLength.Default)
 	}
 
 	if schema.Format.Compact.Default {

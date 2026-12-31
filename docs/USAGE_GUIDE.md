@@ -1694,7 +1694,7 @@ Create `.gosqlx.yml` in your project root:
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 100
 
 validate:
   dialect: postgresql

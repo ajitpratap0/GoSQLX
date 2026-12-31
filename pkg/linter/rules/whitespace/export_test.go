@@ -16,6 +16,6 @@ package whitespace
 
 // InLiteral reports whether byte off of sql is inside a literal.
 func InLiteral(sql string, off int) bool {
-	kept, _ := findLiterals(sql, nil, "")
+	kept, _ := findLiterals(sql, nil, "", 0)
 	return kept.inside(off)
 }

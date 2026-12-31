@@ -68,6 +68,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"gopkg.in/yaml.v3"
 )
@@ -461,6 +462,14 @@ func (c *configuredRule) Unwrap() linter.Rule { return c.Rule }
 func (c *configuredRule) WithDialect(dialect keywords.SQLDialect) linter.Rule {
 	if da, ok := c.Rule.(linter.DialectAware); ok {
 		return &configuredRule{Rule: da.WithDialect(dialect), sev: c.sev}
+	}
+	return c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware by binding the wrapped rule.
+func (c *configuredRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	if ha, ok := c.Rule.(linter.HostSyntaxAware); ok {
+		return &configuredRule{Rule: ha.WithHostSyntax(host), sev: c.sev}
 	}
 	return c
 }

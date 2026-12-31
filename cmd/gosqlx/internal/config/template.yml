@@ -31,6 +31,12 @@ validate:
   # Default: false
   strict_mode: false
 
+  # Read the parameters that applications write in their SQL, in every dialect:
+  # ?, :name, %s and %(name)s. validate, format, lint, parse, analyze and watch
+  # apply it; --params turns it on for one run.
+  # Default: false
+  params: false
+
   # Recursively process directories
   # Default: false
   recursive: false

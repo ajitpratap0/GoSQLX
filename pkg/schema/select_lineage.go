@@ -368,7 +368,7 @@ func (e *lineageExpr) walk(expr ast.Expression, depth int) *ValidationError {
 			break
 		}
 		switch x.Operator {
-		case "+", "-", "*", "/", "%":
+		case "+", "-", "*", "/", "%", "%%":
 		case "=", "<>", "!=", "<", "<=", ">", ">=", "AND", "OR", "IS", "IS NOT", "IS NULL", "LIKE":
 			if e.ordinal != 0 {
 				return &ValidationError{Severity: "warning", Message: "unsupported comparison projection"}

@@ -5,7 +5,7 @@ package formatter
 
 // LineBreaks returns the offsets at which a line of sql may be broken.
 func LineBreaks(sql, dialect string) ([]int, error) {
-	tokens, err := tokenizeRendered(sql, dialect)
+	tokens, err := tokenizeRendered(sql, dialect, 0)
 	if err != nil {
 		return nil, err
 	}

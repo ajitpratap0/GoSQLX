@@ -20,6 +20,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	lintrules "github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -92,17 +93,27 @@ func lintResult(fileResult linter.FileResult) (*LintResult, error) {
 // is bounded by the size of sqlkeywords.AllDialects(). Each cached
 // Linter has its dialect set exactly once, before it is published, and is never
 // mutated afterwards, so sharing it follows the same invariant as defaultLinter.
-var dialectLinters sync.Map // sqlkeywords.SQLDialect -> *linter.Linter
+var dialectLinters sync.Map // linterKey -> *linter.Linter
 
-func linterForDialect(dialect sqlkeywords.SQLDialect) *linter.Linter {
-	if cached, ok := dialectLinters.Load(dialect); ok {
+type linterKey struct {
+	dialect sqlkeywords.SQLDialect
+	host    models.HostSyntax
+}
+
+func linterFor(key linterKey) *linter.Linter {
+	if cached, ok := dialectLinters.Load(key); ok {
 		if l, ok := cached.(*linter.Linter); ok {
 			return l
 		}
 	}
 	l := linter.New(allRules()...)
-	l.SetDialect(dialect)
-	actual, _ := dialectLinters.LoadOrStore(dialect, l)
+	if key.dialect != "" {
+		l.SetDialect(key.dialect)
+	}
+	if key.host != 0 {
+		l.SetHostSyntax(key.host)
+	}
+	actual, _ := dialectLinters.LoadOrStore(key, l)
 	if shared, ok := actual.(*linter.Linter); ok {
 		return shared
 	}
@@ -125,7 +136,33 @@ func LintWithDialect(sql string, dialect sqlkeywords.SQLDialect) (*LintResult, e
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, dialect)
 	}
-	return lintResult(linterForDialect(d).LintString(sql, "<input>"))
+	return lintResult(linterFor(linterKey{dialect: d}).LintString(sql, "<input>"))
+}
+
+// LintWithOptions is Lint with the options WithDialect and WithParameters;
+// other options do not affect linting. An unknown dialect returns an error
+// wrapping ErrUnsupportedDialect.
+//
+// Thread Safety: safe for concurrent use.
+//
+// Example:
+//
+//	result, err := gosqlx.LintWithOptions("SELECT id FROM users WHERE id = %s",
+//	    gosqlx.WithDialect("mysql"), gosqlx.WithParameters())
+func LintWithOptions(sql string, opts ...Option) (*LintResult, error) {
+	cfg := applyOptions(opts)
+	if cfg.host == 0 {
+		return LintWithDialect(sql, sqlkeywords.SQLDialect(cfg.dialect))
+	}
+	key := linterKey{host: cfg.host}
+	if cfg.dialect != "" {
+		d, err := sqlkeywords.ResolveDialect(cfg.dialect)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
+		}
+		key.dialect = d
+	}
+	return lintResult(linterFor(key).LintString(sql, "<input>"))
 }
 
 // allRules keeps the SDK's 120-column L005 limit.

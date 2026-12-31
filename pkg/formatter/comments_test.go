@@ -245,7 +245,7 @@ func TestInsertHints_RefusesWhenKeywordMoved(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := insertHints(tc.stmt, h)
+			got, err := insertHints(tc.stmt, h, 0)
 			if !tc.ok {
 				if !errors.Is(err, ErrUnplaceableComment) {
 					t.Fatalf("err = %v (output %q), want ErrUnplaceableComment", err, got)

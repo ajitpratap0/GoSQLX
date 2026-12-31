@@ -75,7 +75,7 @@ func wrapLines(text string, opts ast.FormatOptions) string {
 	if !hasLongLine(text, opts.LineWidth) {
 		return text
 	}
-	tokens, err := tokenizeRendered(text, opts.Dialect)
+	tokens, err := tokenizeRendered(text, opts.Dialect, opts.HostSyntax)
 	if err != nil {
 		return text
 	}

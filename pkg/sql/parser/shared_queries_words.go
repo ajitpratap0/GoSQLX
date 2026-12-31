@@ -47,6 +47,12 @@ func (p *Parser) sharedOperandName() bool {
 		return (d == dialect.Snowflake || d == dialect.SQLite) && p.nextIsLParen()
 	case models.TokenTypeILike:
 		return d == dialect.Snowflake && p.nextIsLParen()
+	case models.TokenTypeTies:
+		// WITH TIES is a limit modifier. WITH ties AS ... may still
+		// start a scalar common table expression.
+		if p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeWith && p.peekTypeAt(1) != models.TokenTypeAs {
+			return false
+		}
 	case models.TokenTypeOffset:
 		// The first word of [OFFSET(n)] is a subscript operator.
 		if d == dialect.BigQuery && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeLBracket && p.peekTypeAt(1) == models.TokenTypeRBracket {
@@ -79,7 +85,14 @@ func (p *Parser) sharedColumnWord() bool {
 // can name different, user-defined functions.
 func (p *Parser) parseSharedName() (ast.Expression, error) {
 	if !p.nextIsLParen() {
-		return p.parseIdentifierPrimary()
+		// Record a reserved word written bare as a column, as for aliases.
+		// ORDER BY ALL also uses Identifier but is a keyword, not a column.
+		quote := p.aliasNameQuote()
+		expr, err := p.parseIdentifierPrimary()
+		if id, ok := expr.(*ast.Identifier); ok && id.Table == "" {
+			id.Quotes = quote
+		}
+		return expr, err
 	}
 	call, err := p.parseBigQueryBareCall()
 	if err == nil && p.isType(models.TokenTypeLBracket) && p.dialectTyped != dialect.SQLite {

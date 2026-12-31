@@ -1077,6 +1077,13 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // sharedQuerySyntax checks forms that must survive rewriting as a unit.
 func sharedQuerySyntax(n ast.Node, from, to dialect.Dialect) string {
 	switch s := n.(type) {
+	case *ast.Identifier:
+		if from == dialect.ClickHouse && s.Table == "" && !s.Quotes.BareHash() && strings.EqualFold(s.Name, "ALL") {
+			return "" // ORDER BY ALL has its own named refusal.
+		}
+		if !s.Quoted && s.QuoteStyle == 0 && !s.Quotes.HasParts() {
+			return sharedColumnSyntax(s.Name, from, to)
+		}
 	case *ast.FunctionCall:
 		if s.NameQuote == 0 {
 			return sharedCallSyntax(s.Name, from, to)
@@ -1162,4 +1169,38 @@ func sharedCallSyntax(name string, from, to dialect.Dialect) string {
 		}
 	}
 	return ""
+}
+
+// sharedColumnSyntax checks only bare identifiers. In clause positions
+// the same words are represented by their respective clause nodes.
+func sharedColumnSyntax(name string, from, to dialect.Dialect) string {
+	switch from {
+	case dialect.BigQuery, dialect.ClickHouse:
+		if strings.EqualFold(name, "offset") || strings.EqualFold(name, "values") {
+			if to == dialect.ClickHouse || to == dialect.BigQuery {
+				return ""
+			}
+		} else if from != dialect.ClickHouse || !(strings.EqualFold(name, "all") || strings.EqualFold(name, "ties") || strings.EqualFold(name, "interval")) {
+			return ""
+		}
+	case dialect.Oracle, dialect.SQLite:
+		if strings.EqualFold(name, "over") {
+			if to == dialect.SQLite || to == dialect.Oracle {
+				return ""
+			}
+		} else if from == dialect.SQLite {
+			if !strings.EqualFold(name, "some") {
+				return ""
+			}
+		} else if !strings.EqualFold(name, "top") || to == dialect.Snowflake || to == dialect.Redshift || to == dialect.ClickHouse || to == dialect.BigQuery {
+			return ""
+		}
+	case dialect.Snowflake:
+		if !strings.EqualFold(name, "exclude") && !strings.EqualFold(name, "rename") {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return "bare column name " + strings.ToUpper(name)
 }

@@ -6,6 +6,7 @@ package parser
 import (
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
@@ -19,7 +20,7 @@ func (p *Parser) sharedFieldBase(expr ast.Expression) bool {
 	case *ast.FieldAccessExpression:
 		return p.dialectTyped == dialect.Snowflake
 	case *ast.LiteralValue:
-		if p.dialectTyped == dialect.Snowflake && x.Type == "placeholder" {
+		if p.dialectTyped == dialect.Snowflake && x.Type == "placeholder" && (!p.isType(models.TokenTypePeriod) || p.peekTypeAt(1) != models.TokenTypeNumber) {
 			s, _ := x.Value.(string)
 			return len(s) > 1 && s[0] == '$' && strings.Trim(s[1:], "0123456789") == ""
 		}

@@ -97,8 +97,8 @@ var vendorBytes = func() (t [256]uint8) {
 	}
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
-	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("wvcrimuefpo", vendorFirstBigQuery)
+	mark("0123456789nivpcdaot", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -115,16 +115,16 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		}
 		switch len(word) {
 		case 3:
-			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
+			return strings.EqualFold(word, "all") || strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
 			// DESC is mostly a sort order: the caller looks at the statement.
-			return strings.EqualFold(word, "view")
+			return strings.EqualFold(word, "view") || strings.EqualFold(word, "ties")
 		case 5:
 			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
-			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile") || strings.EqualFold(word, "offset") || strings.EqualFold(word, "values")
 		case 8:
-			return strings.EqualFold(word, "describe")
+			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "interval")
 		}
 		return false
 	}
@@ -136,7 +136,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		return strings.EqualFold(word, "range") || strings.EqualFold(word, "clone") ||
 			strings.EqualFold(word, "index") || strings.EqualFold(word, "model") || strings.EqualFold(word, "pivot")
 	case 6:
-		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop")
+		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop") || strings.EqualFold(word, "offset") || strings.EqualFold(word, "values")
 	case 7:
 		return strings.EqualFold(word, "collate")
 	case 8:
@@ -553,10 +553,13 @@ func sharedSyntaxNeeded(sql string, from, to dialect.Dialect) bool {
 			return false
 		}
 	case dialect.Oracle:
-		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot")
+		return containsFold(sql, "top") || containsFold(sql, "over") || strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot")
 	case dialect.Redshift:
 		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array")
 	case dialect.Snowflake:
+		if containsFold(sql, "exclude") || containsFold(sql, "rename") {
+			return true
+		}
 		if strings.IndexByte(sql, '$') >= 0 && strings.IndexByte(sql, '.') >= 0 {
 			return true
 		}
@@ -564,6 +567,9 @@ func sharedSyntaxNeeded(sql string, from, to dialect.Dialect) bool {
 			return true
 		}
 	case dialect.SQLite:
+		if containsFold(sql, "some") || containsFold(sql, "over") {
+			return true
+		}
 		if strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "like") {
 			return true
 		}

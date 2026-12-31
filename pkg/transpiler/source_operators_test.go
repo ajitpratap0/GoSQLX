@@ -4,6 +4,7 @@
 package transpiler
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -99,4 +100,29 @@ func TestSourceOpSelectModifiers(t *testing.T) {
 	}
 	wantTranspiled(t, "SELECT SQL_CACHE a FROM t", dMySQL, dMariaDB, "SELECT SQL_CACHE a FROM t")
 	wantTranspiled(t, "SELECT 'SQL_CACHE' FROM t", dMariaDB, dPostgres, "SELECT 'SQL_CACHE' FROM t")
+}
+
+func TestSourceOpArrayMembership(t *testing.T) {
+	_, err := Transpile("SELECT a = ANY(arr), x <> ALL(tags) FROM t", dPostgres, dSQLite)
+	all, ok := errors.AsType[*UnsupportedConstructsError](err)
+	if !ok || len(all.Errors) != 2 || all.Errors[0].Pos.Column >= all.Errors[1].Pos.Column {
+		t.Fatalf("expected both array refusals in order, got %v", err)
+	}
+	const prefix = "SELECT * FROM t WHERE x "
+	wantTranspiled(t, "SELECT x <> ALL(ARRAY[1, NULL]) FROM t", dPostgres, dClickHouse, "SELECT CASE WHEN x IN (1) THEN 0 ELSE NULL END FROM t")
+	wantRefusal(t, "SELECT RANDOM() = ANY(ARRAY[1])", dPostgres, dClickHouse, "ANY")
+	wantRefusal(t, "SELECT x = ANY(ARRAY['']) FROM t", dPostgres, dOracle, "ANY")
+	for _, to := range []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer, dOracle, dSQLite, dClickHouse, dRedshift, dSnowflake, dBigQuery} {
+		in, notIn := "x IN (1, 2, 3)", "x NOT IN (-1, 2)"
+		if to == dClickHouse {
+			in = "CASE WHEN x IS NULL THEN NULL ELSE " + in + " END"
+			notIn = "CASE WHEN x IS NULL THEN NULL ELSE " + notIn + " END"
+		}
+		wantTranspiled(t, prefix+"= ANY(ARRAY[1, 2, 3])", dPostgres, to, "SELECT * FROM t WHERE "+in)
+		wantTranspiled(t, prefix+"<> ALL(ARRAY[-1, 2])", dPostgres, to, "SELECT * FROM t WHERE "+notIn)
+		for _, expr := range []string{"= ANY(tags)", "= ANY($1)", "= ANY(ARRAY[1, a])", "<> ALL(ARRAY[$1])", "= ALL(ARRAY[1])", "= ANY(ARRAY[])"} {
+			wantRefusal(t, prefix+expr, dPostgres, to, "ANY / ALL (array)")
+		}
+	}
+	wantTranspiled(t, prefix+"= ANY(ARRAY['x', NULL])", dPostgres, dMySQL, prefix+"IN ('x', NULL)")
 }

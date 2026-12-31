@@ -264,9 +264,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// still run. A rewrite that fails part of the way leaves the statement
 		// half translated, where a later check could blame a construct that
 		// would have been translated, so it ends the statement.
-		if checkPredicates {
-			checkEnginePredicates(stmt, from, to, i, &refused)
-		}
+		array := checkPredicates && checkEnginePredicates(stmt, from, to, i, &refused)
 		// BigQuery reads names that differ only in letter case as one name
 		// (bigquery_name_case.go).
 		if nameCase {
@@ -302,7 +300,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 			}
 		}
-		if calls {
+		if calls || array {
 			if err := translateCalls(stmt, sql, from, to, joinComparisons); err != nil {
 				refused.add(i, err)
 				continue

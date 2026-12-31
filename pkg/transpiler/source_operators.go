@@ -79,6 +79,9 @@ func nullSafeJoins(stmt ast.Statement, needed bool) map[*ast.BinaryExpression]bo
 }
 
 func sourceOperator(e ast.Expression, from, to keywords.SQLDialect, joins map[*ast.BinaryExpression]bool) (ast.Expression, error) {
+	if a, ok := e.(*ast.AnyAllExpression); ok && from == dPostgres && to != dGeneric {
+		return arrayMembership(a, to)
+	}
 	if mysqlFamily(from) && !mysqlFamily(to) {
 		if u, ok := e.(*ast.UnaryExpression); ok && u.Operator == ast.BangNot {
 			return negate(truthOperand(u.Expr)), nil
@@ -422,4 +425,84 @@ func (q *queryForms) selectModifiers(s *ast.SelectStatement) {
 		}
 	}
 	s.Extras.SelectModifiers = kept
+}
+
+// Equality against ANY and inequality against ALL have the same
+// three-valued logic as IN and NOT IN over a nonempty list.
+// https://www.postgresql.org/docs/current/functions-comparisons.html
+func arrayMembership(a *ast.AnyAllExpression, to keywords.SQLDialect) (ast.Expression, error) {
+	if _, sub := a.Array.(*ast.SubqueryExpression); sub {
+		return a, nil
+	}
+	all := a.Quantifier == "ALL" && a.Operator == "<>"
+	anyMatch := a.Quantifier == "ANY" && a.Operator == "="
+	if arr, ok := a.Array.(*ast.ArrayConstructorExpression); ok && (all || anyMatch) && len(arr.Elements) > 0 && !arr.Bracket {
+		valid := true
+		for _, e := range arr.Elements {
+			if text, ok := stringLiteral(withoutParens(e)); to == dOracle && ok && text == "" {
+				// Oracle reads an empty string as NULL.
+				// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Nulls.html
+				return nil, &UnsupportedConstructError{Construct: a.Quantifier + " with an empty string", Pos: a.Pos, Target: to, Hint: "use a value distinct from NULL in Oracle"}
+			}
+			if !arrayConstant(e) {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			in := &ast.InExpression{Expr: a.Expr, List: arr.Elements, Not: all, Pos: a.Pos}
+			if to == dClickHouse {
+				return clickHouseMembership(in)
+			}
+			return in, nil
+		}
+	}
+	return nil, &UnsupportedConstructError{Construct: hzArrayQuantifier.name, Pos: a.Pos, Target: to, Hint: "use = ANY or <> ALL with an ARRAY of constants, or write a subquery"}
+}
+
+// ClickHouse normally treats NULL as a failed IN match. PostgreSQL
+// returns unknown when no match is found and either side contains NULL.
+// https://clickhouse.com/docs/sql-reference/operators/in#null-processing
+func clickHouseMembership(in *ast.InExpression) (ast.Expression, error) {
+	null := &ast.LiteralValue{Type: "null"}
+	kept := in.List[:0]
+	for _, e := range in.List {
+		if neverNull(e, false) {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return null, nil
+	}
+	if len(kept) != len(in.List) {
+		// Only a definite match can give a non-NULL result.
+		result := "1"
+		if in.Not {
+			result = "0"
+		}
+		in.List, in.Not = kept, false
+		return caseWhen(in, intLiteral(result), null), nil
+	}
+	if neverNull(in.Expr, false) {
+		return in, nil
+	}
+	if repeatable(in.Expr) && !tooLargeToRepeat(in.Expr) {
+		if again, ok := cloneExpression(in.Expr); ok {
+			return caseWhen(opExpr(rules.IsNullOperand(again), "IS NULL", null), &ast.LiteralValue{Type: "null"}, in), nil
+		}
+	}
+	return nil, &UnsupportedConstructError{Construct: hzArrayQuantifier.name, Pos: in.Pos, Target: dClickHouse, Hint: "compute the left operand once in a subquery before checking for NULL"}
+}
+
+func arrayConstant(e ast.Expression) bool {
+	switch x := withoutParens(e).(type) {
+	case *ast.LiteralValue:
+		return x.Type != "placeholder"
+	case *ast.TypedLiteral:
+		return true
+	case *ast.UnaryExpression:
+		l, ok := withoutParens(x.Expr).(*ast.LiteralValue)
+		return ok && (x.Operator == ast.Plus || x.Operator == ast.Minus) && l.Type != "placeholder"
+	}
+	return false
 }

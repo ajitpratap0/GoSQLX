@@ -55,12 +55,12 @@ func TestTranspileGroupByModifiersFailClosed(t *testing.T) {
 		// Snowflake has GROUP BY ALL but no WITH ROLLUP / WITH CUBE.
 		{`SELECT a, count(*) FROM t GROUP BY ALL WITH ROLLUP`, ch, sf, "WITH ROLLUP"},
 		{`SELECT a, count(*) FROM t GROUP BY ALL WITH CUBE`, ch, sf, "WITH CUBE"},
-		// Oracle reads neither a position (ORA-03162 for ROLLUP(1) on Oracle
-		// 23ai, group_by_position_enabled FALSE) nor, in 19c, a select-list
-		// alias as a GROUP BY key, so those keys stay refused as before #1042
-		// instead of moving into ROLLUP() / CUBE().
-		{`SELECT a, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "GROUP BY position"},
-		{`SELECT a, b, SUM(v) FROM t GROUP BY a, 2 WITH CUBE`, ch, ora, "GROUP BY position"},
+		// Oracle and SQL Server read no position, and a placeholder cannot be
+		// written twice.
+		{`SELECT a + ?, SUM(v) FROM t GROUP BY 1 WITH ROLLUP`, my, ora, "GROUP BY position"},
+		{`SELECT *, SUM(v) FROM t GROUP BY 2`, my, ms, "GROUP BY position"},
+		{`SELECT 'x', SUM(v) FROM t GROUP BY 1`, my, ms, "GROUP BY position"},
+		{`SELECT a, SUM(v) FROM t GROUP BY 2`, my, ms, "GROUP BY position"},
 		// BigQuery and Redshift have ROLLUP() / CUBE() but neither trailing
 		// modifier (from their documentation): GROUP BY ALL leaves nothing
 		// to rewrite, and WITH TOTALS has no equivalent.
@@ -388,16 +388,17 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{twoExt, ora, ch, cMixed},
 		{nested, pg, ch, cNested},
 
+		// The position becomes its expression, because
 		// Oracle 23ai (group_by_position_enabled FALSE) and SQL Server read
 		// an integer GROUP BY key as a constant, not a position: ORA-03162,
 		// error 164.
-		{posPlain, my, ora, cPosition},
-		{posWith, my, ora, cPosition},
-		{posFn, pg, ora, cPosition},
-		{posSets, pg, ora, cPosition},
-		{posPlain, my, ms, cPosition},
-		{posWith, my, ms, cPosition},
-		{posFn, pg, ms, cPosition},
+		{posPlain, my, ora, `SELECT a, SUM(v) FROM t GROUP BY a`},
+		{posWith, my, ora, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a)`},
+		{posFn, pg, ora, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a)`},
+		{posSets, pg, ora, `SELECT a, SUM(v) FROM t GROUP BY GROUPING SETS((a), ())`},
+		{posPlain, my, ms, `SELECT a, SUM(v) FROM t GROUP BY a`},
+		{posWith, my, ms, `SELECT a, SUM(v) FROM t GROUP BY a WITH ROLLUP`},
+		{posFn, pg, ms, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a)`},
 		{`SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`, my, ora, `SELECT a + 1, SUM(v) FROM t GROUP BY a + 1`},
 		{mixed, pg, ora, mixed},
 		{nested, pg, ora, nested},
@@ -439,7 +440,7 @@ func TestTranspileGroupingFormsTargetSupport(t *testing.T) {
 		{twoExt, pg, rs, cMixed},
 		{mixedSet, pg, rs, cMixed},
 		{posWith, my, rs, cConstant},
-		{posFn, pg, rs, cConstant},
+		{posFn, pg, rs, `SELECT a, SUM(v) FROM t GROUP BY ROLLUP(a)`},
 
 		// A row value GROUP BY key is written as its elements for MySQL,
 		// MariaDB (error 1241), SQLite ("row value misused") and SQL Server

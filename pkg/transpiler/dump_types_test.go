@@ -108,7 +108,7 @@ func TestDumpCalls(t *testing.T) {
 	}{
 		{dPostgres, branch + "COALESCE(a, b), POSITION('x' IN s), STRPOS(s, 'x')"},
 		{dRedshift, branch + "COALESCE(a, b), POSITION('x' IN s), STRPOS(s, 'x')"},
-		{dSQLite, branch + "IFNULL(a, b), INSTR(s, 'x'), INSTR(s, 'x')"},
+		{dSQLite, "CASE WHEN n THEN a ELSE b END, " + "IFNULL(a, b), INSTR(s, 'x'), INSTR(s, 'x')"},
 		{dSQLServer, branch + "COALESCE(a, b), CHARINDEX('x', s), CHARINDEX('x', s)"},
 		{dOracle, branch + "COALESCE(a, b), INSTR(s, 'x'), INSTR(s, 'x')"},
 		{dSnowflake, "IFF(n <> 0, a, b), IFNULL(a, b), POSITION('x' IN s), POSITION('x' IN s)"},

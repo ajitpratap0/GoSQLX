@@ -245,11 +245,6 @@ func (w *hazardWalk) checkCallName(f *ast.FunctionCall, pos models.Location) {
 				}
 			}
 		}
-	case "ANY":
-		// The aggregate ClickHouse's any(x); ANY is a keyword elsewhere.
-		if w.to != dClickHouse {
-			w.syntaxError("ClickHouse any()", "use ANY_VALUE() where the target has it", pos)
-		}
 	case "DEFAULT":
 		if !mysqlFamily(w.to) {
 			w.syntaxError("DEFAULT(column)", "write the column's default value", pos)

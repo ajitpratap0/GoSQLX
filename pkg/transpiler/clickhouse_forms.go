@@ -390,3 +390,61 @@ func canMoveJoin(s *ast.SelectStatement, i int) bool {
 	})
 	return valid
 }
+
+// Both aggregates choose a non-NULL value if possible. An empty input
+// without grouping can yield the type default, unlike a target aggregate.
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/any
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/anylast
+func (r *aliasResolver) clickHouseCall(f *ast.FunctionCall) {
+	if !strings.EqualFold(f.Name, "any") && !strings.EqualFold(f.Name, "anyLast") {
+		return
+	}
+	if quotedDateCall(f, r.sql, &r.lines) {
+		return
+	}
+	if !nonemptyGroups(r.scope) || len(f.Arguments) != 1 || !plainClickHouseAggregate(f) || len(f.Parameters) > 0 {
+		r.refuseForm(f.Name+"()", f.Pos, "use a plain aggregate with GROUP BY so each group contains a row")
+		return
+	}
+	// MIN chooses one non-NULL member. MySQL's ANY_VALUE suppresses a
+	// grouping check and Snowflake can pick NULL from a mixed group.
+	// https://dev.mysql.com/doc/refman/8.4/en/miscellaneous-functions.html#function_any-value
+	// https://docs.snowflake.com/en/sql-reference/functions/any_value
+	// https://www.postgresql.org/docs/15/functions-aggregate.html
+	// https://mariadb.com/docs/server/reference/sql-functions/aggregate-functions/min
+	// https://www.sqlite.org/lang_aggfunc.html#min
+	// https://learn.microsoft.com/en-us/sql/t-sql/functions/min-transact-sql
+	f.Name = "MIN"
+	switch r.to {
+	case dBigQuery, dOracle, dRedshift:
+		// These targets have the arbitrary-value aggregate.
+		// https://cloud.google.com/bigquery/docs/reference/standard-sql/aggregate_functions#any_value
+		// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/ANY_VALUE.html
+		// https://docs.aws.amazon.com/redshift/latest/dg/r_ANY_VALUE.html
+		f.Name = "ANY_VALUE"
+	case dSnowflake, dMySQL:
+		if neverNull(f.Arguments[0], false) {
+			f.Name = "ANY_VALUE"
+		}
+	}
+}
+
+func plainClickHouseAggregate(f *ast.FunctionCall) bool {
+	return f.Over == nil && !f.Distinct && f.Filter == nil && f.NullTreatment == "" && len(f.OrderBy) == 0 && len(f.WithinGroup) == 0 && f.Extras == nil
+}
+
+// A grand total can include an empty grouping set.
+// https://clickhouse.com/docs/sql-reference/statements/select/group-by#rollup-modifier
+func nonemptyGroups(s *ast.SelectStatement) bool {
+	if s == nil || s.Extras != nil && !s.Extras.GroupByModifiers.IsZero() {
+		return false
+	}
+	for _, key := range s.GroupBy {
+		switch key.(type) {
+		case *ast.RollupExpression, *ast.CubeExpression, *ast.GroupingSetsExpression, *ast.TupleExpression:
+		default:
+			return true
+		}
+	}
+	return false
+}

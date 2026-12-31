@@ -233,7 +233,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		to == keywords.DialectClickHouse && hasNestedSelect(sql))
 	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.
 	dumpCalls := mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric && to != "" && words.has(wordIf|wordLocate|wordSigned|wordInstr)
-	var dumpLines []int
+	var dumpLines, chLines []int
 	if dumpCalls && strings.IndexByte(sql, '`') >= 0 {
 		dumpLines = lineOffsets(sql)
 	}
@@ -331,8 +331,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// aliases ClickHouse reads it with, and before NULL placement re-spells
 		// the sort keys.
 		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
-			r := aliasResolver{to: to}
+			r := aliasResolver{to: to, sql: sql, lines: chLines}
 			err := r.resolveClickHouseAliases(stmt)
+			chLines = r.lines
 			for _, e := range r.found {
 				refused.add(i, e)
 			}

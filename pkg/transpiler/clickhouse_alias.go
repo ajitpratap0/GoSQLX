@@ -90,6 +90,9 @@ type aliasResolver struct {
 	to    keywords.SQLDialect
 	done  []*ast.SelectStatement
 	found []*UnsupportedConstructError
+	scope *ast.SelectStatement
+	sql   string
+	lines []int
 }
 
 func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
@@ -107,9 +110,14 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 		if v.IsNil() {
 			return nil
 		}
+		outer := r.scope
+		if p.Type == selectPtrType {
+			r.scope, _ = v.Interface().(*ast.SelectStatement)
+		}
 		if err := r.walk(v.Elem(), p.Elem); err != nil {
 			return err
 		}
+		r.scope = outer
 		if p.Type != selectPtrType {
 			return nil
 		}
@@ -126,6 +134,11 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 		}
 		return r.afterAliases(s)
 	case reflect.Struct:
+		if p.Type == funcCallType {
+			if f := addr[ast.FunctionCall](v); f != nil && f.NameQuote == 0 {
+				r.clickHouseCall(f)
+			}
+		}
 		if p.Type == insertType {
 			if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {
 				r.settings(&ins.Extras.Settings)

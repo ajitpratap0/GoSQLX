@@ -104,3 +104,24 @@ func TestClickHouseJoinForms(t *testing.T) {
 		wantRefusal(t, sql, dClickHouse, dPostgres, "SEMI JOIN")
 	}
 }
+
+func TestClickHouseAny(t *testing.T) {
+	for _, tc := range []struct {
+		to              keywords.SQLDialect
+		column, literal string
+	}{
+		{dPostgres, "MIN", "MIN"}, {dSQLite, "MIN", "MIN"}, {dMariaDB, "MIN", "MIN"}, {dSQLServer, "MIN", "MIN"}, {dGeneric, "MIN", "MIN"},
+		{dMySQL, "MIN", "ANY_VALUE"}, {dSnowflake, "MIN", "ANY_VALUE"},
+		{dOracle, "ANY_VALUE", "ANY_VALUE"}, {dBigQuery, "ANY_VALUE", "ANY_VALUE"}, {dRedshift, "ANY_VALUE", "ANY_VALUE"},
+	} {
+		for _, fn := range []string{"any", "anyLast"} {
+			wantTranspiled(t, "SELECT k, "+fn+"(x), "+fn+"(1) FROM t GROUP BY k", dClickHouse, tc.to, "SELECT k, "+tc.column+"(x), "+tc.literal+"(1) FROM t GROUP BY k")
+			wantRefusal(t, "SELECT "+fn+"(x) FROM t", dClickHouse, tc.to, "ClickHouse "+fn+"()")
+		}
+	}
+	wantRefusal(t, "SELECT anyLast(x) OVER () FROM t GROUP BY k", dClickHouse, dPostgres, "ClickHouse anyLast()")
+	wantRefusal(t, "SELECT k, (SELECT any(x) FROM u) FROM t GROUP BY k", dClickHouse, dPostgres, "ClickHouse any()")
+	wantTranspiled(t, "SELECT (SELECT any(x) FROM u GROUP BY k) FROM t", dClickHouse, dPostgres, "SELECT (SELECT MIN(x) FROM u GROUP BY k) FROM t")
+	wantTranspiled(t, "SELECT `any`(x), `anyLast`(x) FROM t GROUP BY k", dClickHouse, dPostgres, `SELECT "any"(x), "anyLast"(x) FROM t GROUP BY k`)
+	wantTranspiled(t, "SELECT anyLast(x) FROM t GROUP BY k", dMySQL, dPostgres, "SELECT anyLast(x) FROM t GROUP BY k")
+}

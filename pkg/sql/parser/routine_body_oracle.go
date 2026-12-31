@@ -578,7 +578,7 @@ func (r *routineParser) oracleStatement() ast.Statement {
 	}
 	var stmt ast.Statement
 	switch kind {
-	case "RETURN", "RAISE", "NULL", "OPEN", "FETCH", "CLOSE", "EXIT", "CONTINUE", "CALL", "FORALL":
+	case "RETURN", "RAISE", "NULL", "OPEN", "FETCH", "CLOSE", "EXIT", "CONTINUE", "CALL", "FORALL", "GOTO":
 		stmt = r.simple(kind, end, r.oracleOperands)
 	case "EXECUTE":
 		if r.wordAt(1) == "IMMEDIATE" {
@@ -629,7 +629,7 @@ func (r *routineParser) oracleSQLOrCall(end int) ast.Statement {
 	// ROLLBACK) before looking for a procedure call.
 	if after == end && nameEnd > start {
 		if !r.isIdentifier() {
-			if stmt, ok := r.decodeStatementTo(end); ok {
+			if stmt, ok := r.statementTo(end); ok {
 				return stmt
 			}
 		}
@@ -798,6 +798,8 @@ func (r *routineParser) oracleOperands(s *ast.ProcedureStatement) bool {
 			return false
 		}
 		return !r.acceptWords("WHEN") || r.operand(s)
+	case "GOTO":
+		return r.name() != ""
 	case "CALL":
 		return r.oracleCall(s) && (!r.acceptWords("INTO") || r.operand(s))
 	case "CLOSE":

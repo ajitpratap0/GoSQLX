@@ -142,7 +142,9 @@ func (r *routineParser) mysqlRoutine(b *ast.RoutineBody) bool {
 			r.acceptWords("CONTAINS", "SQL"), r.acceptWords("NO", "SQL"), r.acceptWords("READS", "SQL", "DATA"), r.acceptWords("MODIFIES", "SQL", "DATA"),
 			r.acceptWords("SQL", "SECURITY", "DEFINER"), r.acceptWords("SQL", "SECURITY", "INVOKER"):
 		case r.acceptWords("COMMENT"):
-			if !r.isStringLiteral() {
+			// "text" is a string unless sql_mode has ANSI_QUOTES, and a
+			// comment can only be a string.
+			if !r.isStringLiteral() && !r.isType(models.TokenTypeDoubleQuotedString) {
 				return false
 			}
 			r.advance()
@@ -232,7 +234,21 @@ func (r *routineParser) mysqlStatement() ast.Statement {
 	}
 	end := r.simpleEnd()
 	switch kind {
-	case "SET", "CALL", "RETURN", "LEAVE", "ITERATE", "OPEN", "FETCH", "CLOSE", "SIGNAL", "RESIGNAL", "GET":
+	case "SET":
+		stmt := r.simple(kind, end, r.mysqlOperands)
+		if _, ok := stmt.(*ast.UtilityStatement); ok {
+			// SET NAMES, SET TRANSACTION, ...: not a list of assignments.
+			r.seek(start)
+			if other, ok := r.statementTo(end); ok {
+				if set, ok := other.(*ast.SetStatement); !ok || !set.Unchecked {
+					return other
+				}
+				r.releaseStatements([]ast.Statement{other})
+			}
+			r.seek(end)
+		}
+		return stmt
+	case "CALL", "RETURN", "LEAVE", "ITERATE", "OPEN", "FETCH", "CLOSE", "SIGNAL", "RESIGNAL", "GET":
 		return r.simple(kind, end, r.mysqlOperands)
 	}
 	return r.sql(end)

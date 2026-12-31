@@ -510,6 +510,8 @@ var (
 		"TG_RELID", "TG_RELNAME", "TG_TABLE_NAME", "TG_TABLE_SCHEMA", "TG_EVENT", "TG_TAG",
 	}
 	plsqlNames = nameList{"SQLCODE", "SQLERRM"}
+	// Attributes of a PL/SQL cursor: c%FOUND, SQL%ROWCOUNT.
+	plsqlCursorAttributes = nameList{"FOUND", "NOTFOUND", "ROWCOUNT", "ISOPEN", "BULK_ROWCOUNT", "BULK_EXCEPTIONS"}
 	// Methods of a PL/SQL collection variable that take no argument.
 	plsqlCollectionMethods = nameList{"COUNT", "FIRST", "LAST", "LIMIT"}
 )
@@ -1218,6 +1220,9 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		}
 		// The children of BinaryExpression.Children, without the slice it
 		// allocates.
+		if c.plsql && n.Operator == "%" && c.collectPLSQLAttribute(n, c.want, aliases) {
+			return
+		}
 		if n.Left != nil {
 			c.collectFromNode(n.Left, aliases)
 		}
@@ -1253,6 +1258,65 @@ func (c *metadataCollector) collectPLSQLIteration(n *ast.ProcedureStatement, ali
 	}
 }
 
+// isPLSQLHandler reports whether a part of a PL/SQL block is an exception
+// handler.
+func isPLSQLHandler(p ast.ProcedurePart) bool { return p.Word == "WHEN" }
+
+// collectPLSQLBlock collects a block with exception handlers, whose conditions
+// name exceptions (WHEN NO_DATA_FOUND OR TOO_MANY_ROWS), not columns.
+func (c *metadataCollector) collectPLSQLBlock(n *ast.ProcedureStatement, aliases nameList) {
+	scope, scoped := c.bindRoutineNames(n.Names)
+	for _, expr := range n.Exprs {
+		c.collectFromNode(expr, aliases)
+	}
+	if n.Query != nil {
+		c.collectFromNode(n.Query, aliases)
+	}
+	for i := range n.Parts {
+		var condition ast.Node
+		if isPLSQLHandler(n.Parts[i]) && n.Parts[i].Condition != nil {
+			condition = n.Parts[i].Condition
+		}
+		c.walkChildren(&n.Parts[i], aliases, condition)
+	}
+	if scoped {
+		c.release(scope)
+	}
+}
+
+// collectPLSQLAttribute reports whether n is a PL/SQL cursor attribute such as
+// SQL%ROWCOUNT, which the parser reads as a modulo (PL/SQL writes MOD(a, b)),
+// and collects what it holds besides the cursor and the attribute: arguments
+// as in SQL%BULK_ROWCOUNT(i), and x in x * SQL%ROWCOUNT, read as
+// (x * SQL) % ROWCOUNT.
+func (c *metadataCollector) collectPLSQLAttribute(n *ast.BinaryExpression, want extractKind, aliases nameList) bool {
+	right := n.Right
+	if f, ok := right.(*ast.FieldAccessExpression); ok {
+		right = f.Expr
+	}
+	var args []ast.Expression
+	switch e := right.(type) {
+	case *ast.Identifier:
+		if !plsqlCursorAttributes.has(e.Name) && !plsqlCursorAttributes.has(e.Table) {
+			return false
+		}
+	case *ast.FunctionCall:
+		if !plsqlCursorAttributes.has(e.Name) {
+			return false
+		}
+		args = e.Arguments
+	default:
+		return false
+	}
+	if left, ok := n.Left.(*ast.BinaryExpression); ok {
+		c.collectFromExpression(left.Left, want, aliases)
+	}
+	for _, arg := range args {
+		c.collectFromExpression(arg, want, aliases)
+	}
+	return true
+}
+
 // collectFromOtherNode handles the statement and clause nodes of the generic
 // walk, then visits the node's children.
 func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList) {
@@ -1283,6 +1347,10 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	case *ast.ProcedureStatement:
 		if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") {
 			c.collectPLSQLIteration(n, aliases)
+			return
+		}
+		if c.plsql && n.Kind != "CASE" && slices.ContainsFunc(n.Parts, isPLSQLHandler) {
+			c.collectPLSQLBlock(n, aliases)
 			return
 		}
 		scope, scoped = c.bindRoutineNames(n.Names)
@@ -1560,6 +1628,9 @@ func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extr
 	case *ast.BinaryExpression:
 		if e.Lambda {
 			c.collectLambda(e, false, want, aliases)
+			return
+		}
+		if c.plsql && e.Operator == "%" && c.collectPLSQLAttribute(e, want, aliases) {
 			return
 		}
 		c.collectFromExpression(e.Left, want, aliases)

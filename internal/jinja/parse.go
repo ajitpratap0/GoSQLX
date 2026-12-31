@@ -236,21 +236,21 @@ func opener(s string) bool {
 // construct returns the end offset and the unquoted code used to recognize
 // block tags and loop references. Dictionary braces can abut the closing }}.
 func construct(s string, start int) (int, string) {
-	close := s[start+1]
-	if close == '#' {
+	closer := s[start+1]
+	if closer == '#' {
 		if n := strings.Index(s[start+2:], "#}"); n >= 0 {
 			return start + n + 4, ""
 		}
 		return -1, ""
 	}
-	if close == '{' {
-		close = '}'
+	if closer == '{' {
+		closer = '}'
 	}
 	var code strings.Builder
 	depth := 0
 	for i := start + 2; i+1 < len(s); i++ {
 		c := s[i]
-		if c == close && s[i+1] == '}' && depth == 0 {
+		if c == closer && s[i+1] == '}' && depth == 0 {
 			return i + 2, code.String()
 		}
 		switch c {

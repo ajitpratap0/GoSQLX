@@ -90,6 +90,9 @@ Examples:
 				return fmt.Errorf("--schema: %w", err)
 			}
 			opts.Schema = string(data)
+			if opts.Schema == "" {
+				opts.Schema = "\n" // an empty file is a schema without tables, not no schema
+			}
 		}
 		result, err := gosqlx.TranspileWithOptions(sql, from, to, opts)
 		if err != nil {

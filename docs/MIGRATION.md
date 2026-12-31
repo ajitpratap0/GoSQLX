@@ -27,6 +27,7 @@
 | to BigQuery, Redshift, Snowflake | Column types and casts the target has no type for: `ENUM`, `SET`, `ZEROFILL`, arrays, `INET`, `XML`, a cast to `UNSIGNED` or `JSON`; to BigQuery also `AUTO_INCREMENT`, `IDENTITY` and `SERIAL` | Follow the error's `Hint` |
 | between engines that read a start below 1 differently | `SUBSTR(s, n)` where `n` may be below 1 and `n` or `s` cannot be written twice, such as `SUBSTR(s, f(n))` | Use a start that is at least 1, such as `GREATEST(n, 1)` |
 | PostgreSQL or SQLite → Redshift | `ON CONFLICT`, which Redshift does not read | Load a staging table and use `MERGE` |
+| between engines | Time zone conversions such as `CONVERT_TZ` and `FROM_TZ`; MySQL `WEEK(d)` without a mode and `EXTRACT(WEEK FROM d)`; `EXTRACT` of `CENTURY`, `JULIAN`, `TIMEZONE` and the like | Write the target's time zone function; use `WEEK(d, 3)` for ISO weeks |
 | to BigQuery | Quoted names that are empty or hold a dot, backtick, backslash or control character; PostgreSQL `#>`, `#>>`, `#-` | Rename, or write the BigQuery form by hand |
 | to BigQuery or Redshift | Output the target dialect's parser rejects, such as PostgreSQL `ILIKE` sent to BigQuery | `LOWER(a) LIKE LOWER(...)` |
 

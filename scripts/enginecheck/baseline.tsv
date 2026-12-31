@@ -132,10 +132,10 @@ mariadb	same	same	-	refused	same	SELECT ordered_on + INTERVAL 1 DAY FROM orders 
 mariadb	same	same	-	same	same	SELECT DATEDIFF(ordered_on, '2026-01-01') FROM orders ORDER BY id
 mariadb	refused	same	-	refused	refused	SELECT TIMESTAMPDIFF(DAY, created_at, '2026-04-01') FROM users ORDER BY id
 mariadb	refused	same	-	refused	refused	SELECT TIMESTAMPDIFF(MONTH, created_at, '2026-04-01') FROM users ORDER BY id
-mariadb	failed	same	-	failed	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
-mariadb	failed	same	-	failed	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
-mariadb	failed	same	-	failed	failed	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
-mariadb	failed	same	-	failed	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
+mariadb	same	same	-	same	same	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
+mariadb	refused	same	-	refused	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
 mariadb	failed	same	-	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
 mariadb	same	same	-	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mariadb	refused	same	-	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
@@ -259,10 +259,10 @@ mysql	same	-	same	refused	same	SELECT ordered_on + INTERVAL 1 DAY FROM orders OR
 mysql	same	-	same	same	same	SELECT DATEDIFF(ordered_on, '2026-01-01') FROM orders ORDER BY id
 mysql	refused	-	same	refused	refused	SELECT TIMESTAMPDIFF(DAY, created_at, '2026-04-01') FROM users ORDER BY id
 mysql	refused	-	same	refused	refused	SELECT TIMESTAMPDIFF(MONTH, created_at, '2026-04-01') FROM users ORDER BY id
-mysql	failed	-	same	failed	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
-mysql	failed	-	same	failed	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
-mysql	failed	-	same	failed	failed	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
-mysql	failed	-	same	failed	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT YEAR(created_at), MONTH(created_at), DAY(created_at) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
+mysql	refused	-	same	refused	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
 mysql	failed	-	same	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
 mysql	same	-	same	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mysql	refused	-	same	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
@@ -449,7 +449,7 @@ postgresql	-	same	same	refused	same	SELECT id, created_at + INTERVAL '1 month' F
 postgresql	-	same	same	refused	same	SELECT id, created_at - INTERVAL '2 days' FROM users ORDER BY id
 postgresql	-	different	different	different	same	SELECT id, ordered_on + 7 FROM orders ORDER BY id
 postgresql	-	refused	refused	refused	same	SELECT id, ordered_on - DATE '2026-01-01' FROM orders ORDER BY id
-postgresql	-	failed	failed	refused	same	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(MONTH FROM created_at), EXTRACT(DOW FROM created_at) FROM users ORDER BY id
+postgresql	-	same	same	same	same	SELECT EXTRACT(YEAR FROM created_at), EXTRACT(MONTH FROM created_at), EXTRACT(DOW FROM created_at) FROM users ORDER BY id
 postgresql	-	same	same	same	same	SELECT EXTRACT(WEEK FROM created_at), EXTRACT(QUARTER FROM created_at), EXTRACT(DOY FROM created_at) FROM users ORDER BY id
 postgresql	-	failed	failed	failed	same	SELECT DATE_PART('hour', created_at) FROM users ORDER BY id
 postgresql	-	same	same	same	same	SELECT DATE_TRUNC('month', created_at) FROM users ORDER BY id
@@ -691,7 +691,7 @@ sqlserver	same	same	same	same	same	SELECT name + '-' + dept FROM users ORDER BY 
 sqlserver	same	same	same	same	same	SELECT CONCAT(name, dept) FROM users ORDER BY id
 sqlserver	refused	refused	refused	refused	refused	SELECT LEN(name) FROM users ORDER BY id
 sqlserver	same	different	different	same	different	SELECT a / b FROM nums ORDER BY k
-sqlserver	failed	same	same	failed	same	SELECT YEAR(created_at), MONTH(created_at) FROM users ORDER BY id
+sqlserver	same	same	same	same	same	SELECT YEAR(created_at), MONTH(created_at) FROM users ORDER BY id
 sqlserver	same	same	same	refused	same	SELECT DATEADD(day, 7, ordered_on) FROM orders ORDER BY id
 sqlserver	refused	same	same	same	same	SELECT DATEDIFF(day, '2026-01-01', ordered_on) FROM orders ORDER BY id
 sqlserver	same	same	same	same	same	SELECT id FROM orders ORDER BY id OFFSET 1 ROWS FETCH NEXT 2 ROWS ONLY

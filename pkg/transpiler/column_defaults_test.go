@@ -23,6 +23,8 @@ func TestColumnDefaultParentheses(t *testing.T) {
 		{dPostgres, dMySQL, "CREATE TABLE t (a VARCHAR(9) DEFAULT lower('X'), b INT DEFAULT -1, c DATE DEFAULT CURRENT_DATE)", "CREATE TABLE t (a VARCHAR(9) DEFAULT (lower('X')), b INT DEFAULT -1, c DATE DEFAULT (CURRENT_DATE))"},
 		{dPostgres, dMySQL, "CREATE TABLE t (a TIMESTAMP DEFAULT now(), b INT DEFAULT NULL)", "CREATE TABLE t (a DATETIME(6) DEFAULT CURRENT_TIMESTAMP(6), b INT DEFAULT NULL)"},
 		{dPostgres, dMySQL, "ALTER TABLE t ALTER COLUMN a SET DEFAULT lower('X')", "ALTER TABLE t ALTER COLUMN a SET DEFAULT (lower('X'))"},
+		{dSQLite, dMySQL, "CREATE TABLE t (a TEXT DEFAULT 'x', b INT DEFAULT 1)", "CREATE TABLE t (a TEXT DEFAULT ('x'), b INT DEFAULT 1)"},
+		{dPostgres, dSQLite, "CREATE TABLE t (a INT DEFAULT NOT false)", "CREATE TABLE t (a INT DEFAULT (NOT false))"},
 		{dMariaDB, dMariaDB, "CREATE TABLE t (a INT DEFAULT LENGTH('X'))", "CREATE TABLE t (a INT DEFAULT LENGTH('X'))"},
 	} {
 		got, err := Transpile(tc.sql, tc.from, tc.to)

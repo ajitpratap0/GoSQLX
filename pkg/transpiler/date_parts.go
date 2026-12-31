@@ -15,6 +15,10 @@ import (
 // https://learn.microsoft.com/en-us/sql/t-sql/functions/datepart-transact-sql
 // https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-EXTRACT
 func calendarField(unit string, x ast.Expression, to keywords.SQLDialect) ast.Expression {
+	switch unit {
+	case "DOW", "ISODOW", "ISOYEAR":
+		return weekField(unit, x, to)
+	}
 	switch to {
 	case dSQLite:
 		var fmt string
@@ -37,7 +41,9 @@ func calendarField(unit string, x ast.Expression, to keywords.SQLDialect) ast.Ex
 			fmt = "%V"
 		case "QUARTER":
 			month := calendarField("MONTH", x, to)
-			return paren(opExpr(opExpr(paren(opExpr(month, "-", numberLiteral(1))), "/", numberLiteral(3)), "+", numberLiteral(1)))
+			// (month + 2) / 3 for the months 1 to 12. A later stage would make
+			// a division exact, as it is in most sources.
+			return paren(opExpr(paren(opExpr(paren(opExpr(month, "+", numberLiteral(2))), "*", numberLiteral(11))), ">>", numberLiteral(5)))
 		default:
 			return nil
 		}
@@ -212,9 +218,22 @@ func translateExtract(x *ast.ExtractExpression, from, to keywords.SQLDialect) (a
 	case "WEEK":
 		if from == dPostgres || from == dRedshift {
 			unit = "ISO_WEEK"
+		} else if mysqlFamily(from) && !mysqlFamily(to) {
+			return nil, extractError(x, to, "use WEEK(d, 3) for ISO weeks")
 		}
 	case "DAYOFYEAR":
 		unit = "DOY"
+	case "DOW", "ISODOW", "ISOYEAR":
+		if from == dPostgres || from == dRedshift && unit == "DOW" {
+			if out := weekField(unit, x.Source, to); out != nil {
+				return out, nil
+			}
+			return nil, extractError(x, to, "compute the field from a date")
+		}
+	case "CENTURY", "DECADE", "MILLENNIUM", "JULIAN", "MILLISECONDS", "MICROSECONDS", "TIMEZONE", "TIMEZONE_HOUR", "TIMEZONE_MINUTE":
+		if from == dPostgres && to != dRedshift {
+			return nil, extractError(x, to, "compute the field from the year, the seconds or the time zone")
+		}
 	}
 	if to != dSQLite && unit != "ISO_WEEK" && unit != "DOY" || to == dPostgres || to == dRedshift || to == dSQLServer {
 		return x, nil
@@ -222,7 +241,11 @@ func translateExtract(x *ast.ExtractExpression, from, to keywords.SQLDialect) (a
 	if out := calendarField(unit, x.Source, to); out != nil {
 		return out, nil
 	}
-	return nil, &UnsupportedConstructError{Construct: "EXTRACT(" + x.Field + " FROM ...)", Target: to, Pos: firstLocated([]ast.Expression{x.Source}), Hint: "use a calendar field supported by SQLite strftime"}
+	return nil, extractError(x, to, "use a calendar field supported by SQLite strftime")
+}
+
+func extractError(x *ast.ExtractExpression, to keywords.SQLDialect, hint string) *UnsupportedConstructError {
+	return &UnsupportedConstructError{Construct: "EXTRACT(" + x.Field + " FROM ...)", Target: to, Pos: firstLocated([]ast.Expression{x.Source}), Hint: hint}
 }
 
 // ADD_MONTHS preserves the last day of a month even if the destination

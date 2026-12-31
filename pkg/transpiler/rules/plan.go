@@ -64,6 +64,12 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	}
 	// Types that mean something else in the target, read before the type
 	// rewrites below rename them (meaning_types.go).
+	if s, ok := charCastStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := integerCastStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
 	if s, ok := meaningTypeStep(from, to); ok {
 		entries = append(entries, gated(s))
 	}

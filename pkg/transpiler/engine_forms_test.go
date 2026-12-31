@@ -48,5 +48,5 @@ func TestTranspileRefusesEngineOnlyForms(t *testing.T) {
 	}
 	const shift = "SELECT NOW() + INTERVAL 1 + 1 HOUR"
 	wantTranspiled(t, shift, dMySQL, dPostgres, "SELECT NOW() + (1 + 1) * INTERVAL '1 HOUR'")
-	wantTranspiled(t, shift, dMySQL, dMariaDB, "SELECT DATE_ADD(NOW(), INTERVAL (1 + 1) HOUR)")
+	wantTranspiled(t, shift, dMySQL, dMariaDB, "SELECT NOW() + INTERVAL 1 + 1 HOUR")
 }

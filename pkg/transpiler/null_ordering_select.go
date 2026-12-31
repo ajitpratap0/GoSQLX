@@ -386,7 +386,7 @@ func (w *nullOrderWalk) placeNulls(list []ast.OrderByExpression, ctx *selectCtx)
 			out = append(out, list[:i]...)
 		}
 		if key != nil {
-			out = append(out, ast.OrderByExpression{Expression: key, Ascending: true})
+			out = append(out, ast.OrderByExpression{Expression: key, Ascending: repl.Ascending || !w.alignKey})
 		}
 		out = append(out, repl)
 	}
@@ -451,7 +451,7 @@ func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.Orde
 		}
 	}
 	nullRank, otherRank := "1", "0"
-	if want {
+	if want == (it.Ascending || !w.alignKey) {
 		nullRank, otherRank = "0", "1"
 	}
 	return it, &ast.CaseExpression{

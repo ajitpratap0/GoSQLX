@@ -12,7 +12,7 @@ func TestDateFormats(t *testing.T) {
 		{dPostgres, dMySQL, `TO_CHAR(x, '"YYYY" YYYY "MM" MM')`, `DATE_FORMAT(x, 'YYYY %Y MM %m')`},
 		{dOracle, dPostgres, "TO_CHAR(x, 'YYYY-MM-DD')", "TO_CHAR(x, 'YYYY-MM-DD')"},
 		{dSQLite, dPostgres, "strftime('%G-%V %j', x)", "TO_CHAR(x, 'IYYY-IW DDD')"},
-		{dMariaDB, dMySQL, "DATE_FORMAT(x, '%H:%i:%S')", "DATE_FORMAT(x, '%H:%i:%s')"},
+		{dMariaDB, dMySQL, "DATE_FORMAT(x, '%H:%i:%S')", "DATE_FORMAT(x, '%H:%i:%S')"},
 		{dPostgres, dSQLServer, "TO_CHAR(x, 'YYYY-MM-DD')", "CONVERT(CHAR(10), x, 23)"},
 		{dMySQL, dPostgres, "DATE_FORMAT(DATE_ADD(d, INTERVAL n DAY), '%Y')", "TO_CHAR(d + (n) * INTERVAL '1 DAY', 'YYYY')"},
 

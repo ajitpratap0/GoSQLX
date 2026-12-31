@@ -126,6 +126,9 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 		pos := p.currentLocation()
 		var constraint ast.ColumnConstraint
 		ok, err := p.parseColumnConstraint(&constraint)
+		if !ok && err == nil && p.dialectTyped.IsMySQLFamily() {
+			ok, err = p.mysqlMariaDBColumnAttribute(&constraint, dataTypeStr)
+		}
 		if err != nil {
 			return err
 		}
@@ -262,6 +265,11 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
+		if p.isType(models.TokenTypeKey) && p.dialectTyped.IsMySQLFamily() {
+			p.advance()
+			constraint.Keyword = "KEY"
+			return true, nil
+		}
 		if kw := p.postgresNullTreatment(); kw != "" {
 			constraint.Keyword = kw
 			return true, nil

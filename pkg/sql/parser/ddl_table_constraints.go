@@ -61,7 +61,7 @@ func (p *Parser) isTableElementStart() bool {
 			// INDEX followed by a type and no "(" is an old-style column
 			// that happens to be called key.
 			next := p.peekToken().Token
-			return next.Type == models.TokenTypeLParen ||
+			return next.Type == models.TokenTypeLParen || p.mysqlMariaDBUnnamedIndexMethod(next) ||
 				(next.Value != "" && (p.peekAt(2).Token.Type == models.TokenTypeLParen || p.peekValueIs(2, "USING")))
 		case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL") || p.mariaVectorIndex():
 			next := p.peekToken().Token
@@ -201,6 +201,10 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		p.advance()
 	}
 
+	if named && constraint.Name == "" && p.dialectTyped.IsMySQLFamily() {
+		constraint.ExplicitConstraint = true
+	}
+
 	// PostgreSQL EXCLUDE [USING method] (element WITH operator, ...)
 	if p.excludeAhead() {
 		return p.parseExcludeConstraint(constraint)
@@ -214,6 +218,9 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		}
 		p.advance() // Consume KEY
 		constraint.Type = "PRIMARY KEY"
+		if p.dialectTyped.IsMySQLFamily() {
+			p.mysqlMariaDBIndexName(constraint)
+		}
 		constraint.Cluster = p.parseClusterKeyword()
 		p.parseIndexMethod(constraint)
 		if err := p.parseKeyPartsOrUsingIndex(constraint); err != nil {
@@ -234,6 +241,9 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		}
 		p.advance() // Consume KEY
 		constraint.Type = "FOREIGN KEY"
+		if p.dialectTyped.IsMySQLFamily() {
+			p.mysqlMariaDBIndexName(constraint)
+		}
 
 		// Parse column list
 		columns, columnQuotes, err := p.parseConstraintColumnListQuoted()
@@ -386,11 +396,8 @@ func (p *Parser) parseIndexHead(tc *ast.TableConstraint) {
 		tc.Keyword = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 	}
-	if tc.Keyword != "" && p.isWordToken() && !p.isType(models.TokenTypeLParen) &&
-		!p.isUnquotedWord("USING") {
-		tc.IndexName = p.currentToken.Token.Value
-		tc.IndexNameQuote = p.currentNameQuote()
-		p.advance()
+	if p.dialectTyped.IsMySQLFamily() || tc.Keyword != "" {
+		p.mysqlMariaDBIndexName(tc)
 	}
 	p.parseIndexMethod(tc)
 }

@@ -1072,3 +1072,39 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// mysqlMariaDBSyntax identifies source syntax that cannot be carried to the
+// target unchanged. It runs before the transpiler rewrites the source tree.
+func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch s := n.(type) {
+	case *ast.ColumnConstraint:
+		if s.Type == "COLUMN_FORMAT" && to != dMySQL {
+			return "column COLUMN_FORMAT"
+		}
+		if mysqlFamily(to) {
+			return ""
+		}
+		switch s.Type {
+		case "KEY", "BINARY", "ASCII", "UNICODE", "STORAGE":
+			return "column " + s.Type
+		case "UNIQUE":
+			if s.Keyword == "KEY" {
+				return "column UNIQUE KEY"
+			}
+		}
+	case *ast.TableConstraint:
+		if mysqlFamily(to) {
+			return ""
+		}
+		if s.IndexName != "" && (s.Type == "PRIMARY KEY" || s.Type == "FOREIGN KEY" || s.Type == "UNIQUE" && s.Keyword == "") {
+			return s.Type + " index name"
+		}
+		if (s.Type == "INDEX" || s.Type == "KEY") && s.IndexName == "" && s.Using != "" {
+			return s.Type + " USING " + s.Using
+		}
+		if s.ExplicitConstraint {
+			return "CONSTRAINT without a name"
+		}
+	}
+	return ""
+}

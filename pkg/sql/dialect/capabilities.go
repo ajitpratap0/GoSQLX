@@ -355,6 +355,11 @@ type Capabilities struct {
 	SupportsTableFunction bool
 }
 
+// IsMySQLFamily reports whether d implements the common MySQL and MariaDB grammar.
+func (d Dialect) IsMySQLFamily() bool {
+	return d == MySQL || d == MariaDB
+}
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

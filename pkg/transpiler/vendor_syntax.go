@@ -40,6 +40,9 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if from != to && mysqlFamily(from) {
+		return mysqlMariaDBSyntaxNeeded(sql, to)
+	}
 	if from == to || from != dBigQuery && from != dClickHouse {
 		return false
 	}
@@ -139,6 +142,19 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	return false
 }
 
+func mysqlMariaDBSyntaxNeeded(sql string, to keywords.SQLDialect) bool {
+	if mysqlFamily(to) {
+		return containsFold(sql, "column_format")
+	}
+	if !containsFold(sql, "create") && !containsFold(sql, "alter") {
+		return false
+	}
+	return containsFold(sql, "column_format") || containsFold(sql, "storage") ||
+		containsFold(sql, "ascii") || containsFold(sql, "unicode") || containsFold(sql, "binary") ||
+		containsFold(sql, "key") || containsFold(sql, "unique") || containsFold(sql, "constraint") ||
+		containsFold(sql, "index")
+}
+
 func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	if !v.CanAddr() {
 		return
@@ -148,10 +164,13 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 		return
 	}
 	var name string
-	if w.from == dBigQuery {
+	switch w.from {
+	case dBigQuery:
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	case dClickHouse:
 		name = clickHouseSyntax(n, w.to)
+	default:
+		name = mysqlMariaDBSyntax(n, w.to)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

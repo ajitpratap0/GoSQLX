@@ -810,6 +810,8 @@ type TableConstraint struct {
 	// parentheses (CHECK a > 0): Check is then the whole expression as
 	// written, parentheses included, and is rendered after CHECK as is.
 	CheckBare bool `astjson:"after=DefaultFor"`
+	// ExplicitConstraint preserves CONSTRAINT without a name.
+	ExplicitConstraint bool `astjson:"after=BeforeColumn"`
 	// BeforeColumn is 1 + the index of the CREATE TABLE column the
 	// constraint was written in front of, so that it is rendered there
 	// (CREATE TABLE t (a INT, CHECK (a > 0), b INT)); 0, or an index past

@@ -108,6 +108,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	switch c.Type {
 	case "NOT NULL", "UNIQUE", "PRIMARY KEY":
 		buf.WriteString(c.Type)
+		if c.Type == "UNIQUE" && c.Keyword == "KEY" {
+			buf.WriteString(" KEY")
+		}
 		if c.Keyword == "NULLS NOT DISTINCT" || c.Keyword == "NULLS DISTINCT" {
 			buf.WriteString(" " + c.Keyword)
 		}
@@ -115,6 +118,12 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
+	case "KEY", "BINARY", "ASCII", "UNICODE":
+		buf.WriteString(c.Type)
+	case "COLUMN_FORMAT":
+		writeColumnMode(buf, c, "FIXED", "DYNAMIC", "DEFAULT")
+	case "STORAGE":
+		writeColumnMode(buf, c, "DISK", "MEMORY", "DEFAULT")
 	case "DEFAULT":
 		buf.WriteString("DEFAULT ")
 		if kw := keywordOneOf(c.Keyword, defaultOnNullKeywords); kw != "" {
@@ -242,6 +251,14 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	}
 }
 
+func writeColumnMode(buf *bytes.Buffer, c *ColumnConstraint, modes ...string) {
+	if mode := keywordOneOf(c.Value, modes); mode != "" {
+		buf.WriteString(c.Type)
+		buf.WriteByte(' ')
+		buf.WriteString(mode)
+	}
+}
+
 // writeAutoIncrement writes AUTO_INCREMENT or, when the source used it,
 // AUTOINCREMENT (SQLite, Snowflake), with the Snowflake START / INCREMENT
 // arguments.
@@ -318,13 +335,17 @@ func writeIndexHead(buf *bytes.Buffer, tc *TableConstraint) {
 		buf.WriteString(" ")
 		buf.WriteString(kw)
 	}
-	if tc.IndexName != "" {
-		buf.WriteString(" ")
-		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
-	}
+	writeIndexName(buf, tc)
 	if m := keywordOneOf(tc.Using, indexMethodKeywords); m != "" {
 		buf.WriteString(" USING ")
 		buf.WriteString(m)
+	}
+}
+
+func writeIndexName(buf *bytes.Buffer, tc *TableConstraint) {
+	if tc.IndexName != "" {
+		buf.WriteByte(' ')
+		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
 	}
 }
 
@@ -351,10 +372,13 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		buf.WriteString("CONSTRAINT ")
 		writeConstraintNameQ(buf, tc.Name, tc.NameQuote)
 		buf.WriteString(" ")
+	} else if tc.ExplicitConstraint {
+		buf.WriteString("CONSTRAINT ")
 	}
 	switch tc.Type {
 	case "PRIMARY KEY":
 		buf.WriteString("PRIMARY KEY")
+		writeIndexName(buf, tc)
 		if kw := keywordOneOf(tc.Cluster, clusterKeywords); kw != "" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
@@ -380,7 +404,9 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "FOREIGN KEY":
-		buf.WriteString("FOREIGN KEY (")
+		buf.WriteString("FOREIGN KEY")
+		writeIndexName(buf, tc)
+		buf.WriteString(" (")
 		writeColumnNameListQ(buf, tc.Columns, tc.ColumnQuotes)
 		buf.WriteString(") ")
 		if tc.References != nil {

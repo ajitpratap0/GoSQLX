@@ -37,10 +37,19 @@ func translateDumpCalls(stmt ast.Statement, sql string, lines []int, to keywords
 // translateCalls rewrites or refuses those calls in stmt.
 func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect) error {
 	var lines []int
-	return rewriteCalls(stmt, func(e ast.Expression) (ast.Expression, error) {
+	var pending julianDays
+	return rewriteCalls(stmt, to, &pending, func(e ast.Expression) (ast.Expression, error) {
 		if b, ok := e.(*ast.BinaryExpression); ok {
+			if pending != nil && b.Operator == "-" {
+				if out, err := pending.difference(b, to); out != nil || err != nil {
+					return out, err
+				}
+			}
 			translateLike(b, from, to)
 			return translateDateBinary(b, from, to)
+		}
+		if from == dSQLite && to != dGeneric && bareDateWord(e, "CURRENT_TIMESTAMP") {
+			return utcTimestamp(to), nil
 		}
 		if from == dOracle && to != dBigQuery && bareDateWord(e, "SYSTIMESTAMP") {
 			return currentTimestamp(to), nil
@@ -84,7 +93,11 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			return translateSubstring(f, from, to)
 		case "LEFT", "RIGHT":
 			return translateEnds(f, name, from, to)
-		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "STRFTIME", "DATE_FORMAT":
+		case "DATE", "TIME", "DATETIME", "CURRENT_TIMESTAMP", "UNIXEPOCH", "JULIANDAY", "STRFTIME":
+			if from == dSQLite && to != dGeneric {
+				return pending.translate(f, name, to)
+			}
+		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "DATE_FORMAT":
 			return translateDateFormat(f, name, from, to)
 		case "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "GETUTCDATE", "SYSUTCDATETIME", "GETDATE", "NOW":
 			return translateDateCall(f, name, from, to)

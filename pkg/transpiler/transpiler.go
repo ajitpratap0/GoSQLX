@@ -228,7 +228,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	oracleClocks := from == dOracle && to == dRedshift && (containsFold(sql, "sysdate") || containsFold(sql, "systimestamp"))
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
-	calls := from != to && (words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
+	calls := from != to && (words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, from, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
 		to == keywords.DialectClickHouse && hasNestedSelect(sql))
 	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.
 	dumpCalls := mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric && to != "" && words.has(wordIf|wordLocate|wordSigned|wordInstr)

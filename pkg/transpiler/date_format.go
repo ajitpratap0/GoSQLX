@@ -353,6 +353,9 @@ func writeDateTrunc(f *ast.FunctionCall, to keywords.SQLDialect) (ast.Expression
 		return refuse()
 	}
 	switch to {
+	case dBigQuery:
+		// https://cloud.google.com/bigquery/docs/reference/standard-sql/datetime_functions#datetime_trunc
+		return call("DATETIME_TRUNC", call("DATETIME", x), &ast.Identifier{Name: strings.ToUpper(unit)}), nil
 	case dPostgres, dSnowflake, dRedshift, dClickHouse:
 		return f, nil
 	case dOracle:
@@ -379,6 +382,10 @@ func writeDateTrunc(f *ast.FunctionCall, to keywords.SQLDialect) (ast.Expression
 		case "YYYY":
 			return call("DATEFROMPARTS", call("YEAR", x), numberLiteral(1), numberLiteral(1)), nil
 		case "MM":
+			if clock, ok := x.(*ast.FunctionCall); ok && clock.Name == "GETUTCDATE" && clock.NameQuote == 0 {
+				base := castAs(stringLiteralOf("19000101"), "DATE")
+				return call("DATEADD", &ast.Identifier{Name: "month"}, call("DATEDIFF", &ast.Identifier{Name: "month"}, stringLiteralOf("19000101"), x), base), nil
+			}
 			if repeatable(x) {
 				if copyX, ok := cloneExpression(x); ok {
 					return call("DATEFROMPARTS", call("YEAR", x), call("MONTH", copyX), numberLiteral(1)), nil

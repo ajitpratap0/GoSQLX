@@ -56,10 +56,6 @@ var callHomes = sync.OnceValue(func() map[string]callHome {
 		"PATH":              {from: clickHouseOnly, in: clickHouseOnly, hint: hintNoSuchCall},
 		"PROTOCOL":          {from: clickHouseOnly, in: clickHouseOnly, hint: hintNoSuchCall},
 
-		"DATETIME":      {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"TIME":          {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"JULIANDAY":     {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
-		"UNIXEPOCH":     {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
 		"STRFTIME":      {from: sqliteOnly, in: sqliteOnly, hint: hintSQLiteDate},
 		"RANDOM":        {from: sqliteOnly, in: sqliteOnly, hint: "SQLite returns a signed 64-bit integer, other engines a fraction"},
 		"JSON":          {from: sqliteOnly, in: sqliteOnly, hint: "cast to the target's JSON type"},
@@ -147,15 +143,8 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 				f.Name = "LEAST"
 			}
 		}
-	case "DATE", "DATETIME":
-		if w.from == dSQLite && mysqlFamily(w.to) && len(args) == 1 && isString(args[0], "now") {
-			f.Arguments = nil
-			if f.Name = "UTC_DATE"; name == "DATETIME" {
-				f.Name = "UTC_TIMESTAMP"
-			}
-			return f
-		}
-		if name == "DATE" && mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
+	case "DATE":
+		if mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
 			return &ast.CastExpression{Expr: args[0], Type: "DATE"}
 		}
 	case "DATEDIFF":
@@ -308,8 +297,6 @@ func (w *hazardWalk) gapHome(f *ast.FunctionCall, name string, pos models.Locati
 		refuse("OVERLAY(... PLACING ...)", "use INSERT() in MySQL, STUFF() in SQL Server or SUBSTR() and concatenation")
 	case name == "POSITION" && positionOf(f.Arguments) != nil && (w.to == dSQLServer || w.to == dOracle):
 		refuse("POSITION(x IN s)", "use CHARINDEX(x, s) in SQL Server or INSTR(s, x) in Oracle, and check an empty x")
-	case name == "DATE" && w.from == dSQLite && w.to != dSQLite && (len(f.Arguments) != 1 || w.to == dSQLServer || isString(f.Arguments[0], "now")):
-		refuse("date() with modifiers", hintSQLiteDate)
 	case name == "DATE" && w.to == dOracle && w.from != dOracle:
 		refuse("DATE(x)", "use TRUNC(x) for a date and time, TO_DATE() for text")
 	case name == "TRUNC" && w.from == dOracle && w.to == dSQLServer && len(f.Arguments) == 2 && nonEmptyString(f.Arguments[1]):

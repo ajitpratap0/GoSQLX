@@ -16,7 +16,11 @@ import (
 
 // Screen the common substrings in UPDATE, updated_at and TIMESTAMP
 // before paying for an expression walk.
-func dateCallsNeeded(words wordSet, sql string, to keywords.SQLDialect) bool {
+func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bool {
+	if from == dSQLite && (containsFold(sql, "julianday") || containsFold(sql, "unixepoch") ||
+		words.has(wordDate|wordTime) && sqliteDateNeeded(sql)) {
+		return true
+	}
 	if words.has(wordInterval|wordToChar) || words.has(wordNow) && (to == dSnowflake || to == dRedshift || strings.ContainsAny(sql, "\"`[")) {
 		return true
 	}
@@ -57,13 +61,14 @@ type dateShift struct {
 	base, amount ast.Expression
 	unit         string
 	subtract     bool
+	firstOfMonth bool
 	construct    string
 	pos          models.Location
 }
 
 // A refused expression can stay in its slot while the walk checks the
 // other calls. The caller stops the statement before applying later rules.
-func rewriteCalls(stmt ast.Statement, fn func(ast.Expression) (ast.Expression, error)) error {
+func rewriteCalls(stmt ast.Statement, to keywords.SQLDialect, pending *julianDays, fn func(ast.Expression) (ast.Expression, error)) error {
 	var found []*UnsupportedConstructError
 	err := rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
 		r, err := fn(e)
@@ -75,6 +80,9 @@ func rewriteCalls(stmt ast.Statement, fn func(ast.Expression) (ast.Expression, e
 	})
 	if err != nil {
 		return err
+	}
+	for f := range *pending {
+		found = append(found, dateFormatError(f, to, "subtract two julianday calls to get a duration"))
 	}
 	return allFound(found)
 }
@@ -104,7 +112,7 @@ func quotedDateCall(f *ast.FunctionCall, sql string, lines *[]int) bool {
 
 func dateFunction(name string) bool {
 	switch name {
-	case "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "NOW",
+	case "DATE", "TIME", "DATETIME", "JULIANDAY", "UNIXEPOCH", "CURRENT_TIMESTAMP", "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "NOW",
 		"GETDATE", "GETUTCDATE", "SYSUTCDATETIME", "DATE_FORMAT", "TO_CHAR", "STRFTIME", "DATE_TRUNC", "TRUNC":
 		return true
 	}
@@ -450,6 +458,13 @@ func (s dateShift) write(to keywords.SQLDialect) (ast.Expression, error) {
 	}
 	var delta ast.Expression
 	switch to {
+	case dBigQuery:
+		// https://cloud.google.com/bigquery/docs/reference/standard-sql/datetime_functions#datetime_add
+		name := "DATETIME_ADD"
+		if s.subtract {
+			name = "DATETIME_SUB"
+		}
+		return call(name, call("DATETIME", s.base), &ast.IntervalExpression{Unit: s.unit, ValueExpr: s.amount}), nil
 	case dMySQL, dMariaDB, dClickHouse:
 		// https://dev.mysql.com/doc/refman/8.4/en/expressions.html#temporal-intervals
 		// https://mariadb.com/kb/en/date_add/
@@ -470,6 +485,11 @@ func (s dateShift) write(to keywords.SQLDialect) (ast.Expression, error) {
 		// the last day of the month, even for a longer destination month.
 		// https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/ADD_MONTHS.html
 		// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NUMTODSINTERVAL.html
+		if s.firstOfMonth && (s.unit == "MONTH" || s.unit == "YEAR") {
+			// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/NUMTOYMINTERVAL.html
+			delta = call("NUMTOYMINTERVAL", s.amount, stringLiteralOf(s.unit))
+			break
+		}
 		switch s.unit {
 		case "DAY", "HOUR", "MINUTE", "SECOND":
 			delta = call("NUMTODSINTERVAL", s.amount, stringLiteralOf(s.unit))

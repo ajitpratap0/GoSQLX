@@ -6,6 +6,7 @@ package transpiler
 import "testing"
 
 func TestDateFormats(t *testing.T) {
+	wantTranspiled(t, "SELECT strftime('%s', x) FROM t", dSQLite, dMySQL, "SELECT TIMESTAMPDIFF(SECOND, '1970-01-01', x) FROM t")
 	for _, tc := range []dateCase{
 		{dMySQL, dPostgres, `DATE_FORMAT(x, '%Y year (%m) %%')`, `TO_CHAR(x, 'YYYY "year" (MM) %')`},
 		{dPostgres, dMySQL, `TO_CHAR(x, '"YYYY" YYYY "MM" MM')`, `DATE_FORMAT(x, 'YYYY %Y MM %m')`},
@@ -77,7 +78,6 @@ func TestDateFormatRefusals(t *testing.T) {
 		{dMySQL, dClickHouse, "DATE_FORMAT(x, '%M')", "DATE_FORMAT"},
 		{dMySQL, dClickHouse, "DATE_FORMAT(x, '%f')", "DATE_FORMAT"},
 		{dMySQL, dPostgres, "DATE_FORMAT(x, '%')", "DATE_FORMAT"},
-		{dSQLite, dMySQL, "strftime('%s', x)", "STRFTIME"},
 		{dSQLite, dOracle, "strftime('%f', x)", "STRFTIME"},
 		{dSQLite, dPostgres, "strftime('%Y', x, 'localtime')", "STRFTIME"},
 		{dSQLite, dPostgres, "strftime(fmt, x)", "STRFTIME"},

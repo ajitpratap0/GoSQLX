@@ -52,11 +52,9 @@ func TestTranspilePostgresSyntax(t *testing.T) {
 		{name: "Oracle cycle mark", from: dOracle, to: dPostgres,
 			sql: "WITH x (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM x) CYCLE n SET flag TO 'Y' DEFAULT 'N' SELECT * FROM x", refusal: "CYCLE"},
 		{name: "SQLite time", from: dSQLite, to: dPostgres,
-			sql: "SELECT time('now')", refusal: "time()"},
-		// Retargeting drops these optional SQLite delimiters, leaving
-		// bare time('now'), which PostgreSQL cannot parse.
+			sql: "SELECT time('now')", want: "SELECT CAST(CURRENT_TIMESTAMP AT TIME ZONE 'UTC' AS TIME)"},
 		{name: "SQLite time with optional delimiters", from: dSQLite, to: dPostgres,
-			sql: `SELECT "time"('now')`, refusal: "time()"},
+			sql: `SELECT "time"('now')`, want: `SELECT "time"('now')`},
 		{name: "SQLite unsigned column", from: dSQLite, to: dPostgres,
 			sql: "CREATE TABLE t (v smallint unsigned)", refusal: "UNSIGNED"},
 

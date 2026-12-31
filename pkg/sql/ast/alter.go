@@ -276,6 +276,9 @@ type AlterTableOperation struct {
 	ExchangeTable ObjectName
 	Validation    string
 
+	// Oracle holds INMEMORY or FLASHBACK ARCHIVE options.
+	Oracle *OracleTableAlteration
+
 	// Unchecked is set by the parser when the action is kept as written, in
 	// whole or in part (Text, ConstraintSuffix), and matched none of the
 	// action forms it knows. See AST.UncheckedStatements.
@@ -357,7 +360,9 @@ const (
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
 	AddExternalPartition
-	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	SetDefaultCollate     // BigQuery SET DEFAULT COLLATE string
+	AlterInMemory         // Oracle INMEMORY or NO INMEMORY
+	AlterFlashbackArchive // Oracle FLASHBACK ARCHIVE or NO FLASHBACK ARCHIVE
 )
 
 // RoleOption represents an option in ROLE statement

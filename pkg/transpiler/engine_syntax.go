@@ -212,6 +212,14 @@ func administrativeVendorCandidate(stmt ast.Statement, from keywords.SQLDialect)
 		case *ast.TruncateStatement:
 			return s.MaterializedView
 		}
+	case dOracle:
+		if s, ok := stmt.(*ast.AlterStatement); ok {
+			for _, op := range s.Operations {
+				if o, ok := op.(*ast.AlterTableOperation); ok && o.Oracle != nil {
+					return true
+				}
+			}
+		}
 	}
 	return false
 }
@@ -241,6 +249,21 @@ func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) stri
 		case *ast.TruncateStatement:
 			if s.MaterializedView {
 				return s.TokenLiteral()
+			}
+		}
+	case dOracle:
+		if op, ok := node.(*ast.AlterTableOperation); ok && op.Oracle != nil {
+			switch op.Type {
+			case ast.AlterInMemory:
+				if len(op.Oracle.InMemory) != 0 && op.Oracle.InMemory[0].Disabled {
+					return "ALTER TABLE NO INMEMORY"
+				}
+				return "ALTER TABLE INMEMORY"
+			case ast.AlterFlashbackArchive:
+				if op.Oracle.NoFlashbackArchive {
+					return "ALTER TABLE NO FLASHBACK ARCHIVE"
+				}
+				return "ALTER TABLE FLASHBACK ARCHIVE"
 			}
 		}
 	}

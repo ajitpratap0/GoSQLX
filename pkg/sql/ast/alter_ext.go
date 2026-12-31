@@ -65,5 +65,8 @@ func (a *AlterTableOperation) extChildren() []Node {
 			children = append(children, v)
 		}
 	}
+	if a.Oracle != nil {
+		children = append(children, a.Oracle)
+	}
 	return children
 }

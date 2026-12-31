@@ -225,3 +225,58 @@ func TestSnowflakeAdministrativeTree(t *testing.T) {
 		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, sql)
 	}
 }
+
+func TestOracleAdministrativeStatements(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind string
+		unchecked bool
+	}{
+		{"ALTER AUDIT POLICY p DROP ACTIONS SELECT ON t", "ALTER AUDIT POLICY", false},
+		{"CREATE AUDIT POLICY p ACTIONS ALL", "CREATE AUDIT POLICY", false},
+		{"ADMINISTER KEY MANAGEMENT SET KEYSTORE CLOSE", "ADMINISTER KEY MANAGEMENT", false},
+		{"ALTER LOCKDOWN PROFILE p DISABLE OPTION ALL", "ALTER LOCKDOWN PROFILE", false},
+		{"ALTER DISKGROUP d MOUNT FORCE", "ALTER DISKGROUP", false},
+		{"ALTER PUBLIC SYNONYM s COMPILE", "ALTER PUBLIC SYNONYM", false},
+		{"CREATE MATERIALIZED ZONEMAP z ON t (a, b)", "CREATE MATERIALIZED ZONEMAP", false},
+		{"ASSOCIATE STATISTICS WITH PACKAGES p DEFAULT SELECTIVITY 10", "ASSOCIATE STATISTICS", false},
+		{"CREATE FLASHBACK ARCHIVE f TABLESPACE t RETENTION 1 DAY", "CREATE FLASHBACK ARCHIVE", false},
+		{"ALTER DIMENSION d DROP ATTRIBUTE a", "ALTER DIMENSION", false},
+		{"ALTER INMEMORY JOIN GROUP g ADD (t (a))", "ALTER INMEMORY JOIN GROUP", false},
+		{"ALTER AUDIT POLICY p nonsense", "ALTER AUDIT POLICY", true},
+		{"ALTER DISKGROUP d nonsense", "ALTER DISKGROUP", true},
+	} {
+		assertAdministrativeUtility(t, keywords.DialectOracle, tc.sql, tc.kind, tc.unchecked)
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, tc.sql)
+	}
+}
+
+func TestOracleAdministrativeTableTree(t *testing.T) {
+	const d = keywords.DialectOracle
+	const inMemory = `ALTER TABLE t INMEMORY MEMCOMPRESS FOR QUERY HIGH PRIORITY HIGH DISTRIBUTE BY PARTITION FOR SERVICE "Service" DUPLICATE ALL (a) NO INMEMORY (b)`
+	s := utilParseOne(t, d, inMemory).(*ast.AlterStatement)
+	op := s.Operation.(*ast.AlterTableOperation)
+	if op.Type != ast.AlterInMemory || op.Oracle == nil || len(op.Children()) != 1 || len(op.Oracle.InMemory) != 2 || len(op.Oracle.Children()) != 3 {
+		t.Fatalf("INMEMORY did not produce typed options: %+v", op)
+	}
+	c := op.Oracle.InMemory[0]
+	if c.Compression != "MEMCOMPRESS FOR QUERY HIGH" || c.Priority != "HIGH" || c.Distribution != "BY PARTITION" ||
+		c.ServiceName.Name != "Service" || c.Duplication != "DUPLICATE ALL" || !op.Oracle.InMemory[1].Disabled || s.SQL() != inMemory {
+		t.Errorf("INMEMORY options %+v, rendering %q", c, s.SQL())
+	}
+	ast.ReleaseStatements([]ast.Statement{s})
+	if op.Oracle != nil {
+		t.Fatal("release kept Oracle options")
+	}
+
+	const flashback = `ALTER TABLE t FLASHBACK ARCHIVE "Archives"`
+	s = utilParseOne(t, d, flashback).(*ast.AlterStatement)
+	op = s.Operation.(*ast.AlterTableOperation)
+	if op.Type != ast.AlterFlashbackArchive || op.Oracle == nil || op.Oracle.FlashbackArchive.Name != "Archives" || s.SQL() != flashback {
+		t.Errorf("FLASHBACK ARCHIVE options %+v, rendering %q", op, s.SQL())
+	}
+	ast.ReleaseStatements([]ast.Statement{s})
+	for _, sql := range []string{inMemory, flashback, "ALTER TABLE t NO INMEMORY", "ALTER TABLE t NO FLASHBACK ARCHIVE"} {
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, sql)
+		assertAdministrativeRejection(t, keywords.DialectSnowflake, sql)
+	}
+}

@@ -158,6 +158,12 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "INMEMORY", "FLASHBACK":
+		return p.parseOracleAdministrativeTableAction(op, word)
+	case "NO":
+		if p.wordAt(1) == "INMEMORY" || p.wordAt(1) == "FLASHBACK" && p.wordAt(2) == "ARCHIVE" {
+			return p.parseOracleAdministrativeTableAction(op, word)
+		}
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {

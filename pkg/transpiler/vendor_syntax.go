@@ -80,6 +80,8 @@ func administrativeVendorSyntaxNeeded(sql string, from keywords.SQLDialect) bool
 		return containsFold(sql, "refresh") || containsFold(sql, "datashare")
 	case dSnowflake:
 		return containsFold(sql, "desc") || containsFold(sql, "truncate")
+	case dOracle:
+		return containsFold(sql, "inmemory") || containsFold(sql, "flashback")
 	}
 	return false
 }

@@ -1068,9 +1068,12 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
-	if op.Type == SetDefaultCollate {
+	switch op.Type {
+	case SetDefaultCollate:
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
+	case AlterInMemory, AlterFlashbackArchive:
+		op.Oracle = nil
 	}
 	releaseAlterPartitionFields(op, mode)
 }

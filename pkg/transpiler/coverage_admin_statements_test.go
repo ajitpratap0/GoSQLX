@@ -60,3 +60,10 @@ func TestSnowflakeAdministrativeRefusal(t *testing.T) {
 	assertAdministrativeRefusal(t, dSnowflake, "DESC TRANSACTION 1", "DESC TRANSACTION", dSQLServer, dGeneric)
 	assertAdministrativeRefusal(t, dSnowflake, "TRUNCATE MATERIALIZED VIEW v", "TRUNCATE MATERIALIZED VIEW", dPostgres, dGeneric)
 }
+
+func TestOracleAdministrativeRefusal(t *testing.T) {
+	assertAdministrativeRefusal(t, dOracle, "ALTER TABLE t INMEMORY", "ALTER TABLE INMEMORY", dSQLServer, dSnowflake, dGeneric)
+	assertAdministrativeRefusal(t, dOracle, "ALTER TABLE t NO FLASHBACK ARCHIVE", "ALTER TABLE NO FLASHBACK ARCHIVE", dPostgres, dSnowflake, dGeneric)
+	assertAdministrativeRefusal(t, dOracle, "ALTER DISKGROUP d MOUNT", "ALTER DISKGROUP", dPostgres, dBigQuery, dGeneric)
+	assertAdministrativeRefusal(t, dOracle, "ADMINISTER KEY MANAGEMENT SET KEYSTORE CLOSE", "ADMINISTER KEY MANAGEMENT", dPostgres, dGeneric)
+}

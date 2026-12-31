@@ -472,6 +472,8 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.writeColumnPosition(op)
 	case AlterPartitioning:
 		w.writePartitionAction(op)
+	case AlterInMemory, AlterFlashbackArchive:
+		w.writeOracleAlteration(op)
 	case SetDefaultCollate:
 		w.kwStr("SET DEFAULT COLLATE")
 		w.str(" ")

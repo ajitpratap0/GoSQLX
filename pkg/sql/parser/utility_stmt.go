@@ -258,6 +258,8 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return p.parseMariaDBBlock(word)
 	}
 	switch word {
+	case "ADMINISTER", "ASSOCIATE":
+		return p.parseOracleAdministrativeCommand(word, next)
 	case "BEGIN":
 		if p.beginIsBlock(next) || p.mariaDBBeginLabelAt(p.currentPos) {
 			if p.IsSQLServer() {

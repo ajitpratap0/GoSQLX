@@ -57,6 +57,9 @@ func (p *Parser) administrativeDDLKind(verb, word string, i int) (string, bool) 
 	if kind := p.snowflakeAdministrativeKind(verb, word, i); kind != "" {
 		return kind, p.dialectTyped == dialect.Snowflake
 	}
+	if kind := p.oracleAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.Oracle
+	}
 	return "", false
 }
 

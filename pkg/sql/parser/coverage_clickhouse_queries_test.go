@@ -122,3 +122,31 @@ func TestClickHouseQueryExpressionDialectGates(t *testing.T) {
 		rejectClickHouseQueryIn(t, sql, keywords.DialectClickHouse)
 	}
 }
+
+func TestClickHouseQueryExplainAndTableFunctionSettings(t *testing.T) {
+	query := clickHouseQueryTree(t, "SELECT explain FROM (EXPLAIN PLAN actions = 1, header = 1 SELECT 1)").(*ast.SelectStatement)
+	explain := query.From[0].Modifiers.Dialect.Query.(*ast.ExplainStatement)
+	if !explain.Derived || explain.Mode != ast.ExplainPlan || len(explain.Settings) != 2 ||
+		explain.Settings[0].Name != "actions" || len(explain.Children()) != 3 {
+		t.Fatalf("unexpected EXPLAIN: %#v", explain)
+	}
+	if sel, ok := explain.Statement.(*ast.SelectStatement); !ok || len(sel.Columns) != 1 {
+		t.Fatalf("unexpected explained query: %#v", explain.Statement)
+	}
+	query = clickHouseQueryTree(t, "SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)").(*ast.SelectStatement)
+	args := query.From[0].TableFunc.Arguments
+	settings, ok := args[len(args)-1].(*ast.FunctionSettingsArgument)
+	if !ok || len(settings.Settings) != 1 || settings.Settings[0].Name != "connect_timeout" || len(settings.Children()) != 1 {
+		t.Fatalf("unexpected table function arguments: %#v", args)
+	}
+}
+
+func TestClickHouseQueryExplainAndTableFunctionDialectGates(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT * FROM (EXPLAIN SELECT 1)",
+		"SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)",
+		"SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)",
+	} {
+		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectGeneric)
+	}
+}

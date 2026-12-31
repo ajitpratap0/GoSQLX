@@ -730,6 +730,12 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		PutShowStatement(s)
 	case *DescribeStatement:
 		PutDescribeStatement(s)
+	case *ExplainStatement:
+		for i := range s.Settings {
+			releaseExpression(s.Settings[i].Value, mode)
+		}
+		releaseStatement(s.Statement, mode)
+		s.Settings, s.Statement = nil, nil
 	case *UnsupportedStatement:
 		PutUnsupportedStatement(s)
 	case *ReplaceStatement:

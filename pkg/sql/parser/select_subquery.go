@@ -300,7 +300,7 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 	case *ast.PipeQuery:
 		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
 	default:
-		if !p.duckDB() {
+		if !p.duckDB() && !(p.dialectTyped == dialect.ClickHouse && isClickHouseExplainQuery(s)) {
 			return p.expectedError("SELECT statement in derived table")
 		}
 		// FROM (PIVOT t ON a), FROM (DESCRIBE t), FROM (SUMMARIZE t)

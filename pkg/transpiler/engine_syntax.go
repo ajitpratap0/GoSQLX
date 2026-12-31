@@ -476,6 +476,12 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 // or rows once the source dialect is taken away.
 func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch e := n.(type) {
+	case *ast.ExplainStatement:
+		if e.Derived {
+			return "ClickHouse EXPLAIN in a derived table"
+		}
+	case *ast.FunctionSettingsArgument:
+		return "ClickHouse table function SETTINGS argument"
 	case *ast.AliasedExpression:
 		if e.Nested {
 			return "ClickHouse AS alias inside an expression"

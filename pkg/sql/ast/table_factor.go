@@ -125,8 +125,8 @@ type DialectTable struct {
 	// Pipe is a derived table whose body is a BigQuery pipe query:
 	// FROM (FROM t |> WHERE a > 1) AS s.
 	Pipe *PipeQuery
-	// Query is a DuckDB derived table whose body is neither a SELECT, a set
-	// operation nor VALUES: FROM (PIVOT t ON a), FROM (DESCRIBE t).
+	// Query is a dialect-specific derived table: DuckDB FROM (PIVOT t ON a)
+	// or ClickHouse FROM (EXPLAIN SELECT ...).
 	Query Statement
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.

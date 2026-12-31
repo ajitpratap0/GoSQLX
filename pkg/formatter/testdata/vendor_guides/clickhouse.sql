@@ -171,3 +171,13 @@ SELECT tuple(1 AS a, a + 1 AS b)
 SELECT (1 AS a, a + 1 AS b), (3 AS `x y`,)
 SELECT 0x1.8p1, 0b101, 1_000.
 SELECT 0X1.P+2, 0x.8p-1, 0x1p0, 0x1_F.8p1, 0b1010_0101, 1_000.25e-2
+SELECT * FROM (EXPLAIN SELECT 1)
+SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)
+SELECT * FROM ((EXPLAIN AST SELECT 1))
+SELECT * FROM (EXPLAIN SYNTAX SELECT 1)
+SELECT * FROM (EXPLAIN QUERY TREE run_passes = 1 SELECT 1)
+SELECT * FROM (EXPLAIN PLAN actions = 1, header = 1 SELECT 1)
+SELECT * FROM (EXPLAIN PIPELINE SELECT 1)
+SELECT * FROM (EXPLAIN ESTIMATE SELECT * FROM t)
+SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1, read_write_timeout = 5)

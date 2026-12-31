@@ -81,6 +81,8 @@ func (p *Parser) parseSpecialArg(funcName string, quirky bool, argBase int) (ast
 	}
 	first := len(p.exprScratch) == argBase
 	switch {
+	case len(funcName) == len("MYSQL") && p.isSettingsKeyword():
+		return nil, argLast, p.pushClickHouseFunctionSettings()
 	case p.isBareSubqueryArg(funcName):
 		// Oracle CURSOR/MULTISET and ClickHouse view: the query is
 		// the argument, with no parentheses of its own.

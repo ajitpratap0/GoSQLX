@@ -40,3 +40,9 @@ func TestClickHouseQueryExpressionRefusals(t *testing.T) {
 		wantRefusal(t, tt.sql, dClickHouse, dPostgres, tt.form)
 	}
 }
+
+func TestClickHouseQueryExplainAndTableFunctionRefusals(t *testing.T) {
+	wantRefusal(t, "SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)", dClickHouse, dPostgres, "EXPLAIN in a derived table")
+	wantRefusal(t, "SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)",
+		dClickHouse, dPostgres, "table function SETTINGS argument")
+}

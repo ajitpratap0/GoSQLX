@@ -242,7 +242,8 @@ func (p *Parser) parenOpensQueryExpression() bool {
 	if first >= len(p.tokens) {
 		return false
 	}
-	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
+	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !p.isClickHouseDerivedExplain(p.tokens[first].Token.Type) &&
+		!(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
 		return false
 	}
 

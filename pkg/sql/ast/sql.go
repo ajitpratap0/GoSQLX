@@ -3254,14 +3254,20 @@ func (e *ExplainStatement) SQL() string {
 	if e == nil {
 		return ""
 	}
-	out := e.Keyword
+	out := strings.Repeat("(", int(e.Parens)) + e.Keyword
+	if mode := e.Mode.String(); mode != "" {
+		out += " " + mode
+	}
+	if len(e.Settings) != 0 {
+		out += " " + explainSettingsSQL(e.Settings)
+	}
 	if e.Options != "" {
 		out += " " + e.Options
 	}
 	if e.Statement != nil {
 		out += " " + stmtSQL(e.Statement)
 	}
-	return out
+	return out + strings.Repeat(")", int(e.Parens))
 }
 
 // SQL returns the SQL string for a REPLACE statement (MySQL).

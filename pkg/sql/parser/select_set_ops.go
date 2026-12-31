@@ -106,6 +106,8 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 	// below the int32 the counters hold.
 	m := int32(min(n, math.MaxInt32))
 	switch q := q.(type) {
+	case *ast.ExplainStatement:
+		q.Parens += uint8(n)
 	case *ast.SetOperation:
 		if q.Tail != nil || q.OuterParens > 0 {
 			q.OuterParens += m
@@ -280,6 +282,10 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return p.parseDuckDBQuery()
 	}
 	switch p.currentToken.Token.Type {
+	case models.TokenTypeExplain:
+		if p.isClickHouseDerivedExplain(models.TokenTypeExplain) {
+			return p.parseClickHouseDerivedExplain()
+		}
 	case models.TokenTypeWith:
 		stmt, err := p.finishNestedQuerySettings(p.parseWithStatement())
 		if err != nil {
@@ -328,7 +334,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 // nested "(".
 func (p *Parser) isDerivedTableQueryStart() bool {
 	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues) ||
-		p.isFromQueryStart()
+		p.isFromQueryStart() || p.isClickHouseDerivedExplain(p.currentToken.Token.Type)
 }
 
 // parseParenthesizedQuery parses "( query_expression )" with the current

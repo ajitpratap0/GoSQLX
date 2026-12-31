@@ -267,6 +267,9 @@ func appendChildren(dst []Node, n Node) []Node {
 		}
 		return append(dst, t.ValueExpr)
 
+	case *FunctionSettingsArgument:
+		return appendSettingValues(dst, t.Settings)
+
 	case *KeywordArgument:
 		if t.Value == nil {
 			return dst

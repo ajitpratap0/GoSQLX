@@ -844,6 +844,13 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 
 		// Default case - expression type not pooled, just ignore
 		// Unpooled primary-expression nodes: release their children only.
+		case *FunctionSettingsArgument:
+			for i := range e.Settings {
+				if v := e.Settings[i].Value; v != nil {
+					workQueue = append(workQueue, v)
+				}
+			}
+			e.Settings = nil
 		case *KeywordArgument:
 			if e.Value != nil {
 				workQueue = append(workQueue, e.Value)

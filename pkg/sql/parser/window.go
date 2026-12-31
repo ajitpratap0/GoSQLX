@@ -659,6 +659,8 @@ func hasQuirkyArgs(funcName string) bool {
 	switch len(funcName) {
 	case 4:
 		return equalsUpper(funcName, "VIEW")
+	case 5:
+		return funcName[0]|0x20 == 'm' && equalsUpper(funcName, "MYSQL")
 	case 6:
 		return equalsUpper(funcName, "CURSOR") || equalsUpper(funcName, "STRUCT")
 	case 8:

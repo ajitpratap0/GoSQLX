@@ -55,3 +55,17 @@ func (p *Parser) parseInsertFunctionPartition(stmt *ast.InsertStatement) error {
 	stmt.EnsureExtras().FunctionPartitionBy = expr
 	return nil
 }
+
+// pushClickHouseFunctionSettings reads the final argument of mysql(...).
+func (p *Parser) pushClickHouseFunctionSettings() error {
+	pos := p.currentLocation()
+	settings, err := p.parseInsertSettings()
+	if err != nil {
+		return err
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return p.expectedError(") after table function SETTINGS")
+	}
+	p.exprPushOutOfLine(&ast.FunctionSettingsArgument{Settings: settings, Pos: pos})
+	return nil
+}

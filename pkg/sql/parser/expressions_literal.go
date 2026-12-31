@@ -1194,6 +1194,9 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 				link = p.parseOracleCallLink() // pkg.f@remote_db(1)
 			}
 		} else {
+			if p.isType(models.TokenTypeExists) && p.scope == scopePLSQL {
+				return p.plsqlCollectionExists(ident, p.tokens[p.currentPos-1].Start)
+			}
 			return nil, goerrors.InvalidSyntaxError(
 				"expected column name or * after table qualifier (use table.column or table.*)",
 				p.currentLocation(),

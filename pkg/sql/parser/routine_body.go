@@ -112,11 +112,17 @@ func (r *routineParser) finish(s *ast.ProcedureStatement, start int) {
 	}
 }
 
+// statementTo decodes an SQL statement at a boundary known by the routine
+// grammar, even when the preceding token is BEGIN, THEN or a cursor header.
+func (r *routineParser) statementTo(end int) (ast.Statement, bool) {
+	return r.statementInView(end, true)
+}
+
 // sql keeps a failed statement local to its range. In particular, it
 // cannot consume a separator, a sibling or an enclosing END.
 func (r *routineParser) sql(end int) ast.Statement {
 	start := r.currentPos
-	if stmt, ok := r.decodeStatementTo(end); ok {
+	if stmt, ok := r.statementTo(end); ok {
 		return stmt
 	}
 	return r.verbatimLeaf(start, end)

@@ -1086,7 +1086,7 @@ func (r *pgRoutineParser) pgDecodeQuery(tokens []models.TokenWithSpan, end int) 
 	saved, lent := r.tokens, r.lent
 	r.tokens, r.lent = tokens, true
 	r.seek(0)
-	stmt, ok := r.decodeStatementTo(len(tokens) - 1)
+	stmt, ok := r.statementTo(len(tokens) - 1)
 	r.tokens, r.lent = saved, lent
 	r.seek(end)
 	return stmt, ok

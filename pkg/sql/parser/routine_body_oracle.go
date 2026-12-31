@@ -236,7 +236,11 @@ func (r *routineParser) oracleDefault(s *ast.ProcedureStatement) bool {
 }
 
 func (r *routineParser) oraclePackage(b *ast.RoutineBody) bool {
-	if !r.acceptWords("PACKAGE", "BODY") {
+	if !r.acceptWords("PACKAGE") {
+		return false
+	}
+	body := r.acceptWords("BODY")
+	if !body && !r.IsOracle() {
 		return false
 	}
 	if r.IsMariaDB() {
@@ -252,6 +256,9 @@ func (r *routineParser) oraclePackage(b *ast.RoutineBody) bool {
 	if !r.acceptWords("IS") && !r.acceptWords("AS") {
 		return false
 	}
+	if !body && !r.oraclePackageSpecHasSubtype() {
+		return false
+	}
 	decls := &ast.ProcedurePart{Word: "DECLARE", Pos: r.currentLocation()}
 	b.Declarations = decls
 	for !r.atEnd() && r.wordAt(0) != "BEGIN" && r.wordAt(0) != "END" {
@@ -261,6 +268,9 @@ func (r *routineParser) oraclePackage(b *ast.RoutineBody) bool {
 		}
 		if s, ok := stmt.(*ast.ProcedureStatement); ok && (s.Kind == "PROCEDURE" || s.Kind == "FUNCTION") {
 			b.Statements = append(b.Statements, s)
+			if !body && len(s.Parts) != 0 {
+				return false
+			}
 		} else {
 			decls.Statements = append(decls.Statements, stmt)
 		}
@@ -271,7 +281,7 @@ func (r *routineParser) oraclePackage(b *ast.RoutineBody) bool {
 	if len(decls.Statements) == 0 {
 		b.Declarations = nil
 	}
-	if r.wordAt(0) == "BEGIN" {
+	if body && r.wordAt(0) == "BEGIN" {
 		pos := r.currentLocation()
 		stmt := r.oracleBlock(r.currentPos, "BEGIN", "", name, false)
 		if stmt == nil {
@@ -281,6 +291,18 @@ func (r *routineParser) oraclePackage(b *ast.RoutineBody) bool {
 		return true
 	}
 	return r.acceptWords("END") && r.oracleEndName(name)
+}
+
+// Package specifications without a subtype keep their existing text-only
+// representation. Only inspect declaration starts within the bounded spec.
+func (r *routineParser) oraclePackageSpecHasSubtype() bool {
+	for i := r.currentPos; i < r.viewEndIndex(); i++ {
+		if (i == r.currentPos || r.tokens[i-1].Token.Type == models.TokenTypeSemicolon) &&
+			r.utilityWord(i) == "SUBTYPE" {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *routineParser) oracleCompoundTrigger(s *ast.ProcedureStatement) bool {
@@ -368,6 +390,11 @@ func (r *routineParser) oracleDeclaration(names *[]string) ast.Statement {
 		return r.compound(start, kind, "", r.oracleLocalRoutine, r.oracleDeepLeaf)
 	case "BEGIN", "END", "LANGUAGE", "EXTERNAL", "WRAPPED":
 		return nil
+	case "SUBTYPE":
+		if !r.IsOracle() {
+			return r.verbatimLeaf(start, r.simpleEnd())
+		}
+		fallthrough
 	case "CURSOR", "TYPE":
 		if r.isNamePartAt(start + 1) {
 			*names = append(*names, r.tokenAt(1).Token.Value)
@@ -418,8 +445,28 @@ func (r *routineParser) oracleDeclarationOperands(s *ast.ProcedureStatement) boo
 		return r.oracleCall(s)
 	case "TYPE":
 		return r.oracleTypeDeclaration(s)
+	case "SUBTYPE":
+		return r.oracleSubtypeDeclaration(s)
 	}
 	return false
+}
+
+func (r *routineParser) oracleSubtypeDeclaration(s *ast.ProcedureStatement) bool {
+	r.advance() // SUBTYPE
+	if !r.isIdentifier() || r.name() == "" || !r.acceptWords("IS") || !r.oracleType() {
+		return false
+	}
+	if r.acceptWords("RANGE") {
+		end := r.viewEndIndex()
+		if end-r.currentPos >= 2 && r.utilityWord(end-2) == "NOT" && r.utilityWord(end-1) == "NULL" {
+			end -= 2
+		}
+		if !r.oracleBounds(s, end, true) {
+			return false
+		}
+	}
+	r.acceptWords("NOT", "NULL")
+	return true
 }
 
 func (r *routineParser) oracleTypeDeclaration(s *ast.ProcedureStatement) bool {
@@ -612,6 +659,11 @@ func (r *routineParser) oracleSQLOrCall(end int) ast.Statement {
 	after := nameEnd
 	if groupEnd := r.groupEnd(nameEnd); groupEnd > 0 {
 		after = groupEnd
+		if r.IsOracle() && r.oracleIndexedAssignmentEnd(after) {
+			return r.simple("ASSIGN", end, func(s *ast.ProcedureStatement) bool {
+				return r.oracleIndexedAssignment(s, nameEnd)
+			})
+		}
 	}
 	fieldWidth := r.oracleTriggerFieldWidth()
 	if (nameEnd > start && r.tokens[after].Token.Type == models.TokenTypeAssignment) ||
@@ -629,13 +681,76 @@ func (r *routineParser) oracleSQLOrCall(end int) ast.Statement {
 	// ROLLBACK) before looking for a procedure call.
 	if after == end && nameEnd > start {
 		if !r.isIdentifier() {
-			if stmt, ok := r.decodeStatementTo(end); ok {
+			if stmt, ok := r.statementTo(end); ok {
 				return stmt
 			}
 		}
 		return r.simple("CALL", end, r.oracleCall)
 	}
 	return r.sql(end)
+}
+
+// oracleIndexedAssignmentEnd distinguishes an indexed target from a
+// procedure call before handing it to the assignment reader.
+func (r *routineParser) oracleIndexedAssignmentEnd(i int) bool {
+	for i < r.viewEndIndex() {
+		switch r.tokens[i].Token.Type {
+		case models.TokenTypeAssignment:
+			return true
+		case models.TokenTypeLParen:
+			i = r.groupEnd(i)
+			if i < 0 {
+				return false
+			}
+		case models.TokenTypePeriod:
+			if !r.isNamePartAt(i + 1) {
+				return false
+			}
+			i += 2
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func (r *routineParser) oracleIndexedAssignment(s *ast.ProcedureStatement, nameEnd int) bool {
+	view := r.enterTokenView(nameEnd)
+	target, err := r.parsePrimaryExpression()
+	ok := err == nil && r.currentPos == nameEnd
+	r.leaveTokenView(&view)
+	if !ok {
+		return false
+	}
+	// Keep the target reachable as it grows so failure can release any
+	// expressions already attached to it.
+	s.Exprs = append(s.Exprs, target)
+	for {
+		switch r.currentToken.Token.Type {
+		case models.TokenTypeLParen:
+			index, ok := r.oracleCollectionIndex()
+			if !ok {
+				return false
+			}
+			target = &ast.ArraySubscriptExpression{Array: target, Indices: []ast.Expression{index}}
+		case models.TokenTypePeriod:
+			pos := r.currentLocation()
+			r.advance()
+			if !r.isIdentifier() && !r.isFieldLabelWord() {
+				return false
+			}
+			field := &ast.FieldAccessExpression{Expr: target, Field: r.currentToken.Token.Value, Bare: true, Pos: pos}
+			r.setMemberQuote(field)
+			r.advance()
+			target = field
+		case models.TokenTypeAssignment:
+			r.advance()
+			return r.operand(s)
+		default:
+			return false
+		}
+		s.Exprs[0] = target
+	}
 }
 
 func (r *routineParser) oracleControl(s *ast.ProcedureStatement) bool {
@@ -899,6 +1014,45 @@ func (r *routineParser) oracleImmediate(s *ast.ProcedureStatement) bool {
 		return false
 	}
 	return (!r.acceptWords("RETURNING") && !r.acceptWords("RETURN")) || r.oracleInto(s)
+}
+
+func (p *Parser) oracleCollectionIndex() (ast.Expression, bool) {
+	if !p.matchType(models.TokenTypeLParen) {
+		return nil, false
+	}
+	index, ok := p.decodeExpression()
+	return index, ok && !isStarArg(index) && p.matchType(models.TokenTypeRParen)
+}
+
+func (p *Parser) plsqlCollectionExists(base ast.Expression, pos models.Location) (ast.Expression, error) {
+	name := p.currentToken.Token.Value
+	p.advance() // EXISTS
+	index, ok := p.oracleCollectionIndex()
+	if !ok {
+		return nil, p.expectedError("one index argument for EXISTS")
+	}
+	return &ast.FieldAccessExpression{
+		Expr: base, Field: name, IsCall: true, Args: []ast.Expression{index}, Bare: true, Pos: pos,
+	}, nil
+}
+
+// PL/SQL RETURNING takes expressions without select-list aliases. In
+// particular, a misspelled BULK COLLECT clause must not become an alias.
+func (p *Parser) plsqlReturningItems() ([]ast.Expression, error) {
+	var items []ast.Expression
+	for {
+		item, err := p.parseExpression()
+		if err != nil {
+			return nil, err
+		}
+		if isStarArg(item) {
+			return nil, p.expectedError("RETURNING expression")
+		}
+		items = append(items, item)
+		if !p.matchType(models.TokenTypeComma) {
+			return items, nil
+		}
+	}
 }
 
 func (p *Parser) oracleBulkCollect() bool {

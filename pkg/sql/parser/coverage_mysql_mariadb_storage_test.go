@@ -25,10 +25,10 @@ func TestCoverageMySQLMariaDBStorageTree(t *testing.T) {
 			if stmt.Options[0].Name != "DEFAULT CHAR SET" || stmt.Options[0].Value != "utf8mb4" {
 				t.Fatalf("table options = %+v", stmt.Options)
 			}
-			part := stmt.Partitions[0]
-			if len(part.Options) != 2 || part.Options[0].Name != "COMMENT" || part.Options[0].ValueKind != ast.TableOptionString ||
-				part.Options[1].Name != "ENGINE" || part.Options[1].Form != ast.TableOptionSpaced {
-				t.Fatalf("partition options = %+v", part.Options)
+			part := stmt.Partitions[0].TableOptions()
+			if len(part) != 2 || part[0].Name != "COMMENT" || part[0].ValueKind != ast.TableOptionString ||
+				part[1].Name != "ENGINE" || part[1].Form != ast.TableOptionSpaced {
+				t.Fatalf("partition options = %+v", part)
 			}
 			if !stmt.Partitions[1].LessThanBare {
 				t.Fatal("unparenthesized MAXVALUE lost")

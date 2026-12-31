@@ -114,7 +114,7 @@ func releaseAlterPartitionFields(op *AlterTableOperation, mode releaseMode) {
 		releaseExpression(def.LessThan, mode)
 		releaseExpression(def.From, mode)
 		releaseExpression(def.To, mode)
-		resetPartitionOptions(def, mode)
+		releaseNestedPartitionOptions(def, mode)
 		*def = PartitionDefinition{}
 	}
 	op.PartitionDefinitions = nil

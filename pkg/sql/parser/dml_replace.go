@@ -114,10 +114,12 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	replStmt.Columns = append(replStmt.Columns, columns...)
 	replStmt.Values = append(replStmt.Values, values...)
 	replStmt.Query = query
-	replStmt.SetSyntax, replStmt.SetColons = setSyntax, setColons
-	replStmt.Modifier, replStmt.Partitions = modifier, partitions
-	replStmt.SingularValue, replStmt.ValuesRow = singular, rowForm
+	replStmt.SetSyntax = setSyntax
 	replStmt.NoInto, replStmt.EmptyColumnList = noInto, emptyColumns
 	replStmt.Returning = returning
+	if modifier != "" || len(partitions) > 0 || len(setColons) > 0 || singular || rowForm {
+		return &ast.MySQLReplaceStatement{ReplaceStatement: replStmt, Modifier: modifier,
+			Partitions: partitions, SetColons: setColons, SingularValue: singular, ValuesRow: rowForm}, nil
+	}
 	return replStmt, nil
 }

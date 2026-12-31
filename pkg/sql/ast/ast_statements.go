@@ -1089,6 +1089,8 @@ type DropStatement struct {
 	// when none keeps delimiters); see NameQuote.
 	NameQuotes []NameQuote
 	nameDots   []NameDots
+	// IndexOptions holds the MySQL DROP INDEX options in the order written.
+	IndexOptions []TableOption
 }
 
 func (d *DropStatement) statementNode()      {}
@@ -1235,14 +1237,6 @@ type ReplaceStatement struct {
 	tableNameDots  NameDots
 	// Returning is the MariaDB RETURNING list.
 	Returning []Expression `astjson:"after=SetSyntax"`
-	// Modifier is the MySQL/MariaDB LOW_PRIORITY or DELAYED keyword.
-	Modifier string
-	// Partitions follows the target table name.
-	Partitions []*Identifier
-	// SetColons marks the assignments written with :=.
-	SetColons []bool
-	// SingularValue and ValuesRow retain the keywords VALUE and ROW.
-	SingularValue, ValuesRow bool
 }
 
 func (r *ReplaceStatement) statementNode()      {}
@@ -1255,11 +1249,6 @@ func (r ReplaceStatement) Children() []Node {
 	}
 	if r.Query != nil {
 		children = append(children, r.Query)
-	}
-	for _, partition := range r.Partitions {
-		if partition != nil {
-			children = append(children, partition)
-		}
 	}
 	return append(children, nodifyExpressions(r.Returning)...)
 }

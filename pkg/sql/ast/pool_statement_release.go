@@ -742,7 +742,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Partitions[i].Type = ""
 		stmt.Partitions[i].Tablespace = ""
 		stmt.Partitions[i].Engine = PartitionEngineDefault
-		resetPartitionOptions(&stmt.Partitions[i], mode)
+		releaseNestedPartitionOptions(&stmt.Partitions[i], mode)
 		stmt.Partitions[i].SubPartitions = nil
 	}
 	stmt.Partitions = stmt.Partitions[:0]
@@ -975,13 +975,6 @@ func releaseReplaceStatement(stmt *ReplaceStatement, mode releaseMode) {
 		stmt.Returning[i] = nil
 	}
 	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
-	for _, partition := range stmt.Partitions {
-		releaseExpression(partition, mode)
-	}
-	stmt.Partitions = nil
-	stmt.Modifier = ""
-	stmt.SetColons = nil
-	stmt.SingularValue, stmt.ValuesRow = false, false
 	stmt.SetSyntax = false
 	stmt.NoInto, stmt.EmptyColumnList = false, false
 	stmt.TableNameQuote = 0

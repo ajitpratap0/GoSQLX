@@ -1049,15 +1049,13 @@ type PartitionDefinition struct {
 	Type         string          // FOR VALUES, IN, LESS THAN
 	Values       []Expression    // Partition values or bounds
 	LessThan     Expression      // For RANGE: LESS THAN (value)
-	From         Expression      // For RANGE: FROM (value)
+	From         Expression      // FROM (value), or *PartitionOptions on a MySQL-family partition
 	To           Expression      // For RANGE: TO (value)
 	InValues     []Expression    // For LIST: IN (values)
 	Tablespace   string          // Optional tablespace
 	// SubPartitions are the SUBPARTITION definitions listed inside the
 	// partition (MySQL, Oracle).
 	SubPartitions []PartitionDefinition
-	// Options are the MySQL/MariaDB attributes following the partition bound.
-	Options []TableOption
 }
 
 func (p *PartitionDefinition) expressionNode()     {}
@@ -1079,7 +1077,6 @@ func (p PartitionDefinition) Children() []Node {
 	for _, v := range p.InValues {
 		children = append(children, v)
 	}
-	children = appendTableOptionChildren(children, p.Options)
 	for i := range p.SubPartitions {
 		children = append(children, &p.SubPartitions[i])
 	}

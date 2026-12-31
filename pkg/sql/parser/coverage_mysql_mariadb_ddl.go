@@ -187,6 +187,10 @@ func (p *Parser) mysqlMariaDBSpecialTableOption(name string, words int) (ast.Tab
 }
 
 func (p *Parser) mysqlMariaDBPartitionOptions(def *ast.PartitionDefinition) error {
+	// A FROM bound and MySQL partition options use different grammars.
+	if def.From != nil {
+		return nil
+	}
 	for {
 		name, words, eq := p.wordAt(0), 1, true
 		switch name {
@@ -204,7 +208,7 @@ func (p *Parser) mysqlMariaDBPartitionOptions(def *ast.PartitionDefinition) erro
 		case "TABLESPACE":
 			// Keep the original leaf for a TABLESPACE that precedes all
 			// the extended options.
-			if len(def.Options) == 0 {
+			if len(def.TableOptions()) == 0 {
 				if err := p.mysqlMariaDBPartitionTablespace(def); err != nil {
 					return err
 				}
@@ -227,7 +231,7 @@ func (p *Parser) mysqlMariaDBPartitionOptions(def *ast.PartitionDefinition) erro
 		if err != nil {
 			return err
 		}
-		def.Options = append(def.Options, opt)
+		def.AppendTableOption(opt)
 	}
 }
 

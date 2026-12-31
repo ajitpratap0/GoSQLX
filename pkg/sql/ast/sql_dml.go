@@ -342,18 +342,24 @@ func InsertValuesKeyword(singular bool) string {
 }
 
 // writeReplaceSQL writes a REPLACE statement in the form it was parsed.
-func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
+func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer, options *MySQLReplaceStatement) {
 	buf.WriteString("REPLACE ")
-	if m := r.Modifier; m == "LOW_PRIORITY" || m == "DELAYED" {
-		buf.WriteString(m)
-		buf.WriteByte(' ')
+	if options != nil {
+		if m := options.Modifier; m == "LOW_PRIORITY" || m == "DELAYED" {
+			buf.WriteString(m)
+			buf.WriteByte(' ')
+		}
 	}
 	if !r.NoInto {
 		buf.WriteString("INTO ")
 	}
 	writeQualifiedNameDots(buf, r.TableName, r.TableNameQuote, r.TableNameDots())
-	if len(r.Partitions) > 0 {
-		writeDMLPartitions(buf, r.Partitions)
+	var colons []bool
+	if options != nil {
+		colons = options.SetColons
+		if len(options.Partitions) > 0 {
+			writeDMLPartitions(buf, options.Partitions)
+		}
 	}
 	if r.SetSyntax && r.Query == nil && len(r.Values) == 1 && len(r.Values[0]) == len(r.Columns) && len(r.Columns) > 0 {
 		buf.WriteString(" SET ")
@@ -363,7 +369,7 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 			}
 			writeColumnRef(buf, col)
 			buf.WriteByte(' ')
-			buf.WriteString(InsertSetOperator(r.SetColons, idx))
+			buf.WriteString(InsertSetOperator(colons, idx))
 			buf.WriteByte(' ')
 			writeExpr(buf, r.Values[0][idx])
 		}
@@ -378,9 +384,9 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 			writeStmt(buf, r.Query)
 		} else if len(r.Values) > 0 {
 			buf.WriteByte(' ')
-			buf.WriteString(InsertValuesKeyword(r.SingularValue))
+			buf.WriteString(InsertValuesKeyword(options != nil && options.SingularValue))
 			buf.WriteByte(' ')
-			if r.ValuesRow {
+			if options != nil && options.ValuesRow {
 				writeRowConstructorRows(buf, r.Values)
 			} else {
 				writeValueRows(buf, r.Values)

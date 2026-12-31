@@ -1136,7 +1136,7 @@ func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 				}
 			}
 		}
-	case *ast.ReplaceStatement:
+	case *ast.MySQLReplaceStatement:
 		switch {
 		case s.ValuesRow && to != dMySQL:
 			return "REPLACE VALUES ROW"
@@ -1149,6 +1149,7 @@ func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 		case s.Modifier != "" && !mysqlFamily(to):
 			return "REPLACE " + s.Modifier
 		}
+	case *ast.ReplaceStatement:
 		if !mysqlFamily(to) {
 			for _, c := range s.Columns {
 				if id, ok := c.(*ast.Identifier); ok && id.Table != "" {
@@ -1208,8 +1209,8 @@ func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 			}
 		}
 	case *ast.PartitionDefinition:
-		if !mysqlFamily(to) && len(s.Options) > 0 {
-			return "PARTITION " + s.Options[0].Name
+		if opts := s.TableOptions(); !mysqlFamily(to) && len(opts) > 0 {
+			return "PARTITION " + opts[0].Name
 		}
 	case *ast.CreateIndexStatement:
 		if s.UsingBeforeOn {

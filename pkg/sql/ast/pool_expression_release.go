@@ -334,6 +334,8 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				*e = LiteralValue{}
 				literalValuePool.Put(e)
 			}
+		case *PartitionOptions:
+			e.Entries = resetTableOptions(e.Entries, mode)
 		case *CharacterSetType:
 			if e.Charset != nil {
 				workQueue = append(workQueue, e.Charset)

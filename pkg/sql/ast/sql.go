@@ -3278,7 +3278,7 @@ func (r *ReplaceStatement) SQL() string {
 	}
 	sb := getBuf()
 	defer putBuf(sb)
-	r.writeReplaceSQL(sb)
+	r.writeReplaceSQL(sb, nil)
 	return sb.String()
 }
 

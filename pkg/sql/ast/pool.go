@@ -737,6 +737,13 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		PutDescribeStatement(s)
 	case *UnsupportedStatement:
 		PutUnsupportedStatement(s)
+	case *MySQLReplaceStatement:
+		for _, partition := range s.Partitions {
+			if partition != nil {
+				releaseExpression(partition, mode)
+			}
+		}
+		releaseReplaceStatement(s.ReplaceStatement, mode)
 	case *ReplaceStatement:
 		releaseReplaceStatement(s, mode)
 	case *AlterStatement:
@@ -962,6 +969,7 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.Names = stmt.Names[:0]
 	stmt.CascadeType = ""
 	resetTableOptions(stmt.IndexOptions, releaseAll)
+	stmt.IndexOptions = nil
 	stmt.DropExtras = DropExtras{}
 	stmt.NameQuotes = nil
 	stmt.nameDots = nil

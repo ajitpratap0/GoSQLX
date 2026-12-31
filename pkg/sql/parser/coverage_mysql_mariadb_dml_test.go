@@ -33,7 +33,7 @@ func TestCoverageMySQLMariaDBWriteTree(t *testing.T) {
 			if x == nil || ast.InsertSetOperator(x.SetColons, 0) != ":=" || ast.InsertSetOperator(x.SetColons, 1) != "=" {
 				t.Fatalf("INSERT SET extras = %+v", x)
 			}
-			r := stmts[3].(*ast.ReplaceStatement)
+			r := stmts[3].(*ast.MySQLReplaceStatement)
 			if r.Modifier != "LOW_PRIORITY" || !r.SingularValue || len(r.Partitions) != 1 || r.Partitions[0].Name != "p0" {
 				t.Fatalf("REPLACE = %+v", r)
 			}

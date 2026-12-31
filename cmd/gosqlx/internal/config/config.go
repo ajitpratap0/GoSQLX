@@ -428,12 +428,12 @@ func yamlField(typ reflect.Type, name string) (reflect.StructField, bool) {
 	return reflect.StructField{}, false
 }
 
-// Warnings reports the unknown keys and ineffective lint settings of configuration files, each file at most
-// once, to a writer. It is safe for concurrent use. Create one per unit of
-// work that should report a file once (the CLI uses one per command run); a
-// long-lived process such as an editor integration should create a fresh one
-// per load so that a file edited between loads is reported again. A nil
-// *Warnings discards every warning.
+// Warnings reports the unknown keys and ineffective lint settings of
+// configuration files, each file at most once, to a writer. It is safe for
+// concurrent use. Create one per unit of work that should report a file once
+// (the CLI uses one per command run); a long-lived process such as an editor
+// integration should create a fresh one per load so that a file edited between
+// loads is reported again. A nil *Warnings discards every warning.
 type Warnings struct {
 	mu       sync.Mutex
 	out      io.Writer

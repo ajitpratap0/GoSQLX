@@ -28,6 +28,9 @@ import (
 )
 
 // CLIAnalyzerOptions contains configuration for the SQL analyzer CLI
+//
+// Security, Performance and Complexity choose the parts of the report. All,
+// or none of the three, gives the whole report.
 type CLIAnalyzerOptions struct {
 	Security    bool
 	Performance bool
@@ -122,6 +125,7 @@ func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
 
 	// Use AST-based analyzer for deep analysis
 	analyzer := NewSQLAnalyzer()
+	analyzer.focus = a.Opts.focus()
 	report, err := analyzer.Analyze(astObj, string(content))
 	if err != nil {
 		// AST will be released by defer above
@@ -135,11 +139,12 @@ func (a *Analyzer) AnalyzeContent(content []byte) (*AnalyzerResult, error) {
 
 // DisplayReport displays the analysis report in the configured format
 func (a *Analyzer) DisplayReport(report *AnalysisReport) error {
+	focus := a.Opts.focus()
 	switch strings.ToLower(a.Opts.Format) {
 	case "json":
 		encoder := json.NewEncoder(a.Out)
 		encoder.SetIndent("", "  ")
-		return encoder.Encode(report)
+		return encoder.Encode(focus.jsonReport(report))
 	case "yaml":
 		encoder := yaml.NewEncoder(a.Out)
 		defer func() {
@@ -147,15 +152,19 @@ func (a *Analyzer) DisplayReport(report *AnalysisReport) error {
 				fmt.Fprintf(a.Err, "Warning: failed to close YAML encoder: %v\n", err)
 			}
 		}()
-		return encoder.Encode(report)
+		node, err := focus.yamlReport(report)
+		if err != nil {
+			return err
+		}
+		return encoder.Encode(node)
 	default:
 		// Table format
-		return a.displayTableFormat(report)
+		return a.displayTableFormat(report, focus)
 	}
 }
 
 // displayTableFormat displays the analysis report in table format
-func (a *Analyzer) displayTableFormat(analysis *AnalysisReport) error {
+func (a *Analyzer) displayTableFormat(analysis *AnalysisReport, focus analysisFocus) error {
 	fmt.Fprintf(a.Out, "🔍 SQL Analysis Report\n")
 	fmt.Fprintf(a.Out, "═══════════════════════\n\n")
 
@@ -171,7 +180,32 @@ func (a *Analyzer) displayTableFormat(analysis *AnalysisReport) error {
 	}
 	fmt.Fprintf(a.Out, "\n")
 
-	// Security
+	if focus.security {
+		a.displaySecurity(analysis)
+	}
+	if focus.performance {
+		a.displayPerformance(analysis)
+	}
+	if focus.complexity {
+		a.displayComplexity(analysis)
+	}
+
+	// Recommendations
+	if len(analysis.Recommendations) > 0 {
+		fmt.Fprintf(a.Out, "💡 Recommendations:\n")
+		for _, rec := range analysis.Recommendations {
+			fmt.Fprintf(a.Out, "   • %s\n", rec)
+		}
+		fmt.Fprintf(a.Out, "\n")
+	}
+
+	fmt.Fprintf(a.Out, "Generated at: %s\n", analysis.Timestamp.Format("2006-01-02 15:04:05"))
+
+	return nil
+}
+
+// displaySecurity writes the security part of the table.
+func (a *Analyzer) displaySecurity(analysis *AnalysisReport) {
 	securityIssues := filterIssuesByCategory(analysis.Issues, IssueCategorySecurity)
 	fmt.Fprintf(a.Out, "🔒 Security Analysis:\n")
 	fmt.Fprintf(a.Out, "   Score: %d/100\n", analysis.SecurityScore)
@@ -190,8 +224,10 @@ func (a *Analyzer) displayTableFormat(analysis *AnalysisReport) error {
 		fmt.Fprintf(a.Out, "   ✅ No security issues detected\n")
 	}
 	fmt.Fprintf(a.Out, "\n")
+}
 
-	// Performance
+// displayPerformance writes the performance part of the table.
+func (a *Analyzer) displayPerformance(analysis *AnalysisReport) {
 	performanceIssues := filterIssuesByCategory(analysis.Issues, IssueCategoryPerformance)
 	fmt.Fprintf(a.Out, "⚡ Performance Analysis:\n")
 	fmt.Fprintf(a.Out, "   Score: %d/100\n", analysis.PerformanceScore)
@@ -213,26 +249,15 @@ func (a *Analyzer) displayTableFormat(analysis *AnalysisReport) error {
 		fmt.Fprintf(a.Out, "   ✅ No performance issues detected\n")
 	}
 	fmt.Fprintf(a.Out, "\n")
+}
 
-	// Complexity
+// displayComplexity writes the complexity part of the table.
+func (a *Analyzer) displayComplexity(analysis *AnalysisReport) {
 	fmt.Fprintf(a.Out, "📈 Complexity Metrics:\n")
 	fmt.Fprintf(a.Out, "   Overall: %s (Score: %.1f)\n", analysis.ComplexityMetrics.OverallComplexity, analysis.ComplexityMetrics.ComplexityScore)
 	fmt.Fprintf(a.Out, "   JOINs: %d, Nesting: %d, Functions: %d\n",
 		analysis.ComplexityMetrics.JoinComplexity, analysis.ComplexityMetrics.NestingDepth, analysis.ComplexityMetrics.FunctionCount)
 	fmt.Fprintf(a.Out, "\n")
-
-	// Recommendations
-	if len(analysis.Recommendations) > 0 {
-		fmt.Fprintf(a.Out, "💡 Recommendations:\n")
-		for _, rec := range analysis.Recommendations {
-			fmt.Fprintf(a.Out, "   • %s\n", rec)
-		}
-		fmt.Fprintf(a.Out, "\n")
-	}
-
-	fmt.Fprintf(a.Out, "Generated at: %s\n", analysis.Timestamp.Format("2006-01-02 15:04:05"))
-
-	return nil
 }
 
 // filterIssuesByCategory filters issues by category for display
@@ -270,6 +295,13 @@ func AnalyzerOptionsFromConfig(cfg *config.Config, flagsChanged map[string]bool,
 	}
 
 	// Override with CLI flags if explicitly set
+	// A focus flag replaces the configured parts: --security shows only the
+	// security part, while --security=false only removes it.
+	if (flagsChanged["security"] && flags.Security) ||
+		(flagsChanged["performance"] && flags.Performance) ||
+		(flagsChanged["complexity"] && flags.Complexity) {
+		opts.Security, opts.Performance, opts.Complexity, opts.All = false, false, false, false
+	}
 	if flagsChanged["security"] {
 		opts.Security = flags.Security
 	}

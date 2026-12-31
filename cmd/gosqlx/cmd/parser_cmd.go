@@ -27,13 +27,14 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
+	"github.com/ajitpratap0/GoSQLX/internal/astjson"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
 // CLIParserOptions contains configuration for the SQL parser CLI
 type CLIParserOptions struct {
-	ShowAST    bool
+	ShowAST    bool // Add the full tree to the statement summary
 	ShowTokens bool
 	TreeView   bool
 	Format     string
@@ -208,9 +209,17 @@ type StatementDisplay struct {
 
 // displayAST displays AST structure
 func (p *Parser) displayAST(result *ParserResult) error {
+	var tree []byte
+	if p.Opts.ShowAST {
+		var err error
+		if tree, err = astjson.Marshal(result.AST); err != nil {
+			return fmt.Errorf("failed to encode the AST: %w", err)
+		}
+	}
+
 	// Use the new JSON output format for consistency
 	if strings.ToLower(p.Opts.Format) == "json" {
-		return p.displayASTJSON(result)
+		return p.displayASTJSON(result, tree)
 	}
 
 	type ASTDisplay struct {
@@ -218,6 +227,7 @@ func (p *Parser) displayAST(result *ParserResult) error {
 		Statements []StatementDisplay `json:"statements" yaml:"statements"`
 		TokenCount int                `json:"token_count" yaml:"token_count"`
 		Metadata   map[string]any     `json:"metadata" yaml:"metadata"`
+		Tree       *yaml.Node         `json:"-" yaml:"tree,omitempty"`
 	}
 
 	var statements []StatementDisplay
@@ -238,6 +248,14 @@ func (p *Parser) displayAST(result *ParserResult) error {
 			"sql_compliance": "~80-85% SQL-99",
 			"features":       []string{"CTEs", "Window Functions", "JOINs", "Set Operations"},
 		},
+	}
+
+	if tree != nil {
+		node, err := jsonToYAML(tree)
+		if err != nil {
+			return fmt.Errorf("failed to convert the AST: %w", err)
+		}
+		display.Tree = node
 	}
 
 	switch strings.ToLower(p.Opts.Format) {
@@ -263,14 +281,19 @@ func (p *Parser) displayAST(result *ParserResult) error {
 				fmt.Fprintf(p.Out, "      %s: %v\n", key, stmt.Details[key])
 			}
 		}
+		if display.Tree != nil {
+			fmt.Fprintf(p.Out, "\nTree:\n")
+			return writeIndentedYAML(p.Out, display.Tree, "  ")
+		}
 		return nil
 	}
 }
 
-// displayASTJSON displays AST in JSON format using the standardized output format
-func (p *Parser) displayASTJSON(result *ParserResult) error {
+// displayASTJSON displays AST in JSON format using the standardized output
+// format. tree is the AST JSON document to include, or nil.
+func (p *Parser) displayASTJSON(result *ParserResult, tree []byte) error {
 	// Use the standardized JSON output format
-	jsonData, err := output.FormatParseJSON(result.AST, "input", false, nil, len(result.Tokens))
+	jsonData, err := output.FormatParseJSON(result.AST, "input", false, nil, len(result.Tokens), tree)
 	if err != nil {
 		return fmt.Errorf("failed to format JSON output: %w", err)
 	}

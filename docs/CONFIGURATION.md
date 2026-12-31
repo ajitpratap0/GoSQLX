@@ -22,7 +22,7 @@ gosqlx config show
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 100
 
 validate:
   dialect: postgresql
@@ -48,7 +48,7 @@ analyze:
 format:
   indent: <int>                 # Indentation size (0-8)
   uppercase_keywords: <bool>    # Convert keywords to uppercase
-  max_line_length: <int>        # Maximum line length (0-500)
+  max_line_length: <int>        # Break longer lines (0-500, 0 = no limit)
   compact: <bool>               # Use compact formatting
 
 validate:
@@ -92,7 +92,7 @@ GoSQLX searches for configuration files in this order:
 |--------|---------|------|-------|
 | `format.indent` | `2` | int | 0-8 |
 | `format.uppercase_keywords` | `true` | bool | - |
-| `format.max_line_length` | `80` | int | 0-500 |
+| `format.max_line_length` | `0` | int | 0-500 |
 | `format.compact` | `false` | bool | - |
 
 ### Validation Configuration
@@ -116,10 +116,10 @@ GoSQLX searches for configuration files in this order:
 
 | Option | Default | Type | Purpose |
 |--------|---------|------|---------|
-| `analyze.security` | `true` | bool | SQL injection detection |
-| `analyze.performance` | `true` | bool | Optimization suggestions |
-| `analyze.complexity` | `true` | bool | Complexity metrics |
-| `analyze.all` | `false` | bool | Enable all features |
+| `analyze.security` | `true` | bool | Show the security part |
+| `analyze.performance` | `true` | bool | Show the performance part |
+| `analyze.complexity` | `true` | bool | Show the complexity metrics |
+| `analyze.all` | `false` | bool | Show every part, also those set to `false` |
 
 ---
 
@@ -152,10 +152,11 @@ format:
 
 #### `format.max_line_length`
 
-Maximum line length before wrapping.
+Break lines longer than this after a comma or before `AND` / `OR`. A line with
+no such place stays long. The CLI in v1.20.0 and earlier ignores this setting.
 
-- **Range**: 0-500 (0 = unlimited)
-- **Default**: 80
+- **Range**: 0-500 (0 = no limit)
+- **Default**: 0
 
 ```yaml
 format:

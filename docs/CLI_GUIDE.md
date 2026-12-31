@@ -275,10 +275,30 @@ gosqlx format [file...] [flags]
 | `--no-uppercase` | bool | false | Write all keywords, including keyword operators and built-in function keywords, in lower case (cannot be combined with `--uppercase`) |
 | `--compact` | bool | false | Compact format (minimal whitespace) |
 | `--check` | bool | false | Check if formatting is needed (CI mode) |
-| `--max-line` | int | 80 | Maximum line length (0-500) |
+| `--max-line` | int | 0 | Break lines longer than this after a comma or before `AND` / `OR` (0-500, 0 = no limit) |
 
 Dialect clauses stored verbatim inside `JSON_TABLE` and `XMLTABLE` retain their
 source case, including their `COLUMNS` definitions, to preserve names and literals.
+
+#### Long lines
+
+With `--max-line N` (or `format.max_line_length`), a line longer than `N`
+characters is broken at its outermost commas, or before every `AND` and `OR`
+when it has no comma at that level. The parts that are still too long are broken
+the same way inside their parentheses. For example, with `--max-line 30`:
+
+```sql
+SELECT id, name, email,
+  created_at
+FROM users
+WHERE active = 1
+  AND country IN ('DE', 'FR',
+    'IT', 'ES')
+```
+
+A line with no such place, such as a long string, stays long. Procedure and
+trigger bodies, T-SQL control flow and `--compact` output are not wrapped. Use
+the same limit for `format` and `format --check`.
 
 #### Comments, hints and keyword case
 
@@ -487,21 +507,26 @@ gosqlx parse [file|query] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
-| `--ast` | bool | false | Show detailed AST structure |
+| `--ast` | bool | false | Print the full AST after the statement summary |
 | `--tokens` | bool | false | Show tokenization output |
 | `--tree` | bool | false | Show tree visualization |
+
+Use one of `--ast`, `--tokens` and `--tree` at a time.
 
 #### Examples
 
 ```bash
-# Parse file and display AST
+# Parse file and list its statements
 gosqlx parse query.sql
 
 # Parse direct SQL string
 gosqlx parse "SELECT * FROM users WHERE age > 18"
 
-# Show detailed AST structure
+# Print the full AST as well
 gosqlx parse --ast query.sql
+
+# Get the full AST as JSON
+gosqlx parse --ast -f json query.sql | jq '.results.ast.tree'
 
 # Show tokenization output
 gosqlx parse --tokens query.sql
@@ -546,8 +571,8 @@ gosqlx parse < query.sql
 
 #### Output Formats
 
-- **json**: JSON output for programmatic consumption (`results.ast.statements[]`)
-- **yaml**: YAML output for human-readable structure
+- **json**: JSON output for programmatic consumption (`results.ast.statements[]`; `--ast` adds `results.ast.tree`)
+- **yaml**: YAML output for human-readable structure (`--ast` adds `tree`)
 - **table**, **tree**: the plain-text AST summary (same output); use `--tree` for the drawn tree
 
 ---
@@ -567,10 +592,16 @@ gosqlx analyze [file|query] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
-| `--security` | bool | false | Focus on security vulnerability analysis |
-| `--performance` | bool | false | Focus on performance optimization analysis |
-| `--complexity` | bool | false | Focus on complexity metrics |
-| `--all` | bool | false | Comprehensive analysis (all features) |
+| `--security` | bool | false | Show only the security part |
+| `--performance` | bool | false | Show only the performance part |
+| `--complexity` | bool | false | Show only the complexity metrics |
+| `--all` | bool | false | Show every part, whatever the configuration file says |
+
+Without these flags the report has every part that `analyze.*` in the
+configuration file leaves on, which by default is all three. `--security`,
+`--performance` and `--complexity` can be combined, and `--security=false`
+removes a part. The overall score, issue counts and recommendations cover only
+the parts shown, and JSON and YAML leave out the scores of the others.
 
 `analyze --security` runs both the AST scanner (`Scan`) and the full-input text
 scanner (`ScanSQL`). It merges their findings and removes duplicate reports
@@ -579,22 +610,22 @@ with the same pattern, severity and description.
 #### Examples
 
 ```bash
-# Basic analysis
+# Whole report
 gosqlx analyze query.sql
 
 # Analyze direct SQL string
 gosqlx analyze "SELECT u.name, COUNT(o.id) FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.name"
 
-# Security vulnerability scan
+# Only the security part
 gosqlx analyze --security query.sql
 
-# Performance optimization hints
+# Only the performance part
 gosqlx analyze --performance query.sql
 
-# Complexity scoring
+# Only the complexity metrics
 gosqlx analyze --complexity query.sql
 
-# Comprehensive analysis (all features)
+# Whole report, whatever the configuration file says
 gosqlx analyze --all query.sql
 
 # Analyze with JSON output
@@ -1825,6 +1856,9 @@ gosqlx config init
 # Create in specific location
 gosqlx config init --path ~/.gosqlx.yml
 
+# Replace an existing file
+gosqlx config init --force
+
 # Validate configuration file
 gosqlx config validate
 
@@ -1845,7 +1879,7 @@ gosqlx config show --format json
 format:
   indent: 2                    # Indentation size (0-8 spaces)
   uppercase_keywords: true     # Convert keywords to uppercase
-  max_line_length: 80          # Maximum line length (0-500, 0=unlimited)
+  max_line_length: 0           # Break longer lines (0-500, 0 = no limit)
   compact: false               # Minimal whitespace format
 
 # Validation settings - controls SQL validation behavior

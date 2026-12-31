@@ -59,7 +59,7 @@ Each clause starts on its own line, keywords are upper case and identifiers keep
 | `IndentSize` | `2` | Spaces per indentation level |
 | `AddSemicolon` | `false` | Append a trailing `;` when the statement has none |
 | `UppercaseKeywords` | `false` | Request upper-case keywords. The current formatter emits upper-case keywords either way, so setting it to `false` does not lower-case them |
-| `SingleLineLimit` | `80` | Deprecated and currently ignored; kept so existing callers compile |
+| `SingleLineLimit` | `0` | Break longer lines after a comma or before `AND` / `OR`; `0` means no limit |
 
 Create the options once and reuse them. A `FormatOptions` value is safe to share between goroutines as long as nobody modifies it.
 

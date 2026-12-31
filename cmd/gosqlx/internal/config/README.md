@@ -41,7 +41,7 @@ type Config struct {
 type FormatConfig struct {
     Indent            int  // Indentation size (0-8 spaces)
     UppercaseKeywords bool // Convert keywords to uppercase
-    MaxLineLength     int  // Maximum line length (0-500, 0=unlimited)
+    MaxLineLength     int  // Maximum line length (0-500, 0 = no limit)
     Compact           bool // Use compact formatting
 }
 ```
@@ -227,7 +227,7 @@ analyze:
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 0
   compact: false
 
 validate:

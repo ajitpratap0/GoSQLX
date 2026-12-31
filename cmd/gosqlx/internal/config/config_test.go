@@ -30,8 +30,8 @@ func TestDefaultConfig(t *testing.T) {
 	if !cfg.Format.UppercaseKeywords {
 		t.Error("expected uppercase_keywords to be true")
 	}
-	if cfg.Format.MaxLineLength != 80 {
-		t.Errorf("expected max_line_length to be 80, got %d", cfg.Format.MaxLineLength)
+	if cfg.Format.MaxLineLength != 0 {
+		t.Errorf("expected max_line_length to be 0, got %d", cfg.Format.MaxLineLength)
 	}
 	if cfg.Format.Compact {
 		t.Error("expected compact to be false")

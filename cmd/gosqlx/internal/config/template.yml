@@ -12,9 +12,9 @@ format:
   # Default: true
   uppercase_keywords: true
 
-  # Maximum line length for formatted SQL (0-500, 0 = unlimited)
-  # Default: 80
-  max_line_length: 80
+  # Break longer lines after a comma or before AND/OR (0-500, 0 = no limit)
+  # Default: 0
+  max_line_length: 0
 
   # Use compact formatting with minimal whitespace
   # Default: false

@@ -62,7 +62,7 @@ func TestJSONGolden(t *testing.T) {
 				t.Fatalf("parse: %v", err)
 			}
 			defer ast.ReleaseAST(astObj)
-			return FormatParseJSON(astObj, "q<1>&.sql", true, tokens, len(tokens))
+			return FormatParseJSON(astObj, "q<1>&.sql", true, tokens, len(tokens), nil)
 		}},
 		{"parse_error.json", func(*testing.T) ([]byte, error) {
 			return FormatParseErrorJSON(&testError{msg: goldenErrMsg}, "stdin")

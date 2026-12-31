@@ -9,7 +9,9 @@ import "strings"
 // or rejected by RetargetOperators with an unknown source dialect. Callers must
 // also inspect its children. It does not allocate or modify the expression.
 func OperatorNeedsRetarget(e Expression, target string) bool {
-	switch e.(type) {
+	switch x := e.(type) {
+	case *AliasedExpression:
+		return x != nil && x.AliasEquals && !strings.EqualFold(target, "sqlserver")
 	case *BinaryExpression, *UnaryExpression, *UnicodeEscapeExpression, *ObjectLiteral, *ODBCEscape:
 	default:
 		return false

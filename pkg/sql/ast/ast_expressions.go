@@ -830,6 +830,8 @@ type AliasedExpression struct {
 	AliasBare bool `astjson:"after=AliasLiteral"`
 	// AliasFirst reports DuckDB's prefix form, total: a + b.
 	AliasFirst bool `astjson:"after=AliasBare"`
+	// AliasEquals records SQL Server's prefix form, total = a + b.
+	AliasEquals bool `astjson:"after=AliasFirst"`
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.

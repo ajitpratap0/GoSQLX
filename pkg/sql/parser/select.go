@@ -117,7 +117,7 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	// return has anything to unwind. FROM follows the list directly or after
 	// INTO, so the table slot is reserved unless the list ends the statement.
 	colBase := p.exprMark()
-	if err = p.pushSelectColumns(); err != nil {
+	if err = p.pushSelectColumns(true); err != nil {
 		p.exprDrop(colBase)
 		return nil, err
 	}
@@ -745,7 +745,7 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 func (p *Parser) parseSelectColumnList() ([]ast.Expression, error) {
 	base := p.exprMark()
 	defer p.exprDrop(base)
-	if err := p.pushSelectColumns(); err != nil {
+	if err := p.pushSelectColumns(false); err != nil {
 		return nil, err
 	}
 	return p.exprPop(base), nil
@@ -755,7 +755,7 @@ func (p *Parser) parseSelectColumnList() ([]ast.Expression, error) {
 // The caller owns the region it grows: it takes a mark first, drops back to it
 // on every error return (see scratch.go), and copies the region out once the
 // list is complete.
-func (p *Parser) pushSelectColumns() error {
+func (p *Parser) pushSelectColumns(projection bool) error {
 	// Guard: SELECT immediately followed by FROM is an error.
 	if p.isType(models.TokenTypeFrom) {
 		return goerrors.ExpectedTokenError(
@@ -785,7 +785,12 @@ func (p *Parser) pushSelectColumns() error {
 			continue
 		}
 
-		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
+		if projection && p.startsSelectEquals() {
+			var err error
+			if expr, err = p.parseSelectEquals(); err != nil {
+				return err
+			}
+		} else if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.
 			// The tokenizer may produce either depending on context.
 			expr = &ast.Identifier{Name: "*", Pos: p.currentLocation()}

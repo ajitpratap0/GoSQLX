@@ -352,6 +352,12 @@ func (r *operatorRetargeter) rewriteConcat(x *BinaryExpression) Expression {
 // rewrite returns the replacement for e, or nil to keep it.
 func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression, error) {
 	switch x := e.(type) {
+	case *AliasedExpression:
+		if x != nil && x.AliasEquals && r.to != "sqlserver" {
+			out := *x
+			out.AliasEquals = false
+			return &out, nil
+		}
 	case *BinaryExpression:
 		if x == nil || x.CustomOp != nil || x.Not {
 			return nil, nil

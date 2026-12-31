@@ -40,6 +40,9 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if from == dSQLServer && from != to {
+		return strings.IndexByte(sql, '@') >= 0
+	}
 	if from == to || from != dBigQuery && from != dClickHouse {
 		return false
 	}
@@ -150,8 +153,10 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	var name string
 	if w.from == dBigQuery {
 		name = bigQuerySyntax(n, w.to)
-	} else {
+	} else if w.from == dClickHouse {
 		name = clickHouseSyntax(n, w.to)
+	} else {
+		name = bindingSyntax(n, w.to)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})

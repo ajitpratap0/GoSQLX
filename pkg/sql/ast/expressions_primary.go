@@ -452,16 +452,22 @@ func (s *SystemVariable) writeSQL(buf *bytes.Buffer) {
 	}
 }
 
-// AssignmentExpression is the MySQL/MariaDB user-variable assignment
-// operator used inside expressions: @rownum := @rownum + 1.
+// AssignmentExpression assigns a variable in a MySQL/MariaDB expression
+// (@rownum := @rownum + 1) or SQL Server SELECT list (@p = expr).
 type AssignmentExpression struct {
-	Target Expression
-	Value  Expression
-	Pos    models.Location
+	SelectEquals bool
+	Target       Expression
+	Value        Expression
+	Pos          models.Location
 }
 
-func (a *AssignmentExpression) expressionNode()     {}
-func (a AssignmentExpression) TokenLiteral() string { return ":=" }
+func (a *AssignmentExpression) expressionNode() {}
+func (a AssignmentExpression) TokenLiteral() string {
+	if a.SelectEquals {
+		return "="
+	}
+	return ":="
+}
 func (a AssignmentExpression) Children() []Node {
 	children := make([]Node, 0, 2)
 	if a.Target != nil {
@@ -473,7 +479,7 @@ func (a AssignmentExpression) Children() []Node {
 	return children
 }
 
-// SQL returns "target := value".
+// SQL renders the assignment with its original operator.
 func (a *AssignmentExpression) SQL() string {
 	if a == nil {
 		return ""
@@ -489,7 +495,9 @@ func (a *AssignmentExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writeExpr(buf, a.Target)
-	buf.WriteString(" := ")
+	buf.WriteByte(' ')
+	buf.WriteString(a.TokenLiteral())
+	buf.WriteByte(' ')
 	writeExpr(buf, a.Value)
 }
 

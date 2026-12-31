@@ -105,6 +105,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		if v == nil {
 			return
 		}
+		if v.AliasEquals {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+			out.WriteString(" = ")
+			f.writeLowerChild(out, v.Expr)
+			return
+		}
 		if v.AliasFirst {
 			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
 			out.WriteString(": ")

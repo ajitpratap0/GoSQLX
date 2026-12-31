@@ -677,6 +677,12 @@ func (a *AliasedExpression) writeSQL(buf *bytes.Buffer) {
 	if a == nil {
 		return
 	}
+	if a.AliasEquals {
+		writeNameQ(buf, a.Alias, a.AliasQuote)
+		buf.WriteString(" = ")
+		writeExpr(buf, a.Expr)
+		return
+	}
 	if a.AliasFirst {
 		writeNameQ(buf, a.Alias, a.AliasQuote)
 		buf.WriteString(": ")

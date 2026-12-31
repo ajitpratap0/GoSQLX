@@ -1072,3 +1072,15 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// bindingSyntax names source forms which could otherwise be mistaken for
+// portable expressions. Check them before variable and parameter rewrites.
+func bindingSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch x := n.(type) {
+	case *ast.AssignmentExpression:
+		if x.SelectEquals && to != dSQLServer {
+			return "SQL Server SELECT variable assignment"
+		}
+	}
+	return ""
+}

@@ -1654,10 +1654,6 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, oracleClo
 	if !full && !stringDoubleQuotes(from) {
 		return nil
 	}
-	if full && from == dOracle {
-		// WHERE ROWNUM <= n of a plain query block is a row limit (rownum.go).
-		rownumToFetch(stmt)
-	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))
 	if w.plusToConcat && mysqlFamily(to) {

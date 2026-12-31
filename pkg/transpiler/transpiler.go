@@ -281,6 +281,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
+		if from == dOracle && from != to && words.has(wordRownum) {
+			translateRownum(stmt, to, i, &refused)
+		}
 		if translate {
 			if err := translateSource(stmt, from, to, oracleClocks); err != nil {
 				refused.add(i, err)
@@ -616,7 +619,7 @@ func scanSource(sql string) sourceFeatures {
 
 // translateSourceNeeded is the source-byte prefilter of translateSource. For
 // a MySQL, MariaDB or BigQuery source (stringDoubleQuotes) the walk can only
-// act on an Identifier with QuoteStyle '"' (replaceSlot): rownumToFetch,
+// act on an Identifier with QuoteStyle '"' (replaceSlot):
 // dropDual, retargetPlus, translateFunction and the current-time rewrites are
 // Oracle or SQL Server only, and markArithmetic only feeds those. Such an
 // identifier comes from a '"' byte or from a Unicode quote delimiter the

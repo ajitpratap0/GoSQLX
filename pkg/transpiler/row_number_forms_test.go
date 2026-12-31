@@ -49,3 +49,61 @@ func TestLimitBy(t *testing.T) {
 		wantRefusal(t, sql, dClickHouse, dPostgres, "LIMIT BY")
 	}
 }
+
+func TestRownumProjection(t *testing.T) {
+	const sql = "SELECT ROWNUM rn, id FROM t"
+	for _, tc := range []struct {
+		to   keywords.SQLDialect
+		over string
+	}{
+		{dPostgres, "()"}, {dMySQL, "()"}, {dMariaDB, "()"}, {dSQLite, "()"}, {dClickHouse, "()"}, {dRedshift, "()"}, {dBigQuery, "()"},
+		{dSQLServer, "(ORDER BY (SELECT NULL))"}, {dSnowflake, "(ORDER BY NULL)"},
+	} {
+		wantTranspiled(t, sql, dOracle, tc.to, "SELECT ROW_NUMBER() OVER "+tc.over+" AS rn, id FROM t")
+		wantRefusal(t, sql+" ORDER BY id", dOracle, tc.to, "ROWNUM")
+	}
+	for _, tc := range []struct {
+		to        keywords.SQLDialect
+		sql, want string
+	}{
+		{dPostgres, "SELECT id FROM t WHERE a=1 AND ROWNUM=1 AND b>2", "SELECT id FROM t WHERE a = 1 AND b > 2 FETCH FIRST 1 ROW ONLY"},
+		{dBigQuery, "SELECT ROWNUM FROM dual", "SELECT ROW_NUMBER() OVER ()"},
+		{dPostgres, "SELECT id FROM t WHERE id>0 AND (ROWNUM < 5 AND a>0)", "SELECT id FROM t WHERE id > 0 AND a > 0 FETCH FIRST 4 ROWS ONLY"},
+		{dBigQuery, "SELECT id FROM t WHERE id>0 AND 3>=ROWNUM", "SELECT id FROM t WHERE id > 0 LIMIT 3"},
+		{dRedshift, "SELECT id FROM t WHERE ROWNUM < 4", "SELECT id FROM t LIMIT 3"},
+		{dSQLite, "SELECT ROWNUM n, id FROM t WHERE (ROWNUM < 5) AND a>0", "SELECT ROW_NUMBER() OVER () AS n, id FROM t WHERE a > 0 LIMIT 4"},
+		{dMySQL, "SELECT ROWNUM FROM t WHERE ROWNUM=1", "SELECT ROW_NUMBER() OVER () FROM t LIMIT 1"},
+		{dPostgres, `SELECT "ROWNUM" FROM t`, `SELECT "ROWNUM" FROM t`},
+	} {
+		wantTranspiled(t, tc.sql, dOracle, tc.to, tc.want)
+	}
+	for _, sql := range []string{
+		"SELECT ROWNUM, id FROM t GROUP BY id",
+		"SELECT DISTINCT ROWNUM, id FROM t",
+		"SELECT ROWNUM, COUNT(*) FROM t",
+		"SELECT id FROM t WHERE ROWNUM=2",
+		"SELECT id FROM t WHERE ROWNUM=1 OR id=1",
+		"UPDATE t SET x=1 WHERE ROWNUM<=5",
+		"DELETE FROM t WHERE ROWNUM<=5",
+	} {
+		wantRefusal(t, sql, dOracle, dPostgres, "ROWNUM")
+	}
+}
+
+func TestOraclePage(t *testing.T) {
+	const sql = "SELECT * FROM (SELECT q.*, ROWNUM rn FROM (SELECT * FROM t ORDER BY x) q WHERE ROWNUM <= 20) WHERE rn > 10"
+	const start = "SELECT * FROM (SELECT q.*, ROW_NUMBER() OVER (ORDER BY "
+	const end = ") AS rn FROM (SELECT * FROM t) q) numbered WHERE rn > 10 AND rn <= 20"
+	for _, to := range []keywords.SQLDialect{dPostgres, dRedshift, dSnowflake, dClickHouse, dBigQuery, dSQLite, dSQLServer, dMariaDB, dMySQL} {
+		key := "x"
+		switch to {
+		case dBigQuery, dSQLite:
+			key = "x NULLS LAST"
+		case dSQLServer, dMariaDB, dMySQL:
+			key = "CASE WHEN x IS NULL THEN 1 ELSE 0 END, x"
+		}
+		wantTranspiled(t, sql, dOracle, to, start+key+end)
+	}
+	wantTranspiled(t, "SELECT * FROM (SELECT a.*, ROWNUM rnum FROM (SELECT * FROM users ORDER BY created_at DESC) a WHERE ROWNUM <= 30) WHERE rnum > 20", dOracle, dPostgres, "SELECT * FROM (SELECT a.*, ROW_NUMBER() OVER (ORDER BY created_at DESC) AS rnum FROM (SELECT * FROM users) a) numbered WHERE rnum > 20 AND rnum <= 30")
+	wantRefusal(t, strings.Replace(sql, "SELECT * FROM t", "SELECT y FROM t", 1), dOracle, dPostgres, "ROWNUM")
+}

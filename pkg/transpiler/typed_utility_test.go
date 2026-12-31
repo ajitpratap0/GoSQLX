@@ -107,6 +107,11 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		sql  string
 		want map[keywords.SQLDialect]string
 	}{
+		{"empty inclusive", "SELECT id FROM t WHERE ROWNUM <= 0", map[keywords.SQLDialect]string{pg: "SELECT id FROM t WHERE 1 = 0"}},
+		{"empty exclusive", "SELECT id FROM t WHERE ROWNUM < 1", map[keywords.SQLDialect]string{pg: "SELECT id FROM t WHERE 1 = 0"}},
+		{"two bounds", "SELECT id FROM t WHERE ROWNUM <= 3 AND ROWNUM <= 2", map[keywords.SQLDialect]string{pg: "SELECT id FROM t FETCH FIRST 2 ROWS ONLY"}},
+		{"projected", "SELECT ROWNUM, id FROM t WHERE ROWNUM <= 3", map[keywords.SQLDialect]string{pg: "SELECT ROW_NUMBER() OVER (), id FROM t FETCH FIRST 3 ROWS ONLY"}},
+		{"first", "SELECT id FROM t WHERE ROWNUM = 1", map[keywords.SQLDialect]string{pg: "SELECT id FROM t FETCH FIRST 1 ROW ONLY"}},
 		{"le", "SELECT id FROM t WHERE ROWNUM <= 3", map[keywords.SQLDialect]string{
 			pg:  "SELECT id FROM t FETCH FIRST 3 ROWS ONLY",
 			my:  "SELECT id FROM t LIMIT 3",
@@ -163,12 +168,7 @@ func TestTranspileOracleRownumLimit(t *testing.T) {
 		"WITH c AS (SELECT id FROM t ORDER BY id DESC), d AS (SELECT id FROM c) SELECT id FROM d WHERE ROWNUM <= 2",
 		"WITH c AS (SELECT id FROM t ORDER BY id DESC) SELECT u.id FROM u JOIN C ON u.id = C.id WHERE ROWNUM <= 2",
 		"WITH c AS (SELECT id FROM t UNION ALL SELECT id FROM u ORDER BY 1) SELECT id FROM c WHERE ROWNUM <= 2",
-		"SELECT id FROM t WHERE ROWNUM <= 0",
-		"SELECT id FROM t WHERE ROWNUM < 1",
 		"SELECT id FROM t WHERE ROWNUM <= 3 OR id = 1",
-		"SELECT id FROM t WHERE ROWNUM <= 3 AND ROWNUM <= 2",
-		"SELECT ROWNUM, id FROM t WHERE ROWNUM <= 3",
-		"SELECT id FROM t WHERE ROWNUM = 1",
 		"SELECT id FROM t WHERE ROWNUM <= 3 FOR UPDATE",
 		"SELECT id FROM t WHERE ROWNUM <= 3 UNION SELECT id FROM u",
 		"SELECT id FROM t WHERE id IN (SELECT id FROM u WHERE ROWNUM <= 3)",

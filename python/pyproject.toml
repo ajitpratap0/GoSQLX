@@ -1,5 +1,5 @@
 [build-system]
-# setuptools>=84.2.1: PEP 639 SPDX license metadata; setup.py only customizes
+# setuptools reads the PEP 639 SPDX license metadata; setup.py only customizes
 # bdist_wheel so the wheel carries a platform tag (see setup.py).
 requires = ["setuptools>=84.2.1"]
 build-backend = "setuptools.build_meta"

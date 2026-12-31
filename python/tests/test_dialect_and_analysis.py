@@ -493,7 +493,11 @@ class TestNewFunctionsThreadSafety:
                     pygosqlx.parse(PORTABLE_SQL, dialect=dialect)
                     pygosqlx.lint("select a from t", dialect=dialect)
                     pygosqlx.security_scan("SELECT * FROM t WHERE 1=1 OR 'a'='a'")
-                    pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
+                    if dialect == "duckdb":  # not a translation target yet
+                        with pytest.raises(TranspileError):
+                            pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
+                    else:
+                        pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
                     pygosqlx.dialects()
             except Exception as exc:  # pragma: no cover - reported below
                 errors.append(exc)

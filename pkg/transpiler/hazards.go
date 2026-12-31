@@ -181,7 +181,6 @@ var (
 	hzLocking      = &hazard{name: "FOR UPDATE / FOR SHARE locking clause", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dOracle}}
 	hzTableOptions = &hazard{name: "MySQL table option (ENGINE, CHARSET, ...)", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzCHTableOpts  = &hazard{name: "ClickHouse table engine clause (ENGINE=...)", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSeqRef       = &hazard{name: "sequence NEXTVAL / CURRVAL reference", accepts: []keywords.SQLDialect{dOracle, dSnowflake}, hint: "use the target's sequence function"}
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB},
 		hint: "write CAST(x AS BIGINT) for SIGNED; UNSIGNED needs a wider type, such as DECIMAL(20,0) for BIGINT UNSIGNED"}
 	hzPipesConcat = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
@@ -798,9 +797,6 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			break
 		}
 		if id.Table != "" {
-			if strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL") {
-				w.require(hzSeqRef, pos)
-			}
 			break
 		}
 		if id.QuoteStyle != 0 || id.Quoted {

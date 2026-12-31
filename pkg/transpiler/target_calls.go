@@ -80,9 +80,7 @@ var callHomes = sync.OnceValue(func() map[string]callHome {
 		"BOOL_OR":  {in: []keywords.SQLDialect{dPostgres, dClickHouse}, hint: "aggregate a CASE of 1 and 0 with MAX()"},
 		"EVERY":    {in: []keywords.SQLDialect{dPostgres}, hint: "aggregate a CASE of 1 and 0 with MIN()"},
 
-		"SETVAL":  {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
-		"NEXTVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
-		"CURRVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's sequence syntax"},
+		"SETVAL": {from: []keywords.SQLDialect{dPostgres}, in: []keywords.SQLDialect{dPostgres}, hint: "use the target's ALTER SEQUENCE ... RESTART"},
 
 		"AES_ENCRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},
 		"AES_DECRYPT": {in: mysqlOnly, hint: "use the target's encryption functions"},
@@ -169,16 +167,13 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 		}
 	case "TRIM":
 		return w.adaptTrimSide(f)
-	case "NEXTVAL", "CURRVAL", "SETVAL":
-		if w.from != dPostgres || w.to != dMariaDB || len(args) == 0 || name == "SETVAL" && len(args) != 2 {
+	case "SETVAL":
+		if w.from != dPostgres || w.to != dMariaDB || len(args) != 2 {
 			break
 		}
 		if l, ok := args[0].(*ast.LiteralValue); ok {
 			if seq, isString := pathString(l, ok); isString && plainName(seq) {
 				args[0] = &ast.Identifier{Name: seq}
-				if name == "CURRVAL" {
-					f.Name = "LASTVAL"
-				}
 			}
 		}
 	}

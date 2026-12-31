@@ -2540,6 +2540,10 @@ func (t *Tokenizer) keywordAt() bool {
 }
 
 func (t *Tokenizer) invalidNumeric(out *models.Token, start int) error {
+	if t.digitName(start) {
+		t.scanIdentifierTail()
+		return setToken(out, models.Token{Type: models.TokenTypeIdentifier, Value: t.src[start:t.pos.Index]})
+	}
 	return errors.InvalidNumberError(t.src[start:t.pos.Index]+" (trailing junk after numeric literal)", t.getCurrentPosition(), t.src)
 }
 

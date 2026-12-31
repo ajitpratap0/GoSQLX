@@ -57,6 +57,9 @@ func TestSharedQueryRejections(t *testing.T) {
 		{"sqlserver", "SELECT ARRAY((SELECT 1))"},
 		{"mysql", "SELECT a[1].f FROM t"},
 		{"postgresql", "SELECT x IS NULL::BOOLEAN FROM t"},
+		{"bigquery", "SELECT * FROM 144A"},
+		{"postgresql", "SELECT * FROM db.01_t"},
+		{"clickhouse", "SELECT 1.23abc"},
 		{"mysql", "SELECT * FROM (a JOIN b USING (id)) j"},
 		{"sqlserver", "SELECT * FROM (a JOIN b ON a.i=b.i) AS j"},
 		{"postgresql", "SELECT {fn NOW()}"},
@@ -107,5 +110,21 @@ func TestSharedQueryExpressions(t *testing.T) {
 	s = sharedSelect(t, "duckdb", "SELECT x IS NULL::BOOLEAN FROM t")
 	if s.Columns[0].(*ast.CastExpression).Expr.(*ast.BinaryExpression).Operator != "IS NULL" {
 		t.Fatal("cast does not cover IS NULL")
+	}
+}
+func TestSharedQueryDigitNames(t *testing.T) {
+	s := sharedSelect(t, "clickhouse", "SELECT 1x, 1_000, 0xFF, 1e3 FROM db.01_t")
+	if s.Columns[0].(*ast.Identifier).Name != "1x" || s.From[0].Name != "db.01_t" {
+		t.Fatal("digit-leading names lost")
+	}
+	for _, e := range s.Columns[1:] {
+		if _, ok := e.(*ast.LiteralValue); !ok {
+			t.Fatalf("numeric changed to %T", e)
+		}
+	}
+	s = sharedSelect(t, "bigquery", "SELECT foo.bar.25x FROM p.d.144A")
+	id := s.Columns[0].(*ast.Identifier)
+	if id.Table != "foo.bar" || id.Name != "25x" || s.From[0].Name != "p.d.144A" {
+		t.Fatal("incorrect path")
 	}
 }

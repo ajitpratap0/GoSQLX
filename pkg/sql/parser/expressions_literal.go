@@ -988,12 +988,12 @@ func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
 	return obj, nil
 }
 
-// digitLeadingQuote returns quote, or MySQL's backtick when quote is zero and
-// name is a bare digit-leading name: MySQL permits those (1col, t.1col), and
+// digitLeadingQuote returns quote, or a backtick when quote is zero and
+// name starts with a digit in MySQL, ClickHouse or a BigQuery path and
 // the dialect-neutral renderer must delimit them with the MySQL delimiter,
 // since "1col" is a string literal in MySQL's default mode.
 func (p *Parser) digitLeadingQuote(name string, quote rune) rune {
-	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && p.isMySQLFamily() {
+	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && (p.isMySQLFamily() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse) {
 		return '`'
 	}
 	return quote

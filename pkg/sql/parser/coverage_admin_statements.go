@@ -17,9 +17,19 @@ package parser
 import (
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
+
+// These common structural objects never need administrative dispatch.
+func (p *Parser) administrativeObjectAhead() bool {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeTable, models.TokenTypeView, models.TokenTypeIndex:
+		return false
+	}
+	return true
+}
 
 // parseAdministrativeDDL runs only on CREATE, ALTER and DROP. An object
 // phrase can be specific to one engine even when the first word is shared

@@ -58,8 +58,10 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
-	if stmt, err := p.parseAdministrativeDDL("CREATE"); stmt != nil || err != nil {
-		return stmt, err
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("CREATE"); stmt != nil || err != nil {
+			return stmt, err
+		}
 	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
@@ -792,8 +794,10 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
 	}
-	if stmt, err := p.parseAdministrativeDDL("DROP"); stmt != nil || err != nil {
-		return stmt, err
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("DROP"); stmt != nil || err != nil {
+			return stmt, err
+		}
 	}
 	if kind := p.dropVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(dropIdx, kind)

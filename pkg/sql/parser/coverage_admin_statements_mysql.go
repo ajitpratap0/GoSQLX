@@ -108,10 +108,12 @@ const mysqlAlterEventSchedule = `ON SCHEDULE {AT <expr> | EVERY <expr> {YEAR | Q
 
 const mysqlAlterEventDetails = `ON COMPLETION [NOT] PRESERVE | RENAME TO <name> | ENABLE | COMMENT <str> | ` + mysqlAlterEventSchedule
 
+const mysqlEventDefiner = `DEFINER = {CURRENT_USER [( )] | <account>}`
+
 var mysqlAdministrativeForms = []utilityForm{
-	{"ALTER EVENT", dialectMySQL, `ALTER [DEFINER = <account>] EVENT <name> {` + mysqlAlterEventDetails + ` | DISABLE [ON {SLAVE | REPLICA}]}...`},
-	{"ALTER EVENT", dialectMariaDB, `ALTER [DEFINER = <account>] EVENT <name> {` + mysqlAlterEventDetails + ` | DISABLE [ON SLAVE]}...`},
-	{"ALTER EVENT", dialectMySQLFamily, `ALTER DEFINER = <account> EVENT <name>`},
+	{"ALTER EVENT", dialectMySQL, `ALTER [` + mysqlEventDefiner + `] EVENT <name> {` + mysqlAlterEventDetails + ` | DISABLE [ON {SLAVE | REPLICA}]}...`},
+	{"ALTER EVENT", dialectMariaDB, `ALTER [` + mysqlEventDefiner + `] EVENT <name> {` + mysqlAlterEventDetails + ` | DISABLE [ON SLAVE]}...`},
+	{"ALTER EVENT", dialectMySQLFamily, `ALTER ` + mysqlEventDefiner + ` EVENT <name>`},
 	{"ALTER PROCEDURE|ALTER FUNCTION", dialectMySQLFamily, `ALTER {PROCEDURE | FUNCTION} <name> {COMMENT <str> | LANGUAGE SQL
 		| CONTAINS SQL | NO SQL | READS SQL DATA | MODIFIES SQL DATA | SQL SECURITY {DEFINER | INVOKER}}...`},
 	{"CREATE LOGFILE GROUP", dialectMySQL, `CREATE LOGFILE GROUP <id> ADD UNDOFILE <str> [{INITIAL_SIZE | UNDO_BUFFER_SIZE} [=] <val>

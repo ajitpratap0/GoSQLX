@@ -14,6 +14,8 @@
 
 package parser
 
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
 // sqlServerAdministrativeKind recognizes whole object phrases shared by the
 // ALTER, CREATE and DROP dispatchers.
 func (p *Parser) sqlServerAdministrativeKind(verb, word string, i int) string {
@@ -134,6 +136,21 @@ func (p *Parser) sqlServerAdministrativeKind(verb, word string, i int) string {
 	return ""
 }
 
+const sqlServerEventSessionAction = `{ADD EVENT <name> [( [SET {<id> = <val>},...] [ACTION ( <name>,... )] [WHERE <expr>] )]
+	| DROP EVENT <name> | ADD TARGET <name> [( SET {<id> = <val>},... )] | DROP TARGET <name>}`
+
+const sqlServerEventSessionOptions = `WITH ( {MAX_MEMORY = <num> [KB | MB] | EVENT_RETENTION_MODE = {ALLOW_SINGLE_EVENT_LOSS | ALLOW_MULTIPLE_EVENT_LOSS | NO_EVENT_LOSS}
+	| MAX_DISPATCH_LATENCY = {INFINITE | <num> SECONDS} | MAX_EVENT_SIZE = <num> [KB | MB] | MEMORY_PARTITION_MODE = {NONE | PER_NODE | PER_CPU}
+	| TRACK_CAUSALITY = {ON | OFF} | STARTUP_STATE = {ON | OFF}},... )`
+
+const sqlServerEndpointTCP = `AS TCP ( {LISTENER_PORT = <num> | LISTENER_IP = ALL},... )`
+
+const sqlServerEndpointSecurity = `{AUTHENTICATION = {WINDOWS [NTLM | KERBEROS | NEGOTIATE] [CERTIFICATE <id>] | CERTIFICATE <id> [WINDOWS [NTLM | KERBEROS | NEGOTIATE]]}
+	| ENCRYPTION = {DISABLED | SUPPORTED | REQUIRED} [ALGORITHM {AES RC4 | RC4 AES | AES | RC4}]}`
+
+const sqlServerEndpointFor = `FOR {TSQL ( ) | SERVICE_BROKER ( {MESSAGE_FORWARDING = {ENABLED | DISABLED} | MESSAGE_FORWARD_SIZE = <num> | ` + sqlServerEndpointSecurity + `},... )
+	| DATABASE_MIRRORING ( {ROLE = {WITNESS | PARTNER | ALL} | ` + sqlServerEndpointSecurity + `},... )}`
+
 var sqlServerAdministrativeForms = []utilityForm{
 	{"ALTER AUTHORIZATION", dialectSQLServer, `ALTER AUTHORIZATION ON [{OBJECT | ASSEMBLY | ASYMMETRIC KEY | CERTIFICATE | CONTRACT | DATABASE | ENDPOINT | FULLTEXT CATALOG | FULLTEXT STOPLIST | MESSAGE TYPE | ROLE | ROUTE | SCHEMA | SEARCH PROPERTY LIST | SERVER ROLE | SERVICE | SYMMETRIC KEY | TYPE | XML SCHEMA COLLECTION} '::'] <name> TO {SCHEMA OWNER | <id>}`},
 	{"ALTER QUEUE", dialectSQLServer, `ALTER QUEUE <name> WITH {STATUS = {ON | OFF} | RETENTION = {ON | OFF}
@@ -162,7 +179,9 @@ var sqlServerAdministrativeForms = []utilityForm{
 		| PRIMARY_ROLE ( {ALLOW_CONNECTIONS = {READ_WRITE | ALL} | READ_ONLY_ROUTING_LIST = {NONE | ( <str>,... )}},... )
 		| SECONDARY_ROLE ( {ALLOW_CONNECTIONS = {NO | READ_ONLY | ALL} | READ_ONLY_ROUTING_URL = {NONE | <str>}},... )},... )},...
 		| SET ( {AUTOMATED_BACKUP_PREFERENCE = {PRIMARY | SECONDARY_ONLY | SECONDARY | NONE} | FAILURE_CONDITION_LEVEL = <num> | HEALTH_CHECK_TIMEOUT = <num> | DB_FAILOVER = {ON | OFF} | DTC_SUPPORT = {NONE | PER_DB} | REQUIRED_SYNCHRONIZED_SECONDARIES_TO_COMMIT = <num>},... )
-		| {GRANT | DENY} CREATE ANY DATABASE | REMOVE LISTENER <str> | RESTART LISTENER <str>}`},
+		| {GRANT | DENY} CREATE ANY DATABASE | REMOVE LISTENER <str> | RESTART LISTENER <str>
+		| ADD LISTENER <str> ( WITH {DHCP [ON ( <str> , <str> )] | IP ( {( <str> [, <str>] )},... )} [, PORT = <num>] )
+		| MODIFY LISTENER <str> ( {PORT = <num> | ADD IP ( <str> [, <str>] )} )}`},
 	{"ALTER RESOURCE GOVERNOR", dialectSQLServer, `ALTER RESOURCE GOVERNOR {RECONFIGURE | DISABLE | RESET STATISTICS
 		| WITH ( {CLASSIFIER_FUNCTION = {NULL | <name>} | MAX_OUTSTANDING_IO_PER_VOLUME = <num>},... )}`},
 	{"ALTER WORKLOAD GROUP|CREATE WORKLOAD GROUP", dialectSQLServer, `{ALTER | CREATE} WORKLOAD GROUP <id>
@@ -170,14 +189,11 @@ var sqlServerAdministrativeForms = []utilityForm{
 		| USING {<id> [, EXTERNAL <id>] | EXTERNAL <id>}}`},
 	{"CREATE WORKLOAD GROUP", dialectSQLServer, `CREATE WORKLOAD GROUP <id>`},
 	{"ALTER EVENT SESSION", dialectSQLServer, `ALTER EVENT SESSION <id> ON {SERVER | DATABASE} {STATE = {START | STOP}
-		| {ADD EVENT <name> [( [SET {<id> = <val>},...] [ACTION ( <name>,... )] [WHERE <expr>] )] | DROP EVENT <name> | ADD TARGET <name> [( SET {<id> = <val>},... )] | DROP TARGET <name>},...
-		| WITH ( {MAX_MEMORY = <num> [KB | MB] | EVENT_RETENTION_MODE = {ALLOW_SINGLE_EVENT_LOSS | ALLOW_MULTIPLE_EVENT_LOSS | NO_EVENT_LOSS}
-		| MAX_DISPATCH_LATENCY = {INFINITE | <num> SECONDS} | MAX_EVENT_SIZE = <num> [KB | MB] | MEMORY_PARTITION_MODE = {NONE | PER_NODE | PER_CPU}
-		| TRACK_CAUSALITY = {ON | OFF} | STARTUP_STATE = {ON | OFF}},... )}`},
+		| ` + sqlServerEventSessionAction + ` [{[,] ` + sqlServerEventSessionAction + `}]... [` + sqlServerEventSessionOptions + `]
+		| ` + sqlServerEventSessionOptions + `}`},
 	{"DROP EVENT SESSION", dialectSQLServer, `DROP EVENT SESSION <id> ON {SERVER | DATABASE}`},
-	{"ALTER ENDPOINT", dialectSQLServer, `ALTER ENDPOINT <id> {STATE = {STARTED | STOPPED | DISABLED} [AS TCP ( {LISTENER_PORT = <num> | LISTENER_IP = ALL},... )]
-		| AS TCP ( {LISTENER_PORT = <num> | LISTENER_IP = ALL},... )}
-		[FOR {TSQL ( ) | SERVICE_BROKER ( {MESSAGE_FORWARDING = {ENABLED | DISABLED} | MESSAGE_FORWARD_SIZE = <num>},... ) | DATABASE_MIRRORING ( ROLE = {WITNESS | PARTNER | ALL} )}]`},
+	{"ALTER ENDPOINT", dialectSQLServer, `ALTER ENDPOINT <id> {STATE = {STARTED | STOPPED | DISABLED} [` + sqlServerEndpointTCP + `] [` + sqlServerEndpointFor + `]
+		| ` + sqlServerEndpointTCP + ` [` + sqlServerEndpointFor + `] | ` + sqlServerEndpointFor + `}`},
 	{"ALTER SECURITY POLICY", dialectSQLServer, `ALTER SECURITY POLICY <name> {{ADD | ALTER} {FILTER | BLOCK} PREDICATE <name> ( [<expr>,...] ) ON <name> [AFTER {INSERT | UPDATE} | BEFORE {UPDATE | DELETE}]
 		| DROP {FILTER | BLOCK} PREDICATE ON <name> [AFTER {INSERT | UPDATE} | BEFORE {UPDATE | DELETE}]},... [WITH ( STATE = {ON | OFF} )] [{ADD | DROP} NOT FOR REPLICATION]`},
 	{"ALTER SECURITY POLICY", dialectSQLServer, `ALTER SECURITY POLICY <name> {WITH ( STATE = {ON | OFF} ) [{ADD | DROP} NOT FOR REPLICATION] | {ADD | DROP} NOT FOR REPLICATION}`},
@@ -206,16 +222,21 @@ var sqlServerAdministrativeForms = []utilityForm{
 func (p *Parser) continuesSQLServerAdministrative(word string, i, start int) bool {
 	switch word {
 	case "MERGE":
-		return p.utilityWord(i+1) == "RANGE" && p.utilityWord(start+1) == "PARTITION"
+		return p.utilityWord(i+1) == "RANGE" && p.peekTypeAt(i+2-p.currentPos) == models.TokenTypeLParen &&
+			p.utilityWord(start+1) == "PARTITION" && p.utilityWord(start+2) == "FUNCTION"
 	case "WITH":
 		next := p.utilityWord(i + 1)
-		return (next == "ACTIVATION" || next == "POISON_MESSAGE_HANDLING") && p.utilityWord(start+1) == "QUEUE"
+		if (next == "ACTIVATION" || next == "POISON_MESSAGE_HANDLING") && p.utilityWord(start+1) == "QUEUE" {
+			end := p.groupEnd(i + 2)
+			return end > i+2 && p.utilityWord(end) != "AS"
+		}
 	case "DROP":
-		return p.utilityWord(i+1) == "EVENT" && p.utilityWord(start+1) == "EVENT" && p.utilityWord(start+2) == "SESSION"
+		return p.utilityWord(i+1) == "EVENT" && p.utilityWord(start+1) == "EVENT" && p.utilityWord(start+2) == "SESSION" &&
+			!(p.utilityWord(i+2) == "SESSION" && p.utilityWord(i+4) == "ON")
 	case "GRANT", "DENY":
-		return p.utilityWord(i+1) == "CREATE" && p.utilityWord(i+2) == "ANY" && p.utilityWord(start+1) == "AVAILABILITY"
+		return i == start+4 && p.utilityWord(i+1) == "CREATE" && p.utilityWord(i+2) == "ANY" && p.utilityWord(start+1) == "AVAILABILITY"
 	case "RECONFIGURE":
-		return p.utilityWord(start+1) == "RESOURCE" && p.utilityWord(start+2) == "GOVERNOR"
+		return i == start+3 && p.utilityWord(start+1) == "RESOURCE" && p.utilityWord(start+2) == "GOVERNOR"
 	}
 	return false
 }

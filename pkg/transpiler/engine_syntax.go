@@ -169,7 +169,7 @@ var (
 // administrativeRefusal names an engine-specific statement before any rewrite
 // can interpret words in its verbatim text as portable syntax.
 func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) error {
-	if pgFamily(from) && pgFamily(to) {
+	if !u.Unchecked && pgFamily(from) && pgFamily(to) {
 		switch u.Kind {
 		case "ALTER GROUP":
 			return nil
@@ -191,7 +191,7 @@ func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect
 			}
 		}
 	}
-	if mysqlFamily(from) && mysqlFamily(to) {
+	if !u.Unchecked && mysqlFamily(from) && mysqlFamily(to) {
 		switch u.Kind {
 		case "ALTER PROCEDURE", "ALTER FUNCTION":
 			return nil

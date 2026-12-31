@@ -89,7 +89,7 @@ var postgresAdministrativeForms = []utilityForm{
 	{"ALTER FOREIGN TABLE", dialectPostgres, `ALTER FOREIGN TABLE $IFX [ONLY] <name> [*] {ADD [COLUMN] $INX <id> <type> [COLLATE <name>] [NOT NULL | NULL | DEFAULT <expr> | [CONSTRAINT <id>] CHECK ( <expr> )]...
 		| DROP [COLUMN] $IFX <id> [CASCADE | RESTRICT]
 		| ALTER [COLUMN] <id> {[SET DATA] TYPE <type> [COLLATE <name>] | SET DEFAULT <expr> | DROP DEFAULT | {SET | DROP} NOT NULL
-		| OPTIONS ( {[ADD | SET] <id> <str> | DROP <id>},... )}
+		| SET STATISTICS <num> | SET <eqopts> | RESET <cols> | OPTIONS ( {[ADD | SET] <id> <str> | DROP <id>},... )}
 		| ADD [CONSTRAINT <id>] CHECK ( <expr> ) [NO INHERIT] [NOT VALID] | DROP CONSTRAINT $IFX <id> [CASCADE | RESTRICT]
 		| VALIDATE CONSTRAINT <id> | [NO] INHERIT <name> | OWNER TO {CURRENT_ROLE | CURRENT_USER | SESSION_USER | <id>}
 		| OPTIONS ( {[ADD | SET] <id> <str> | DROP <id>},... )},...`},

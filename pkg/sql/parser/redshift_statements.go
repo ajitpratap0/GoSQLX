@@ -86,6 +86,9 @@ func (p *Parser) redshiftPolicy() (ast.Statement, error) {
 	p.advance()
 	p.advance()
 	var ok bool
+	if !s.Attach && s.Kind == "MASKING" {
+		s.IfNotExists = p.acceptWords("IF", "NOT", "EXISTS")
+	}
 	if s.Name, ok = p.decodeObjectName(); !ok {
 		return nil, p.expectedError("policy name")
 	}

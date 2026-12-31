@@ -2982,7 +2982,11 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		redshiftTemp := false
 		if t.dialect == keywords.DialectRedshift {
 			next, _ := utf8.DecodeRune(t.input[t.pos.Index+size:])
-			redshiftTemp = isIdentifierStart(next)
+			// A hash adjacent to a left operand is bitwise XOR, even
+			// when the right operand starts with an identifier.
+			prev, _ := utf8.DecodeLastRune(t.input[:t.pos.Index])
+			redshiftTemp = isIdentifierStart(next) && !isIdentifierChar(prev) &&
+				prev != '\'' && prev != '"' && prev != '`' && prev != ')' && prev != ']'
 		}
 		if t.dialect == keywords.DialectSQLServer || redshiftTemp {
 			start := t.pos.Index

@@ -777,8 +777,6 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral}
-			case p.isUnquotedWord("MINUS") && !p.isMinusSetOp() && p.peekTypeAt(1) == models.TokenTypeSelect:
-				return p.expectedError("supported set operator")
 			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.

@@ -177,9 +177,6 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		return tableRef, err
 	}
 
-	if p.isUnquotedWord("MINUS") && !p.isMinusSetOp() && p.peekTypeAt(1) == models.TokenTypeSelect {
-		return tableRef, p.expectedError("supported set operator")
-	}
 	// Check for table alias (required for derived tables, optional for regular tables).
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.

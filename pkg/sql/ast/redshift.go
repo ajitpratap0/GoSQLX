@@ -18,6 +18,7 @@ import "strings"
 
 // RedshiftPolicyStatement defines or attaches an RLS or masking policy.
 type RedshiftPolicyStatement struct {
+	IfNotExists     bool
 	Attach          bool
 	Kind            string // RLS or MASKING
 	Name            ObjectName
@@ -66,6 +67,9 @@ func appendObjectNodes(out []Node, names []ObjectName) []Node {
 func (s *RedshiftPolicyStatement) RenderSQL(st DDLStyle) string {
 	var b strings.Builder
 	b.WriteString(st.kw(s.TokenLiteral() + " " + KeywordWordsText(s.Kind) + " POLICY "))
+	if s.IfNotExists {
+		b.WriteString(st.kw("IF NOT EXISTS "))
+	}
 	writeObjectName(&b, s.Name, st)
 	if !s.Attach {
 		if len(s.Parameters) > 0 {

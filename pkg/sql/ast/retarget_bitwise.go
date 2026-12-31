@@ -49,7 +49,7 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 		}
 	case "#":
 		switch target {
-		case "postgresql", "":
+		case "postgresql", "redshift", "":
 			// The generic dialect parses # as an operator, so it writes it
 			// back as one.
 			return formKeep, ""

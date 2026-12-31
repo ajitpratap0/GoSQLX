@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -181,7 +182,6 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"SELECT * FROM t, UNPIVOT t.o AS v AT k",
 		"SELECT a INTO #tmp FROM t",
 		"SELECT * FROM #tmp",
-		"SELECT a FROM t MINUS SELECT a FROM s",
 		"MERGE INTO t USING s ON t.id = s.id REMOVE DUPLICATES",
 		"SELECT APPROXIMATE PERCENTILE_DISC(0.5) WITHIN GROUP (ORDER BY a) FROM t",
 		"ALTER TABLE t ALTER COLUMN a ENCODE zstd",
@@ -232,12 +232,64 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		{"redshift", "MERGE INTO t USING s ON t.id=s.id REMOVE"},
 		{"clickhouse", "ATTACH RLS POLICY p ON t TO ROLE r"},
 		{"mysql", "ALTER TABLE t ADD PARTITION (dt = '2025') LOCATION 's3://b/'"},
-		{"sqlserver", "SELECT 1 MINUS SELECT 2"},
 		{"sqlserver", "GRANT USAGE ON DATASHARE ds TO NAMESPACE 'abc'"},
 	} {
 		if tree, err := parser.ParseWithDialect(tc.sql, tc.d); err == nil {
 			ast.ReleaseAST(tree)
 			t.Errorf("%s accepted %s", tc.d, tc.sql)
 		}
+	}
+}
+
+// With a FROM clause, the legacy parse outside the three MINUS dialects
+// is an implicit table alias followed by a second SELECT. Without FROM,
+// only SQL Server accepts the adjacent statements.
+func TestMinusCompatibility(t *testing.T) {
+	for _, sql := range []string{"SELECT a FROM t MINUS SELECT a FROM s", "SELECT 1 MINUS SELECT 2"} {
+		for _, d := range []keywords.SQLDialect{"", "generic", "postgresql", "sqlserver", "mysql", "mariadb", "sqlite", "clickhouse", "bigquery"} {
+			var tree *ast.AST
+			var err error
+			if d == "" {
+				tree, err = gosqlx.Parse(sql)
+			} else {
+				tree, err = gosqlx.ParseWithDialect(sql, d)
+			}
+			if sql == "SELECT 1 MINUS SELECT 2" && d != "sqlserver" {
+				if err == nil {
+					ast.ReleaseAST(tree)
+					t.Errorf("%q accepted %s", d, sql)
+				}
+				continue
+			}
+			if err != nil {
+				t.Errorf("%q: %s: %v", d, sql, err)
+				continue
+			}
+			if len(tree.Statements) != 2 {
+				t.Errorf("%q: unexpected MINUS parse: %s", d, tree.SQL())
+			}
+			ast.ReleaseAST(tree)
+		}
+		for _, d := range []keywords.SQLDialect{"snowflake", "oracle", "redshift"} {
+			if !warehouseTree[*ast.SetOperation](t, d, sql).Minus {
+				t.Errorf("%s lost MINUS", d)
+			}
+		}
+	}
+}
+
+func TestRedshiftAdjacentXOR(t *testing.T) {
+	for _, left := range []string{"a", "1", "(a)", "a[1]", "'a'", "α", `"a"`} {
+		s := warehouseTree[*ast.SelectStatement](t, "redshift", "SELECT "+left+"#b FROM #tmp")
+		if b, ok := s.Columns[0].(*ast.BinaryExpression); !ok || b.Operator != "#" || s.From[0].Name != "#tmp" {
+			t.Errorf("unexpected XOR or temporary name: %s", s.SQL())
+		}
+	}
+}
+
+func TestRedshiftMaskingIfNotExists(t *testing.T) {
+	p := warehouseTree[*ast.RedshiftPolicyStatement](t, "redshift", "CREATE MASKING POLICY IF NOT EXISTS p WITH (a INT) USING (a + 1)")
+	if !p.IfNotExists || p.Name.Name != "p" || p.Using == nil {
+		t.Fatal(p.SQL())
 	}
 }

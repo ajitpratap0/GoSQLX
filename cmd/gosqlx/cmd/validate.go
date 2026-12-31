@@ -152,6 +152,7 @@ func validateRun(cmd *cobra.Command, args []string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -253,6 +254,7 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -368,6 +370,7 @@ func validateInlineSQL(cmd *cobra.Command, sql string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
 	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -418,6 +421,7 @@ func init() {
 	validateCmd.Flags().BoolVarP(&validateStats, "stats", "s", false, "show performance statistics")
 	validateCmd.Flags().StringVar(&validateDialect, "dialect", "", dialectFlagUsage("config: validate.dialect"))
 	addHostSyntaxFlags(validateCmd)
+	addJinjaFlag(validateCmd)
 	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "fail (exit 1) when procedural code was accepted but not fully checked (config: validate.strict_mode)")
 	validateCmd.Flags().StringVar(&validateOutputFormat, "output-format", "text", "output format: text, json, sarif")
 	validateCmd.Flags().StringVar(&validateOutputFile, "output-file", "", "output file path (default: stdout)")

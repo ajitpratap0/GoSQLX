@@ -75,7 +75,8 @@ type parseOptions struct {
 	comments bool
 
 	// host is the notation read besides the dialect (WithParameters).
-	host models.HostSyntax
+	host  models.HostSyntax
+	jinja bool
 
 	// fold selects fingerprint.ModeFolded in Normalize and Fingerprint.
 	fold bool
@@ -230,6 +231,11 @@ func WithComments() Option {
 	return func(o *parseOptions) {
 		o.comments = true
 	}
+}
+
+// WithJinja reads Jinja and dbt templates without executing them.
+func WithJinja() Option {
+	return func(o *parseOptions) { o.jinja = true }
 }
 
 // WithParameters reads the parameters that applications write in their SQL, in

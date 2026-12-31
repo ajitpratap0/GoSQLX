@@ -27,6 +27,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules"
@@ -45,6 +46,7 @@ var (
 	lintFailOnWarn bool
 	lintSecurity   bool
 	lintDialect    string
+	lintJinja      bool
 	lintHost       models.HostSyntax // set by lintRun from --params and the configuration
 )
 
@@ -129,6 +131,7 @@ func lintRun(cmd *cobra.Command, args []string) error {
 		defer func() { lintDialect = saved }()
 	}
 
+	lintJinja = jinjaEnabled(cmd, cfg)
 	if lintHost, err = hostSyntax(cmd, cfg); err != nil {
 		return err
 	}
@@ -219,7 +222,12 @@ func lintRun(cmd *cobra.Command, args []string) error {
 				continue
 			}
 
-			fixed := applyLintFixes(l, string(content), fileResult.Violations)
+			fixed, err := fixSQL(l, string(content), fileResult.Violations)
+			if err != nil {
+				result.Files[idx].Error = err
+				fmt.Fprintf(cmd.ErrOrStderr(), "Cannot fix %s: %v\n", fileResult.Filename, err)
+				continue
+			}
 			if fixed != string(content) {
 				// Get original file permissions
 				fileInfo, statErr := os.Stat(fileResult.Filename)
@@ -233,7 +241,7 @@ func lintRun(cmd *cobra.Command, args []string) error {
 					continue
 				}
 				fixCount++
-				fixedFiles[idx] = l.LintString(fixed, fileResult.Filename)
+				fixedFiles[idx] = lintSQL(l, fixed, fileResult.Filename)
 				fmt.Fprintf(outWriter, "Fixed: %s\n", fileResult.Filename)
 			}
 		}
@@ -341,12 +349,19 @@ func findLintFiles(dir, pattern string) ([]string, error) {
 	return files, err
 }
 
+func lintSQL(l *linter.Linter, sql, path string) linter.FileResult {
+	if lintJinja {
+		return jinja.Lint(l, sql, path)
+	}
+	return l.LintString(sql, path)
+}
+
 // lintContent lints the content read from path, or reports why reading failed.
 func lintContent(l *linter.Linter, path string, content []byte, readErr error) linter.FileResult {
 	if readErr != nil {
 		return linter.FileResult{Filename: path, Error: readErr}
 	}
-	return l.LintString(string(content), path)
+	return lintSQL(l, string(content), path)
 }
 
 // lintFromStdin handles linting from stdin input
@@ -366,7 +381,7 @@ func lintFromStdin(cmd *cobra.Command) error {
 	l := createLinter()
 
 	// Lint the content
-	result := l.LintString(string(content), "stdin")
+	result := lintSQL(l, string(content), "stdin")
 
 	// Use a buffer to capture output when writing to file
 	var outputBuf bytes.Buffer
@@ -387,7 +402,7 @@ func lintFromStdin(cmd *cobra.Command) error {
 		if synErr == nil {
 			fmt.Fprintln(outWriter, "No violations found.")
 		}
-		return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
+		return finishLintText(cmd, l, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
 	}
 
 	fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
@@ -395,20 +410,14 @@ func lintFromStdin(cmd *cobra.Command) error {
 		fmt.Fprintf(outWriter, "%d. %s\n", i+1, linter.FormatViolation(violation))
 	}
 
-	// Apply auto-fix if requested. The exit status then reflects what is left
-	// in the fixed text.
-	if lintAutoFix {
-		fmt.Fprintln(outWriter, "\nAuto-fixed output:")
-		fixed := applyLintFixes(l, string(content), result.Violations)
-		fmt.Fprintln(outWriter, fixed)
-		if fixed != string(content) {
-			result = l.LintString(fixed, "stdin")
-			synErr = result.SyntaxError()
-			fmt.Fprintf(outWriter, "\n%d violation(s) remain after auto-fix\n", len(result.Violations))
-		}
-	}
+	return finishLintText(cmd, l, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
+}
 
-	return finishLintText(cmd, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
+func fixSQL(l *linter.Linter, sql string, violations []linter.Violation) (string, error) {
+	if lintJinja {
+		return jinja.Fix(l, sql, applyLintFixes)
+	}
+	return applyLintFixes(l, sql, violations), nil
 }
 
 // Some fixers scan the entire input. Only run them for their own fixable findings.
@@ -432,7 +441,21 @@ func applyLintFixes(l *linter.Linter, sql string, violations []linter.Violation)
 // finishLintText completes a lint of SQL given as text (stdin or inline):
 // the security scan when --security is set, writing the report to -o, and the
 // command's result. sql is the text that was linted.
-func finishLintText(cmd *cobra.Command, buf *bytes.Buffer, w io.Writer, sql, name string, violations []linter.Violation, synErr error) error {
+func finishLintText(cmd *cobra.Command, l *linter.Linter, buf *bytes.Buffer, w io.Writer, sql, name string, violations []linter.Violation, synErr error) error {
+	// Keep the existing inline behavior unless templates were requested.
+	if lintAutoFix && len(violations) > 0 && (name == "stdin" || lintJinja) {
+		fixed, err := fixSQL(l, sql, violations)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(w, "\nAuto-fixed output:")
+		fmt.Fprintln(w, fixed)
+		if fixed != sql {
+			result := lintSQL(l, fixed, name)
+			violations, synErr = result.Violations, result.SyntaxError()
+			fmt.Fprintf(w, "\n%d violation(s) remain after auto-fix\n", len(violations))
+		}
+	}
 	securityFindings := 0
 	if lintSecurity {
 		securityFindings = runSecurityScan(sql, name, w)
@@ -451,7 +474,7 @@ func finishLintText(cmd *cobra.Command, buf *bytes.Buffer, w io.Writer, sql, nam
 // lintInlineSQL lints inline SQL passed as a command argument
 func lintInlineSQL(cmd *cobra.Command, sql string) error {
 	l := createLinter()
-	result := l.LintString(sql, "inline")
+	result := lintSQL(l, sql, "inline")
 
 	var outputBuf bytes.Buffer
 	outWriter := io.Writer(cmd.OutOrStdout())
@@ -474,7 +497,7 @@ func lintInlineSQL(cmd *cobra.Command, sql string) error {
 		fmt.Fprintln(outWriter, "No violations found.")
 	}
 
-	return finishLintText(cmd, &outputBuf, outWriter, sql, "inline", result.Violations, synErr)
+	return finishLintText(cmd, l, &outputBuf, outWriter, sql, "inline", result.Violations, synErr)
 }
 
 // lintVerdict is the result of a lint run, decided the same way for files,
@@ -504,8 +527,11 @@ func runSecurityScan(sql string, filename string, outWriter io.Writer) int {
 		tree *ast.AST
 		err  error
 	)
-	if lintHost != 0 {
+	if lintHost != 0 || lintJinja {
 		opts := []gosqlx.Option{gosqlx.WithDialect(lintDialect)}
+		if lintJinja {
+			opts = append(opts, gosqlx.WithJinja())
+		}
 		if lintHost.Has(models.HostParameters) {
 			opts = append(opts, gosqlx.WithParameters())
 		}
@@ -562,4 +588,5 @@ func init() {
 	lintCmd.Flags().BoolVar(&lintSecurity, "security", false, "run security scanner (LIKE injection, tautology, UNION injection)")
 	lintCmd.Flags().StringVar(&lintDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
 	addHostSyntaxFlags(lintCmd)
+	addJinjaFlag(lintCmd)
 }

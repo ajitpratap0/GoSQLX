@@ -27,6 +27,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -47,6 +48,7 @@ type CLIFormatterOptions struct {
 	Verbose    bool
 	Output     string // Output file path
 	Dialect    string
+	Jinja      bool
 	// HostSyntax is read besides Dialect (--params).
 	HostSyntax models.HostSyntax
 	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
@@ -158,11 +160,7 @@ func (f *Formatter) Format(args []string) (*FormatterResult, error) {
 			}
 			result.FormattedFiles++
 		} else {
-			output := fileResult.Formatted
-			if output != "" && !strings.HasSuffix(output, "\n") {
-				output += "\n"
-			}
-			fmt.Fprint(f.Out, output)
+			fmt.Fprint(f.Out, fileResult.Formatted)
 			result.FormattedFiles++
 		}
 	}
@@ -216,12 +214,22 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 	// Formatted text ends with a newline, so -i and -o write a complete last
 	// line like the stdout path does.
 	result.Changed = needsFormatting(original, formatted)
-	if formatted != "" && !strings.HasSuffix(formatted, "\n") {
-		formatted += "\n"
-	}
+	formatted = f.finishOutput(original, formatted)
 	result.Formatted = formatted
 	result.Differs = original != formatted
 	return result
+}
+
+// Keep a template-only file verbatim, including the absence of a final
+// newline. Otherwise finish the last line for every CLI output destination.
+func (f *Formatter) finishOutput(original, formatted string) string {
+	if formatted == "" || strings.HasSuffix(formatted, "\n") {
+		return formatted
+	}
+	if f.Opts.Jinja && formatted == original && strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(original, utf8BOM)), "{") {
+		return formatted
+	}
+	return formatted + "\n"
 }
 
 // needsFormatting is the --check verdict for files, stdin and inline SQL:
@@ -253,6 +261,11 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
 
 // formatSQLText formats SQL text without a byte order mark.
 func (f *Formatter) formatSQLText(sql string) (string, error) {
+	if f.Opts.Jinja {
+		plain := *f
+		plain.Opts.Jinja = false
+		return jinja.Format(sql, plain.formatSQLText)
+	}
 	if isDelimiterDialect(f.Opts.Dialect) {
 		if out, ok, err := f.formatDelimiterScript(sql); ok || err != nil {
 			return out, err

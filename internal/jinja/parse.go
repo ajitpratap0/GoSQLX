@@ -1,0 +1,309 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+// Package jinja shields template constructs while SQL tools work on a model.
+// It does not evaluate the template.
+package jinja
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+
+	sqlerr "github.com/ajitpratap0/GoSQLX/pkg/errors"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+)
+
+type role uint8
+
+const (
+	comment role = iota
+	name
+	query
+	text
+)
+
+type span struct{ start, end int }
+type part struct {
+	span
+	role role
+	expr bool // can be reinterpreted if the surrounding SQL fails to parse
+}
+
+// Template keeps all source offsets in bytes. Only the stand-ins change during
+// resolution, never the input from which they are restored.
+type Template struct {
+	src, marker string
+	parts       []part
+	blocks      []span
+	masks       []mask
+	sql         string
+}
+
+type scanner struct {
+	*Template
+	stack   []frame
+	atStart bool
+}
+
+type frame struct {
+	tag             string
+	index, branch   int
+	opaque, atStart bool
+}
+
+var (
+	loopCondition = regexp.MustCompile(`\bloop\s*\.`)
+	loopEdge      = regexp.MustCompile(`\bloop\s*\.\s*(first|last)\b`)
+	endRaw        = regexp.MustCompile(`\{%[-+]?\s*endraw\s*[-+]?%\}`)
+)
+
+// Parse scans SQL and Jinja together. In particular, a quote inside a Jinja
+// expression cannot close the enclosing SQL literal (or vice versa).
+func Parse(src string) (*Template, error) {
+	t := &Template{src: src, sql: src}
+	if !strings.Contains(src, "{") {
+		return t, nil
+	}
+	scan := scanner{Template: t, atStart: true}
+	var quote string
+	bom := len(src) - len(strings.TrimPrefix(src, "\ufeff"))
+	i := bom
+	for i < len(src) {
+		if opener(src[i:]) {
+			end, body := construct(src, i)
+			if end < 0 {
+				loc := models.Location{Line: 1 + strings.Count(src[:i], "\n"), Column: i - bom - strings.LastIndexByte(src[bom:i], '\n')}
+				return nil, sqlerr.NewError(sqlerr.ErrCodeInvalidSyntax, "unterminated Jinja "+src[i:i+2], loc).WithContext(src, 2)
+			}
+			p := part{span: span{i, end}}
+			switch {
+			case quote != "":
+				p.role = text
+			case src[i+1] == '{' && !loopEdge.MatchString(body):
+				p.expr = true
+				p.start -= len(suffixWord(src[max(bom, t.lastEnd()):p.start]))
+				p.end += len(prefixWord(src[p.end:]))
+				if n := len(t.parts); n > 0 && t.parts[n-1].expr && t.parts[n-1].end == p.start {
+					p.start = t.parts[n-1].start
+					t.parts = t.parts[:n-1]
+				}
+				if !scan.atStart || p.start < i || p.end > end {
+					p.role = name
+					scan.atStart = false
+				}
+			case src[i+1] == '%':
+				scan.tag(&p, body)
+			}
+			t.parts = append(t.parts, p)
+			i = p.end
+			continue
+		}
+		if quote != "" {
+			switch {
+			case strings.HasPrefix(src[i:], quote):
+				i += len(quote)
+				if len(quote) == 1 && strings.HasPrefix(src[i:], quote) {
+					i++
+				} else {
+					quote = ""
+				}
+			case len(quote) == 1 && src[i] == '\\' && i+1 < len(src) && (src[i+1] == quote[0] || src[i+1] == '\\'):
+				i += 2
+			default:
+				i++
+			}
+			continue
+		}
+		if n := len(scan.stack); n > 0 && (scan.stack[n-1].opaque || scan.stack[n-1].branch >= 0) {
+			// An opaque region can contain arbitrary text, even unbalanced SQL quotes.
+			i++
+			continue
+		}
+		if end := skipComment(src, i); end > i {
+			i = end
+			continue
+		}
+		if !space(src[i]) {
+			scan.atStart = src[i] == ';'
+			if quote = delimiter(src, i); quote != "" {
+				i += len(quote)
+				continue
+			}
+		}
+		i++
+	}
+	if len(t.parts) > 0 {
+		folded := fold(src)
+		t.marker = "zj"
+		for n := 0; strings.Contains(folded, t.marker); n++ {
+			t.marker = "z" + strconv.Itoa(n) + "j"
+		}
+		t.build()
+	}
+	return t, nil
+}
+
+// tag folds a region only after finding its matching end. Keeping the
+// ordinary if/for spans in closing order gives Resolve the innermost first.
+func (s *scanner) tag(p *part, body string) {
+	tag := tagName(body)
+	switch tag {
+	case "raw":
+		if match := endRaw.FindStringIndex(s.src[p.end:]); match != nil {
+			p.end += match[1]
+		}
+		return
+	case "macro", "call", "filter", "test", "materialization", "set", "if", "for":
+		if tag == "set" && strings.Contains(body, "=") {
+			return
+		}
+		s.stack = append(s.stack, frame{
+			tag: tag, index: len(s.parts), branch: -1, atStart: s.atStart,
+			opaque: tag != "for" && (tag != "if" || loopCondition.MatchString(body)),
+		})
+		return
+	}
+	if len(s.stack) == 0 {
+		return
+	}
+	top := &s.stack[len(s.stack)-1]
+	if (tag == "else" || tag == "elif") && (top.tag == "if" || top.tag == "for") && !top.opaque && top.branch < 0 {
+		top.branch = len(s.parts)
+		top.atStart = s.atStart
+	}
+	if tag != "end"+top.tag {
+		return
+	}
+	s.stack = s.stack[:len(s.stack)-1]
+	first := top.index
+	if !top.opaque {
+		s.blocks = append(s.blocks, span{s.parts[first].start, p.end})
+		if top.branch < 0 {
+			return
+		}
+		first = top.branch
+	}
+	s.atStart = top.atStart
+	p.start = s.parts[first].start
+	s.parts = s.parts[:first]
+}
+
+func (t *Template) lastEnd() int {
+	if len(t.parts) == 0 {
+		return 0
+	}
+	return t.parts[len(t.parts)-1].end
+}
+
+func tagName(body string) string {
+	body = strings.Trim(body, "-+ \t\r\n")
+	i := 0
+	for i < len(body) && nameByte(body[i]) {
+		i++
+	}
+	return body[:i]
+}
+
+func opener(s string) bool {
+	return len(s) >= 2 && s[0] == '{' && (s[1] == '{' || s[1] == '%' || s[1] == '#')
+}
+
+// construct returns the end offset and the unquoted code used to recognize
+// block tags and loop references. Dictionary braces can abut the closing }}.
+func construct(s string, start int) (int, string) {
+	close := s[start+1]
+	if close == '#' {
+		if n := strings.Index(s[start+2:], "#}"); n >= 0 {
+			return start + n + 4, ""
+		}
+		return -1, ""
+	}
+	if close == '{' {
+		close = '}'
+	}
+	var code strings.Builder
+	depth := 0
+	for i := start + 2; i+1 < len(s); i++ {
+		c := s[i]
+		if c == close && s[i+1] == '}' && depth == 0 {
+			return i + 2, code.String()
+		}
+		switch c {
+		case '\'', '"':
+			code.WriteByte(' ')
+			for i++; i < len(s); i++ {
+				if s[i] == '\\' {
+					i++
+					continue
+				}
+				if s[i] == c {
+					break
+				}
+			}
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+		default:
+			code.WriteByte(c)
+		}
+	}
+	return -1, ""
+}
+
+func nameByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '$' || b >= 128
+}
+func space(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
+}
+
+func delimiter(s string, i int) string {
+	switch s[i] {
+	case '\'', '"', '`':
+		return s[i : i+1]
+	case '$':
+		if i > 0 && nameByte(s[i-1]) {
+			return ""
+		}
+		for j := i + 1; j < len(s); j++ {
+			if s[j] == '$' {
+				return s[i : j+1]
+			}
+			if !nameByte(s[j]) || j == i+1 && s[j] >= '0' && s[j] <= '9' {
+				break
+			}
+		}
+	}
+	return ""
+}
+
+func skipComment(s string, i int) int {
+	if strings.HasPrefix(s[i:], "--") {
+		if n := strings.IndexByte(s[i:], '\n'); n >= 0 {
+			return i + n
+		}
+		return len(s)
+	}
+	if strings.HasPrefix(s[i:], "/*") {
+		depth := 1
+		for j := i + 2; j < len(s)-1; j++ {
+			switch s[j : j+2] {
+			case "/*":
+				depth++
+				j++
+			case "*/":
+				depth--
+				if depth == 0 {
+					return j + 2
+				}
+				j++
+			}
+		}
+		return len(s)
+	}
+	return i
+}

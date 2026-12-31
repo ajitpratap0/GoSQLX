@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -320,7 +321,27 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
 	}
 	cfg.dialect = string(d)
+	if !cfg.jinja {
+		return parseSQL(ctx, sql, cfg, nil)
+	}
+	t, err := jinja.Parse(sql)
+	if err != nil {
+		return nil, newWrap(ErrSyntax, err)
+	}
+	var tree *ast.AST
+	err = t.Resolve(func(masked string) error {
+		var parseErr error
+		tree, parseErr = parseSQL(ctx, masked, cfg, t)
+		if parseErr != nil && tree != nil {
+			ast.ReleaseAST(tree)
+			tree = nil
+		}
+		return parseErr
+	})
+	return tree, err
+}
 
+func parseSQL(ctx context.Context, sql string, cfg parseOptions, t *jinja.Template) (*ast.AST, error) {
 	// PutTokenizer restores the default dialect, so a dialect configured here
 	// never leaks to a later pool user.
 	tkz := tokenizer.GetTokenizer()
@@ -337,6 +358,9 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return nil, newWrap(ErrTokenize, tokErr)
 	}
 
+	if t != nil {
+		tkz.Comments = t.RestoreTokens(tokens, tkz.Comments)
+	}
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 	if cfg.strict {

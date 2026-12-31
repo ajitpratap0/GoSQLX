@@ -1919,7 +1919,11 @@ func onConflictSQL(oc *ast.OnConflict, f *nodeFormatter) string {
 	sb.WriteString(f.kw(" ON CONFLICT"))
 	if len(oc.Target) > 0 {
 		sb.WriteString(" (")
-		sb.WriteString(ast.ColumnRefListSQL(oc.Target))
+		if f.opts.KeywordCase == ast.KeywordLower {
+			writeLowerConflictTargets(&sb, oc.Target, f)
+		} else {
+			sb.WriteString(ast.ColumnRefListSQL(oc.Target))
+		}
 		sb.WriteString(")")
 	}
 	if oc.TargetWhere != nil {
@@ -1945,6 +1949,20 @@ func onConflictSQL(oc *ast.OnConflict, f *nodeFormatter) string {
 		}
 	}
 	return sb.String()
+}
+
+func writeLowerConflictTargets(sb *strings.Builder, targets []ast.Expression, f *nodeFormatter) {
+	for i, target := range targets {
+		if i != 0 {
+			sb.WriteString(", ")
+		}
+		if term, ok := target.(*ast.ConflictIndexTerm); ok {
+			sb.WriteString(f.exprSQL(term.Expr))
+			sb.WriteString(f.kw(" " + term.Direction()))
+		} else {
+			sb.WriteString(ast.ColumnRefSQL(target))
+		}
+	}
 }
 
 // tableFuncSQL renders the function call of a table reference, with the Oracle

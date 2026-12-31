@@ -483,6 +483,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Zone)
 			}
 
+		case *ConflictIndexTerm:
+			workQueue = append(workQueue, e.Expr)
+
 		case *CollateExpression:
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)

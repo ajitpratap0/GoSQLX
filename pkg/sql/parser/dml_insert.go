@@ -903,6 +903,9 @@ func (p *Parser) parseOnConflictClause() (*ast.OnConflict, error) {
 				}
 				target = expr
 			}
+			if (p.isType(models.TokenTypeAsc) || p.isType(models.TokenTypeDesc)) && p.IsSQLite() {
+				target = p.sqliteConflictDirection(target)
+			}
 			targets = append(targets, target)
 
 			if !p.isType(models.TokenTypeComma) {

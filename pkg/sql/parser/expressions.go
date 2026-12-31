@@ -454,6 +454,10 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		}
 	}
 
+	if t := p.currentToken.Token.Type; (t == models.TokenTypeCollate || t == models.TokenTypeArrow || t == models.TokenTypeLongArrow || t == models.TokenTypeStringConcat) && p.IsSQLite() {
+		return p.sqliteJSONTail(left)
+	}
+
 	// PostgreSQL JSON operators share the lower "any other operator"
 	// precedence handled by parseBitwiseExpression. Other dialects keep
 	// their existing JSON precedence.

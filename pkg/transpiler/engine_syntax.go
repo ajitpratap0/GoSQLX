@@ -1072,3 +1072,10 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+func sqliteConflictSyntax(n ast.Node) string {
+	if term, ok := n.(*ast.ConflictIndexTerm); ok {
+		return "SQLite ON CONFLICT target " + term.Direction()
+	}
+	return ""
+}

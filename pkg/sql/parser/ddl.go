@@ -393,6 +393,11 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 // table constraints and MariaDB PERIOD FOR clauses of CREATE TABLE.
 func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error {
 	p.advance() // Consume (
+	if p.isType(models.TokenTypeRParen) && p.IsPostgreSQL() {
+		stmt.EmptyColumns = true
+		p.advance()
+		return nil
+	}
 	columns := p.columnDefsCap()
 
 	// Parse column definitions and constraints
@@ -430,7 +435,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
 			var err error
-			if stmt.OfType != "" && p.IsPostgreSQL() {
+			if (stmt.OfType != "" || stmt.PartitionOf != "") && p.IsPostgreSQL() {
 				err = p.postgresTypedColumn(&colDef)
 			} else {
 				err = p.parseColumnOrAttribute(&colDef, stmt.OfType != "")

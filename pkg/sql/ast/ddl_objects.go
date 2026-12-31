@@ -74,6 +74,8 @@ const (
 	TableOptionString
 	// TableOptionNumber is an unsigned decimal number.
 	TableOptionNumber
+	// TableOptionNumeric is a PostgreSQL signed or fractional number.
+	TableOptionNumeric
 )
 
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
@@ -120,6 +122,8 @@ type CreateTableExtras struct {
 	// AsTableKeyword marks PostgreSQL CREATE TABLE t AS TABLE source, whose
 	// source is AsTable and is written after AS TABLE.
 	AsTableKeyword bool
+	// EmptyColumns records an explicit empty list in CREATE TABLE t ().
+	EmptyColumns bool
 	// SourceQuote records the delimiters of the source table name (Like,
 	// Clone.Source, PartitionOf or AsTable, whichever is set) when they
 	// must be kept (see NameQuote).
@@ -395,7 +399,7 @@ func isKeywordWords(s string) bool {
 // take their columns from elsewhere (OF, LIKE, CLONE, PARTITION OF, AS table,
 // AS query) and declares none.
 func (c *CreateTableStatement) HasColumnList() bool {
-	if len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
+	if c.EmptyColumns || len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
 		return true
 	}
 	return c.OfType == "" && c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil

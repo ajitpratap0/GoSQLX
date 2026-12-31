@@ -54,3 +54,17 @@ func TestCoveragePostgreSQLIntervalAndCollationRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestCoveragePostgreSQLTableRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		"CREATE TABLE t ()": "empty column list",
+		"CREATE TABLE p PARTITION OF t (a DEFAULT 1) DEFAULT":               "PARTITION OF with column or constraint overrides",
+		"CREATE TABLE t (a text STORAGE EXTERNAL)":                          "column STORAGE EXTERNAL",
+		"CREATE TABLE t (i int) WITH (autovacuum_vacuum_scale_factor = -1)": "storage parameter autovacuum_vacuum_scale_factor",
+	} {
+		_, err := Transpile(sql, dPostgres, dMySQL)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want refusal naming %s", sql, err, want)
+		}
+	}
+}

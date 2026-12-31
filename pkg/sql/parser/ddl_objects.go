@@ -662,12 +662,17 @@ func (p *Parser) parseOptionValue(opt *ast.TableOption) error {
 		return nil
 	case p.isType(models.TokenTypeNumber):
 		if _, ok := p.isPlainIntToken(); !ok {
+			if p.IsPostgreSQL() {
+				return p.postgresOptionNumber(opt)
+			}
 			return p.expectedError("option value")
 		}
 		opt.ValueKind = ast.TableOptionNumber
 		opt.Value = p.currentToken.Token.Value
 		p.advance()
 		return nil
+	case (p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus)) && p.IsPostgreSQL():
+		return p.postgresOptionNumber(opt)
 	case p.isIdentifier() || p.isWordToken():
 		opt.Value = p.currentToken.Token.Value
 		p.advance()
@@ -1202,6 +1207,11 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 		stmt.SourceQuote = q
 		if p.hasLostDelimiter != noted {
 			stmt.SetSourceDots(p.recoverNameDots(from))
+		}
+		if p.isType(models.TokenTypeLParen) && p.IsPostgreSQL() {
+			if err := p.parseCreateTableElements(stmt); err != nil {
+				return true, err
+			}
 		}
 		bound, err := p.parsePartitionBound()
 		if err != nil {

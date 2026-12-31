@@ -1097,6 +1097,24 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.Alias != "" && ast.TableRefJoinGroup(s) != nil {
 			return "alias on a parenthesized join"
 		}
+	case *ast.CreateTableStatement:
+		if s.EmptyColumns {
+			return "CREATE TABLE with an empty column list"
+		}
+		if s.PartitionOf != "" && (len(s.Columns) != 0 || len(s.Constraints) != 0) {
+			return "PARTITION OF with column or constraint overrides"
+		}
+		for _, o := range s.Options {
+			for _, param := range o.Sub {
+				if param.ValueKind == ast.TableOptionNumeric {
+					return "PostgreSQL storage parameter " + param.Name
+				}
+			}
+		}
+	case *ast.ColumnConstraint:
+		if s.Type == "STORAGE" {
+			return "column STORAGE " + s.Value
+		}
 	case *ast.CollationForExpression:
 		return "COLLATION FOR"
 	case *ast.CastExpression:

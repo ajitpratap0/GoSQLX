@@ -140,9 +140,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		if isShowWord(c.Value) {
 			buf.WriteString(" " + c.Value)
 		}
-	case "COMPRESSION":
+	case "COMPRESSION", "STORAGE":
 		if isShowWord(c.Value) {
-			buf.WriteString("COMPRESSION " + c.Value)
+			buf.WriteString(c.Type + " " + c.Value)
 		}
 	case "COMPRESSED":
 		buf.WriteString(c.Type)

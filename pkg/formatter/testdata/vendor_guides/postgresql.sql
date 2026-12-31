@@ -215,3 +215,11 @@ SELECT collation for ('a')
 SELECT interval '1.234' second(2), '1 day'::interval day to minute
 SELECT COLLATION FOR (a COLLATE "C"), INTERVAL '1 02:03:04.5' DAY TO SECOND(3), CAST(v AS INTERVAL HOUR TO MINUTE) FROM t
 SELECT v::interval second(0), v::interval year to month, CAST(v AS interval minute to second(06)) FROM t
+CREATE TABLE t ()
+CREATE TABLE p PARTITION OF t (a DEFAULT 1, CONSTRAINT c CHECK (a > 0)) FOR VALUES WITH (MODULUS 2, REMAINDER 0)
+CREATE TABLE t (a text STORAGE EXTERNAL COMPRESSION lz4)
+CREATE TABLE t (i int) WITH (autovacuum_vacuum_scale_factor = -1)
+CREATE TABLE p PARTITION OF t (a WITH OPTIONS NOT NULL, CONSTRAINT ck CHECK (a > 0)) FOR VALUES FROM (MINVALUE) TO (50)
+CREATE TABLE p PARTITION OF t (CONSTRAINT ck CHECK (a <> 0)) FOR VALUES IN (1, 2)
+CREATE TABLE p PARTITION OF t (a DEFAULT 5) DEFAULT
+CREATE TABLE t (a text STORAGE MAIN, b text STORAGE PLAIN, c text STORAGE EXTENDED, d text STORAGE DEFAULT) WITH (fillfactor = +90, autovacuum_vacuum_scale_factor = 0.05)

@@ -676,6 +676,8 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		p.advance()
 		return true, nil
 
+	case len(t.Value) == len("STORAGE") && p.IsPostgreSQL() && p.isWord("STORAGE"):
+		return p.postgresColumnStorage(c)
 	case p.IsPostgreSQL() && p.isWord("COMPRESSION"):
 		return p.postgresCompression(c)
 	case p.isUnquotedWord("COMPRESSED") && p.dialectAllows(dialect.MariaDB):

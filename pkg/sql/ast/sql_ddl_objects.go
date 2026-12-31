@@ -189,7 +189,6 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(' ')
 		st.writeKw(buf, "PARTITION OF ")
 		writeQualifiedNameDots(buf, c.PartitionOf, st.nq(c.SourceQuote), c.SourceDots())
-		writePartitionBound(buf, c.PartitionBound, st)
 	case c.AsTable != "":
 		buf.WriteByte(' ')
 		if c.AsTableKeyword {
@@ -261,6 +260,9 @@ func writeBoundValue(buf *bytes.Buffer, e Expression, st DDLStyle) {
 }
 
 func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyle) {
+	if c.PartitionOf != "" {
+		writePartitionBound(buf, c.PartitionBound, st)
+	}
 	if c.ClusterName != nil {
 		st.writeKw(buf, " CLUSTER ")
 		st.writeExpr(buf, c.ClusterName)
@@ -543,6 +545,12 @@ func writeTableOptionValue(buf *bytes.Buffer, o *TableOption) {
 func writeOptionValueKind(buf *bytes.Buffer, v string, kind TableOptionValueKind) {
 	switch kind {
 	case TableOptionString:
+		writeStringLiteral(buf, v)
+	case TableOptionNumeric:
+		if isPostgresOptionNumber(v) {
+			buf.WriteString(v)
+			return
+		}
 		writeStringLiteral(buf, v)
 	case TableOptionNumber:
 		if isDecimalDigits(v) {

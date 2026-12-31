@@ -61,3 +61,29 @@ func TestSourceOpSQLite(t *testing.T) {
 	wantTranspiled(t, "SELECT 'a NOT NULL', x NOT NULL, y IS NOT NULL FROM t", dSQLite, dPostgres, "SELECT 'a NOT NULL', x IS NOT NULL, y IS NOT NULL FROM t")
 	wantRefusal(t, "SELECT x IN f(1) FROM t", dSQLite, dPostgres, "IN table function")
 }
+
+func TestSourceOpLogic(t *testing.T) {
+	wantTranspiled(t, "SELECT * FROM t WHERE !a XOR b IS NULL", dMySQL, dSQLServer, "SELECT * FROM t WHERE ((NOT (a <> 0)) AND NOT (b IS NULL)) OR (NOT (NOT (a <> 0)) AND (b IS NULL))")
+	wantTranspiled(t, "SELECT * FROM t WHERE !TRUE", dMySQL, dOracle, "SELECT * FROM t WHERE NOT (1 <> 0)")
+	if sourceOperatorsNeeded("SELECT a FROM t WHERE x != 0", dMySQL) {
+		t.Error("ordinary inequality enabled an extra walk")
+	}
+	const prefix = "SELECT * FROM t WHERE "
+	for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB} {
+		for _, to := range []keywords.SQLDialect{dPostgres, dBigQuery, dSnowflake, dRedshift, dClickHouse, dSQLite, dOracle, dSQLServer} {
+			want := "(x = 1) <> (y = 2)"
+			num := "(a <> 0) <> (NULL <> 0)"
+			bang := "NOT (0 <> 0)"
+			if to == dOracle || to == dSQLServer {
+				want = "((x = 1) AND NOT (y = 2)) OR (NOT (x = 1) AND (y = 2))"
+				num = "((a <> 0) AND NOT (NULL <> 0)) OR (NOT (a <> 0) AND (NULL <> 0))"
+				bang = "CASE WHEN NOT (0 <> 0) THEN 1 WHEN NOT (NOT (0 <> 0)) THEN 0 END"
+				wantRefusal(t, prefix+"RAND() XOR b", from, to, "XOR")
+			}
+			wantTranspiled(t, prefix+"(x = 1) XOR y = 2", from, to, prefix+want)
+			wantTranspiled(t, prefix+"a XOR NULL", from, to, prefix+num)
+			wantTranspiled(t, prefix+"!a OR !(x = 2)", from, to, prefix+"NOT (a <> 0) OR NOT (x = 2)")
+			wantTranspiled(t, "SELECT !0 FROM t", from, to, "SELECT "+bang+" FROM t")
+		}
+	}
+}

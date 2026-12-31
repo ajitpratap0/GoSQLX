@@ -18,11 +18,25 @@ import (
 func sourceOperatorsNeeded(sql string, from keywords.SQLDialect) bool {
 	switch from {
 	case dMySQL, dMariaDB:
-		return strings.Contains(sql, "<=>")
+		return strings.Contains(sql, "<=>") || operatorWord(sql, "xor") || hasBangNot(sql)
 	case dSQLite:
 		return strings.Contains(sql, "==") || operatorWord(sql, "notnull") || operatorWord(sql, "is") || sqliteInNeeded(sql)
 	}
 	return false
+}
+
+// A comparison written with != needs no extra walk.
+func hasBangNot(sql string) bool {
+	for {
+		i := strings.IndexByte(sql, '!')
+		if i < 0 {
+			return false
+		}
+		if i+1 == len(sql) || sql[i+1] != '=' {
+			return true
+		}
+		sql = sql[i+2:]
+	}
 }
 
 func operatorWord(sql, word string) bool {
@@ -65,6 +79,14 @@ func nullSafeJoins(stmt ast.Statement, needed bool) map[*ast.BinaryExpression]bo
 }
 
 func sourceOperator(e ast.Expression, from, to keywords.SQLDialect, joins map[*ast.BinaryExpression]bool) (ast.Expression, error) {
+	if mysqlFamily(from) && !mysqlFamily(to) {
+		if u, ok := e.(*ast.UnaryExpression); ok && u.Operator == ast.BangNot {
+			return negate(truthOperand(u.Expr)), nil
+		}
+		if b, ok := e.(*ast.BinaryExpression); ok && b.Operator == "XOR" {
+			return logicalXOR(b, to)
+		}
+	}
 	if from == dSQLite {
 		if in, ok := e.(*ast.InExpression); ok {
 			return sqliteIn(in, to)
@@ -196,8 +218,25 @@ func nullSafeComparison(b *ast.BinaryExpression, to keywords.SQLDialect, join bo
 	return b, nil
 }
 
+func repeatableOperand(e ast.Expression) bool {
+	switch x := withoutParens(e).(type) {
+	case *ast.UnaryExpression:
+		if x.Operator == ast.Not {
+			return repeatableOperand(x.Expr)
+		}
+	case *ast.BinaryExpression:
+		if x.Operator == "IS NULL" {
+			return repeatableOperand(x.Left)
+		}
+		if x.Operator == "AND" || x.Operator == "OR" {
+			return repeatableOperand(x.Left) && repeatableOperand(x.Right)
+		}
+	}
+	return repeatable(e)
+}
+
 func repeatOperands(b *ast.BinaryExpression, to keywords.SQLDialect) (ast.Expression, ast.Expression, error) {
-	if !tooLargeToRepeat(b) && repeatable(b.Left) && repeatable(b.Right) {
+	if !tooLargeToRepeat(b) && repeatableOperand(b.Left) && repeatableOperand(b.Right) {
 		l, ok := cloneExpression(b.Left)
 		r, ok2 := cloneExpression(b.Right)
 		if ok && ok2 {
@@ -313,4 +352,35 @@ func sqliteIn(in *ast.InExpression, to keywords.SQLDialect) (ast.Expression, err
 	in.List, in.Bare = nil, false
 	in.Subquery = &ast.SelectStatement{Columns: []ast.Expression{&ast.Identifier{Name: "*"}}, From: []ast.TableReference{table}}
 	return in, nil
+}
+
+// MySQL and MariaDB treat zero as false and other numbers as true.
+// Comparing with zero preserves unknown for both ! and XOR.
+// https://dev.mysql.com/doc/refman/8.4/en/logical-operators.html
+// https://mariadb.com/kb/en/xor/
+// https://mariadb.com/kb/en/not/
+func truthOperand(e ast.Expression) ast.Expression {
+	e = withoutParens(e)
+	if isCondition(e) {
+		return e
+	}
+	return opExpr(booleanNumber(e), "<>", intLiteral("0"))
+}
+
+// Oracle and SQL Server predicates cannot be compared directly. Both
+// occurrences of each operand must have the same value.
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Conditions.html
+// https://learn.microsoft.com/en-us/sql/t-sql/language-elements/comparison-operators-transact-sql
+func logicalXOR(b *ast.BinaryExpression, to keywords.SQLDialect) (ast.Expression, error) {
+	l, r := truthOperand(b.Left), truthOperand(b.Right)
+	if to != dSQLServer && to != dOracle {
+		return opExpr(paren(l), "<>", paren(r)), nil
+	}
+	a, c, err := repeatOperands(b, to)
+	if err != nil {
+		return nil, err
+	}
+	left := opExpr(paren(l), "AND", negate(r))
+	right := opExpr(negate(truthOperand(a)), "AND", paren(truthOperand(c)))
+	return opExpr(paren(left), "OR", paren(right)), nil
 }

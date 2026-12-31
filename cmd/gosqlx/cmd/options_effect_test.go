@@ -267,3 +267,11 @@ func TestCLI_OutputFile(t *testing.T) {
 		}
 	}
 }
+
+// An issue without a title is headed by its description, not by nothing.
+func TestCLI_AnalyzeIssueHead(t *testing.T) {
+	out := mustRunCLI(t, "analyze", "DELETE FROM users")
+	if !strings.Contains(out, "[CRITICAL] DELETE without WHERE") {
+		t.Errorf("no description after the severity:\n%s", out)
+	}
+}

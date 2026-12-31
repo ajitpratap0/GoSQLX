@@ -64,6 +64,16 @@ func (p *Parser) peekValueIs(offset int, upper string) bool {
 	return equalsUpper(p.peekAt(offset).Token.Value, upper)
 }
 
+// otherOperatorsEqual reports whether ||, the bitwise operators and all other
+// operators share one left-associative precedence below + and -. Redshift
+// derives from PostgreSQL and lists the bitwise operators in one group:
+// https://www.postgresql.org/docs/17/sql-syntax-lexical.html#SQL-PRECEDENCE
+// https://docs.aws.amazon.com/redshift/latest/dg/r_compound_expressions.html
+func (p *Parser) otherOperatorsEqual() bool {
+	d := p.DialectTyped()
+	return d == dialect.PostgreSQL || d == dialect.Redshift
+}
+
 // bitwiseOperator reports the bitwise or "other" binary operator that starts
 // at the current token: its text, its precedence (1 loosest) and how many
 // tokens it spans. n is 0 when the current token starts no such operator.
@@ -75,7 +85,7 @@ func (p *Parser) peekValueIs(offset int, upper string) bool {
 // reported here for that dialect.
 func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 	pipePrec, shiftPrec := 1, 3
-	if p.IsPostgreSQL() {
+	if p.otherOperatorsEqual() {
 		// PostgreSQL gives these operators the same left-associative
 		// "any other operator" precedence, below arithmetic and power.
 		if p.isJSONOperator() || p.isType(models.TokenTypeStringConcat) {

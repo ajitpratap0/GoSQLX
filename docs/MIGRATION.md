@@ -4,7 +4,7 @@
 
 > Release note for maintainers: this section covers the `changelog.d/` fragments present when it was written. Add any `breaking-changes` or `behavior-changes` fragment merged later before v1.21.0 is tagged, then remove this note.
 
-**`Transpile` refuses more statements, and a few CLI and fingerprint behaviors change.** No exported API was removed. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list once v1.21.0 ships.
+**`Transpile` refuses more statements, and some CLI, option and fingerprint behaviors change.** No exported library API was removed; `FormatterOptions` in `cmd/gosqlx/cmd` lost its ignored `AlignColumns` field. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list once v1.21.0 ships.
 
 ### Breaking changes to act on
 
@@ -39,6 +39,16 @@
   - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **Command and formatter options**: options that v1.20.0 accepted and ignored now work or are errors.
+  - `gosqlx format` breaks long lines when `.gosqlx.yml` sets `format.max_line_length`. Files that an earlier `gosqlx config init` wrote hold `80`, so `format --check` can fail on files that passed. Set `0` to keep the old output, or run `gosqlx format -i` once.
+  - In Go, `gosqlx.DefaultFormatOptions().SingleLineLimit` and `ast.ReadableStyle().LineWidth` are `0` instead of `80`. A `SingleLineLimit` you set yourself now wraps lines.
+  - `gosqlx parse` accepts only one of `--ast`, `--tokens` and `--tree`. Run it once for each view.
+  - `gosqlx format -i` with inline SQL is an error.
+  - `gosqlx analyze` with a focus flag, or with an `analyze.*` key set to `false`, leaves the other parts out of the scores and of the JSON and YAML output. Pass `--all` to get every field.
+  - `GOSQLX_CONFIG` is read. A file it names that is missing or invalid is an error.
+- [ ] **MySQL and MariaDB `$$text$$`** is a syntax error, as on the server; it was read as a string. Write `'text'`. JavaScript routine bodies are unchanged.
+- [ ] **`START WITH` / `CONNECT BY`** is written between `WHERE` and `GROUP BY`, the order Oracle requires. Update snapshots.
+- [ ] **Python (`pygosqlx`)**: a call in a process forked after the library was first used raises `GoSQLXError`; it could hang before. Start workers with the `spawn` method.
 - [ ] **Automatic lint fixes**: `gosqlx lint --auto-fix` now also aligns columns (L006) and moves commas (L008), and with `--profile full` it rewrites `OR` chains as `IN` (L021). To keep one of them as it was, set `enabled: false` for the rule.
 - [ ] **Lint settings**: `gosqlx lint`, `gosqlx action` and the editors now apply `rules`, `ignore` and `default_severity` from `.gosqlx.yml`, which v1.20.0 ignored with a warning. Check that these settings say what you want.
   - A parameter value the rule cannot use, such as `max_length: wide`, is an error.

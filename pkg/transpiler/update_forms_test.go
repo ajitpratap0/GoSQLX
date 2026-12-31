@@ -21,3 +21,35 @@ func TestUpdateFormsRows(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateFormsAntiJoin(t *testing.T) {
+	const join = " LEFT JOIN u ON t.i = u.i AND u.active = 1"
+	const filter = " WHERE (t.z = 1 OR t.z = 2) AND u.i IS NULL"
+	const want = " WHERE NOT EXISTS (SELECT 1 FROM u WHERE t.i = u.i AND u.active = 1) AND (t.z = 1 OR t.z = 2)"
+	for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB, dSQLServer} {
+		update := "UPDATE t" + join + " SET t.x = t.y"
+		if from == dSQLServer {
+			update = "UPDATE t SET t.x = t.y FROM t" + join
+		}
+		for _, to := range []keywords.SQLDialect{dPostgres, dSQLite, dSnowflake, dOracle, dRedshift, dBigQuery, dClickHouse} {
+			wantTranspiled(t, update+filter, from, to, "UPDATE t SET x = t.y"+want)
+			wantTranspiled(t, "DELETE t FROM t"+join+filter, from, to, "DELETE FROM t"+want)
+			wantRefusal(t, update+" WHERE u.z IS NULL", from, to, "LEFT JOIN")
+		}
+	}
+	wantTranspiled(t, "DELETE a FROM t a LEFT JOIN u b ON b.i = a.i WHERE b.i IS NULL", dSQLServer, dClickHouse, "DELETE FROM t WHERE NOT EXISTS (SELECT 1 FROM u b WHERE b.i = t.i)")
+	for _, sql := range []string{
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i WHERE u.i IS NULL OR t.z = 0",
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i OR u.x = 1 WHERE u.i IS NULL",
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i WHERE u.i IS NOT NULL",
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i WHERE u.i IS NULL AND u.x = 1",
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i WHERE u.i IS NULL AND x = 1",
+		"DELETE t FROM t LEFT JOIN u ON i = u.i WHERE u.i IS NULL",
+		"DELETE t FROM t LEFT JOIN u ON t.i = u.i LEFT JOIN v ON t.i = v.i WHERE u.i IS NULL",
+		"UPDATE t LEFT JOIN u ON t.i = u.i SET t.x = u.x WHERE u.i IS NULL",
+		"UPDATE t LEFT JOIN u ON t.i = u.i SET t.x = y WHERE u.i IS NULL",
+	} {
+		wantRefusal(t, sql, dMySQL, dPostgres, "LEFT JOIN")
+	}
+	wantRefusal(t, "DELETE a FROM t a LEFT JOIN u t ON a.i = t.i WHERE t.i IS NULL", dMySQL, dClickHouse, "LEFT JOIN")
+}

@@ -300,6 +300,10 @@ func (d *change) joined() *ast.MergeStatement {
 	d.others = refs
 	at := d.resolveTarget()
 	d.hasOthers = len(d.others) > 0
+	if len(x.Joins) == 1 && (at == 0 && base == 1 || base == 0 && mysqlFamily(d.from)) && d.antiJoin() {
+		d.assignments()
+		return nil
+	}
 	d.assignments()
 	if !d.hasOthers && len(x.Joins) == 0 {
 		return nil

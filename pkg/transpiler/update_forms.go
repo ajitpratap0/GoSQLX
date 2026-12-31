@@ -57,3 +57,132 @@ func splitUpdateRows(s *ast.UpdateStatement, from, to keywords.SQLDialect, index
 		s.Assignments = sets
 	}
 }
+
+// A LEFT JOIN extends unmatched rows with NULLs. An equality required
+// by ON cannot match a NULL operand, so testing that operand for NULL
+// selects exactly the rows for which the correlated query is empty.
+// https://dev.mysql.com/doc/refman/8.4/en/join.html
+// https://mariadb.com/kb/en/join-syntax/
+// https://learn.microsoft.com/en-us/sql/relational-databases/performance/joins
+// https://www.postgresql.org/docs/current/functions-subquery.html#FUNCTIONS-SUBQUERY-EXISTS
+func (d *change) antiJoin() bool {
+	if !(mysqlFamily(d.from) || d.from == dSQLServer) || mysqlFamily(d.to) || d.to == dSQLServer || len(d.others) != 1 || d.where == nil {
+		return false
+	}
+	j := &d.x.Joins[0]
+	if j.Type != "LEFT" || j.Condition == nil || j.Hint != "" || j.Strictness != "" || j.CloseParens != 0 || j.Right.Name == "" || j.Right.TableFunc != nil || len(j.Right.TableHints) > 0 {
+		return false
+	}
+	if len(d.returning)+len(d.x.Output)+len(d.x.OrderBy) != 0 {
+		return false
+	}
+	right, _ := dmlName(&j.Right)
+	if matchesDMLTable(&d.target, right) || !qualifiedFor(j.Condition, &d.target, &j.Right) {
+		return false
+	}
+	for _, set := range d.sets {
+		if !qualifiedFor(set.Column, &d.target, nil) || !qualifiedFor(set.Value, &d.target, nil) {
+			return false
+		}
+	}
+	var rest []ast.Expression
+	found := false
+	for _, term := range requiredTerms(d.where, nil) {
+		if !found && antiNullTest(term, j) {
+			found = true
+			continue
+		}
+		if !qualifiedFor(term, &d.target, nil) {
+			return false
+		}
+		rest = append(rest, term)
+	}
+	if !found {
+		return false
+	}
+	if d.to == dClickHouse && d.target.Alias != "" && !d.unaliasAntiJoin(j) {
+		return false
+	}
+	query := &ast.SelectStatement{Columns: []ast.Expression{intLiteral("1")}, From: d.others, Where: j.Condition}
+	missing := &ast.UnaryExpression{Operator: ast.Not, Expr: &ast.ExistsExpression{Subquery: query}}
+	d.where = whereWithJoins([]ast.Expression{missing}, joinAnd(rest))
+	d.x.Joins, d.others, d.hasOthers = nil, nil, false
+	return true
+}
+
+// Only top-level conjunctions require each operand to hold. Preserve
+// parentheses around a disjunction when rebuilding the outer WHERE.
+func requiredTerms(e ast.Expression, terms []ast.Expression) []ast.Expression {
+	if b, ok := withoutParens(e).(*ast.BinaryExpression); ok && !b.Not && b.Operator == "AND" {
+		return requiredTerms(b.Right, requiredTerms(b.Left, terms))
+	}
+	return append(terms, e)
+}
+
+func antiNullTest(term ast.Expression, j *ast.JoinClause) bool {
+	test, ok := withoutParens(term).(*ast.BinaryExpression)
+	if !ok || test.Operator != "IS NULL" || test.Not {
+		return false
+	}
+	id, ok := withoutParens(test.Left).(*ast.Identifier)
+	if !ok || !matchesDMLTable(&j.Right, id.Table) {
+		return false
+	}
+	for _, part := range requiredTerms(j.Condition, nil) {
+		b, ok := withoutParens(part).(*ast.BinaryExpression)
+		if !ok || b.Operator != "=" || b.Not || b.CustomOp != nil {
+			continue
+		}
+		for _, side := range []ast.Expression{b.Left, b.Right} {
+			if key, ok := withoutParens(side).(*ast.Identifier); ok && matchesDMLTable(&j.Right, key.Table) && key.Name == id.Name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Moving ON into a subquery must not change the binding of any name.
+func qualifiedFor(e ast.Expression, target, other *ast.TableReference) bool {
+	valid := true
+	ast.Inspect(e, func(n ast.Node) bool {
+		if !valid {
+			return false
+		}
+		switch x := n.(type) {
+		case *ast.SelectStatement:
+			valid = false
+		case *ast.Identifier:
+			valid = x.Table != "" && (matchesDMLTable(target, x.Table) || other != nil && matchesDMLTable(other, x.Table))
+		}
+		return valid
+	})
+	return valid
+}
+
+// ClickHouse writes name the target directly. Dropping its alias must
+// not let the inner table capture the outer name.
+// https://clickhouse.com/docs/sql-reference/statements/update
+// https://clickhouse.com/docs/sql-reference/statements/delete
+func (d *change) unaliasAntiJoin(j *ast.JoinClause) bool {
+	table := d.target
+	table.Alias, table.AliasQuote = "", 0
+	name, q := dmlName(&table)
+	if matchesDMLTable(&j.Right, name) {
+		return false
+	}
+	rename := func(n ast.Node) bool {
+		if id, ok := n.(*ast.Identifier); ok && matchesDMLTable(&d.target, id.Table) {
+			dmlQualifier(id, name, q)
+		}
+		return true
+	}
+	ast.Inspect(j.Condition, rename)
+	ast.Inspect(d.where, rename)
+	for _, set := range d.sets {
+		ast.Inspect(set.Column, rename)
+		ast.Inspect(set.Value, rename)
+	}
+	d.target = table
+	return true
+}

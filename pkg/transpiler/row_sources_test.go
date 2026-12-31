@@ -4,6 +4,7 @@
 package transpiler
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -72,4 +73,25 @@ func TestPrewhere(t *testing.T) {
 	wantTranspiled(t, "SELECT * FROM (SELECT a FROM t PREWHERE b > 0) x", dClickHouse, dPostgres, "SELECT * FROM (SELECT a FROM t WHERE b > 0) x")
 	wantTranspiled(t, "SELECT a AS x FROM t PREWHERE x > 0", dClickHouse, dPostgres, "SELECT a AS x FROM t WHERE a > 0")
 	wantTranspiled(t, sql, dClickHouse, dClickHouse, sql)
+}
+
+func TestRowFormScreen(t *testing.T) {
+	for _, tc := range []struct {
+		from, to keywords.SQLDialect
+		sql      string
+	}{
+		{dPostgres, dSQLite, "SELECT g FROM GeNeRaTe_SeRiEs(1, 2) g"},
+		{dSnowflake, dOracle, "SELECT ROW_NUMBER() OVER (ORDER BY NULL) FROM TABLE(generator(rowcount => 2))"},
+		{dClickHouse, dSQLServer, "SELECT number FROM numbers(4) PREWHERE number > 0 LIMIT 1 BY number"},
+		{dMariaDB, dPostgres, "SELECT LASTVAL(s), PREVIOUS VALUE FOR t"},
+		{dSQLServer, dOracle, "SELECT NEXT VALUE FOR s"},
+		{dOracle, dMySQL, "SELECT ROWNUM FROM a, b WHERE a.id=b.id( + )"},
+	} {
+		checkPrefilterEquivalent(t, tc.sql, tc.from, tc.to)
+	}
+	_, err := Transpile("SELECT SEQ4(), SEQ8() FROM TABLE(GENERATOR(ROWCOUNT => 10))", dSnowflake, dPostgres)
+	var many *UnsupportedConstructsError
+	if !errors.As(err, &many) || len(many.Errors) != 2 || many.Errors[0].Construct != "SEQ4()" || many.Errors[1].Construct != "SEQ8()" {
+		t.Fatalf("expected both sequence calls, got %v", err)
+	}
 }

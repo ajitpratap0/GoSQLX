@@ -13,8 +13,50 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
-func rowSourcesNeeded(words wordSet, from keywords.SQLDialect) bool {
-	return (from == dPostgres || from == dSnowflake) && words.has(wordGenerate) || from == dClickHouse && words.has(wordNumbers)
+// Check only the source dialect's own spellings, once for the whole script.
+// Sequence calls reuse the existing word mask. The other forms need no bits.
+type rowFormScreen struct {
+	generators, sequences, limitBy, prewhere, outerJoins, rownum bool
+}
+
+func screenRowForms(sql string, words wordSet, from, to keywords.SQLDialect, prefilter bool) rowFormScreen {
+	var r rowFormScreen
+	if from == to {
+		return r
+	}
+	switch from {
+	case dPostgres, dSnowflake:
+		r.generators = !prefilter || strings.IndexByte(sql, '(') >= 0 && (containsFold(sql, "generat") ||
+			from == dSnowflake && (containsFold(sql, "seq4") || containsFold(sql, "seq8")))
+		r.sequences = words.has(wordNextSet | wordCurrval)
+	case dOracle:
+		r.outerJoins = !prefilter || hasOuterMarker(sql)
+		r.rownum = !prefilter || containsFold(sql, "rownum")
+		r.sequences = words.has(wordNextSet | wordCurrval)
+	case dSQLServer, dMariaDB:
+		r.sequences = !prefilter || from == dMariaDB && words.has(wordNextSet) ||
+			(containsFold(sql, "next") || from == dMariaDB && containsFold(sql, "previous")) && containsFold(sql, "value")
+	case dClickHouse:
+		r.generators = !prefilter || containsFold(sql, "numbers")
+		r.limitBy = !prefilter || hasLimitBy(sql)
+		r.prewhere = !prefilter || containsFold(sql, "prewhere")
+	}
+	return r
+}
+
+func (r rowFormScreen) rewrite(stmt ast.Statement, sql string, from, to keywords.SQLDialect, index int, refused *refusals) {
+	if r.outerJoins {
+		translateOracleJoins(stmt, to, index, refused)
+	}
+	if r.sequences {
+		translateSequences(stmt, sql, from, to, index, refused)
+	}
+	if r.generators {
+		translateRowSources(stmt, from, to, index, refused)
+	}
+	if r.limitBy {
+		translateLimitBy(stmt, to, index, refused)
+	}
 }
 
 func builtin(e ast.Expression, name string) bool {
@@ -29,6 +71,11 @@ func translateRowSources(stmt ast.Statement, from, to keywords.SQLDialect, index
 			rewrite := func(r *ast.TableReference) {
 				construct, hint := rewriteGenerator(s, r, from, to)
 				if hint != "" {
+					// Direct SEQ calls are reported separately at each call site.
+					if construct == "SEQ4()" || construct == "SEQ8()" {
+						*r = ast.TableReference{Name: "generated", Alias: r.Alias}
+						return
+					}
 					refused.add(index, &UnsupportedConstructError{Construct: construct, Target: to, Pos: s.Pos, Hint: hint})
 				}
 			}
@@ -44,6 +91,9 @@ func translateRowSources(stmt ast.Statement, from, to keywords.SQLDialect, index
 		case *ast.TableReference:
 			return s.TableFunc == nil
 		case *ast.FunctionCall:
+			if from == dSnowflake && (builtin(s, "SEQ4") || builtin(s, "SEQ8")) {
+				refused.add(index, &UnsupportedConstructError{Construct: strings.ToUpper(s.Name) + "()", Pos: s.Pos, Target: to, Hint: "use ROW_NUMBER for gapless numbering"})
+			}
 			if from == dPostgres && builtin(s, "generate_series") {
 				refused.add(index, &UnsupportedConstructError{Construct: "GENERATE_SERIES() outside FROM", Target: to, Pos: s.Pos, Hint: "move generate_series into FROM"})
 			}
@@ -274,7 +324,7 @@ func generatorProjection(s *ast.SelectStatement) string {
 			}
 			if len(w.OrderBy) == 1 {
 				k := w.OrderBy[0].Expression
-				if !builtin(k, "SEQ4") && !builtin(k, "SEQ8") {
+				if _, constant := k.(*ast.LiteralValue); !constant && !builtin(k, "SEQ4") && !builtin(k, "SEQ8") {
 					return bad
 				}
 			}

@@ -216,17 +216,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	params := newParamStage(sql, from, to, prefilter)
 	// The rewrites into the target's own forms (target_rewrites.go).
 	gaps := findGaps(sql, src, from, to, prefilter)
-	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
-	// is spelled with the word ORDER.
-	limitBy := from == dClickHouse && from != to && words.has(wordLimit) && hasLimitBy(sql)
-	orderBy := nullOrderingNeeded(from, to) && (words.has(wordOrder) || limitBy)
+	rowForms := screenRowForms(sql, words, from, to, prefilter)
+	// LIMIT BY can introduce an ORDER BY when the source has none.
+	orderBy := nullOrderingNeeded(from, to) && (words.has(wordOrder) || rowForms.limitBy)
 	// Every set operation is spelled with one of these words.
 	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
 	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
-	outerMarkers := from == dOracle && from != to && hasOuterMarker(sql)
 	oracleClocks := from == dOracle && to == dRedshift && (containsFold(sql, "sysdate") || containsFold(sql, "systimestamp"))
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
@@ -281,7 +279,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
-		if from == dOracle && from != to && words.has(wordRownum) {
+		if rowForms.rownum {
 			translateRownum(stmt, to, i, &refused)
 		}
 		if translate {
@@ -335,7 +333,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// aliases ClickHouse reads it with, and before NULL placement re-spells
 		// the sort keys.
 		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
-			if words.has(wordPrewhere) {
+			if rowForms.prewhere {
 				translatePrewhere(stmt)
 			}
 			if err := resolveClickHouseAliases(stmt, to); err != nil {
@@ -343,18 +341,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				continue
 			}
 		}
-		if outerMarkers {
-			translateOracleJoins(stmt, to, i, &refused)
-		}
-		if from != to && sequencesNeeded(words, from, sql) {
-			translateSequences(stmt, sql, from, to, i, &refused)
-		}
-		if from != to && rowSourcesNeeded(words, from) {
-			translateRowSources(stmt, from, to, i, &refused)
-		}
-		if limitBy {
-			translateLimitBy(stmt, to, i, &refused)
-		}
+		rowForms.rewrite(stmt, sql, from, to, i, &refused)
 		if words.has(wordQualify) && lowerQualify(from, to) {
 			translateQualify(stmt, from, to, i, &refused)
 		}

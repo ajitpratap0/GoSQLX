@@ -12,21 +12,6 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
-func sequencesNeeded(words wordSet, from keywords.SQLDialect, sql string) bool {
-	valueFor := func() bool {
-		return words.has(wordValue) && (containsFold(sql, "next") || from == dMariaDB && containsFold(sql, "previous"))
-	}
-	switch from {
-	case dPostgres, dOracle, dSnowflake:
-		return words.has(wordNextSet | wordCurrval)
-	case dSQLServer:
-		return valueFor()
-	case dMariaDB:
-		return words.has(wordNextSet) || valueFor()
-	}
-	return false
-}
-
 type sequenceRef struct {
 	name, construct string
 	quote           ast.NameQuote

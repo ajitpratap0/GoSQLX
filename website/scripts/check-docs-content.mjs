@@ -34,6 +34,13 @@ function realLintFlags() {
     const text = readFileSync(join(repoRoot, 'cmd', 'gosqlx', 'cmd', f), 'utf8');
     const re = f === 'lint.go' ? /lintCmd\.Flags\(\)\.\w+\([^"\n]*"([a-z-]+)"/g : /rootCmd\.PersistentFlags\(\)\.\w+\([^"\n]*"([a-z-]+)"/g;
     for (const m of text.matchAll(re)) flags.add(`--${m[1]}`);
+    // Flags that commands share are registered by helpers in cmd_utils.go.
+    if (f !== 'lint.go') continue;
+    const utils = readFileSync(join(repoRoot, 'cmd', 'gosqlx', 'cmd', 'cmd_utils.go'), 'utf8');
+    for (const [, helper] of text.matchAll(/^\t(add\w+)\(lintCmd\)/gm)) {
+      const body = utils.match(new RegExp(`^func ${helper}\\(cmd \\*cobra\\.Command\\) \\{\\n([\\s\\S]*?)^\\}`, 'm'))?.[1] ?? '';
+      for (const m of body.matchAll(/cmd\.Flags\(\)\.\w+\("([a-z-]+)"/g)) flags.add(`--${m[1]}`);
+    }
   }
   return flags;
 }
@@ -77,7 +84,7 @@ const LINE_RULES = [
       if (!m) return false;
       return [...m[1].matchAll(/(?:^|\s)(--[a-z][a-z-]*)/g)].some((f) => !REAL_LINT_FLAGS.has(f[1]));
     },
-    hint: 'gosqlx lint only has --recursive, --pattern, --auto-fix, --max-length, --fail-on-warn, --security, --dialect and the global --verbose, --output, --format',
+    hint: 'gosqlx lint only has --recursive, --pattern, --auto-fix, --max-length, --fail-on-warn, --security, --dialect, --params and the global --verbose, --output, --format',
     fenced: true,
   },
   {

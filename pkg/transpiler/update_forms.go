@@ -4,8 +4,12 @@
 package transpiler
 
 import (
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // Split rows before checkSetOrder so it sees dependencies within a row
@@ -204,4 +208,97 @@ func translateEmptyInsert(s *ast.InsertStatement, to keywords.SQLDialect, index 
 		}
 	}
 	refused.add(index, &UnsupportedConstructError{Construct: "INSERT INTO t () VALUES ()", Pos: s.Pos, Target: to, Hint: "list the columns and their default values explicitly"})
+}
+
+// SQL Server creates a table from the projected rows. A temporary table
+// has a different lifetime, and ClickHouse needs a storage engine.
+// https://learn.microsoft.com/en-us/sql/t-sql/queries/select-into-clause-transact-sql
+// https://dev.mysql.com/doc/refman/8.4/en/create-table-select.html
+// https://mariadb.com/kb/en/create-table/
+// https://www.sqlite.org/lang_createtable.html#as_select
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/CREATE-TABLE.html
+// https://docs.snowflake.com/en/sql-reference/sql/create-table
+// https://cloud.google.com/bigquery/docs/reference/standard-sql/data-definition-language#create_table_statement
+// https://clickhouse.com/docs/sql-reference/statements/create/table
+func selectIntoTable(stmt ast.Statement, sql string, to keywords.SQLDialect, index int, refused *refusals) ast.Statement {
+	s, plain := stmt.(*ast.SelectStatement)
+	if set, ok := stmt.(*ast.SetOperation); ok {
+		s = firstSelect(set)
+	}
+	if s == nil || s.Extras == nil || s.Extras.Into == nil {
+		return stmt
+	}
+	in := s.Extras.Into
+	if in.Kind != ast.SelectIntoTable {
+		return stmt
+	}
+	table := &ast.CreateTableStatement{Name: in.Table}
+	hint := ""
+	switch {
+	case strings.HasPrefix(in.Table, "#"):
+		hint = "create a temporary table explicitly in the target session"
+	case !plain:
+		hint = "create the table separately and insert the result of the set operation"
+	case len(s.From) == 0:
+		hint = "write a CREATE TABLE statement with an explicit source query"
+	case to == dClickHouse:
+		hint = "choose an engine for the new ClickHouse table"
+	case strings.ContainsAny(sql, "[\"") && !intoName(table, sql, s.Pos):
+		hint = "write the new table name without embedded delimiters"
+	}
+	s.Extras.Into = nil
+	if hint != "" {
+		refused.add(index, &UnsupportedConstructError{Construct: "SELECT ... INTO " + in.Table, Pos: s.Pos, Target: to, Hint: hint})
+		return stmt
+	}
+	table.AsQuery = s
+	return table
+}
+
+// SelectInto stores the name without its delimiters. Recover the parts
+// from the tokens so that [a.b] does not become a table b in schema a.
+func intoName(table *ast.CreateTableStatement, sql string, pos models.Location) bool {
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.SetDialect(dSQLServer)
+	tokens, err := tkz.Tokenize([]byte(sql))
+	if err != nil {
+		return false
+	}
+	for i, tok := range tokens {
+		if before(tok.Start, pos) || tok.Token.Type != models.TokenTypeInto {
+			continue
+		}
+		lines := lineOffsets(sql)
+		var dots ast.NameDots
+		var name string
+		for j := i + 1; j < len(tokens); j += 2 {
+			t := tokens[j]
+			if t.Start.Line < 1 || t.Start.Line > len(lines) {
+				return false
+			}
+			off := lines[t.Start.Line-1] + t.Start.Column - 1
+			if off < 0 || off >= len(sql) {
+				return false
+			}
+			quoted := sql[off] == '[' || sql[off] == '"'
+			table.NameQuote = table.NameQuote.AppendPart(quoted)
+			if quoted {
+				table.NameQuote = table.NameQuote.WithStyle('[')
+			}
+			var ok bool
+			dots, ok = dots.AppendPart(strings.Count(t.Token.Value, "."), quoted)
+			if !ok {
+				return false
+			}
+			name += t.Token.Value
+			if j+1 >= len(tokens) || tokens[j+1].Token.Type != models.TokenTypePeriod {
+				break
+			}
+			name += "."
+		}
+		table.SetNameDots(dots)
+		return name == table.Name
+	}
+	return false
 }

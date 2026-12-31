@@ -362,6 +362,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 			}
 			stmt = translateDML(stmt, from, to, i, &refused)
+			if from == dSQLServer && to != dPostgres && to != dRedshift && to != dGeneric {
+				stmt = selectIntoTable(stmt, sql, to, i, &refused)
+			}
 			tree.Statements[i] = stmt
 			if err := translateQueryForms(stmt, from, to, words, hints); err != nil {
 				refused.add(i, err)

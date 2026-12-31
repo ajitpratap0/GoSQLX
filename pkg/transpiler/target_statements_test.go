@@ -124,7 +124,7 @@ func TestTranspileTargetStatements(t *testing.T) {
 			want: "SELECT * FROM (SELECT TOP 3 a FROM t ORDER BY a) x"},
 		{name: "nested WITH", from: tgPg, to: tgMs, sql: "SELECT * FROM (WITH c AS (SELECT 1 AS a) SELECT a FROM c) x", refusal: "WITH inside a subquery"},
 		{name: "catalog table", from: tgSl, to: tgPg, sql: "SELECT name FROM sqlite_master", refusal: "catalog table sqlite_master"},
-		{name: "SELECT INTO", from: tgMs, to: tgMa, sql: "SELECT a INTO b FROM t", refusal: "SELECT ... INTO table"},
+		{name: "SELECT INTO", from: tgMs, to: tgMa, sql: "SELECT a INTO b FROM t", want: "CREATE TABLE b AS SELECT a FROM t"},
 		{name: "public schema", from: tgPg, to: tgOr, sql: "SELECT a FROM public.t", refusal: "schema public"},
 		{name: "RESET", from: tgPg, to: tgMy, sql: "RESET ALL", refusal: "RESET"},
 		{name: "try and catch", from: tgMs, to: tgPg, sql: "BEGIN TRY SELECT 1 END TRY BEGIN CATCH SELECT 2 END CATCH", refusal: "BEGIN TRY"},

@@ -66,3 +66,20 @@ func TestUpdateFormsEmptyInsert(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateFormsSelectInto(t *testing.T) {
+	wantTranspiled(t, "SELECT TOP 1 a INTO [a.b] FROM t", dSQLServer, dSQLite, `CREATE TABLE "a.b" AS SELECT a FROM t LIMIT 1`)
+	const sql = "SELECT a INTO new_t FROM t WHERE b = 1"
+	for _, to := range []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite, dOracle, dSnowflake, dBigQuery} {
+		wantTranspiled(t, sql, dSQLServer, to, "CREATE TABLE new_t AS SELECT a FROM t WHERE b = 1")
+		wantRefusal(t, "SELECT a INTO #tmp FROM t", dSQLServer, to, "SELECT ... INTO")
+		wantRefusal(t, "SELECT a INTO new_t FROM t UNION SELECT b FROM u", dSQLServer, to, "SELECT ... INTO")
+		wantRefusal(t, "SELECT a INTO @v FROM t", dSQLServer, to, "@v")
+		wantRefusal(t, "SELECT @v INTO new_t FROM t", dSQLServer, to, "@v")
+		wantRefusal(t, "SELECT 1 INTO new_t", dSQLServer, to, "SELECT ... INTO")
+	}
+	wantRefusal(t, sql, dSQLServer, dClickHouse, "SELECT ... INTO")
+	for _, to := range []keywords.SQLDialect{dPostgres, dRedshift} {
+		wantTranspiled(t, sql, dSQLServer, to, sql)
+	}
+}

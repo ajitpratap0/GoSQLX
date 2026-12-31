@@ -206,7 +206,7 @@ func TestTranspileRefusesForeignProceduralUnits(t *testing.T) {
 func TestTranspileOracleSelectIntoAndOffset(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "T-SQL SELECT INTO table", from: dSQLServer, to: dOracle,
-			sql: "SELECT Id, Name INTO dbo.CustomersBackup FROM dbo.Customers", refusal: "SELECT ... INTO a new table"},
+			sql: "SELECT Id, Name INTO dbo.CustomersBackup FROM dbo.Customers", want: "CREATE TABLE dbo.CustomersBackup AS SELECT Id, Name FROM dbo.Customers"},
 		{name: "PostgreSQL SELECT INTO table", from: dPostgres, to: dOracle,
 			sql: "SELECT * INTO new_tbl FROM old_tbl WHERE x > 1", refusal: "SELECT ... INTO a new table"},
 		{name: "T-SQL SELECT INTO table to PostgreSQL", from: dSQLServer, to: dPostgres,

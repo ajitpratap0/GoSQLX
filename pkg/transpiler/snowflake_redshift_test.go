@@ -15,10 +15,12 @@
 package transpiler_test
 
 import (
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/transpiler"
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler"
 )
 
 func TestSnowflakeRedshiftNamedRefusals(t *testing.T) {
@@ -90,6 +92,30 @@ func TestSnowflakeRedshiftNamedRefusals(t *testing.T) {
 			out, err := transpiler.Transpile(tc.sql, tc.from, to)
 			if out != "" || err == nil || !strings.Contains(err.Error(), tc.feature) {
 				t.Errorf("%s to %s: got %q, %v, want refusal naming %s", tc.sql, to, out, err, tc.feature)
+			}
+		}
+	}
+}
+
+func TestWarehouseHierarchyRefusals(t *testing.T) {
+	const tail = " FROM t START WITH parent IS NULL CONNECT BY PRIOR id = parent"
+	for _, from := range []keywords.SQLDialect{"oracle", "mariadb"} {
+		for _, to := range []keywords.SQLDialect{"snowflake", "redshift"} {
+			for _, tc := range []struct{ sql, feature string }{
+				{"SELECT CONNECT_BY_ISLEAF" + tail, "CONNECT_BY_ISLEAF"},
+				{"SELECT connect_by_iscycle" + tail, "CONNECT_BY_ISCYCLE"},
+				{"SELECT id FROM t CONNECT BY NOCYCLE PRIOR id = parent", "NOCYCLE"},
+			} {
+				out, err := transpiler.Transpile(tc.sql, from, to)
+				var refusal *transpiler.UnsupportedConstructError
+				if out != "" || !errors.As(err, &refusal) || refusal.Output || refusal.Target != to || !strings.Contains(refusal.Construct, tc.feature) {
+					t.Errorf("%s to %s: %s: got %q, %v", from, to, tc.sql, out, err)
+				}
+			}
+			for _, sql := range []string{"SELECT id" + tail, "SELECT t.CONNECT_BY_ISLEAF" + tail, "SELECT CONNECT_BY_ISCYCLE FROM t", "SELECT (SELECT CONNECT_BY_ISLEAF FROM u)" + tail} {
+				if _, err := transpiler.Transpile(sql, from, to); err != nil {
+					t.Errorf("%s to %s: %s: %v", from, to, sql, err)
+				}
 			}
 		}
 	}

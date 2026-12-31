@@ -345,11 +345,12 @@ func (w *hazardWalk) require(h *hazard, pos models.Location) {
 }
 
 type hazardFrame struct {
-	v      reflect.Value
-	p      *reflplan.Plan
-	pos    models.Location
-	slotOK bool // an Identifier stored here is a value, not a name
-	konst  bool // ORDER BY / GROUP BY key: a string here is a constant
+	v         reflect.Value
+	p         *reflplan.Plan
+	pos       models.Location
+	hierarchy bool // innermost SELECT has CONNECT BY
+	slotOK    bool // an Identifier stored here is a value, not a name
+	konst     bool // ORDER BY / GROUP BY key: a string here is a constant
 }
 
 var (
@@ -433,6 +434,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 		putSeen(w.seen)
 		w.seen = nil
 	}()
+	checkHierarchy := !w.translate && (w.from == dOracle || w.from == dMariaDB) && (w.to == dSnowflake || w.to == dRedshift)
 	var small [64]hazardFrame
 	stack := append(small[:0], hazardFrame{v: root, p: reflplan.Of(root.Type())})
 	for len(stack) > 0 {
@@ -454,7 +456,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 					}
 				}
 			}
-			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, slotOK: f.slotOK})
+			stack = append(stack, hazardFrame{v: e, p: reflplan.Of(e.Type()), pos: f.pos, hierarchy: f.hierarchy, slotOK: f.slotOK})
 		case reflect.Pointer:
 			if v.IsNil() {
 				continue
@@ -462,7 +464,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 			if !w.seen.add(seenPtr{f.p.Type, v.Pointer()}) {
 				continue
 			}
-			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos})
+			stack = append(stack, hazardFrame{v: v.Elem(), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy})
 		case reflect.Struct:
 			sf := structFlagsOf(f.p)
 			if sf.pos >= 0 {
@@ -470,18 +472,28 @@ func (w *hazardWalk) run(root reflect.Value) {
 					f.pos = loc
 				}
 			}
+			if checkHierarchy {
+				switch f.p.Type {
+				case selectType:
+					f.hierarchy = w.checkHierarchy(addr[ast.SelectStatement](v))
+				case identType:
+					if f.hierarchy {
+						w.checkHierarchyColumn(addr[ast.Identifier](v))
+					}
+				}
+			}
 			w.visit(f.p.Type, sf, v, f.pos)
 			for i := len(f.p.Fields) - 1; i >= 0; i-- {
 				fp, ff := f.p.Fields[i], sf.fields[i]
 				stack = append(stack, hazardFrame{v: v.Field(fp.Index), p: fp.Plan, pos: f.pos,
-					slotOK: ff.slotOK, konst: ff.konst})
+					hierarchy: f.hierarchy, slotOK: ff.slotOK, konst: ff.konst})
 			}
 		case reflect.Slice, reflect.Array:
 			if !f.p.Elem.Reach {
 				continue
 			}
 			for i := v.Len() - 1; i >= 0; i-- {
-				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, slotOK: f.slotOK, konst: f.konst})
+				stack = append(stack, hazardFrame{v: v.Index(i), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy, slotOK: f.slotOK, konst: f.konst})
 			}
 		case reflect.Map:
 			if !f.p.Elem.Reach {
@@ -489,7 +501,7 @@ func (w *hazardWalk) run(root reflect.Value) {
 			}
 			iter := v.MapRange()
 			for iter.Next() {
-				stack = append(stack, hazardFrame{v: iter.Value(), p: f.p.Elem, pos: f.pos})
+				stack = append(stack, hazardFrame{v: iter.Value(), p: f.p.Elem, pos: f.pos, hierarchy: f.hierarchy})
 			}
 		}
 	}

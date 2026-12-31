@@ -667,6 +667,8 @@ func warehouseCheckNeeded(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	switch from {
+	case dOracle, dMariaDB:
+		return to == dRedshift && containsFold(sql, "connect")
 	case dSnowflake:
 		return strings.ContainsAny(sql, "{>") || strings.Count(sql, ".") >= 2 ||
 			containsFold(sql, "connect") || containsFold(sql, "merge") ||
@@ -860,4 +862,25 @@ func (w *hazardWalk) warehouseObject(name string, q ast.NameQuote, dots ast.Name
 		return "Redshift #temporary table"
 	}
 	return ""
+}
+
+// checkHierarchy sets the scope for pseudo-columns in the current SELECT.
+// A nested SELECT starts its own scope, even in a hierarchical query.
+func (w *hazardWalk) checkHierarchy(s *ast.SelectStatement) bool {
+	if s == nil || s.ConnectBy == nil {
+		return false
+	}
+	if s.ConnectBy.NoCycle {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "CONNECT BY NOCYCLE", Pos: s.ConnectBy.Pos, Target: w.to})
+	}
+	return true
+}
+
+func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
+	if id == nil || id.Table != "" || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) {
+		return
+	}
+	if strings.EqualFold(id.Name, "CONNECT_BY_ISLEAF") || strings.EqualFold(id.Name, "CONNECT_BY_ISCYCLE") {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
+	}
 }

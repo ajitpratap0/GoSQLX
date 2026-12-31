@@ -67,6 +67,9 @@ func redshiftHierarchyRefusal(s *ast.SelectStatement) error {
 		var err error
 		ast.Inspect(col, func(n ast.Node) bool {
 			switch x := n.(type) {
+			case *ast.SelectStatement:
+				// A subquery has its own CONNECT BY scope and is checked separately.
+				return false
 			case *ast.AliasedExpression:
 				// "PRIOR id" and "CONNECT_BY_ROOT name" parse as aliases.
 				if id, ok := x.Expr.(*ast.Identifier); ok && id.Table == "" && !id.Quotes.Part(0) &&

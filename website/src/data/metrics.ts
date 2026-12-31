@@ -30,13 +30,14 @@ export const DIALECT_NAMES = [
   'SQLite',
   'Snowflake',
   'ClickHouse',
+  'DuckDB',
 ] as const;
 
 /** Project facts (not performance). */
 export const PROJECT = {
   /** Latest released tag. */
   version: 'v1.20.0',
-  /** Dialects supported (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse). */
+  /** Dialects supported (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB). */
   dialectCount: DIALECT_NAMES.length,
   /** Built-in linter rules L001-L030. */
   lintRuleCount: 30,

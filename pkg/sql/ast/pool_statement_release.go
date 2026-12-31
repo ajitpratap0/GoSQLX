@@ -32,6 +32,7 @@ func releaseWithClause(w *WithClause, mode releaseMode) {
 		cte.Statement = nil
 		releaseExpression(cte.ScalarExpr, mode)
 		cte.ScalarExpr = nil
+		releaseCTEUsingKey(cte, mode)
 	}
 	w.CTEs = nil
 }
@@ -547,8 +548,10 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 		tr.Pivot.ExtraAggregates = nil
 		tr.Pivot = nil
 	}
-	// Unpivot holds only strings — drop the struct.
-	tr.Unpivot = nil
+	if tr.Unpivot != nil {
+		releaseExpressionList(tr.Unpivot.InExpressions, mode)
+		tr.Unpivot = nil
+	}
 	// MatchRecognize carries PartitionBy / OrderBy / Measures / Definitions.
 	if tr.MatchRecognize != nil {
 		mr := tr.MatchRecognize
@@ -864,6 +867,10 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
 			stmt.WhenClauses[i].Action.InsertRow = false
+			if d := stmt.WhenClauses[i].Action.DuckDB; d != nil {
+				releaseExpression(d.ErrorMessage, mode)
+				stmt.WhenClauses[i].Action.DuckDB = nil
+			}
 			releaseExpression(stmt.WhenClauses[i].Action.Where, mode)
 			stmt.WhenClauses[i].Action.Where = nil
 			releaseExpression(stmt.WhenClauses[i].Action.DeleteWhere, mode)
@@ -874,6 +881,12 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		stmt.WhenClauses[i] = nil
 	}
 	stmt.WhenClauses = stmt.WhenClauses[:0]
+	if stmt.Using != nil {
+		for _, c := range stmt.Using.Columns {
+			releaseExpression(c, mode)
+		}
+		stmt.Using = nil
+	}
 
 	// Release OUTPUT expressions
 	for i, expr := range stmt.Output {

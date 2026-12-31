@@ -65,6 +65,12 @@ func (a *armResolver) source(i, end int, mode sourceMode) int {
 	if i >= end {
 		return end
 	}
+	// DuckDB can write the alias first: FROM o: orders.
+	prefix := -1
+	if a.d == "duckdb" && mode == fromSource && a.is(i+1, ":") && i+2 < end && a.tokens[i].key != "" {
+		prefix = i
+		i += 2
+	}
 	j := i
 	var sym *symbol
 	tableFunction := false
@@ -84,7 +90,7 @@ func (a *armResolver) source(i, end int, mode sourceMode) int {
 		if mode != fromSource {
 			return i
 		}
-		if !a.is(i+1, "SELECT", "WITH", "VALUES") {
+		if !a.is(i+1, "SELECT", "WITH", "VALUES") && !a.duckDBQuery(i+1) {
 			a.groups[i] = a.alias(a.next(i), end) >= 0
 		}
 		j = a.next(i)
@@ -203,6 +209,12 @@ func (a *armResolver) source(i, end int, mode sourceMode) int {
 		}
 	}
 	if mode == tableUse || mode == tableDefinition {
+		return j
+	}
+	if prefix >= 0 {
+		t := &a.tokens[prefix]
+		t.skip = true
+		a.scope.expose(t.key, a.declare(prefix, aliasKind), t.line)
 		return j
 	}
 	if k := a.alias(j, end); k >= 0 {

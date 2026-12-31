@@ -301,6 +301,11 @@ func walkExpr(expr ast.Expression, fn func(ast.Expression) ast.Expression) ast.E
 		e.Array = walkExpr(e.Array, fn)
 		e.Start = walkExpr(e.Start, fn)
 		e.End = walkExpr(e.End, fn)
+		e.Step = walkExpr(e.Step, fn)
+	case *ast.ListComprehension:
+		e.Element = walkExpr(e.Element, fn)
+		e.List = walkExpr(e.List, fn)
+		e.If = walkExpr(e.If, fn)
 		// Leaf nodes: *ast.Identifier, *ast.LiteralValue, *ast.IntervalExpression - no children
 	}
 	return expr

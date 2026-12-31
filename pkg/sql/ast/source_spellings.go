@@ -59,6 +59,12 @@ func sourceSpelling(n Node, reset bool) bool {
 		}
 		set(&x.FromFirst)
 		if e := x.Extras; e != nil {
+			if d := e.DuckDB; d != nil {
+				set(&d.PercentSign)
+				set(&d.TableWord)
+				set(&d.NoSelect) // goes with FromFirst
+				found = sampleSpelling(d.Sample, reset) || found
+			}
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
 			if e.DistinctWord != DistinctPlain {
@@ -112,7 +118,14 @@ func sourceSpelling(n Node, reset bool) bool {
 				}
 			}
 			set(&x.AliasBare)
+			set(&x.AliasFirst)
 		}
+	case *FunctionCall:
+		if x != nil && x.Extras != nil {
+			set(&x.Extras.FilterBare)
+		}
+	case *TableSampleClause:
+		found = sampleSpelling(x, reset)
 	case *StarExpression:
 		if x != nil && x.ApplyBare != 0 {
 			found = true
@@ -252,6 +265,16 @@ func sourceSpelling(n Node, reset bool) bool {
 		}
 	}
 	return found
+}
+
+func sampleSpelling(s *TableSampleClause, reset bool) bool {
+	if s == nil || !s.SizeFirst && !s.PercentSign {
+		return false
+	}
+	if reset {
+		s.SizeFirst, s.PercentSign = false, false
+	}
+	return true
 }
 
 func tableReferenceSpelling(t *TableReference, reset bool) bool {

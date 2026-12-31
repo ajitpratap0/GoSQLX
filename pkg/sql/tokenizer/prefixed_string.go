@@ -48,19 +48,20 @@ func (t *Tokenizer) prefixedStringAllowed(letter byte) bool {
 		// SQL) dialect reads it too.
 		return d == keywords.DialectSQLServer || d == keywords.DialectOracle ||
 			d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
+			d == keywords.DialectDuckDB ||
 			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'X':
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB ||
 			d == keywords.DialectSQLite || d == keywords.DialectPostgreSQL || d == keywords.DialectSnowflake ||
-			d == keywords.DialectClickHouse ||
+			d == keywords.DialectClickHouse || d == keywords.DialectDuckDB ||
 			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'B':
 		// ClickHouse reads x'..' and b'..' as the string the digits spell.
 		return d == keywords.DialectMySQL || d == keywords.DialectMariaDB || d == keywords.DialectPostgreSQL ||
-			d == keywords.DialectClickHouse ||
+			d == keywords.DialectClickHouse || d == keywords.DialectDuckDB ||
 			(d == keywords.DialectGeneric && !t.legacyLexing)
 	case 'E':
-		return d == keywords.DialectPostgreSQL
+		return d == keywords.DialectPostgreSQL || d == keywords.DialectDuckDB
 	case 'Q':
 		return d == keywords.DialectOracle
 	}

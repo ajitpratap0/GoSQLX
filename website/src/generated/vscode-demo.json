@@ -12,7 +12,8 @@
       "snowflake",
       "bigquery",
       "redshift",
-      "clickhouse"
+      "clickhouse",
+      "duckdb"
     ]
   },
   "typo": {

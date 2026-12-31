@@ -58,6 +58,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 			p.alterDialect(txnPostgres) {
 			return p.parseAlterDefaultPrivileges()
 		}
+		if p.duckDB() && (p.utilityWord(p.currentPos) == "VIEW" || p.utilityWord(p.currentPos) == "SEQUENCE") {
+			return p.parseAlterVerbatim(p.utilityWord(p.currentPos))
+		}
 		if word, ok := p.alterObjectWord(); ok {
 			return p.parseAlterVerbatim(word)
 		}

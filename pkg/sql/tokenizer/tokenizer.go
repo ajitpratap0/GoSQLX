@@ -1150,6 +1150,8 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 			return t.readBacktickIdentifier(out)
 		case r == '\'' || r == '\u2018' || r == '\u2019' || r == '\u00AB' || r == '\u00BB':
 			return t.readQuotedString(out, r)
+		case r >= utf8.RuneSelf && t.duckDBNameRune(r):
+			return t.readIdentifier(out)
 		}
 
 		// Comments: "--" (and MySQL/MariaDB "#") to end of line, "/*" to "*/".
@@ -1367,8 +1369,8 @@ func (t *Tokenizer) commentLimitError() error {
 }
 
 // skipBlockComment consumes a "/* ... */" comment starting at t.pos and
-// records it in t.Comments. Block comments nest in PostgreSQL and SQL Server
-// and do not nest elsewhere. It returns an unterminated-comment error when no closing "*/" follows, and a token-limit
+// records it in t.Comments. Block comments nest in PostgreSQL, SQL Server and
+// DuckDB and do not nest elsewhere. It returns an unterminated-comment error when no closing "*/" follows, and a token-limit
 // error when the comment would exceed MaxTokens.
 func (t *Tokenizer) skipBlockComment() error {
 	if err := t.commentLimitError(); err != nil {
@@ -1378,9 +1380,9 @@ func (t *Tokenizer) skipBlockComment() error {
 	commentStartPos := t.toSQLPosition(t.pos)
 	t.pos.Index += 2 // "/*"
 	t.pos.Column += 2
-	// PostgreSQL and SQL Server nest block comments: every "/*" inside needs
+	// PostgreSQL, SQL Server and DuckDB nest block comments: every "/*" inside needs
 	// its own "*/". The other dialects end the comment at the first "*/".
-	nests := !t.legacyLexing && (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLServer)
+	nests := !t.legacyLexing && (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLServer || t.dialect == keywords.DialectDuckDB)
 	depth := 1
 	// Skip until the matching */ or EOF
 	closed := false
@@ -1448,7 +1450,7 @@ func (t *Tokenizer) readIdentifier(out *models.Token) error {
 	if (t.input[t.pos.Index] == 'U' || t.input[t.pos.Index] == 'u') && t.pos.Index+2 < len(t.input) &&
 		t.input[t.pos.Index+1] == '&' && (t.input[t.pos.Index+2] == '\'' || t.input[t.pos.Index+2] == '"') {
 		switch t.dialect {
-		case keywords.DialectPostgreSQL:
+		case keywords.DialectPostgreSQL, keywords.DialectDuckDB:
 			tok, err := t.readUnicodeEscape()
 			return storeToken(out, tok, err)
 		case keywords.DialectOracle, keywords.DialectSnowflake, keywords.DialectClickHouse:
@@ -2364,9 +2366,11 @@ func (t *Tokenizer) readTripleQuotedStringSlow(startPos Position, quote rune) (m
 // readNumber reads a dialect-specific numeric literal without decoding its spelling.
 func (t *Tokenizer) readNumber(out *models.Token, buf []byte) error {
 	start := t.pos.Index - len(buf)
-	separators := t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLite || t.dialect == keywords.DialectClickHouse
+	separators := t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectSQLite || t.dialect == keywords.DialectClickHouse ||
+		t.dialect == keywords.DialectDuckDB
 	mysql := t.dialect == keywords.DialectMySQL || t.dialect == keywords.DialectMariaDB
-	if t.input[t.pos.Index] == '0' && t.pos.Index+1 < len(t.input) {
+	// DuckDB has no prefixed forms: 0xFF is 0 with the alias xFF.
+	if t.input[t.pos.Index] == '0' && t.pos.Index+1 < len(t.input) && t.dialect != keywords.DialectDuckDB {
 		base := byte(0)
 		switch t.input[t.pos.Index+1] {
 		case 'x', 'X':
@@ -2515,7 +2519,8 @@ func (t *Tokenizer) finishNumber(out *models.Token, start int, mysql bool) error
 			// Oracle and SQL Server end a number at a keyword written
 			// against it (SELECT 1FROM dual, FETCH FIRST 5ROWS ONLY); the
 			// generic dialect keeps accepting that too.
-			if (t.dialect == keywords.DialectOracle || t.dialect == keywords.DialectSQLServer ||
+			// DuckDB ends it at any name: 1x is 1 AS x.
+			if t.dialect == keywords.DialectDuckDB || (t.dialect == keywords.DialectOracle || t.dialect == keywords.DialectSQLServer ||
 				t.dialect == keywords.DialectGeneric) && t.keywordAt() {
 				return setToken(out, models.Token{Type: models.TokenTypeNumber, Value: t.src[start:t.pos.Index]})
 			}
@@ -2669,10 +2674,22 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		return setToken(out, models.Token{Type: models.TokenTypeMinus, Value: "-"})
 	case '*':
 		t.pos.AdvanceRune(r, size)
+		if t.dialect == keywords.DialectDuckDB && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
+			// ** is DuckDB's other spelling of ^ (power).
+			t.pos.Index++
+			t.pos.Column++
+			return setToken(out, models.Token{Type: models.TokenTypeCaret, Value: "**"})
+		}
 		return setToken(out, models.Token{Type: models.TokenTypeMul, Value: "*"})
 	case '/':
 		// "/*" block comments are handled by nextToken.
 		t.pos.AdvanceRune(r, size)
+		if t.dialect == keywords.DialectDuckDB && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '/' {
+			// // is DuckDB's integer division.
+			t.pos.Index++
+			t.pos.Column++
+			return setToken(out, models.Token{Type: models.TokenTypeDuckIntDiv, Value: "//"})
+		}
 		return setToken(out, models.Token{Type: models.TokenTypeDiv, Value: "/"})
 	case '=':
 		t.pos.AdvanceRune(r, size)
@@ -2706,7 +2723,7 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				// <<= is the PostgreSQL "is contained within or equals"
 				// network operator.
-				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+				if (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectDuckDB) && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
 					t.pos.Index++
 					t.pos.Column++
 					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: "<<="})
@@ -2745,7 +2762,7 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			if nxtR == '>' {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				// >>= is the PostgreSQL "contains or equals" network operator.
-				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
+				if (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectDuckDB) && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '=' {
 					t.pos.Index++
 					t.pos.Column++
 					return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: ">>="})
@@ -2775,7 +2792,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				// !~~ and !~~* are the PostgreSQL NOT LIKE and NOT ILIKE
 				// operators.
-				if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.pos.Index < len(t.input) && t.input[t.pos.Index] == '~' {
+				if (t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectDuckDB) && !t.legacyLexing &&
+					t.pos.Index < len(t.input) && t.input[t.pos.Index] == '~' {
 					t.pos.Index++
 					t.pos.Column++
 					if t.pos.Index < len(t.input) && t.input[t.pos.Index] == '*' {
@@ -3068,9 +3086,10 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.dialect == keywords.DialectMySQL ||
 			t.dialect == keywords.DialectMariaDB ||
 			t.dialect == keywords.DialectSQLite ||
+			t.dialect == keywords.DialectDuckDB ||
 			t.bigQueryLexing() {
-			// SQLite also numbers its parameters: ?1, ?2.
-			if t.dialect == keywords.DialectSQLite {
+			// SQLite and DuckDB also number their parameters: ?1, ?2.
+			if t.dialect == keywords.DialectSQLite || t.dialect == keywords.DialectDuckDB {
 				for t.pos.Index < len(t.input) && t.input[t.pos.Index] >= '0' && t.input[t.pos.Index] <= '9' {
 					t.pos.Index++
 					t.pos.Column++
@@ -3228,6 +3247,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 			if nextR == '*' {
 				t.pos.AdvanceRune(nextR, nextSize)
 				return setToken(out, models.Token{Type: models.TokenTypeTildeAsterisk, Value: "~*"})
+			}
+			if nextR == '~' && t.dialect == keywords.DialectDuckDB {
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.readDuckDBTildes()})
 			}
 		}
 		// Just ~ (case-sensitive regex match)
@@ -3425,7 +3447,7 @@ func (t *Tokenizer) scanIdentifierTail() {
 			return
 		}
 		r, size := utf8.DecodeRune(in[i:])
-		if !isIdentifierChar(r) {
+		if !isIdentifierChar(r) && !t.duckDBNameRune(r) {
 			return
 		}
 		t.pos.AdvanceRune(r, size)

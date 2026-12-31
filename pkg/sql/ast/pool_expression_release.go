@@ -581,6 +581,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.End != nil {
 				workQueue = append(workQueue, e.End)
 			}
+			if e.Step != nil {
+				workQueue = append(workQueue, e.Step)
+			}
 			*e = ArraySliceExpression{}
 			arraySliceExprPool.Put(e)
 
@@ -809,6 +812,23 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				e.Entries[i] = ObjectEntry{}
 			}
 			e.Entries = e.Entries[:0]
+
+		case *ListComprehension:
+			if e.Element != nil {
+				workQueue = append(workQueue, e.Element)
+			}
+			for _, v := range e.Vars {
+				if v != nil {
+					workQueue = append(workQueue, v)
+				}
+			}
+			if e.List != nil {
+				workQueue = append(workQueue, e.List)
+			}
+			if e.If != nil {
+				workQueue = append(workQueue, e.If)
+			}
+			*e = ListComprehension{}
 
 		case *VariantPath:
 			if e.Root != nil {

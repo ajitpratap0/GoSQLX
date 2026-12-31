@@ -144,6 +144,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.EnsureExtras().Partitions = parts
 	}
 
+	// DuckDB: INSERT INTO t BY {NAME | POSITION} [(cols)] ...
+	if p.duckDB() {
+		if by := p.parseDuckDBMatchBy(); by != ast.ColumnMatchDefault {
+			stmt.EnsureExtras().By = by
+		}
+	}
+
 	// Parse column list if present
 	stmt.Columns = make([]ast.Expression, 0)
 	if p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
@@ -668,6 +675,9 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 			break
 		}
 		p.advance() // Consume comma
+		if p.duckDB() && p.isType(models.TokenTypeRParen) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")
@@ -686,7 +696,7 @@ func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
 // parseInsertValueRowsForm parses the rows after VALUES. With allowRow, the
 // MySQL spelling VALUES ROW(...), ROW(...) is accepted; rowForm reports that
 // it was used (every row then uses it). A comma that is not followed by
-// another row is an error, except in ClickHouse, whose reader skips an
+// another row is an error, except in DuckDB and in ClickHouse, whose reader skips an
 // optional comma after every row; the formatter drops it there.
 func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Expression, rowForm bool, err error) {
 	values = make([][]ast.Expression, 0)
@@ -729,6 +739,9 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 					break
 				}
 				p.advance() // Consume comma
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break
+				}
 			}
 		}
 
@@ -747,7 +760,7 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 		p.advance() // Consume comma between rows
 		// ClickHouse skips an optional comma after every row, so
 		// "VALUES (1)," is valid there (checked on a live server).
-		if p.dialect == string(keywords.DialectClickHouse) &&
+		if (p.dialect == string(keywords.DialectClickHouse) || p.duckDB()) &&
 			p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
 			return values, rowForm, nil
 		}
@@ -826,7 +839,7 @@ func (p *Parser) isInsertQueryParenStart() bool {
 		return false
 	}
 	t := p.peekToken().Token.Type
-	return t == models.TokenTypeLParen || p.isSubqueryStartType(t)
+	return t == models.TokenTypeLParen || p.isSubqueryStartType(t) || p.duckDB() && p.isQueryStartAt(1)
 }
 
 // parseInsertSourceQuery parses the query source of INSERT ... SELECT,

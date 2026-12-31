@@ -28,8 +28,11 @@ import (
 type ObjectLiteral struct {
 	Wildcard Expression // * or * EXCLUDE ... instead of key-value pairs
 	JSON     bool       // Oracle JSON {...}
-	Entries  []ObjectEntry
-	Pos      models.Location // Source position of the opening brace
+	// Map marks DuckDB's map literal, MAP {'k': v}; without it a DuckDB
+	// {'k': v} is a struct.
+	Map     bool
+	Entries []ObjectEntry
+	Pos     models.Location // Source position of the opening brace
 }
 
 // ObjectEntry is one key: value pair of an ObjectLiteral.
@@ -72,6 +75,9 @@ func (o *ObjectLiteral) SQL() string {
 func (o *ObjectLiteral) writeSQL(buf *bytes.Buffer) {
 	if o == nil {
 		return
+	}
+	if o.Map {
+		buf.WriteString("MAP ")
 	}
 	if o.JSON {
 		buf.WriteString("JSON ")

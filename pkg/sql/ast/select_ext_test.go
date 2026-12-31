@@ -204,7 +204,7 @@ func TestSelectExt_ReleaseClearsFields(t *testing.T) {
 			ForOutput:       &ForOutputClause{Kind: "JSON"},
 			QueryHints:      []QueryHint{{Name: "RECOMPILE"}},
 			OutputFormat:    "JSON",
-			RowsExamined:    &Identifier{Name: "examined"},
+			MySQL:           &MySQLSelect{RowsExamined: &Identifier{Name: "examined"}},
 		},
 		Limit: &n,
 		Fetch: &FetchClause{FetchExpr: &Identifier{Name: "f"}},

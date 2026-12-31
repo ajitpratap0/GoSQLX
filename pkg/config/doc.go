@@ -47,7 +47,7 @@
 //
 // Validation: SQL validation and dialect settings
 //
-//   - dialect: Target SQL dialect - generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse (default: postgresql)
+//   - dialect: Target SQL dialect - generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb (default: postgresql)
 //   - strict_mode: Enable strict validation mode (default: false)
 //   - recursive: Recursively validate files in directories (default: false)
 //   - pattern: File pattern for recursive validation (default: "*.sql")

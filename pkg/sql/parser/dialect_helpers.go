@@ -117,5 +117,8 @@ func (p *Parser) IsClickHouse() bool { return p.DialectTyped() == dialect.ClickH
 // IsBigQuery reports whether the parser's active dialect is BigQuery.
 func (p *Parser) IsBigQuery() bool { return p.DialectTyped() == dialect.BigQuery }
 
+// IsDuckDB reports whether the parser's active dialect is DuckDB.
+func (p *Parser) IsDuckDB() bool { return p.duckDB() }
+
 // IsRedshift reports whether the parser's active dialect is Redshift.
 func (p *Parser) IsRedshift() bool { return p.DialectTyped() == dialect.Redshift }

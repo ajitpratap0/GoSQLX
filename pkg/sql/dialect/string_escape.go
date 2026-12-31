@@ -35,7 +35,7 @@ const (
 	// ClickHouse does so that LIKE patterns and regular expressions survive.
 	StringEscapeLenient
 	// StringEscapeNone means a backslash is an ordinary character
-	// (PostgreSQL standard strings, Oracle, SQLite, SQL Server and the
+	// (PostgreSQL standard strings, DuckDB, Oracle, SQLite, SQL Server and the
 	// standard-SQL "generic" dialect). Only a doubled quote escapes the quote.
 	StringEscapeNone
 	// StringEscapeMySQL is MySQL and MariaDB: backslash escapes are decoded,
@@ -62,7 +62,7 @@ const (
 // tokenizer with no dialect configured.
 func (d Dialect) StringEscape() StringEscape {
 	switch d {
-	case PostgreSQL, Oracle, SQLite, SQLServer, Generic:
+	case PostgreSQL, Oracle, SQLite, SQLServer, Generic, DuckDB:
 		return StringEscapeNone
 	case MySQL, MariaDB:
 		return StringEscapeMySQL

@@ -656,7 +656,7 @@ func (d *rejectedStatement) selectClauses(s *ast.SelectStatement) {
 			}
 		}
 		// https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/limit-rows-examined
-		if x.RowsExamined != nil {
+		if x.MySQL != nil && x.MySQL.RowsExamined != nil {
 			d.named("LIMIT ROWS EXAMINED", "set a scan budget on the target connection", s.Pos)
 		}
 	}

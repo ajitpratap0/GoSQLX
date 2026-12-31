@@ -23,7 +23,7 @@ format:
 # Validation settings - controls SQL validation behavior
 validate:
   # SQL dialect for validation
-  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
   # Default: postgresql
   dialect: postgresql
 

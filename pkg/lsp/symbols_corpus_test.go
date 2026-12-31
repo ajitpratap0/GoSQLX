@@ -219,6 +219,7 @@ var corpusDifferences = map[string]struct{ extra, missing, reason string }{
 	"realworld/sqlserver/11_batches_no_semicolons.sql#5":  {"[]", "[alias p table @pending table @pending table @pending table @pending]", "Table variables are outside table navigation"},
 	"realworld/sqlserver/11_batches_no_semicolons.sql#11": {"[table orders table orders table ordersarchive]", "[]", "AST retains utility or procedure text without table nodes"},
 	"realworld/sqlserver/11_batches_no_semicolons.sql#17": {"[table orderaudit]", "[]", "AST retains utility or procedure text without table nodes"},
+	"realworld/duckdb/04_files_and_ddl.sql#0":             {"[]", "[table parquet]", "A file name in quotes is not a table identifier"},
 	"mssql/11_pivot.sql#0":                                {"[alias sourcetable]", "[]", "AST keeps the pivot result alias but drops the input alias"},
 	"mssql/12_unpivot.sql#0":                              {"[alias sourcetable]", "[]", "AST keeps the pivot result alias but drops the input alias"},
 }

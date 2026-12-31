@@ -9,7 +9,7 @@ Ultra-fast SQL validation, linting, and formatting for your CI/CD pipelines. **1
 ## Features
 
 - **Ultra-Fast Performance**: 1.5M+ operations/second, validate 100+ files in milliseconds
-- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 - **Comprehensive Validation**: Syntax checking with detailed error reporting
 - **Format Checking**: Ensure consistent SQL formatting across your codebase
 - **Linting**: Choose the `core` or `full` rule set and the `severity` that fails the build

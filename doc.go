@@ -24,7 +24,7 @@
 //   - Performance: 1.38M+ ops/sec sustained with memory-efficient pooling
 //   - International: Full Unicode/UTF-8 support for global SQL processing
 //   - Reliability: 95%+ success rate on real-world SQL queries
-//   - Standards: Multi-dialect SQL compatibility (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse)
+//   - Standards: Multi-dialect SQL compatibility (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB)
 //   - SQL Compliance: ~80-85% SQL-99 compliance (window functions, CTEs, set operations)
 //   - Test Coverage: AST package 73.4%, Models package 100%
 //
@@ -41,7 +41,7 @@
 //
 // - Zero-copy tokenization for optimal performance
 // - Object pooling for 60-80% memory reduction
-// - Multi-dialect SQL support (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse)
+// - Multi-dialect SQL support (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB)
 // - Thread-safe implementation with linear scaling to 128+ cores
 // - Full Unicode/UTF-8 support for international SQL
 // - Performance monitoring and metrics collection

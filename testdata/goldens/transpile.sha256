@@ -178,6 +178,10 @@ realworld/clickhouse/08_etl_pipelines.sql 40 19b9919ccff9fbd1 915303e40d962366 3
 realworld/clickhouse/09_deep_nesting.sql 36 824c9a13c3615591 bdd35dac344ee8a8 50058d04df5dcce6 9f4e2f50f6565cab 5422933f1dd6b91b 1ba9c7a4a1ef6bcc 0d56c720eb218f38 9fbc7dac88e1a0f3 3d6668459ae7f74d
 realworld/clickhouse/10_misc_real.sql 28 56db73db5a968f17 f9e0fca35e0262a7 fc1bff10307e34a0 e526b81f86375376 8d50da9bd9fc2271 a9fff4c208e10b85 625e18a221560f0f d8948b78dac9b244 49c52dc9ba8ab0d6
 realworld/clickhouse/90_review_gaps.sql 2 9bd4792acd16e5c5 2b86942f98e44789 a9c6aedc47a64d1c 5f3fae1110f8ef7c 3acd81b9913f6dae 95154512dc7b9b03 7377f994df9ce02e 4760e40848ead01f be29d64b3c80cc65
+realworld/duckdb/01_analytics.sql 35 fcf8a36f21f3bfbf = = = = = = = =
+realworld/duckdb/02_pivot.sql 14 57d0d283020b0472 = = = = = = = =
+realworld/duckdb/03_nested_types.sql 22 7f441cbfb5b285cb = = = = = = = =
+realworld/duckdb/04_files_and_ddl.sql 39 4aa422a8d2439653 = = = = = = = =
 realworld/mariadb/01_app_crud.sql 35 6e86462e030aeebc 12282b40e6d664d8 c20c1b0a4d71099e 508769eb0f5858c2 aa344dffb97b7cac b223895b8ff3ce36 d250250d01d0ca9a 383bd60e25ca7a5c 12282b40e6d664d8
 realworld/mariadb/02_reporting.sql 45 3a832b99806f6d77 0bb0af7c94913767 355b474647356c1c 09d06509b000422e 723b583d3d9d6284 25d6b21046e1b3ef 59539ef6882c3c53 50527e5a294d43de 0b9009698f1769e0
 realworld/mariadb/03_ddl_migrations.sql 54 f54a49d51c9daced 0f8a198443db7645 3715cdfd00507eef 4d9482734eaa0614 ca3ef387fde08c38 d4c038a784374fb4 9a24d4a15eaa1f2d 0a81ce866c3e39be 1b15fc35f961d90e

@@ -474,6 +474,7 @@ func TestDialectRegistry(t *testing.T) {
 			DialectBigQuery:   false,
 			DialectRedshift:   false,
 			DialectClickHouse: false,
+			DialectDuckDB:     false,
 		}
 
 		for _, d := range dialects {

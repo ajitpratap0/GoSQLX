@@ -33,6 +33,10 @@ import (
 func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	var tableRef ast.TableReference
 
+	if p.duckDB() && p.isAliasPrefix() {
+		return p.parseDuckDBPrefixedTable(p.parseFromTableReference)
+	}
+
 	// Check for LATERAL keyword (PostgreSQL)
 	isLateral := false
 	if p.isType(models.TokenTypeLateral) {
@@ -78,6 +82,10 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err := p.setDerivedQuery(&tableRef, subquery); err != nil {
 			return tableRef, err
 		}
+	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
+		// DuckDB reads a file: FROM 'data.parquet'.
+		tableRef = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
+		p.advance() // Consume the file name
 	} else if p.isSnowflakeStageStart() {
 		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
 		// stage) or @%table (table stage), with an optional /path.
@@ -105,7 +113,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 			tableRef.TableFunc = funcCall
 		}
-	} else if p.IsSnowflake() && p.isType(models.TokenTypeValues) &&
+	} else if (p.duckDB() || p.IsSnowflake()) && p.isType(models.TokenTypeValues) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
 		// Snowflake: FROM VALUES (1, 'a'), (2, 'b') AS v (id, name)
 		values, err := p.parseValuesQuery()
@@ -290,9 +298,13 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 	case *ast.Values:
 		ref.EnsureModifiers().Values = s
 	case *ast.PipeQuery:
-		ref.EnsureModifiers().Pipe = s
+		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
 	default:
-		return p.expectedError("SELECT statement in derived table")
+		if !p.duckDB() {
+			return p.expectedError("SELECT statement in derived table")
+		}
+		// FROM (PIVOT t ON a), FROM (DESCRIBE t), FROM (SUMMARIZE t)
+		ref.EnsureModifiers().Dialect = &ast.DialectTable{Query: s}
 	}
 	return nil
 }
@@ -300,6 +312,10 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 // parseJoinedTableRef parses the table reference on the right-hand side of a JOIN.
 func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error) {
 	var ref ast.TableReference
+
+	if p.duckDB() && p.isAliasPrefix() {
+		return p.parseDuckDBPrefixedTable(func() (ast.TableReference, error) { return p.parseJoinedTableRef(joinType) })
+	}
 
 	// Optional LATERAL (PostgreSQL)
 	isLateral := false
@@ -343,6 +359,15 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		if err := p.setDerivedQuery(&ref, subquery); err != nil {
 			return ref, err
 		}
+	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
+		ref = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
+		p.advance() // Consume the file name
+	} else if p.duckDB() && p.isType(models.TokenTypeValues) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		values, err := p.parseValuesQuery()
+		if err != nil {
+			return ref, err
+		}
+		ref = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values, ValuesBare: true}}
 	} else {
 		only := p.parseTableOnly()
 		from, noted := p.currentPos, p.hasLostDelimiter
@@ -467,7 +492,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	// PostgreSQL: unnest(arr) WITH ORDINALITY. The other table-function
 	// dialects have no such modifier (BigQuery spells it WITH OFFSET after
 	// the alias), so it stays PostgreSQL-only.
-	if p.IsPostgreSQL() && p.isType(models.TokenTypeWith) &&
+	if p.pgOperators() && p.isType(models.TokenTypeWith) &&
 		strings.EqualFold(p.peekToken().Token.Value, "ORDINALITY") {
 		p.advance() // Consume WITH
 		p.advance() // Consume ORDINALITY

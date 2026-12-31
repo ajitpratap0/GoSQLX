@@ -742,6 +742,8 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		}
 	case *PipeQuery:
 		releasePipeQuery(s, mode)
+	case *PivotStatement:
+		releasePivotStatement(s, mode)
 	// Sequence statements are pooled via NewXxx/ReleaseXxx helpers.
 	// Without a dispatch here, a CTE or subquery that contained one
 	// would silently leak it (the stmt type audit found these three

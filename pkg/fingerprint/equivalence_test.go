@@ -268,13 +268,14 @@ func rebuiltVariant(sql string, ts []models.TokenWithSpan, o mutationOracle, see
 // insertion changes the significant token sequence at these tokenizer-sensitive
 // gaps; keeping separators at existing whitespace (and padding -- after a minus)
 // preserves both token sequence and normal form. Count/key changes need a reason.
-const literalLayoutFallbackCount = 28
+const literalLayoutFallbackCount = 29
 
 var literalLayoutFallbackKeys = [literalLayoutFallbackCount]string{
 	"realworld/clickhouse/01_app_crud.sql#13",
 	"realworld/clickhouse/02_reporting.sql#1",
 	"realworld/clickhouse/08_etl_pipelines.sql#32",
 	"realworld/clickhouse/09_deep_nesting.sql#13",
+	"realworld/duckdb/03_nested_types.sql#2",
 	"realworld/mariadb/08_complex_queries.sql#5",
 	"realworld/mariadb/09_mysql_compat_misc.sql#31",
 	"realworld/mysql/09_deep_nesting.sql#1",
@@ -872,7 +873,7 @@ func formatDifferenceClass(a, b string) string {
 
 // Go maps cannot be constants. These literal counts are the frozen baseline;
 // changing one requires a corpus or formatter explanation in the review.
-const formatIdentCaseCount = 7 // Run 5 decision; bare contextual words upcased by legacy.
+const formatIdentCaseCount = 8 // Run 5 decision; bare contextual words upcased by legacy. The eighth is DuckDB EXPLAIN ANALYZE FROM events read without its dialect.
 
 var formatDifferenceCounts = map[string]int{
 	// cast 31 -> 38: PR #971 widens the default-pipeline parser (table

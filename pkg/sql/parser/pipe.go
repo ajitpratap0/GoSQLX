@@ -28,14 +28,15 @@ import (
 )
 
 // isFromQueryStart reports whether the current token is a FROM that starts a
-// query, which BigQuery and ClickHouse accept.
+// query, which BigQuery, ClickHouse and DuckDB accept, or another word that
+// starts one in DuckDB (see isDuckDBQueryWord).
 func (p *Parser) isFromQueryStart() bool {
-	return p.currentToken.Token.Type == models.TokenTypeFrom && p.fromQueryAllowed()
+	return p.duckDB() && p.isDuckDBQueryWord() || p.currentToken.Token.Type == models.TokenTypeFrom && p.fromQueryAllowed()
 }
 
 // fromQueryAllowed reports whether a query of the dialect may start with FROM.
 func (p *Parser) fromQueryAllowed() bool {
-	return p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse
+	return p.duckDB() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse
 }
 
 // isSubqueryStart reports whether the current token starts a query other than
@@ -51,9 +52,11 @@ func (p *Parser) isSubqueryStartType(t models.TokenType) bool {
 		t == models.TokenTypeFrom && p.fromQueryAllowed()
 }
 
-// parseFromQuery parses a query that starts with FROM; the current token is
-// FROM and isFromQueryStart holds.
+// parseFromQuery parses a query that starts with FROM; isFromQueryStart holds.
 func (p *Parser) parseFromQuery() (ast.Statement, error) {
+	if p.duckDB() {
+		return p.parseDuckDBQuery()
+	}
 	if p.dialectTyped == dialect.ClickHouse {
 		return p.parseFromFirstSelect()
 	}

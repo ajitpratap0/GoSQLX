@@ -379,6 +379,7 @@ func (p *Parser) parseOrderByItems() ([]ast.OrderByExpression, error) {
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
+			item.ExplicitAsc = p.duckDB()
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false

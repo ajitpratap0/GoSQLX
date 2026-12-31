@@ -92,7 +92,7 @@ gosqlx format --check $(git ls-files '*.sql')      # formatting
 
 Useful flags:
 
-- `validate --dialect` and `lint --dialect` select the SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`.
+- `validate --dialect` and `lint --dialect` select the SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` or `duckdb`.
 - `lint` exits 1 on an error-severity violation or a syntax error. Warnings, such as L007 keyword case, fail the run only with `--fail-on-warn`, and info rules (L005, L006, L008, L010) never do. From v1.19.0 this holds for files too; earlier releases failed a file on any violation.
 - `lint --security` also runs the SQL injection scanner; see [Detect SQL injection in Go](detect-sql-injection-in-go.md).
 - `lint --max-length 120` sets the line length for rule L005.

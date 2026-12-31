@@ -73,6 +73,12 @@ const (
 	// features: SEQUENCE DDL (10.3+), system-versioned temporal tables (10.3.4+),
 	// CONNECT BY hierarchical queries (10.2+), and index visibility (10.6+).
 	DialectMariaDB SQLDialect = "mariadb"
+
+	// DialectDuckDB represents DuckDB-specific keywords and extensions: the
+	// PostgreSQL-like base plus FROM-first queries, PIVOT / UNPIVOT
+	// statements, ASOF / POSITIONAL joins, SUMMARIZE, ATTACH, INSTALL, LOAD,
+	// CREATE MACRO and list, struct and map literals.
+	DialectDuckDB SQLDialect = "duckdb"
 )
 
 // DialectKeywords returns the additional keywords for a specific dialect.
@@ -108,6 +114,8 @@ func DialectKeywords(dialect SQLDialect) []Keyword {
 		return ORACLE_SPECIFIC
 	case DialectClickHouse:
 		return CLICKHOUSE_SPECIFIC
+	case DialectDuckDB:
+		return DUCKDB_SPECIFIC
 	default:
 		return nil
 	}
@@ -218,6 +226,7 @@ func AllDialects() []SQLDialect {
 		DialectBigQuery,
 		DialectRedshift,
 		DialectClickHouse,
+		DialectDuckDB,
 	}
 }
 
@@ -234,7 +243,7 @@ func AllDialects() []SQLDialect {
 //
 //	fmt.Println(strings.Join(keywords.DialectNames(), ", "))
 //	// generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite,
-//	// snowflake, bigquery, redshift, clickhouse
+//	// snowflake, bigquery, redshift, clickhouse, duckdb
 func DialectNames() []string {
 	dialects := AllDialects()
 	names := make([]string, len(dialects))

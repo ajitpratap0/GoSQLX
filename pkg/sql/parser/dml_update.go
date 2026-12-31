@@ -155,6 +155,9 @@ func (p *Parser) parseUpdateFromList() ([]ast.TableReference, []ast.JoinClause, 
 			break
 		}
 		p.advance() // Consume comma
+		if p.duckDB() && p.atDuckDBSelectListEnd() {
+			return refs, nil, nil
+		}
 	}
 	if !p.isJoinKeyword() {
 		return refs, nil, nil

@@ -170,11 +170,11 @@ func BenchmarkHighlight(b *testing.B) {
 	}
 }
 
-// TestRWMatrixCoversEightDialects pins the dialect set of the RW benchmarks.
-func TestRWMatrixCoversEightDialects(t *testing.T) {
+// TestRWMatrixCoversNineDialects pins the dialect set of the RW benchmarks.
+func TestRWMatrixCoversNineDialects(t *testing.T) {
 	got := rwDialects()
-	if len(got) != 8 {
-		t.Fatalf("rwDialects = %v, want 8 dialects", got)
+	if len(got) != 9 {
+		t.Fatalf("rwDialects = %v, want 9 dialects", got)
 	}
 	for _, d := range got {
 		if len(rwValid(t, d)) == 0 {

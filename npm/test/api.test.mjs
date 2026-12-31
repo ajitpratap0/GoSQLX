@@ -73,10 +73,10 @@ test("validate returns syntax failures and unchecked statements with camelCase k
     assert.equal(result.valid, false);
     assert.match(result.error, /line \d+, column \d+/);
   }
-  const procedural = sql.validate("CREATE PROCEDURE p AS BEGIN SELECT 1; END", { dialect: "mssql" });
-  assert.equal(procedural.valid, true);
-  assert.equal(procedural.uncheckedStatements.count, 1);
-  assert.equal(procedural.uncheckedStatements.statements[0].line, 1);
+  const unknown = sql.validate("LOAD DATA nonsense", { dialect: "mysql" });
+  assert.equal(unknown.valid, true);
+  assert.equal(unknown.uncheckedStatements.count, 1);
+  assert.equal(unknown.uncheckedStatements.statements[0].line, 1);
 });
 
 test("format returns SQL without dropping comments", () => {

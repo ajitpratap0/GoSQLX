@@ -87,6 +87,12 @@ jobs:
       # changes; the Performance Regression job runs it alone.
       run: go test -v -skip '^TestPerformanceRegression$' -coverprofile coverage.txt ./pkg/...
 
+    # Most tests of pkg/transpiler/rules run whole translations and are in the
+    # parent package. The step above counts a package's own tests only.
+    - name: Measure the transpiler rules with the parent package's tests
+      if: matrix.os == 'ubuntu-latest'
+      run: go test -coverpkg=./pkg/transpiler/... -coverprofile coverage-transpiler.txt ./pkg/transpiler
+
     - name: Run tests with the race detector
       if: matrix.os != 'ubuntu-latest'
       run: go test -v -race ./pkg/...
@@ -101,7 +107,7 @@ jobs:
       if: matrix.os == 'ubuntu-latest'
       uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
       with:
-        files: ./coverage.txt
+        files: ./coverage.txt,./coverage-transpiler.txt
         flags: unittests
         name: codecov-${{ matrix.os }}
       continue-on-error: true

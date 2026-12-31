@@ -100,7 +100,7 @@ func TestTranspileSameMeaningAllowances(t *testing.T) {
 
 		{name: "UNSIGNED integer columns to ClickHouse", from: dMySQL, to: dClickHouse,
 			sql:  "CREATE TABLE t (a TINYINT UNSIGNED, b INT(10) UNSIGNED, c BIGINT UNSIGNED NOT NULL, d INT SIGNED)",
-			want: "CREATE TABLE t (a TINYINT UNSIGNED, b INT(10) UNSIGNED, c BIGINT UNSIGNED NOT NULL, d INT SIGNED)"},
+			want: "CREATE TABLE t (a TINYINT UNSIGNED, b INT UNSIGNED, c BIGINT UNSIGNED NOT NULL, d INT SIGNED)"},
 		{name: "ZEROFILL to ClickHouse", from: dMySQL, to: dClickHouse,
 			sql: "CREATE TABLE t (d BIGINT UNSIGNED ZEROFILL)", refusal: "UNSIGNED"},
 		{name: "MEDIUMINT UNSIGNED to ClickHouse", from: dMySQL, to: dClickHouse,

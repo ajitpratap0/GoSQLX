@@ -200,6 +200,9 @@ func meaningType(typ string, from, to keywords.SQLDialect, operand ast.Expressio
 	if !ok {
 		return typ, nil
 	}
+	if arg != "" && mysqlFamily(from) && !mysqlFamily(to) && !isWarehouse(to) {
+		typ = dumpInteger(typ, word, arg, to)
+	}
 	switch word {
 	case "TIMESTAMP", "ROWVERSION":
 		if from == keywords.DialectSQLServer {

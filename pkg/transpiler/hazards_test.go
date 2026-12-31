@@ -46,6 +46,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 	}{
 		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, `SELECT LISTAGG(a, ',') FROM t`},
 		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, `SELECT STRING_AGG(a, ',') FROM t`},
+		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 = 1`},
 		{"mysql double quotes are a string", `SELECT * FROM users WHERE name = "Bob"`, my, pg, `SELECT * FROM users WHERE name = 'Bob'`},
 		{"mariadb double quotes are a string", `SELECT * FROM users WHERE name = "bob"`, mar, pg, `SELECT * FROM users WHERE name = 'bob'`},
 		{"mysql double quoted string to sqlserver", `SELECT * FROM users WHERE name = "Bob"`, my, ms, `SELECT * FROM users WHERE name = 'Bob'`},
@@ -140,7 +141,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"snowflake div0null", `SELECT DIV0NULL(a, b) FROM t`, sf, my, "DIV0NULL"},
 		{"snowflake try_to_number", `SELECT TRY_TO_NUMBER(a) FROM t`, sf, pg, "TRY_TO_NUMBER"},
 		{"snowflake try_to_date", `SELECT try_to_date(a) FROM t`, sf, ms, "TRY_TO_DATE"},
-		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, "QUALIFY"},
 		{"clickhouse engine to pg", `CREATE TABLE t (a UInt8) ENGINE=Memory`, ch, pg, "ENGINE"},
 		{"oracle nextval to pg", `SELECT s.NEXTVAL FROM dual`, ora, pg, "NEXTVAL"},
 		{"oracle currval to mysql", `INSERT INTO t VALUES (s.currval)`, ora, my, "CURRVAL"},

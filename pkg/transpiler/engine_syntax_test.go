@@ -28,6 +28,9 @@ import (
 func TestTranspileEngineSpellings(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "interval of a column", from: dMySQL, to: dPostgres, sql: "SELECT a + INTERVAL b DAY FROM t", want: "SELECT a + (b) * INTERVAL '1 DAY' FROM t"},
+		{name: "QUALIFY inside EXECUTE IMMEDIATE", from: dSnowflake, to: dMariaDB,
+			sql:  "EXECUTE IMMEDIATE 'SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1'",
+			want: "EXECUTE IMMEDIATE 'SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY CASE WHEN a IS NULL THEN 1 ELSE 0 END, a) AS qualify_1 FROM t) qualified WHERE qualify_1 = 1'"},
 		{name: "interval number quoted", from: dMySQL, to: dPostgres,
 			sql: "SELECT NOW() - INTERVAL 30 DAY", want: "SELECT NOW() - INTERVAL '30 DAY'"},
 		{name: "negative interval quoted", from: dMySQL, to: dPostgres,
@@ -342,7 +345,6 @@ func TestTranspileSharedStatementLimits(t *testing.T) {
 		{dSQLServer, dMariaDB, "CREATE SEQUENCE s AS INT START WITH 1"},
 		{dSnowflake, dMySQL, "EXECUTE IMMEDIATE 'SELECT 1'"},
 		{dSnowflake, dMariaDB, "EXECUTE IMMEDIATE 'SELECT 1; SELECT 2'"},
-		{dSnowflake, dMariaDB, "EXECUTE IMMEDIATE 'SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1'"},
 		{dMySQL, dPostgres, "SELECT 'soon' + INTERVAL 1 DAY"},
 		{dMySQL, dMariaDB, "SELECT SUM(a) OVER (ORDER BY c RANGE BETWEEN INTERVAL 7 DAY PRECEDING AND CURRENT ROW) FROM p"},
 		{dPostgres, dSQLServer, "SELECT SUM(a) OVER (ORDER BY c RANGE BETWEEN 5 PRECEDING AND CURRENT ROW) FROM p"},

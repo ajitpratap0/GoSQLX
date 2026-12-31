@@ -15,6 +15,25 @@ import (
 // their result: GREATEST / LEAST with a NULL argument, REGEXP_REPLACE, and
 // the ones of meaning_functions.go.
 
+// translateDumpCalls records every refusal before the other call rules run.
+func translateDumpCalls(stmt ast.Statement, sql string, lines []int, to keywords.SQLDialect) error {
+	var found []*UnsupportedConstructError
+	_ = rules.RewriteExpressions(stmt, func(e ast.Expression) (ast.Expression, error) {
+		out, construct, hint := rules.MySQLDumpExpression(e, to, isCondition, sql, lines)
+		if construct == "" {
+			return out, nil
+		}
+		pos := firstLocated([]ast.Expression{e})
+		if s, ok := stmt.(*ast.SelectStatement); ok && pos.Line == 0 {
+			pos = s.Pos
+		}
+		found = append(found, &UnsupportedConstructError{Construct: construct, Pos: pos, Target: to, Hint: hint})
+		// A refused call must not trigger another target-specific refusal.
+		return intLiteral("0"), nil
+	})
+	return allFound(found)
+}
+
 // translateCalls rewrites or refuses those calls in stmt.
 func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect) error {
 	var lines []int

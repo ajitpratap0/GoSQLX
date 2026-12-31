@@ -229,12 +229,9 @@ func (w *hazardWalk) adaptCall(f *ast.FunctionCall) ast.Expression {
 		}
 		return f
 	case name == "IF" && len(f.Arguments) == 3 && plain && (w.to == dSQLServer || w.to == dOracle) &&
-		(mysqlFamily(w.from) || w.from == dClickHouse):
+		w.from == dClickHouse:
 		cond := f.Arguments[0]
 		w.condition(&cond)
-		if w.from != dClickHouse && !w.noBooleans() {
-			return f
-		}
 		return caseWhen(cond, f.Arguments[1], f.Arguments[2])
 	case name == "MULTIIF" && w.from == dClickHouse && w.to != dClickHouse && plain &&
 		len(f.Arguments) >= 3 && len(f.Arguments)%2 == 1:

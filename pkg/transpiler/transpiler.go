@@ -230,6 +230,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// differs (meaning_calls.go, meaning_dml.go).
 	calls := from != to && (words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
 		to == keywords.DialectClickHouse && hasNestedSelect(sql))
+	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.
+	dumpCalls := mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric && to != "" && words.has(wordIf|wordLocate|wordSigned|wordInstr)
+	var dumpLines []int
+	if dumpCalls && strings.IndexByte(sql, '`') >= 0 {
+		dumpLines = lineOffsets(sql)
+	}
 	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	// Decided once: it reads the whole source, so asking again for every
 	// statement would make a script cost its length squared.
@@ -282,6 +288,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			checkRowMeaning(stmt, from, to, i, &refused)
 		}
 		// Before NULL ordering copies sort keys into CASE expressions.
+		if dumpCalls {
+			if err := translateDumpCalls(stmt, sql, dumpLines, to); err != nil {
+				refused.add(i, err)
+			}
+		}
 		if calls {
 			if err := translateCalls(stmt, sql, from, to); err != nil {
 				refused.add(i, err)
@@ -323,6 +334,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 				continue
 			}
+		}
+		if words.has(wordQualify) && lowerQualify(from, to) {
+			translateQualify(stmt, from, to, i, &refused)
 		}
 		// Default NULL placement differs between engines; it is made explicit
 		// on the tree as parsed, before rules rewrite the keys (null_ordering.go).

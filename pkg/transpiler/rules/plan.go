@@ -73,11 +73,6 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))
 	}
-	if from == keywords.DialectMySQL || from == keywords.DialectMariaDB {
-		if f := StripMySQLDisplayWidth(to); f != nil {
-			entries = append(entries, plain(f))
-		}
-	}
 	if from == keywords.DialectMySQL && to != keywords.DialectMySQL {
 		entries = append(entries, plain(ValuesRowsPlain))
 	}
@@ -104,7 +99,7 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	}
 
 	// Target-keyed rewrites.
-	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
+	entries = append(entries, gated(portableStep(from, to)), plain(AutoIncrementTo(to)))
 	if from != to {
 		// Before bareDateTimeStep, which drops the renamed call's parentheses.
 		if s, ok := localTimeStep(from, to); ok {

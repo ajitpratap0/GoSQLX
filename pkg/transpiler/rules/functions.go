@@ -69,9 +69,11 @@ func nativeFunction(to keywords.SQLDialect, name string) bool {
 	case "ISNULL":
 		return to == keywords.DialectSQLServer
 	case "IFNULL":
+		// BigQuery also has a two-argument IFNULL.
+		// https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/conditional_expressions#ifnull
 		switch to {
 		case keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite,
-			keywords.DialectSnowflake, keywords.DialectClickHouse:
+			keywords.DialectSnowflake, keywords.DialectClickHouse, keywords.DialectBigQuery:
 			return true
 		}
 	case "NVL":
@@ -99,11 +101,15 @@ func nativeFunction(to keywords.SQLDialect, name string) bool {
 // tests for NULL and is not a COALESCE). Functions with no exact equivalent
 // are left untouched.
 func PortableFunctions(to keywords.SQLDialect) func(ast.Statement) error {
-	return portableStep(to).rule
+	return portableStep("", to).rule
 }
 
-func portableStep(to keywords.SQLDialect) step {
+func portableStep(from, to keywords.SQLDialect) step {
 	return exprStep(isPortableFunction, func(e ast.Expression) (ast.Expression, error) {
+		if f, ok := e.(*ast.FunctionCall); ok && (f.NameQuote != 0 ||
+			strings.EqualFold(f.Name, "IFNULL") && from != "" && !nativeFunction(from, "IFNULL")) {
+			return e, nil
+		}
 		if f := plainCall(e, 3, "IFF", "IIF"); f != nil && !nativeFunction(to, strings.ToUpper(f.Name)) {
 			return &ast.CaseExpression{
 				WhenClauses: []ast.WhenClause{{Condition: f.Arguments[0], Result: f.Arguments[1]}},

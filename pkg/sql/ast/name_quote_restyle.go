@@ -163,6 +163,8 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			restyleList(v.TableQuotes, restyle)
 		case *AlterPolicyOperation:
 			v.TableQuote = restyle(v.TableQuote)
+		case *CreateRoutineStatement:
+			v.Name.Quote = restyle(v.Name.Quote)
 		case *CreateTriggerStatement:
 			v.Name.Quote = restyle(v.Name.Quote)
 			v.Table.Quote = restyle(v.Table.Quote)

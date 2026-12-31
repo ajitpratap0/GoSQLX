@@ -92,6 +92,11 @@ func SplitScript(sql, dialect string) []ScriptPart {
 	}
 	var dirs []scriptDirective
 	segs, open := splitCore(sql, p, &dirs)
+	if open && p.beginSemi {
+		p.beginSemi = false
+		dirs = dirs[:0]
+		segs, open = splitCore(sql, p, &dirs)
+	}
 	if open {
 		p.noBlocks = true
 		p.noParens = true
@@ -154,8 +159,10 @@ type dialectProfile struct {
 	dashNeedsSpace bool
 
 	// Procedural-script features (see splitter_proc.go).
-	tsql   bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
-	oracle bool // DECLARE / IS|AS sections; "/" line terminator
+	// beginSemi: BEGIN; opens a block. T-SQL transactions need TRAN.
+	beginSemi bool
+	tsql      bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
+	oracle    bool // DECLARE / IS|AS sections; "/" line terminator
 	// topDeclare: a top-level DECLARE opens an anonymous block (MariaDB
 	// sql_mode=ORACLE).
 	topDeclare bool
@@ -198,7 +205,7 @@ func profileForDialect(dialect string) dialectProfile {
 	case sqldialect.ClickHouse:
 		return dialectProfile{supportsBackticks: true}
 	case sqldialect.SQLServer:
-		return dialectProfile{supportsBrackets: true, tsql: true, supportsNestedBlockComments: true}
+		return dialectProfile{supportsBrackets: true, tsql: true, beginSemi: true, supportsNestedBlockComments: true}
 	case sqldialect.Oracle:
 		return dialectProfile{oracle: true}
 	default:
@@ -221,10 +228,15 @@ func profileForDialect(dialect string) dialectProfile {
 // reconstruct the logic from a stack trace.
 func splitWithProfile(src string, p dialectProfile) []string {
 	out, open := splitCore(src, p, nil)
+	if open && p.beginSemi {
+		// BEGIN; may have no END: retry with it as a statement of its own.
+		p.beginSemi = false
+		out, open = splitCore(src, p, nil)
+	}
 	if open {
 		// Retry unbalanced blocks or parentheses once, ignoring nesting.
 		// Each malformed fragment can then reach the parser for an error
-		// without hiding later statements. Two linear passes bound the work.
+		// without hiding later statements. At most three linear passes bound the work.
 		p.noBlocks = true
 		p.noParens = true
 		out, _ = splitCore(src, p, nil)
@@ -472,9 +484,15 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				i++
 				continue
 			}
+			if next, ok := st.inOpenBody(src, i); ok {
+				st.semicolon()
+				i = next
+				continue
+			}
 			out = append(out, src[start:i])
 			i++
 			start = i
+			st.routine = routineNone
 			st.semicolon()
 
 		case isWordByte(c):
@@ -483,6 +501,9 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				j++
 			}
 			if c >= '0' && c <= '9' || prevIsQualifier(src, i) {
+				if i > 0 && src[i-1] == '@' {
+					st.variable(j)
+				}
 				i = j
 				continue
 			}

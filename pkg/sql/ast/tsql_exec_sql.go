@@ -208,6 +208,15 @@ func (s *CreateRoutineStatement) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
+	writeTSQLRoutine(buf, s, nil, 0)
+	return buf.String()
+}
+
+// writeTSQLRoutine writes the SQL() of a routine. With lay, it records the
+// lines of its layout at depth: the header up to its last clause, AS (with
+// EXTERNAL NAME), and the body statements, all at depth.
+func writeTSQLRoutine(buf *bytes.Buffer, s *CreateRoutineStatement, lay *tsqlLayout, depth int) {
+	start := buf.Len()
 	switch {
 	case s.Alter:
 		buf.WriteString("ALTER ")
@@ -224,10 +233,12 @@ func (s *CreateRoutineStatement) SQL() string {
 	buf.WriteByte(' ')
 	writeQualifiedNameDots(buf, s.Name.Name, s.Name.Quote, s.Name.NameDots())
 	function := strings.EqualFold(s.Kind, "FUNCTION") || strings.EqualFold(keyword, "FUNCTION")
-	if function {
-		buf.WriteByte('(')
-	} else if len(s.Params) > 0 {
+	parens := function || s.ParamsParens && len(s.Params) > 0
+	if !function && len(s.Params) > 0 {
 		buf.WriteByte(' ')
+	}
+	if parens {
+		buf.WriteByte('(')
 	}
 	first := true
 	for _, param := range s.Params {
@@ -238,23 +249,29 @@ func (s *CreateRoutineStatement) SQL() string {
 			buf.WriteString(", ")
 		}
 		first = false
-		buf.WriteString(param.SQL())
+		param.writeSQL(buf)
 	}
-	if function {
+	if parens {
 		buf.WriteByte(')')
 	}
 	if s.Header != "" {
 		buf.WriteByte(' ')
 		buf.WriteString(s.Header)
 	}
-	buf.WriteString(" AS")
+	lay.header(depth, start, buf.Len())
 	if s.External != "" {
-		buf.WriteString(" EXTERNAL NAME ")
+		buf.WriteByte(' ')
+		start = buf.Len()
+		buf.WriteString("AS EXTERNAL NAME ")
 		buf.WriteString(s.External)
-	} else {
-		writeTSQLBody(buf, s.Body, nil)
+		lay.header(depth, start, buf.Len())
+		return
 	}
-	return buf.String()
+	if !function || !s.OmitAs {
+		buf.WriteString(" AS")
+		lay.keyword(depth, "AS")
+	}
+	writeTSQLBodyIn(buf, s.Body, &s.BodyUnterminated, lay, depth)
 }
 
 // SQL returns a routine parameter and its modifiers.
@@ -264,24 +281,34 @@ func (s *RoutineParam) SQL() string {
 	}
 	buf := getBuf()
 	defer putBuf(buf)
+	s.writeSQL(buf)
+	return buf.String()
+}
+
+func (s *RoutineParam) writeSQL(buf *bytes.Buffer) {
 	buf.WriteString(s.Name)
 	buf.WriteByte(' ')
 	buf.WriteString(s.DataType)
 	if s.Varying {
 		buf.WriteString(" VARYING")
 	}
+	switch {
+	case s.NotNull:
+		buf.WriteString(" NOT NULL")
+	case s.Null:
+		buf.WriteString(" NULL")
+	}
 	if s.Default != nil {
 		buf.WriteString(" = ")
 		writeExpr(buf, s.Default)
 	}
-	if s.Null {
-		buf.WriteString(" NULL")
-	}
-	if s.Output {
+	switch {
+	case s.Output && s.Out:
+		buf.WriteString(" OUT")
+	case s.Output:
 		buf.WriteString(" OUTPUT")
 	}
 	if s.ReadOnly {
 		buf.WriteString(" READONLY")
 	}
-	return buf.String()
 }

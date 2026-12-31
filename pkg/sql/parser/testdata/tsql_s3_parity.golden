@@ -482,13 +482,47 @@
     },
     {
       "name": "edge/26",
-      "error": "Error E2004 at line 1, column 25: invalid syntax: END without a matching BEGIN\n\n\nHint: Review the SQL syntax documentation for this statement type\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2004",
-      "count": 0
+      "count": 1,
+      "starts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "ends": [
+        {
+          "Line": 1,
+          "Column": 28
+        }
+      ],
+      "statements": [
+        {
+          "kind": "IF",
+          "text": "IF 1=1 BEGIN; SELECT 1; END"
+        }
+      ]
     },
     {
       "name": "edge/27",
-      "error": "Error E2004 at line 1, column 38: invalid syntax: END without a matching BEGIN\n\n\nHint: Review the SQL syntax documentation for this statement type\nHelp: https://github.com/ajitpratap0/GoSQLX/blob/main/docs/ERROR_CODES.md#E2004",
-      "count": 0
+      "count": 1,
+      "starts": [
+        {
+          "Line": 1,
+          "Column": 1
+        }
+      ],
+      "ends": [
+        {
+          "Line": 1,
+          "Column": 41
+        }
+      ],
+      "statements": [
+        {
+          "kind": "WHILE",
+          "text": "WHILE 1=1 BEGIN BEGIN; SELECT 1; END END"
+        }
+      ]
     },
     {
       "name": "edge/28",

@@ -232,6 +232,8 @@ func alterObjectKind(w string) (m alterDialects, ok bool) {
 		return dialectPostgres | dialectOracle | dialectMySQLFamily, true
 	case "FUNCTION", "PROCEDURE":
 		return dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake, true
+	case "PROC":
+		return dialectSQLServer, true
 	case "TRIGGER":
 		return dialectPostgres | dialectOracle | dialectSQLServer, true
 	case "EVENT":

@@ -85,13 +85,13 @@ func check1049(t *testing.T, in, dialect string, opts CLIFormatterOptions) strin
 
 func TestCLIFormat_Issue1049ProceduralBodyLayout(t *testing.T) {
 	// line is the text a readable output must hold; canonical marks the
-	// typed T-SQL block, whose indentation is the indent size (2 spaces in
+	// typed T-SQL blocks and procedures, whose indentation is the indent size (2 spaces in
 	// line) rather than the source's.
 	cases := []struct {
 		dialect, sql, line string
 		canonical          bool
 	}{
-		{"sqlserver", "CREATE PROCEDURE dbo.p AS\nBEGIN\n  SET NOCOUNT ON;\n  IF @x > 1\n  BEGIN\n    UPDATE t SET a = 1 WHERE id = 2;\n  END\nEND", "\n    UPDATE t SET a = 1 WHERE id = 2;\n", false},
+		{"sqlserver", "CREATE PROCEDURE dbo.p AS\nBEGIN\n  SET NOCOUNT ON;\n  IF @x > 1\n  BEGIN\n    UPDATE t SET a = 1 WHERE id = 2;\n  END\nEND", "\n    UPDATE t SET a = 1 WHERE id = 2;\n", true},
 		{"mysql", "CREATE PROCEDURE p(IN x INT)\nBEGIN\n  DECLARE i INT DEFAULT 0;\n  WHILE i < x DO\n    SET i = i + 1;\n  END WHILE;\nEND", "\n    SET i = i + 1;\n", false},
 		{"oracle", "CREATE OR REPLACE PROCEDURE p AS\nBEGIN\n  FOR i IN 1..3 LOOP\n    NULL;\n  END LOOP;\nEND;\n/\nSELECT 1 FROM dual;", "\n    NULL;\n", false},
 		{"sqlserver", "BEGIN\nUPDATE t SET a = 1;\nBEGIN TRY SELECT 1; END TRY BEGIN CATCH THROW; END CATCH;\nEND", "\n  BEGIN TRY\n    SELECT 1;\n  END TRY\n", true},
@@ -124,7 +124,9 @@ func TestCLIFormat_Issue1049ProceduralBodyLayout(t *testing.T) {
 func TestCLIFormat_Issue1049MergeTerminator(t *testing.T) {
 	const merge = "MERGE INTO t AS tgt USING s ON tgt.id = s.id WHEN MATCHED THEN UPDATE SET a = s.a;"
 	for _, in := range []string{merge, "SELECT 1;\n" + merge, merge + "\nGO\n" + merge + "\nGO", "-- c\n" + merge + " -- d",
-		"IF 1 = 1 " + merge, "WHILE 1 = 0 " + merge, "IF 1 = 1 SELECT 1 ELSE " + merge, "CREATE PROCEDURE p AS IF 1 = 1 " + merge + "\nGO"} {
+		"IF 1 = 1 " + merge, "WHILE 1 = 0 " + merge, "IF 1 = 1 SELECT 1 ELSE " + merge,
+		// No AS before the alias: a CREATE statement's fingerprint keeps it.
+		"CREATE PROCEDURE p AS IF 1 = 1 " + strings.Replace(merge, "t AS tgt", "t tgt", 1) + "\nGO"} {
 		for _, m := range modes1049 {
 			t.Run(m.name, func(t *testing.T) {
 				out := check1049(t, in, "sqlserver", m.opts)

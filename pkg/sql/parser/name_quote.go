@@ -392,6 +392,10 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 	if n == 1 {
 		return parts[0], q, nil
 	}
+	if p.tsqlNest != nil {
+		// SQL Server scripts qualify most names (dbo.orders).
+		return p.tsqlNest.strs.join(parts[:n], "."), q, nil
+	}
 	return strings.Join(parts[:n], "."), q, nil
 }
 

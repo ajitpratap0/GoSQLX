@@ -174,7 +174,8 @@ func oldAlterGenericRules() map[string]alterDialects {
 	}
 }
 
-// oldAlterObjectKinds is the former alterObjectKinds map of alter_dialect.go.
+// oldAlterObjectKinds is the former alterObjectKinds map of alter_dialect.go,
+// with PROC added since.
 func oldAlterObjectKinds() map[string]alterDialects {
 	return map[string]alterDialects{
 		"ROLE":         dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectSnowflake | dialectRedshift,
@@ -191,6 +192,7 @@ func oldAlterObjectKinds() map[string]alterDialects {
 		"TABLESPACE":   dialectPostgres | dialectOracle | dialectMySQLFamily,
 		"FUNCTION":     dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
 		"PROCEDURE":    dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
+		"PROC":         dialectSQLServer,
 		"TRIGGER":      dialectPostgres | dialectOracle | dialectSQLServer,
 		"EVENT":        dialectMySQLFamily,
 		"SERVER":       dialectPostgres | dialectMySQLFamily,

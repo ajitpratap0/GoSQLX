@@ -1,0 +1,1 @@
+- `schema.LoadCatalogFromDDL` and `LoadCatalogFromAST` follow `USE schema_name`, as documented, and keep a quoted table name with a dot (`"s.t"`) apart from `s.t`.

@@ -24,6 +24,8 @@ import (
 // HAVING and QUALIFY, GROUP BY, ORDER BY, and the right side of EXCEPT are
 // neither listed nor checked. Clauses inside an expression do count, such as a
 // CASE condition, an aggregate FILTER or an OVER clause. COUNT(*) has no inputs.
+// Reading a part of a value counts as reading all of it: a field of a struct, an
+// array element, or a column that a table function such as FLATTEN returns.
 //
 // A wildcard adds one output per column in table order (see
 // Table.OrderedColumns). When the number or order of the columns behind a
@@ -125,6 +127,8 @@ type lineageValue struct {
 	issue  *ValidationError
 	// composite marks a struct or a row. A computed value does not keep it.
 	composite bool
+	// dataType is the type of a table column, "" for a computed value.
+	dataType string
 }
 
 // same reports whether both values are known and have the same set of inputs.
@@ -195,7 +199,8 @@ func (s *lineageSet) fail(issue *ValidationError) {
 }
 
 type lineageColumn struct {
-	name string
+	name   string
+	quoted bool
 	// implicit is the name PostgreSQL gives an output without an alias, such
 	// as count for COUNT(*). It is used for lookups only.
 	implicit string
@@ -221,8 +226,9 @@ func unknownRelation(issue *ValidationError) *lineageRelation {
 	return &lineageRelation{star: issue, unknown: issue}
 }
 
-// find looks up a listed column.
-func (r *lineageRelation) find(name string) (lineageValue, bool) {
+// at returns the place of a listed column. It returns -1 when the name fits
+// several columns, and false when it fits none.
+func (r *lineageRelation) at(name string) (int, bool) {
 	if r.index == nil {
 		r.index = make(map[string]int, len(r.cols))
 		add := func(name string, i int) {
@@ -248,6 +254,12 @@ func (r *lineageRelation) find(name string) (lineageValue, bool) {
 		}
 	}
 	i, ok := r.index[strings.ToLower(name)]
+	return i, ok
+}
+
+// find looks up a listed column.
+func (r *lineageRelation) find(name string) (lineageValue, bool) {
+	i, ok := r.at(name)
 	if !ok {
 		return lineageValue{}, false
 	}
@@ -322,7 +334,7 @@ func (t *columnTracer) concat(a, b *lineageRelation) *lineageRelation {
 }
 
 // rename applies a column alias list. A short list names the first columns.
-func (t *columnTracer) rename(r *lineageRelation, names []string, what string) *lineageRelation {
+func (t *columnTracer) rename(r *lineageRelation, names []string, quotes []ast.NameQuote, what string) *lineageRelation {
 	if len(names) == 0 {
 		return r
 	}
@@ -338,6 +350,7 @@ func (t *columnTracer) rename(r *lineageRelation, names []string, what string) *
 	renamed := &lineageRelation{cols: slices.Clone(r.cols), unknown: r.unknown, open: r.open}
 	for i, name := range names {
 		renamed.cols[i].name, renamed.cols[i].implicit = name, ""
+		renamed.cols[i].quoted = i < len(quotes) && quotes[i].Part(0)
 	}
 	if len(names) < len(r.cols) {
 		renamed.unnamed = r.unnamed
@@ -360,7 +373,20 @@ type lineageScope struct {
 
 type lineageSource struct {
 	schema, name string
+	quoted       bool
 	rel          *lineageRelation
+}
+
+// differ reports whether some dialect keeps two names apart that are equal
+// apart from case: those that fold unquoted names only.
+func differ(a string, aQuoted bool, b string, bQuoted bool) bool {
+	return aQuoted != bQuoted || aQuoted && a != b
+}
+
+func quotedName(id *ast.Identifier) bool { return id.Quotes.Part(0) }
+
+func caseIssue(name string) *ValidationError {
+	return lineageIssue("names that differ only in case from %q are the same in some dialects", name)
 }
 
 type lineageItem struct {

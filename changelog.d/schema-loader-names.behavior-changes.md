@@ -1,0 +1,1 @@
+- `schema.LoadCatalogFromDDL` leaves `Catalog.DefaultSchema` empty when the DDL has several schemas and neither `USE` nor a table without a schema. It used to pick one of them at random, so an unqualified table name could resolve to a different table on each run. Set `DefaultSchema` to choose one.

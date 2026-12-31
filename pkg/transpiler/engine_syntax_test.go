@@ -27,6 +27,9 @@ import (
 // on PostgreSQL 16 and SQLite 3.55.
 func TestTranspileEngineSpellings(t *testing.T) {
 	runGapCases(t, []gapCase{
+		{name: "joined UPDATE", from: dMySQL, to: dPostgres, sql: "UPDATE a JOIN b ON a.i = b.i SET a.x = b.x", want: "UPDATE a SET x = b.x FROM b WHERE a.i = b.i"},
+		{name: "DELETE USING to MySQL", from: dPostgres, to: dMySQL, sql: "DELETE FROM a USING b WHERE a.x = b.x", want: "DELETE a FROM a INNER JOIN b ON a.x = b.x"},
+		{name: "DELETE USING to PostgreSQL", from: dMySQL, to: dPostgres, sql: "DELETE FROM t1 USING t1 JOIN t2 ON t1.id = t2.id", want: "DELETE FROM t1 USING t2 WHERE t1.id = t2.id"},
 		{name: "interval number quoted", from: dMySQL, to: dPostgres,
 			sql: "SELECT NOW() - INTERVAL 30 DAY", want: "SELECT NOW() - INTERVAL '30 DAY'"},
 		{name: "negative interval quoted", from: dMySQL, to: dPostgres,
@@ -116,9 +119,6 @@ func TestTranspileEngineSyntaxRefusals(t *testing.T) {
 		{dPostgres, dSQLite, "TRUNCATE TABLE s", "TRUNCATE TABLE"},
 		// DML.
 		{dPostgres, dMySQL, "MERGE INTO a USING b ON a.i = b.i WHEN MATCHED THEN DELETE", "MERGE"},
-		{dMySQL, dPostgres, "DELETE FROM t1 USING t1 JOIN t2 ON t1.id = t2.id", "MySQL multi-table DELETE"},
-		{dPostgres, dMySQL, "DELETE FROM a USING b WHERE a.x = b.x", "DELETE with several tables"},
-		{dMySQL, dPostgres, "UPDATE a JOIN b ON a.i = b.i SET a.x = b.x", "UPDATE ... SET a.x"},
 		{dMySQL, dSQLite, "INSERT INTO t (a, b) VALUES (1, DEFAULT)", "DEFAULT as a value"},
 		{dPostgres, dSQLite, "INSERT INTO t (a) VALUES (1) ON CONFLICT ON CONSTRAINT c DO NOTHING", "ON CONFLICT ON CONSTRAINT"},
 		{dPostgres, dMySQL, "INSERT INTO t (a) OVERRIDING SYSTEM VALUE VALUES (1)", "OVERRIDING"},

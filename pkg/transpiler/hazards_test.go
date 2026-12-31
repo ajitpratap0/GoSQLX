@@ -44,6 +44,8 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		from, to keywords.SQLDialect
 		want     string
 	}{
+		{"mariadb delete order limit", `DELETE FROM t ORDER BY a LIMIT 2`, mar, pg, "DELETE FROM t WHERE ctid IN (SELECT ctid FROM t ORDER BY a NULLS FIRST LIMIT 2)"},
+		{"mariadb returning to sqlserver", `INSERT INTO t VALUES (1) RETURNING id`, mar, ms, "INSERT INTO t OUTPUT INSERTED.id VALUES (1)"},
 		{"mysql double quotes are a string", `SELECT * FROM users WHERE name = "Bob"`, my, pg, `SELECT * FROM users WHERE name = 'Bob'`},
 		{"mariadb double quotes are a string", `SELECT * FROM users WHERE name = "bob"`, mar, pg, `SELECT * FROM users WHERE name = 'bob'`},
 		{"mysql double quoted string to sqlserver", `SELECT * FROM users WHERE name = "Bob"`, my, ms, `SELECT * FROM users WHERE name = 'Bob'`},
@@ -102,11 +104,9 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"mysql engine", `CREATE TABLE t (a INT) ENGINE=InnoDB`, my, pg, "table option"},
 		{"mysql unsigned", `CREATE TABLE t (a INT UNSIGNED)`, my, pg, "UNSIGNED"},
 		{"mysql cast unsigned", `SELECT CAST(a AS UNSIGNED)`, my, pg, "UNSIGNED"},
-		{"mariadb delete order limit", `DELETE FROM t ORDER BY a LIMIT 2`, mar, pg, "ORDER BY / LIMIT"},
 		{"mariadb replace", `REPLACE INTO t VALUES (1)`, mar, pg, "REPLACE"},
 		{"mariadb insert ignore", `INSERT IGNORE INTO t VALUES (1)`, mar, pg, "IGNORE"},
 		{"mariadb returning to mysql", `INSERT INTO t VALUES (1) RETURNING id`, mar, my, "RETURNING"},
-		{"mariadb returning to sqlserver", `INSERT INTO t VALUES (1) RETURNING id`, mar, ms, "RETURNING"},
 		{"mariadb system_time", `SELECT * FROM t FOR SYSTEM_TIME AS OF '2020-01-01'`, mar, pg, "SYSTEM_TIME"},
 		{"mariadb sequence", `CREATE SEQUENCE s`, mar, my, "sequence"},
 		{"sequence to sqlite", `CREATE SEQUENCE s`, pg, sl, "sequence"},

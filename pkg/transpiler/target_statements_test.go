@@ -95,11 +95,11 @@ func TestTranspileTargetTypes(t *testing.T) {
 func TestTranspileTargetStatements(t *testing.T) {
 	runGapCases(t, []gapCase{
 		{name: "UPDATE FROM MySQL", from: tgPg, to: tgMy, sql: "UPDATE t SET v = u.v FROM u WHERE t.id = u.id",
-			want: "UPDATE t, u SET t.v = u.v WHERE t.id = u.id"},
+			want: "UPDATE t INNER JOIN u ON t.id = u.id SET t.v = u.v"},
 		{name: "UPDATE FROM alias MySQL", from: tgPg, to: tgMa, sql: "UPDATE t x SET v = y.v FROM u y WHERE x.id = y.id",
-			want: "UPDATE t x, u y SET x.v = y.v WHERE x.id = y.id"},
+			want: "UPDATE t x INNER JOIN u y ON x.id = y.id SET x.v = y.v"},
 		{name: "UPDATE FROM alias SQL Server", from: tgPg, to: tgMs, sql: "UPDATE t x SET v = y.v FROM u y WHERE x.id = y.id",
-			want: "UPDATE x SET v = y.v FROM t x, u y WHERE x.id = y.id"},
+			want: "UPDATE x SET v = y.v FROM t x INNER JOIN u y ON x.id = y.id"},
 		{name: "UPDATE FROM ClickHouse", from: tgPg, to: tgCh, sql: "UPDATE t SET v = u.v FROM u WHERE t.id = u.id", refusal: "UPDATE ... FROM"},
 		{name: "row alias", from: tgMy, to: tgMa, sql: "INSERT INTO t (a, b) VALUES (1, 2) AS n ON DUPLICATE KEY UPDATE b = n.b + 1",
 			want: "INSERT INTO t (a, b) VALUES (1, 2) ON DUPLICATE KEY UPDATE b = VALUES(b) + 1"},

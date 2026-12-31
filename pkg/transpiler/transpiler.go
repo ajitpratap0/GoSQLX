@@ -233,7 +233,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		to == keywords.DialectClickHouse && hasNestedSelect(sql))
 	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.
 	dumpCalls := mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric && to != "" && words.has(wordIf|wordLocate|wordSigned|wordInstr)
-	var dumpLines, chLines []int
+	var dumpLines []int
+	var clickHouse aliasResolver
 	if dumpCalls && strings.IndexByte(sql, '`') >= 0 {
 		dumpLines = lineOffsets(sql)
 	}
@@ -331,13 +332,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// aliases ClickHouse reads it with, and before NULL placement re-spells
 		// the sort keys.
 		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
-			r := aliasResolver{to: to, sql: sql, lines: chLines}
-			err := r.resolveClickHouseAliases(stmt)
-			chLines = r.lines
-			for _, e := range r.found {
-				refused.add(i, e)
-			}
-			if err != nil {
+			if err := clickHouse.translateForms(stmt, sql, i, &refused); err != nil {
 				refused.add(i, err)
 				continue
 			}
@@ -386,7 +381,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if retarget {
+		if retarget && !clickHouse.lambda {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue

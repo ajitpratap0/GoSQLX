@@ -330,6 +330,9 @@ func (w *hazardWalk) adaptBinary(b *ast.BinaryExpression) ast.Expression {
 		b.Left = w.conditionValue(b.Left, b.Pos)
 		b.Right = w.conditionValue(b.Right, b.Pos)
 	case "->", "->>":
+		if b.Lambda {
+			return b
+		}
 		switch {
 		case w.to == dMariaDB && w.from == dMySQL:
 			// MySQL defines col->path as JSON_EXTRACT and ->> as

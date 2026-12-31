@@ -27,12 +27,16 @@ var lambdaStatements = []string{
 	"SELECT REDUCE(arr, 0, (acc, val) -> acc + val) FROM t",
 }
 
-// Transpiling a lambda within and between ClickHouse and Snowflake must not
-// change it: x -> x * 2 used to come out as (x -> x) * 2 (#897).
+// A lambda that can be kept must preserve the whole body (#897).
+// ClickHouse higher-order calls have no automatic Snowflake translation.
 func TestTranspileLambdaUnchanged(t *testing.T) {
 	for _, from := range lambdaDialects {
 		for _, to := range lambdaDialects {
 			for _, sql := range lambdaStatements {
+				if from == dClickHouse && to == dSnowflake {
+					wantRefusal(t, sql, from, to, "ClickHouse lambda ->")
+					continue
+				}
 				got, err := Transpile(sql, from, to)
 				if err != nil || got != sql {
 					t.Errorf("%s -> %s %q: got %q, %v", from, to, sql, got, err)
@@ -42,7 +46,7 @@ func TestTranspileLambdaUnchanged(t *testing.T) {
 	}
 }
 
-// The generic dialect keeps a ClickHouse/Snowflake lambda but parses -> as
+// The generic dialect keeps a Snowflake lambda but parses -> as
 // the tight-binding JSON arrow, so the body is parenthesized to keep its
 // meaning when read back. On main, x -> x * 2 came out unchanged, which the
 // generic parser reads as (x -> x) * 2 (#897).
@@ -63,6 +67,10 @@ func TestTranspileLambdaToGeneric(t *testing.T) {
 	}
 	for _, from := range lambdaDialects {
 		for sql, w := range want {
+			if from == dClickHouse {
+				wantRefusal(t, sql, from, dGeneric, "ClickHouse lambda ->")
+				continue
+			}
 			got, err := Transpile(sql, from, keywords.DialectGeneric)
 			if err != nil || got != w {
 				t.Errorf("%s -> generic %q: got %q, %v; want %q", from, sql, got, err, w)

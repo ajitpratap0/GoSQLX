@@ -87,12 +87,13 @@ var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
 // without select-list aliases; done keeps a SELECT reachable twice from
 // being resolved twice.
 type aliasResolver struct {
-	to    keywords.SQLDialect
-	done  []*ast.SelectStatement
-	found []*UnsupportedConstructError
-	scope *ast.SelectStatement
-	sql   string
-	lines []int
+	to     keywords.SQLDialect
+	done   []*ast.SelectStatement
+	found  []*UnsupportedConstructError
+	scope  *ast.SelectStatement
+	sql    string
+	lines  []int
+	lambda bool
 }
 
 func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {

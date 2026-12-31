@@ -144,3 +144,51 @@ func TestClickHouseColumnWords(t *testing.T) {
 	wantTranspiled(t, "SELECT rank FROM t", dClickHouse, dMySQL, "SELECT `rank` FROM t")
 	wantTranspiled(t, "SELECT x AS partition FROM t ORDER BY partition", dClickHouse, dOracle, `SELECT x AS "partition" FROM t ORDER BY "partition"`)
 }
+
+func TestClickHouseParametricAggregates(t *testing.T) {
+	for _, to := range chFormTargets {
+		for _, tail := range []string{" FROM t", " FROM t GROUP BY k"} {
+			sql := "SELECT quantileExactInclusive(0.9)(x)" + tail
+			switch to {
+			case dPostgres, dOracle, dSnowflake, dRedshift:
+				wantTranspiled(t, sql, dClickHouse, to, "SELECT PERCENTILE_CONT(0.9) WITHIN GROUP (ORDER BY x)"+tail)
+			default:
+				wantRefusal(t, sql, dClickHouse, to, "ClickHouse quantileExactInclusive(...)(...)")
+			}
+		}
+		for _, tc := range []struct{ expr, name string }{
+			{"quantile(0.9)(x)", "quantile(...)(...)"}, {"quantile(x)", "quantile()"},
+			{"groupUniqArray(x)", "groupUniqArray()"}, {"topK(2)(x)", "topK(...)(...)"},
+			{"windowFunnel(60)(ts,a,b)", "windowFunnel(...)(...)"}, {"sequenceMatch('(?1)(?2)')(ts,a,b)", "sequenceMatch(...)(...)"},
+			{"quantileExactInclusive(0.1,0.2)(x)", "quantileExactInclusive(...)(...)"},
+			{"quantileExactInclusive(2)(x)", "quantileExactInclusive(...)(...)"},
+			{"quantileExactInclusive(p)(x)", "quantileExactInclusive(...)(...)"},
+			{"arrayMap(x -> x+1,arr)", "lambda ->"},
+		} {
+			wantRefusal(t, "SELECT "+tc.expr+" FROM t", dClickHouse, to, "ClickHouse "+tc.name)
+		}
+		for _, tc := range []struct{ tail, name string }{{" FINAL", "FINAL"}, {" SAMPLE 0.1", "SAMPLE"}, {" ORDER BY x WITH FILL", "WITH FILL"}, {" GROUP BY x WITH TOTALS", "WITH TOTALS"}} {
+			wantRefusal(t, "SELECT x FROM t"+tc.tail, dClickHouse, to, tc.name)
+		}
+	}
+	wantTranspiled(t, "SELECT `quantile`(x) FROM t", dClickHouse, dPostgres, `SELECT "quantile"(x) FROM t`)
+	wantTranspiled(t, "SELECT quantile(x), topK(x) FROM t", dMySQL, dPostgres, "SELECT quantile(x), topK(x) FROM t")
+}
+
+func TestClickHouseCombinedRefusals(t *testing.T) {
+	const sql = "SELECT quantile(0.5)(x), anyLast(x), groupUniqArray(x), arrayMap(x -> x+1, arr) FROM t SETTINGS join_use_nulls=1"
+	for _, to := range chFormTargets {
+		_, err := Transpile(sql, dClickHouse, to)
+		all, ok := errors.AsType[*UnsupportedConstructsError](err)
+		want := []string{"ClickHouse quantile(...)(...)", "ClickHouse anyLast()", "ClickHouse groupUniqArray()", "ClickHouse lambda ->", "ClickHouse setting join_use_nulls"}
+		if !ok || len(all.Errors) != len(want) {
+			t.Errorf("%s: %v", to, err)
+			continue
+		}
+		for i, e := range all.Errors {
+			if e.Construct != want[i] || e.Target != to || e.Pos.Line != 1 || e.Pos.Column == 0 || e.Hint == "" || e.Output {
+				t.Errorf("%s refusal %d: %+v", to, i, e)
+			}
+		}
+	}
+}

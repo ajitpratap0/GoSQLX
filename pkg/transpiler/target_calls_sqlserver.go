@@ -378,7 +378,7 @@ var missingIndex = sync.OnceValue(func() map[string][]missingCall {
 // gapSQLServerCall refuses a built-in function of the source that SQL Server
 // does not have. name is in upper case.
 func (w *hazardWalk) gapSQLServerCall(f *ast.FunctionCall, name string, pos models.Location) {
-	if f.NameQuote != 0 {
+	if f.NameQuote != 0 || w.from == dClickHouse && clickHouseCallRefused(f) {
 		return
 	}
 	bit := sourceBit(w.from)

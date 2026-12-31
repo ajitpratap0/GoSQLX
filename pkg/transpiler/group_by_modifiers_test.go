@@ -133,7 +133,7 @@ func TestTranspileGroupByRollupCubeMatrix(t *testing.T) {
 		{totals, []keywords.SQLDialect{ch}, map[keywords.SQLDialect]string{
 			ch: same,
 			pg: refuse, my: refuse, mar: refuse, sl: refuse, ms: refuse, ora: refuse, sf: refuse,
-			bq: refuse, rs: refuse, gen: same,
+			bq: refuse, rs: refuse, gen: refuse,
 		}},
 	}
 	for _, f := range forms {

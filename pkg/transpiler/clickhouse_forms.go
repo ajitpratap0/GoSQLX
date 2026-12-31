@@ -4,14 +4,28 @@
 package transpiler
 
 import (
+	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
+
+// The alias walk already visits each SELECT and each call. Share only
+// the source line offsets across statements. A rejected lambda must not
+// be diagnosed again by the operator pass, which stops at the first one.
+func (r *aliasResolver) translateForms(stmt ast.Statement, sql string, i int, refused *refusals) error {
+	*r = aliasResolver{to: refused.to, sql: sql, lines: r.lines}
+	err := r.resolveClickHouseAliases(stmt)
+	for _, e := range r.found {
+		refused.add(i, e)
+	}
+	return err
+}
 
 func (r *aliasResolver) refuseForm(name string, pos models.Location, hint string) {
 	r.found = append(r.found, &UnsupportedConstructError{Construct: "ClickHouse " + name, Pos: pos, Target: r.to, Hint: hint})
@@ -20,6 +34,15 @@ func (r *aliasResolver) refuseForm(name string, pos models.Location, hint string
 // selectForms shares the inner-first walk that resolves ClickHouse aliases.
 func (r *aliasResolver) selectForms(s *ast.SelectStatement) {
 	r.settings(&s.Settings)
+	// These clauses also change the rows for targets without a hazard table.
+	// https://clickhouse.com/docs/sql-reference/statements/select/sample
+	// https://clickhouse.com/docs/sql-reference/statements/select/group-by#with-totals-modifier
+	if s.Sample != nil && !hazardKnown(r.to) {
+		r.refuseForm("SAMPLE", s.Pos, "choose a sampling rule for the target")
+	}
+	if s.Extras != nil && s.Extras.GroupByModifiers.WithTotals && !groupingKnown(r.to) {
+		r.refuseForm("GROUP BY ... WITH TOTALS", s.Pos, "compute the total separately")
+	}
 	// FORMAT selects an output encoding. Null discards the entire result.
 	// https://clickhouse.com/docs/sql-reference/statements/select/format
 	// https://clickhouse.com/docs/interfaces/formats/Null
@@ -397,13 +420,24 @@ func canMoveJoin(s *ast.SelectStatement, i int) bool {
 // https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/any
 // https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/anylast
 func (r *aliasResolver) clickHouseCall(f *ast.FunctionCall) {
+	// translateTextAggregates handles groupConcat(separator)(x) and its aliases.
+	// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/groupconcat
+	if f.Parameters != nil && builtInTextAggregate(f.Name, dClickHouse) {
+		return
+	}
+	if f.Parameters != nil || clickHouseSpecialAggregate(f.Name) {
+		if !quotedDateCall(f, r.sql, &r.lines) {
+			r.parametricAggregate(f)
+		}
+		return
+	}
 	if !strings.EqualFold(f.Name, "any") && !strings.EqualFold(f.Name, "anyLast") {
 		return
 	}
 	if quotedDateCall(f, r.sql, &r.lines) {
 		return
 	}
-	if !nonemptyGroups(r.scope) || len(f.Arguments) != 1 || !plainClickHouseAggregate(f) || len(f.Parameters) > 0 {
+	if !nonemptyGroups(r.scope) || len(f.Arguments) != 1 || !plainClickHouseAggregate(f) {
 		r.refuseForm(f.Name+"()", f.Pos, "use a plain aggregate with GROUP BY so each group contains a row")
 		return
 	}
@@ -451,17 +485,46 @@ func nonemptyGroups(s *ast.SelectStatement) bool {
 }
 
 func (r *aliasResolver) formNode(v reflect.Value, t reflect.Type) {
-	if t == funcCallType {
+	switch t {
+	case binaryType:
+		// Lambda argument binding and array functions differ across engines.
+		// https://clickhouse.com/docs/sql-reference/functions/overview#higher-order-functions
+		if b := addr[ast.BinaryExpression](v); b != nil && b.Lambda {
+			r.lambda = true
+			r.refuseForm("lambda ->", b.Pos, "rewrite the higher-order function for the target")
+			if r.to != dSnowflake && r.to != dGeneric {
+				r.found[len(r.found)-1].Reason = "the lambda operator -> has no equivalent in " + string(r.to)
+			}
+		}
+	case tableRefType:
+		// FINAL merges versions and SAMPLE selects a subset of rows.
+		// https://clickhouse.com/docs/sql-reference/statements/select/from#final-modifier
+		// https://clickhouse.com/docs/sql-reference/statements/select/sample
+		if table := addr[ast.TableReference](v); table != nil && r.scope != nil {
+			if table.Final && !hazardKnown(r.to) {
+				r.refuseForm("FINAL", r.scope.Pos, "merge the table versions before reading them")
+			}
+			if table.Modifiers != nil && table.Modifiers.Sample != nil {
+				r.refuseForm("SAMPLE", r.scope.Pos, "choose a sampling rule for the target")
+			}
+		}
+	case orderByType:
+		// WITH FILL adds rows for gaps in the sort key.
+		// https://clickhouse.com/docs/sql-reference/statements/select/order-by#order-by-expr-with-fill-modifier
+		if !hazardKnown(r.to) && r.scope != nil {
+			if o := addr[ast.OrderByExpression](v); o != nil && o.WithFill != nil {
+				r.refuseForm("ORDER BY .. WITH FILL", r.scope.Pos, "generate the missing keys before ordering")
+			}
+		}
+	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil && f.NameQuote == 0 {
 			r.clickHouseCall(f)
 		}
-	}
-	if t == reflect.TypeFor[ast.AliasedExpression]() {
+	case reflect.TypeFor[ast.AliasedExpression]():
 		if a := addr[ast.AliasedExpression](v); a != nil && writtenBare(a.AliasQuote) && r.columnWord(a.Alias) {
 			a.AliasQuote = ast.QuotedName(identifierDelimiter(r.to))
 		}
-	}
-	if t == insertType {
+	case insertType:
 		if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {
 			r.settings(&ins.Extras.Settings)
 		}
@@ -510,6 +573,67 @@ func (r *aliasResolver) columnWord(name string) bool {
 	switch string(up[:len(name)]) {
 	case "TABLE", "INDEX", "VIEW", "KEY", "COLUMN", "DATABASE", "PARTITION", "ROWS", "DEFAULT", "TABLES", "DATABASES":
 		return true
+	}
+	return false
+}
+
+// The array, approximate quantile and event sequence aggregates require
+// more than a change of name even in their single argument list forms.
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/groupuniqarray
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/quantile
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/topk
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/parametric-functions
+func clickHouseSpecialAggregate(name string) bool {
+	return strings.EqualFold(name, "groupUniqArray") || strings.EqualFold(name, "quantile") ||
+		strings.EqualFold(name, "quantileExactInclusive") || strings.EqualFold(name, "topK") ||
+		strings.EqualFold(name, "windowFunnel") || strings.EqualFold(name, "sequenceMatch")
+}
+
+// The inclusive quantile interpolates at 1 + p * (N - 1) over non-NULL
+// values. These targets implement that rule as an ordered-set aggregate.
+// https://clickhouse.com/docs/sql-reference/aggregate-functions/reference/quantileexact#quantileexactinclusive
+// https://www.postgresql.org/docs/current/functions-aggregate.html#FUNCTIONS-ORDEREDSET-TABLE
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/PERCENTILE_CONT.html
+// https://docs.snowflake.com/en/sql-reference/functions/percentile_cont
+// https://docs.aws.amazon.com/redshift/latest/dg/r_PERCENTILE_CONT.html
+func (r *aliasResolver) parametricAggregate(f *ast.FunctionCall) {
+	switch r.to {
+	case dPostgres, dOracle, dSnowflake, dRedshift:
+		if strings.EqualFold(f.Name, "quantileExactInclusive") && len(f.Parameters) == 1 && len(f.Arguments) == 1 && plainClickHouseAggregate(f) && percentileLevel(f.Parameters[0]) {
+			f.Name = "PERCENTILE_CONT"
+			f.WithinGroup = []ast.OrderByExpression{{Expression: f.Arguments[0], Ascending: true}}
+			f.Arguments, f.Parameters = f.Parameters, nil
+			return
+		}
+	}
+	name := f.Name + "()"
+	if f.Parameters != nil {
+		name = f.Name + "(...)(...)"
+	}
+	r.refuseForm(name, f.Pos, "choose a target aggregate with matching parameters and result semantics")
+}
+
+// Snowflake requires a constant percentile between zero and one.
+// https://docs.snowflake.com/en/sql-reference/functions/percentile_cont
+func percentileLevel(e ast.Expression) bool {
+	lit, ok := withoutParens(e).(*ast.LiteralValue)
+	if !ok || !numberExpression(lit) {
+		return false
+	}
+	p, err := strconv.ParseFloat(fmt.Sprint(lit.Value), 64)
+	return err == nil && p >= 0 && p <= 1
+}
+
+// SQL Server's missing-function table also lists several of these calls.
+// The source check already reports the offending parameter list or lambda.
+func clickHouseCallRefused(f *ast.FunctionCall) bool {
+	if f.Parameters != nil || clickHouseSpecialAggregate(f.Name) || strings.EqualFold(f.Name, "anyLast") {
+		return true
+	}
+	for _, arg := range f.Arguments {
+		if b, ok := arg.(*ast.BinaryExpression); ok && b.Lambda {
+			return true
+		}
 	}
 	return false
 }

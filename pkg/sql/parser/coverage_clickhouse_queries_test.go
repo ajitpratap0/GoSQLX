@@ -126,7 +126,7 @@ func TestClickHouseQueryExpressionDialectGates(t *testing.T) {
 func TestClickHouseQueryExplainAndTableFunctionSettings(t *testing.T) {
 	query := clickHouseQueryTree(t, "SELECT explain FROM (EXPLAIN PLAN actions = 1, header = 1 SELECT 1)").(*ast.SelectStatement)
 	explain := query.From[0].Modifiers.Dialect.Query.(*ast.ExplainStatement)
-	if !explain.Derived || explain.Mode != ast.ExplainPlan || len(explain.Settings) != 2 ||
+	if !explain.InSubquery || explain.Mode != ast.ExplainPlan || len(explain.Settings) != 2 ||
 		explain.Settings[0].Name != "actions" || len(explain.Children()) != 3 {
 		t.Fatalf("unexpected EXPLAIN: %#v", explain)
 	}
@@ -218,4 +218,24 @@ func TestClickHouseQueryPipes(t *testing.T) {
 	rejectClickHouseQueryIn(t, "FROM t |> WHERE a = 1", keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectDuckDB, keywords.DialectGeneric)
 	rejectClickHouseQueryIn(t, "FROM t |> LEFT ARRAY JOIN a", keywords.DialectBigQuery)
 	rejectClickHouseQueryIn(t, "FROM t |> CALL f()", keywords.DialectClickHouse)
+}
+
+func TestClickHouseQueryExpressionVariants(t *testing.T) {
+	query := clickHouseQueryTree(t, "SELECT (1, 2,) FROM t PREWHERE a AS p WHERE p AS w GROUP BY a AS g HAVING g AS h ORDER BY a AS o").(*ast.SelectStatement)
+	tuple := query.Columns[0].(*ast.TupleExpression)
+	if !tuple.TrailingComma || tuple.Single || len(tuple.Expressions) != 2 {
+		t.Fatalf("unexpected tuple: %#v", tuple)
+	}
+	for i, expr := range []ast.Expression{query.PrewhereClause, query.Where, query.GroupBy[0], query.Having, query.OrderBy[0].Expression} {
+		a, ok := expr.(*ast.AliasedExpression)
+		if !ok || !a.Nested || a.Alias != []string{"p", "w", "g", "h", "o"}[i] {
+			t.Errorf("unexpected expression alias: %#v", expr)
+		}
+	}
+	scalar := clickHouseQueryTree(t, "SELECT (EXPLAIN SELECT 1)").(*ast.SelectStatement).Columns[0].(*ast.SubqueryExpression)
+	if explain, ok := scalar.Subquery.(*ast.ExplainStatement); !ok || !explain.InSubquery {
+		t.Fatalf("unexpected scalar subquery: %#v", scalar.Subquery)
+	}
+	rejectClickHouseQueryIn(t, "SELECT 1 WHERE EXISTS (EXPLAIN SELECT 1)", keywords.DialectClickHouse)
+	rejectClickHouseQueryIn(t, "SELECT a FROM t WHERE a AS b", keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectGeneric)
 }

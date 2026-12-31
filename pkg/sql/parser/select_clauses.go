@@ -242,7 +242,7 @@ func (p *Parser) parenOpensQueryExpression() bool {
 	if first >= len(p.tokens) {
 		return false
 	}
-	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !p.isClickHouseDerivedExplain(p.tokens[first].Token.Type) &&
+	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !p.isClickHouseExplain(p.tokens[first].Token.Type) &&
 		!(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
 		return false
 	}
@@ -873,7 +873,7 @@ func (p *Parser) parsePrewhereClause() (ast.Expression, error) {
 		).WithHint("PREWHERE clause requires a boolean expression")
 	}
 
-	return p.parseExpression()
+	return p.finishClickHouseExpressionAlias(p.parseExpression())
 }
 
 // parseWhereClause parses "WHERE <expr>" if present.
@@ -899,7 +899,7 @@ func (p *Parser) parseWhereClause() (ast.Expression, error) {
 		).WithHint("WHERE clause requires a boolean expression")
 	}
 
-	return p.parseExpression()
+	return p.finishClickHouseExpressionAlias(p.parseExpression())
 }
 
 // parseGroupByClause parses "GROUP BY <expr> [, ...]" including ROLLUP, CUBE,
@@ -956,7 +956,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 		case p.isGroupingSetsStart():
 			expr, err = p.parseGroupingSets()
 		default:
-			expr, err = p.parseExpression()
+			expr, err = p.finishClickHouseExpressionAlias(p.parseExpression())
 		}
 
 		if err != nil {
@@ -1031,7 +1031,7 @@ func (p *Parser) parseHavingClause() (ast.Expression, error) {
 		return nil, nil
 	}
 	p.advance() // Consume HAVING
-	return p.parseExpression()
+	return p.finishClickHouseExpressionAlias(p.parseExpression())
 }
 
 // parseOrderByClause parses "ORDER BY <expr> [ASC|DESC] [NULLS FIRST|LAST] [, ...]".
@@ -1061,7 +1061,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			p.advance() // Consume ALL
 		} else {
 			var err error
-			if expr, err = p.parseExpression(); err != nil {
+			if expr, err = p.finishClickHouseExpressionAlias(p.parseExpression()); err != nil {
 				p.orderDrop(base)
 				return nil, err
 			}

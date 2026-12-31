@@ -73,7 +73,10 @@ func (p *Parser) parseClickHouseJSONPath(base ast.Expression) (ast.Expression, e
 			p.advance() // [
 			p.advance() // ]
 		case p.isType(models.TokenTypeLBracket):
-			return p.parseArrayAccessExpression(base)
+			var err error
+			if base, err = p.parseArrayAccessExpression(base); err != nil {
+				return nil, err
+			}
 		default:
 			return base, nil
 		}

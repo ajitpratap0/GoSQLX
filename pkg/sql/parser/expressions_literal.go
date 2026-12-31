@@ -336,7 +336,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return &ast.LiteralValue{Value: nil, Type: "null"}, nil
 	}
 
-	if p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeDoubleQuotedString) || p.isKeywordColumnName() || ((p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectClickHouse)) && p.isNonReservedKeyword()) || p.isClickHouseDerivedExplain(p.currentToken.Token.Type) {
+	if p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeDoubleQuotedString) || p.isKeywordColumnName() || ((p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectClickHouse)) && p.isNonReservedKeyword()) || p.isClickHouseExplain(p.currentToken.Token.Type) {
 		return p.parseIdentifierPrimary()
 	}
 
@@ -354,9 +354,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 		// Check if this is a subquery (starts with SELECT or WITH, or a
 		// MySQL / MariaDB table value constructor)
-		if p.isSubqueryStart() || p.isScalarValuesSubquery() {
+		if p.isSubqueryStart() || p.isScalarValuesSubquery() || p.isClickHouseExplain(p.currentToken.Token.Type) {
 			// Parse subquery
-			subquery, err := p.parseSubquery()
+			subquery, err := p.parseScalarQuery()
 			if err != nil {
 				return nil, goerrors.InvalidSyntaxError(
 					fmt.Sprintf("failed to parse subquery: %v", err),

@@ -42,7 +42,7 @@ func TestClickHouseQueryExpressionRefusals(t *testing.T) {
 }
 
 func TestClickHouseQueryExplainAndTableFunctionRefusals(t *testing.T) {
-	wantRefusal(t, "SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)", dClickHouse, dPostgres, "EXPLAIN in a derived table")
+	wantRefusal(t, "SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)", dClickHouse, dPostgres, "EXPLAIN subquery")
 	wantRefusal(t, "SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)",
 		dClickHouse, dPostgres, "table function SETTINGS argument")
 }
@@ -67,4 +67,11 @@ func TestClickHouseQueryPipeTranslations(t *testing.T) {
 	wantTranspiled(t, sql, dBigQuery, dClickHouse, sql)
 	wantRefusal(t, "FROM t |> LEFT ARRAY JOIN a", dClickHouse, dBigQuery, "pipe ARRAY JOIN")
 	wantRefusal(t, "FROM t |> RENAME a AS b", dBigQuery, dClickHouse, "pipe RENAME")
+}
+
+func TestClickHouseQueryExpressionVariantRefusals(t *testing.T) {
+	wantRefusal(t, "SELECT a FROM t WHERE a AS b", dClickHouse, dPostgres, "AS alias inside an expression")
+	wantRefusal(t, "SELECT a FROM t ORDER BY a AS b", dClickHouse, dPostgres, "AS alias inside an expression")
+	wantRefusal(t, "SELECT (1, 2,)", dClickHouse, dPostgres, "tuple trailing comma")
+	wantRefusal(t, "SELECT 0x1.8", dClickHouse, dPostgres, "hexadecimal floating-point literal")
 }

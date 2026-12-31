@@ -1184,13 +1184,13 @@ func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d
 // "EXPLAIN QUERY PLAN ..." (SQLite) or "DESCRIBE PIPELINE ..." (ClickHouse).
 // DESCRIBE of a table name is a DescribeStatement instead.
 type ExplainStatement struct {
-	Keyword   string         // EXPLAIN, DESCRIBE or DESC, upper-cased
-	Options   string         // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
-	Statement Statement      // the explained statement
-	Mode      ExplainMode    // optional ClickHouse plan kind
-	Settings  []QuerySetting // ClickHouse options written before the query
-	Derived   bool           // ClickHouse EXPLAIN as a table subquery
-	Parens    uint8          // parentheses inside the table subquery's own pair
+	Keyword    string         // EXPLAIN, DESCRIBE or DESC, upper-cased
+	Options    string         // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
+	Statement  Statement      // the explained statement
+	Mode       ExplainMode    // optional ClickHouse plan kind
+	Settings   []QuerySetting // ClickHouse options written before the query
+	InSubquery bool           // ClickHouse EXPLAIN as a subquery
+	Parens     uint8          // parentheses inside the table subquery's own pair
 }
 
 func (e *ExplainStatement) statementNode()      {}

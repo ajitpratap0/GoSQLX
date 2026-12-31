@@ -280,7 +280,7 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 			return nil, p.redshiftQualifyNeedsAlias()
 		}
 		p.advance() // Consume QUALIFY
-		qexpr, qerr := p.parseExpression()
+		qexpr, qerr := p.finishClickHouseExpressionAlias(p.parseExpression())
 		if qerr != nil {
 			return nil, qerr
 		}

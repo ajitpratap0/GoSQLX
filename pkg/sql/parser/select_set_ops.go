@@ -283,8 +283,8 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeExplain:
-		if p.isClickHouseDerivedExplain(models.TokenTypeExplain) {
-			return p.parseClickHouseDerivedExplain()
+		if p.isClickHouseExplain(models.TokenTypeExplain) {
+			return p.parseClickHouseExplainSubquery()
 		}
 	case models.TokenTypeWith:
 		stmt, err := p.finishNestedQuerySettings(p.parseWithStatement())
@@ -334,7 +334,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 // nested "(".
 func (p *Parser) isDerivedTableQueryStart() bool {
 	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues) ||
-		p.isFromQueryStart() || p.isClickHouseDerivedExplain(p.currentToken.Token.Type)
+		p.isFromQueryStart() || p.isClickHouseExplain(p.currentToken.Token.Type)
 }
 
 // parseParenthesizedQuery parses "( query_expression )" with the current

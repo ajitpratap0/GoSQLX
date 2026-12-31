@@ -21,7 +21,7 @@ import "strings"
 // literal (0x1E) uses P for its exponent; E is a hex digit.
 func numericLiteralType(value string) string {
 	if len(value) > 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X') {
-		if strings.ContainsAny(value, "pP") {
+		if strings.ContainsAny(value, ".pP") {
 			return "float"
 		}
 		return "int"

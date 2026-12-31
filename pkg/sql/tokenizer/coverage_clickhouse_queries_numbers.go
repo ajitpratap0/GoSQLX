@@ -16,25 +16,16 @@ package tokenizer
 
 import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
-// readClickHouseHexFloat reads the optional hexadecimal fraction and the
-// required binary exponent after 0x and any integral digits. A dot without
-// an exponent may start the next token, so leave it for the caller.
-func (t *Tokenizer) readClickHouseHexFloat(out *models.Token, start, digits int) (bool, error) {
-	saved := t.pos
-	hasDigits := digits < saved.Index
+// readClickHouseHexFloat reads a hexadecimal fraction and/or a binary
+// exponent after the integral digits. The caller has screened for . or P.
+func (t *Tokenizer) readClickHouseHexFloat(out *models.Token, start int) error {
 	if t.input[t.pos.Index] == '.' {
 		t.pos.Index++
 		t.pos.Column++
-		fraction := t.pos.Index
 		t.readNumericDigits(16, true)
-		hasDigits = hasDigits || fraction < t.pos.Index
 	}
 	if t.pos.Index >= len(t.input) || t.input[t.pos.Index]|0x20 != 'p' {
-		t.pos = saved
-		return false, nil
-	}
-	if !hasDigits {
-		return true, t.invalidNumeric(out, start)
+		return t.finishNumber(out, start, false)
 	}
 	t.pos.Index++
 	t.pos.Column++
@@ -45,7 +36,7 @@ func (t *Tokenizer) readClickHouseHexFloat(out *models.Token, start, digits int)
 	exponent := t.pos.Index
 	t.readNumericDigits(10, true)
 	if exponent == t.pos.Index {
-		return true, t.invalidNumeric(out, start)
+		return t.invalidNumeric(out, start)
 	}
-	return true, t.finishNumber(out, start, false)
+	return t.finishNumber(out, start, false)
 }

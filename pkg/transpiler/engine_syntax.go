@@ -490,8 +490,8 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch e := n.(type) {
 	case *ast.ExplainStatement:
-		if e.Derived {
-			return "ClickHouse EXPLAIN in a derived table"
+		if e.InSubquery {
+			return "ClickHouse EXPLAIN subquery"
 		}
 	case *ast.FunctionSettingsArgument:
 		return "ClickHouse table function SETTINGS argument"
@@ -511,6 +511,9 @@ func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string 
 		}
 		if e.Single && to != keywords.DialectDuckDB {
 			return "ClickHouse single-element tuple literal"
+		}
+		if e.TrailingComma {
+			return "ClickHouse tuple trailing comma"
 		}
 	}
 	return ""

@@ -640,8 +640,9 @@ type TupleExpression struct {
 	Expressions []Expression
 	// Single records the comma of a DuckDB or ClickHouse tuple of one value, (1,), without
 	// which (1) is the value itself.
-	Single       bool
-	EmptyLiteral bool // ClickHouse () in an expression, distinct from GROUP BY ()
+	Single        bool
+	EmptyLiteral  bool // ClickHouse () in an expression, distinct from GROUP BY ()
+	TrailingComma bool // a ClickHouse comma after multiple tuple members
 }
 
 func (t *TupleExpression) expressionNode()     {}

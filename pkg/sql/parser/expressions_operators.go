@@ -501,14 +501,14 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() {
+	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() || p.isClickHouseExplain(p.currentToken.Token.Type) {
 		// Parse subquery
 		var subquery ast.Statement
 		var err error
 		if isValues {
 			subquery, err = p.parseValuesSubquery()
 		} else {
-			subquery, err = p.parseSubquery()
+			subquery, err = p.parseScalarQuery()
 		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
@@ -536,7 +536,7 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	// Parse value list
 	var values []ast.Expression
 	for {
-		value, err := p.parseExpression()
+		value, err := p.finishClickHouseExpressionAlias(p.parseExpression())
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse IN value: %v", err),

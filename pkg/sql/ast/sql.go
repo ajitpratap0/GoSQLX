@@ -1346,7 +1346,7 @@ func (t *TupleExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteByte('(')
 	writeExprList(buf, t.Expressions)
-	if t.Single && len(t.Expressions) == 1 {
+	if t.Single && len(t.Expressions) == 1 || t.TrailingComma && len(t.Expressions) > 1 {
 		buf.WriteByte(',')
 	}
 	buf.WriteByte(')')

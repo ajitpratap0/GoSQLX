@@ -20,15 +20,15 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
-func (p *Parser) isClickHouseDerivedExplain(t models.TokenType) bool {
+func (p *Parser) isClickHouseExplain(t models.TokenType) bool {
 	return t == models.TokenTypeExplain && p.dialectTyped == dialect.ClickHouse
 }
 
-// parseClickHouseDerivedExplain reads EXPLAIN with its plan kind and
+// parseClickHouseExplainSubquery reads EXPLAIN with its plan kind and
 // key/value options in a FROM or JOIN subquery.
-func (p *Parser) parseClickHouseDerivedExplain() (ast.Statement, error) {
+func (p *Parser) parseClickHouseExplainSubquery() (ast.Statement, error) {
 	p.advance() // EXPLAIN
-	explain := &ast.ExplainStatement{Keyword: "EXPLAIN", Derived: true}
+	explain := &ast.ExplainStatement{Keyword: "EXPLAIN", InSubquery: true}
 	switch p.wordAt(0) {
 	case "AST":
 		explain.Mode = ast.ExplainAST
@@ -70,5 +70,12 @@ func (p *Parser) parseClickHouseDerivedExplain() (ast.Statement, error) {
 
 func isClickHouseExplainQuery(stmt ast.Statement) bool {
 	explain, ok := stmt.(*ast.ExplainStatement)
-	return ok && explain.Derived
+	return ok && explain.InSubquery
+}
+
+func (p *Parser) parseScalarQuery() (ast.Statement, error) {
+	if p.isClickHouseExplain(p.currentToken.Token.Type) {
+		return p.parseDerivedTableQuery()
+	}
+	return p.parseSubquery()
 }

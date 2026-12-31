@@ -17,7 +17,17 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
+
+// finishClickHouseExpressionAlias leaves AS to the parent grammar unless
+// this expression is at a ClickHouse site that permits an optional alias.
+func (p *Parser) finishClickHouseExpressionAlias(expr ast.Expression, err error) (ast.Expression, error) {
+	if err == nil && p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseExpressionAlias(expr)
+	}
+	return expr, err
+}
 
 // parseClickHouseExpressionAlias finishes an expression in a delimited list
 // (parentheses, an array literal or function arguments). A clause that
@@ -50,8 +60,9 @@ func (p *Parser) parseClickHouseTuple(first ast.Expression) (ast.Expression, err
 	p.noteExprDraw(tuple)
 	tuple.Expressions = append(tuple.Expressions, first)
 	for p.matchType(models.TokenTypeComma) {
-		if len(tuple.Expressions) == 1 && p.isType(models.TokenTypeRParen) {
-			tuple.Single = true
+		if p.isType(models.TokenTypeRParen) {
+			tuple.Single = len(tuple.Expressions) == 1
+			tuple.TrailingComma = !tuple.Single
 			break
 		}
 		elem, err := p.parseExpression()

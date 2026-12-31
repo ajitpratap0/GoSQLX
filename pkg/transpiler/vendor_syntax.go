@@ -69,7 +69,7 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			end++
 		}
 		if word := sql[i:end]; vendorWord(word, from) {
-			if from == dClickHouse && (len(word) == 2 && word[0]|0x20 == 'a' && !clickHouseAliasInList(sql[:i]) ||
+			if from == dClickHouse && (len(word) == 2 && word[0]|0x20 == 'a' && !clickHouseNestedAliasCandidate(sql[:i]) ||
 				len(word) == 4 && word[0]|0x20 == 'f' && !clickHouseFromStartsQuery(sql[:i])) {
 				continue
 			}

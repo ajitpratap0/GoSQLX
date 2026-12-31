@@ -909,6 +909,7 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.WithData = nil
 	stmt.Tablespace = ""
 	stmt.OrReplace = false
+	stmt.CopyGrantsBeforeColumns = false
 	releaseExpression(stmt.PartitionExpr, releaseAll)
 	stmt.PartitionExpr = nil
 	putExpressions(stmt.ClusterBy, releaseAll)

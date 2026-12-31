@@ -32,6 +32,9 @@ func TestSnowflakeCoverageRefusals(t *testing.T) {
 		{"SELECT {t.*} FROM t", "Snowflake qualified object wildcard"},
 		{"SELECT {* ILIKE 'a%'} FROM t", "Snowflake object wildcard filter"},
 		{"SELECT * FROM TABLE(:b)", "TABLE(:name)"},
+		{`SELECT * FROM @"stage"`, "Snowflake stage reference"},
+		{"SELECT * FROM '@stage/path' (FILE_FORMAT => 'f')", "Snowflake stage reference"},
+		{"SELECT * FROM @ns.%t/path", "Snowflake stage reference"},
 	} {
 		t.Run(tc.clause, func(t *testing.T) {
 			for _, target := range keywords.AllDialects() {

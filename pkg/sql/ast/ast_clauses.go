@@ -328,6 +328,9 @@ func (t TableReference) TokenLiteral() string {
 	if t.Alias != "" {
 		return t.Alias
 	}
+	if t.Stage {
+		return "@"
+	}
 	return "subquery"
 }
 func (t TableReference) Children() []Node {
@@ -385,6 +388,8 @@ func (t TableReference) Children() []Node {
 		nodes = append(nodes, d.Pipe)
 	} else if d.Query != nil {
 		nodes = append(nodes, d.Query)
+	} else if d.StageLocation != nil {
+		nodes = append(nodes, d.StageLocation)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)

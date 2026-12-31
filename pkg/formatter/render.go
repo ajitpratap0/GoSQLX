@@ -1655,6 +1655,8 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		sb.WriteString(")")
 	} else if d.File {
 		sb.WriteString(exprSQL(&ast.LiteralValue{Value: t.Name, Type: "string"}))
+	} else if d.StageLocation != nil {
+		sb.WriteString(d.StageLocation.RenderSQL(f.ddlStyle()))
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

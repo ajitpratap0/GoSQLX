@@ -87,31 +87,8 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		tableRef = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
 		p.advance() // Consume the file name
 	} else if p.isSnowflakeStageStart() {
-		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
-		// stage) or @%table (table stage), with an optional /path.
-		// Gated to Snowflake to avoid misinterpreting @variable in other dialects.
-		stageName := p.parseSnowflakeStageName()
-		// Optional /path suffix — consume tokens joined by / until a space boundary.
-		// Slash tokenizes as TokenTypeDiv.
-		for p.isType(models.TokenTypeDiv) {
-			stageName += "/"
-			p.advance()
-			stageName += p.parseStagePathSegment()
-		}
-		tableRef = ast.TableReference{
-			Name:    stageName,
-			Lateral: isLateral,
-			Stage:   true,
-		}
-
-		// Stage may be followed by (FILE_FORMAT => ...) args — use the same
-		// function-call path as FLATTEN/TABLE(...).
-		if p.isType(models.TokenTypeLParen) {
-			funcCall, ferr := p.parseFunctionCall(stageName)
-			if ferr != nil {
-				return tableRef, ferr
-			}
-			tableRef.TableFunc = funcCall
+		if err := p.parseCoverageStageInto(&tableRef, isLateral); err != nil {
+			return tableRef, err
 		}
 	} else if (p.duckDB() || p.IsSnowflake()) && p.isType(models.TokenTypeValues) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
@@ -362,6 +339,10 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
 		ref = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
 		p.advance() // Consume the file name
+	} else if p.isSnowflakeStageStart() {
+		if err := p.parseCoverageStageInto(&ref, isLateral); err != nil {
+			return ref, err
+		}
 	} else if p.duckDB() && p.isType(models.TokenTypeValues) && p.peekTypeAt(1) == models.TokenTypeLParen {
 		values, err := p.parseValuesQuery()
 		if err != nil {
@@ -641,10 +622,10 @@ func (p *Parser) isSnowflakeStageStartAt() bool {
 			return true
 		case models.TokenTypeMod:
 			name := p.tokenAt(2)
-			return tokensAdjacent(next, &name) && name.Token.Type == models.TokenTypeIdentifier
+			return tokensAdjacent(next, &name) && (name.Token.Type == models.TokenTypeIdentifier || name.Token.Quote == '"')
 		}
 	}
-	return false
+	return p.coverageStageLocationAhead()
 }
 
 // parseSnowflakeStageName consumes the name part of a stage reference that

@@ -697,6 +697,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Columns[i].Type = ""
 		stmt.Columns[i].NameQuote = 0
 		stmt.Columns[i].WithOptions = false
+		stmt.Columns[i].IfNotExists = false
 	}
 	stmt.Columns = stmt.Columns[:0]
 

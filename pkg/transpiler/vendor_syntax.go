@@ -105,7 +105,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
 	mark("acefint", vendorFirstSnowflake)
-	t['!'], t['{'] = vendorSnowflakePunct, vendorSnowflakePunct
+	t['!'], t['{'], t['@'] = vendorSnowflakePunct, vendorSnowflakePunct, vendorSnowflakePunct
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte

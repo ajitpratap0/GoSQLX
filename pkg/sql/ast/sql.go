@@ -2703,6 +2703,8 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte(')')
 	} else if d.File {
 		writeStringLiteral(buf, t.Name)
+	} else if d.StageLocation != nil {
+		d.StageLocation.writeSQL(buf, DDLStyle{})
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")

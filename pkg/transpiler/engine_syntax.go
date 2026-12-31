@@ -1095,6 +1095,8 @@ func snowflakeCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 				return "CREATE TABLE LIKE ... COPY TAGS"
 			}
 		}
+	case *ast.StageLocation:
+		return "Snowflake stage reference"
 	case *ast.ModelMethodCall:
 		return "Snowflake model method (!)"
 	case *ast.ObjectLiteral:

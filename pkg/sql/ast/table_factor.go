@@ -130,7 +130,8 @@ type DialectTable struct {
 	Query Statement
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
-	File bool
+	File          bool
+	StageLocation *StageLocation // structured Snowflake stage reference
 }
 
 var noDialectTable DialectTable
@@ -934,6 +935,7 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 		if m.Dialect.Query != nil {
 			releaseStatement(m.Dialect.Query, mode)
 		}
+		m.Dialect.StageLocation.release(mode)
 		m.Dialect = nil
 	}
 	if g := tr.joinGroup(); g != nil {

@@ -57,3 +57,40 @@ func TestOperatorBindingSelectEquals(t *testing.T) {
 	}
 	bindingBinary(t, bindingSelect(t, "mysql", "SELECT @p = a FROM t").Columns[0], "=")
 }
+
+func TestOperatorBindingArithmetic(t *testing.T) {
+	for _, tc := range []struct {
+		d               keywords.SQLDialect
+		sql, op, nested string
+		right           bool
+	}{
+		{"sqlite", "1+2||3", "+", "||", true},
+		{"sqlite", "1*2->>3", "*", "->>", true},
+		{"sqlite", "1/2||3", "/", "||", true},
+		{"sqlite", "1-2->3", "-", "->", true},
+		{"sqlite", "1||2->3", "->", "||", false},
+		{"sqlite", "1->2||3", "||", "->", false},
+		{"sqlite", "1|2&4", "&", "|", false},
+		{"sqlite", "5 & 3 << 1", "<<", "&", false},
+		{"sqlite", "1|2>>3", ">>", "|", false},
+		{"oracle", "1||2-3", "-", "||", false},
+		{"oracle", "1||2+3", "+", "||", false},
+		{"oracle", "1||2*3", "||", "*", true},
+		{"postgresql", "1||2-3", "||", "-", true},
+		{"mysql", "1|2&4", "|", "&", true},
+	} {
+		t.Run(string(tc.d)+tc.sql, func(t *testing.T) {
+			b := bindingBinary(t, bindingSelect(t, tc.d, "SELECT "+tc.sql).Columns[0], tc.op)
+			child := b.Left
+			if tc.right {
+				child = b.Right
+			}
+			bindingBinary(t, child, tc.nested)
+		})
+	}
+	s := bindingSelect(t, "sqlite", "SELECT 'a' -> 'b' COLLATE NOCASE")
+	c := bindingBinary(t, s.Columns[0], "->").Right.(*ast.CollateExpression)
+	if c.Collation != "NOCASE" || c.Expr.(*ast.LiteralValue).Value != "b" {
+		t.Fatal(s.SQL())
+	}
+}

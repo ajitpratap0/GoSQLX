@@ -92,6 +92,8 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			return p.currentToken.Token.Value, 2, 1
 		}
 		pipePrec, shiftPrec = 2, 2
+	} else if p.dialectTyped == dialect.SQLite {
+		pipePrec, shiftPrec = 2, 2
 	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypePipe:

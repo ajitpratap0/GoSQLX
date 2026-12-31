@@ -281,7 +281,7 @@ func (p *Parser) parseAdditiveExpression() (ast.Expression, error) {
 func (p *Parser) parseAdditiveTail(left ast.Expression) (ast.Expression, error) {
 	// Handle + and - operators (left-associative)
 	// (SQL Server treats the bitwise &, | like + and -.)
-	for p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus) || p.sqlServerBitwise() {
+	for p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus) || p.sqlServerBitwise() || p.oracleConcat() {
 		opPos := p.currentLocation()
 		operator := p.currentToken.Token.Value
 		p.advance() // Consume operator
@@ -457,6 +457,9 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 	// PostgreSQL JSON operators share the lower "any other operator"
 	// precedence handled by parseBitwiseExpression. Other dialects keep
 	// their existing JSON precedence.
+	if p.sqliteConcatStart() {
+		return p.parseSQLiteConcat(left)
+	}
 	for p.isJSONOperator() && !p.IsPostgreSQL() {
 		if p.arrowIsLambda() {
 			if p.isType(models.TokenTypeArrow) {

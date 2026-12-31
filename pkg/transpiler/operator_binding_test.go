@@ -34,3 +34,11 @@ func TestOperatorBindingSelectEquals(t *testing.T) {
 	bindingOutput(t, dSQLServer, dSQLServer, "SELECT n = a FROM t", "SELECT n = a FROM t")
 	bindingRefusal(t, dSQLServer, "SELECT @p = a FROM t", "SELECT variable assignment")
 }
+
+func TestOperatorBindingArithmetic(t *testing.T) {
+	bindingOutput(t, dSQLite, dPostgres, "SELECT 1+2||3, 1*2->>3", "SELECT 1 + (2 || 3), 1 * (2 ->> 3)")
+	bindingOutput(t, dSQLite, dMySQL, "SELECT 1|2&4, 5 & 3 << 1", "SELECT (1 | 2) & 4, (5 & 3) << 1")
+	bindingOutput(t, dPostgres, dSQLite, "SELECT 1+2||3, 1*2->>3", "SELECT (1 + 2) || 3, (1 * 2) ->> 3")
+	bindingOutput(t, dOracle, dPostgres, "SELECT 1||2-3 FROM dual", "SELECT (1 || 2) - 3")
+	bindingOutput(t, dPostgres, dOracle, "SELECT 1||2-3 FROM dual", "SELECT 1 || (2 - 3) FROM dual")
+}

@@ -915,6 +915,9 @@ func targetExpressionPrecedence(e Expression, target string) int {
 			return 90
 		}
 	case "||":
+		if target == "oracle" && !binary.PipesOr {
+			return 70
+		}
 		if target == "sqlite" && !binary.PipesOr {
 			return 90
 		}

@@ -37,3 +37,37 @@ func (p *Parser) parseSelectEquals() (ast.Expression, error) {
 	}
 	return &ast.AliasedExpression{Alias: name, AliasQuote: quote, Expr: value, AliasEquals: true}, nil
 }
+
+func (p *Parser) oracleConcat() bool {
+	return p.isType(models.TokenTypeStringConcat) && p.dialectTyped == dialect.Oracle
+}
+
+func (p *Parser) sqliteConcatStart() bool {
+	return p.dialectTyped == dialect.SQLite && (p.isType(models.TokenTypeCollate) || p.isType(models.TokenTypeStringConcat) || p.isJSONOperator())
+}
+
+// SQLite reads ||, -> and ->> left to right, above multiplication.
+// COLLATE is a postfix operator on either operand at the next tighter level.
+func (p *Parser) parseSQLiteConcat(left ast.Expression) (ast.Expression, error) {
+	var err error
+	if p.isType(models.TokenTypeCollate) {
+		if left, err = p.parsePostfixOperators(left); err != nil {
+			return nil, err
+		}
+	}
+	for p.isType(models.TokenTypeStringConcat) || p.isJSONOperator() {
+		op, pos := p.currentToken.Token.Value, p.currentLocation()
+		p.advance()
+		right, err := p.parsePrimaryWithCasts()
+		if err != nil {
+			return nil, err
+		}
+		if p.isType(models.TokenTypeCollate) {
+			if right, err = p.parsePostfixOperators(right); err != nil {
+				return nil, err
+			}
+		}
+		left = &ast.BinaryExpression{Left: left, Operator: op, Right: right, Pos: pos}
+	}
+	return left, nil
+}

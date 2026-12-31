@@ -670,6 +670,11 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 			return nil, err
 		}
 	}
+	if p.dialectTyped.IsMySQLFamily() {
+		if err := p.mysqlMariaDBPartitionOptions(partDef); err != nil {
+			return nil, err
+		}
+	}
 	// Parse optional TABLESPACE
 	if p.isTokenMatch("TABLESPACE") {
 		p.advance() // Consume TABLESPACE
@@ -795,7 +800,7 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	stmt := &ast.DropStatement{}
 
 	// MySQL: DROP TEMPORARY TABLE
-	if p.wordAt(0) == "TEMPORARY" && p.peekToken().Token.Type == models.TokenTypeTable {
+	if p.wordAt(0) == "TEMPORARY" && (p.peekToken().Token.Type == models.TokenTypeTable || p.mysqlMariaDBDropTablesAt(1)) {
 		p.advance()
 		stmt.Temporary = true
 	}
@@ -821,6 +826,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	} else if p.isType(models.TokenTypeTable) {
 		p.advance() // Consume TABLE
 		stmt.ObjectType = "TABLE"
+	} else if p.mysqlMariaDBDropTablesAt(0) {
+		p.advance() // TABLES
+		stmt.ObjectType, stmt.PluralTables = "TABLE", true
 	} else if p.isType(models.TokenTypeIndex) {
 		p.advance() // Consume INDEX
 		stmt.ObjectType = "INDEX"
@@ -879,6 +887,10 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		if p.hasLostDelimiter != noted {
 			stmt.SetOnTableDots(p.recoverNameDots(from))
 		}
+	}
+
+	if stmt.OnTable != "" && p.dialectTyped == dialect.MySQL && (p.isUnquotedWord("ALGORITHM") || p.isUnquotedWord("LOCK")) {
+		return stmt, p.mysqlDropIndexOptions(stmt)
 	}
 
 	// Parse optional CASCADE [CONSTRAINTS] / RESTRICT

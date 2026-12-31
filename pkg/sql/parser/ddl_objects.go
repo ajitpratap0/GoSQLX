@@ -1698,6 +1698,16 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				return err
 			}
 			if len(opts) == n {
+				if p.dialectTyped.IsMySQLFamily() {
+					var ok bool
+					ok, err = p.mysqlMariaDBCreateTableOption(stmt)
+					if err != nil {
+						return err
+					}
+					if ok {
+						continue
+					}
+				}
 				return nil
 			}
 			for _, o := range opts[n:] {

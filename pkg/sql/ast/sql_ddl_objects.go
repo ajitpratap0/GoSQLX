@@ -537,6 +537,10 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 }
 
 func writeTableOptionValue(buf *bytes.Buffer, o *TableOption) {
+	if o.ValueQuote != 0 && o.ValueKind == TableOptionWord {
+		writeTableAliasQ(buf, o.Value, o.ValueQuote)
+		return
+	}
 	writeOptionValueKind(buf, o.Value, o.ValueKind)
 }
 
@@ -694,6 +698,9 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, d.Tablespace)
 	}
+	if len(d.Options) > 0 {
+		writeTableOptions(buf, d.Options, st)
+	}
 	if kw == "PARTITION " && len(d.SubPartitions) > 0 {
 		buf.WriteString(" (")
 		for i := range d.SubPartitions {
@@ -824,6 +831,9 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 	if c.Name != "" {
 		writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
+		if c.UsingBeforeOn {
+			writeCreateIndexMethod(buf, c.Using, st)
+		}
 		buf.WriteByte(' ')
 	}
 	st.writeKw(buf, "ON ")
@@ -832,16 +842,8 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 	writeQualifiedNameDots(buf, c.Table, st.nq(c.TableQuote), c.TableDots())
 
-	if c.Using != "" {
-		buf.WriteByte(' ')
-		st.writeKw(buf, "USING ")
-		// An access method is a plain word even when it is a keyword
-		// (hash); anything else is quoted.
-		if isBareNameChars(c.Using, false) {
-			buf.WriteString(c.Using)
-		} else {
-			writeQuotedIdentifier(buf, c.Using)
-		}
+	if c.Using != "" && !c.UsingBeforeOn {
+		writeCreateIndexMethod(buf, c.Using, st)
 	}
 
 	// A columnstore index may omit the column list.
@@ -940,6 +942,19 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		return
 	}
 	writeIndexOptions(buf, rest, st)
+}
+
+func writeCreateIndexMethod(buf *bytes.Buffer, method string, st DDLStyle) {
+	if method == "" {
+		return
+	}
+	st.writeKw(buf, " USING ")
+	// An access method is a plain word even when it is a keyword.
+	if isBareNameChars(method, false) {
+		buf.WriteString(method)
+	} else {
+		writeQuotedIdentifier(buf, method)
+	}
 }
 
 // writeIndexPartitions writes the Oracle GLOBAL PARTITION BY clause or LOCAL
@@ -1224,6 +1239,9 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	}
 	// An unknown object type is left out: "DROP  name" does not parse.
 	st.writeKw(buf, objType)
+	if d.PluralTables && objType == "TABLE" {
+		st.writeKw(buf, "S")
+	}
 	if len(d.Names) > 0 {
 		buf.WriteByte(' ')
 	}
@@ -1239,6 +1257,9 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "ON ")
 		writeQualifiedNameDots(buf, d.OnTable, st.nq(d.OnTableQuote), d.OnTableDots())
+	}
+	if len(d.IndexOptions) > 0 {
+		writeIndexOptions(buf, d.IndexOptions, st)
 	}
 	if c := CascadeText(d.CascadeType); c != "" {
 		buf.WriteByte(' ')

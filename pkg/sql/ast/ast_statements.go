@@ -1093,7 +1093,7 @@ type DropStatement struct {
 
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
-func (d DropStatement) Children() []Node     { return nil }
+func (d DropStatement) Children() []Node     { return appendTableOptionChildren(nil, d.IndexOptions) }
 
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]

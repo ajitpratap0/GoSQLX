@@ -1077,6 +1077,32 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // target unchanged. It runs before the transpiler rewrites the source tree.
 func mysqlMariaDBSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.TableOption:
+		switch s.Name {
+		case "ENGINE_ATTRIBUTE", "SECONDARY_ENGINE_ATTRIBUTE":
+			if to != dMySQL {
+				return s.Name
+			}
+		case "WITH PARSER", "CHAR SET", "DEFAULT CHAR SET", "CONNECTION", "SECONDARY_ENGINE", "STORAGE ENGINE":
+			if !mysqlFamily(to) {
+				return s.Name
+			}
+		}
+	case *ast.PartitionDefinition:
+		if !mysqlFamily(to) && len(s.Options) > 0 {
+			return "PARTITION " + s.Options[0].Name
+		}
+	case *ast.CreateIndexStatement:
+		if !mysqlFamily(to) && s.UsingBeforeOn {
+			return "CREATE INDEX USING before ON"
+		}
+	case *ast.DropStatement:
+		if len(s.IndexOptions) > 0 && to != dMySQL {
+			return "DROP INDEX " + s.IndexOptions[0].Name
+		}
+		if s.PluralTables && !mysqlFamily(to) {
+			return "DROP TABLES"
+		}
 	case *ast.ColumnConstraint:
 		if s.Type == "COLUMN_FORMAT" && to != dMySQL {
 			return "column COLUMN_FORMAT"

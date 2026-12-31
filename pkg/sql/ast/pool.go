@@ -956,6 +956,7 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
 	stmt.CascadeType = ""
+	resetTableOptions(stmt.IndexOptions, releaseAll)
 	stmt.DropExtras = DropExtras{}
 	stmt.NameQuotes = nil
 	stmt.nameDots = nil

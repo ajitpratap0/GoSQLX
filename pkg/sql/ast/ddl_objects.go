@@ -215,6 +215,7 @@ type VectorIndexOptions struct {
 // embedded in CreateIndexStatement.
 type CreateIndexExtras struct {
 	AllColumns      bool                  // BigQuery SEARCH INDEX ON t(ALL COLUMNS)
+	UsingBeforeOn   bool                  // MySQL/MariaDB USING method before ON
 	Storing         bool                  // BigQuery VECTOR INDEX STORING (columns) uses Include
 	IndexType       Expression            // Oracle domain index
 	IndexParameters Expression            // optional Oracle domain index PARAMETERS literal
@@ -319,6 +320,10 @@ type DropExtras struct {
 	Purge bool
 	// Sync is ClickHouse SYNC.
 	Sync bool
+	// PluralTables preserves the MySQL/MariaDB spelling DROP TABLES.
+	PluralTables bool
+	// IndexOptions holds the MySQL DROP INDEX options in the order written.
+	IndexOptions []TableOption
 }
 
 // truncateStorageKeywords are the TRUNCATE storage clauses the renderers write.
@@ -518,6 +523,13 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 
 // releasePartitionByExtras releases the expressions added to PartitionBy
 // beyond its column list.
+func resetPartitionOptions(def *PartitionDefinition, mode releaseMode) {
+	for i := range def.SubPartitions {
+		resetPartitionOptions(&def.SubPartitions[i], mode)
+	}
+	def.Options = resetTableOptions(def.Options, mode)
+}
+
 func releasePartitionByExtras(pb *PartitionBy, mode releaseMode) {
 	putExpressions(pb.Expressions, mode)
 	releaseExpression(pb.Partitions, mode)

@@ -941,6 +941,8 @@ type TableOption struct {
 	Form TableOptionForm
 	// ValueKind says how Value is written (zero value: a bare word).
 	ValueKind TableOptionValueKind
+	// ValueQuote records the delimiters of an option value written as a name.
+	ValueQuote NameQuote
 	// Args holds the expressions of a TableOptionArgs option.
 	Args []Expression
 	// ValueArgs holds the argument expressions of a parenthesized word
@@ -1054,6 +1056,8 @@ type PartitionDefinition struct {
 	// SubPartitions are the SUBPARTITION definitions listed inside the
 	// partition (MySQL, Oracle).
 	SubPartitions []PartitionDefinition
+	// Options are the MySQL/MariaDB attributes following the partition bound.
+	Options []TableOption
 }
 
 func (p *PartitionDefinition) expressionNode()     {}
@@ -1075,6 +1079,7 @@ func (p PartitionDefinition) Children() []Node {
 	for _, v := range p.InValues {
 		children = append(children, v)
 	}
+	children = appendTableOptionChildren(children, p.Options)
 	for i := range p.SubPartitions {
 		children = append(children, &p.SubPartitions[i])
 	}

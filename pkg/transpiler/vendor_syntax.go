@@ -144,15 +144,17 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 
 func mysqlMariaDBSyntaxNeeded(sql string, to keywords.SQLDialect) bool {
 	if mysqlFamily(to) {
-		return containsFold(sql, "column_format")
+		return containsFold(sql, "column_format") || containsFold(sql, "engine_attribute") ||
+			containsFold(sql, "drop") && (containsFold(sql, "algorithm") || containsFold(sql, "lock"))
 	}
-	if !containsFold(sql, "create") && !containsFold(sql, "alter") {
+	if !containsFold(sql, "create") && !containsFold(sql, "alter") && !containsFold(sql, "drop") {
 		return false
 	}
 	return containsFold(sql, "column_format") || containsFold(sql, "storage") ||
 		containsFold(sql, "ascii") || containsFold(sql, "unicode") || containsFold(sql, "binary") ||
 		containsFold(sql, "key") || containsFold(sql, "unique") || containsFold(sql, "constraint") ||
-		containsFold(sql, "index")
+		containsFold(sql, "index") || containsFold(sql, "char") || containsFold(sql, "connection") ||
+		containsFold(sql, "secondary_engine") || containsFold(sql, "partition") || containsFold(sql, "tables")
 }
 
 func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {

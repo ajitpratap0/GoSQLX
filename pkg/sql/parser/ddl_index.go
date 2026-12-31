@@ -33,6 +33,7 @@ import (
 func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexStatement, error) {
 	stmt := &ast.CreateIndexStatement{
 		Unique: unique,
+		Kind:   kind,
 	}
 
 	if p.wordAt(0) == "CONCURRENTLY" {
@@ -69,6 +70,11 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		}
 	}
 
+	if p.isType(models.TokenTypeUsing) && p.dialectTyped.IsMySQLFamily() {
+		if err := p.mysqlMariaDBCreateIndexMethod(stmt); err != nil {
+			return nil, err
+		}
+	}
 	// Expect ON
 	if !p.isType(models.TokenTypeOn) {
 		return nil, p.expectedError("ON")
@@ -207,6 +213,16 @@ func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.Ta
 		var err error
 		if opts, err = p.parseTableOptions(p.indexSpecs(), opts); err != nil {
 			return opts, err
+		}
+		if p.dialectTyped.IsMySQLFamily() {
+			extra, ok, err := p.mysqlMariaDBIndexOption(stmt)
+			if err != nil {
+				return opts, err
+			}
+			if ok {
+				opts = append(opts, extra)
+				continue
+			}
 		}
 		if stmt.Partitioning != nil || len(stmt.PartitionDefs) > 0 || len(opts) == 0 {
 			return opts, nil

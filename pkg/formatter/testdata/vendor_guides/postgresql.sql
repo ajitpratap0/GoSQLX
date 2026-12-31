@@ -199,3 +199,15 @@ SELECT array_agg(a ORDER BY a USING <) FROM t
 SELECT a+/* comment */-b, x<+-y, a +-@ b, a ## b, a `+ b
 SELECT x ORDER BY x USING OPERATOR(pg_catalog.<) NULLS LAST
 SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x USING >)
+SELECT FROM t WHERE a = 1
+SELECT * FROM json_to_recordset('[]') AS x(a int, b jsonb, c text[], d numeric(10,2), e _int4)
+SELECT * FROM json_to_record('{}') AS (a int, b text)
+CREATE VIEW v AS SELECT * FROM (a JOIN b USING (id)) j
+WITH x AS (INSERT INTO y VALUES (0) RETURNING a) VALUES (FALSE)
+SELECT ALL FROM t
+SELECT WHERE FALSE
+SELECT FROM t UNION ALL SELECT FROM u
+SELECT * FROM t JOIN (a JOIN b USING (id)) AS j(x, y, z) USING (id)
+SELECT * FROM f() AS (a text COLLATE "C", b public.my_type[])
+SELECT * FROM ROWS FROM (f() AS (a text COLLATE "C", b public.my_type[]))
+WITH x AS (SELECT 1) VALUES (FALSE), (TRUE) ORDER BY 1 LIMIT 2

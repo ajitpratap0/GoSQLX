@@ -433,6 +433,8 @@ func (i InsertStatement) Children() []Node {
 // Values represents VALUES clause
 type Values struct {
 	Rows [][]Expression
+	// With scopes a leading WITH clause over this PostgreSQL VALUES query.
+	With *WithClause
 	// RowConstructor reports the MySQL form VALUES ROW(1, 2), ROW(3, 4),
 	// used when VALUES is a query (derived table, set operand, CTE body).
 	RowConstructor bool
@@ -447,6 +449,9 @@ func (v *Values) statementNode()      {}
 func (v Values) TokenLiteral() string { return "VALUES" }
 func (v Values) Children() []Node {
 	children := make([]Node, 0)
+	if v.With != nil {
+		children = append(children, v.With)
+	}
 	for _, row := range v.Rows {
 		children = append(children, nodifyExpressions(row)...)
 	}

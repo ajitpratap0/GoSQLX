@@ -1010,6 +1010,9 @@ func writeColumnAliasEntries(w textWriter, list *ColumnAliasList, nq func(NameQu
 			w.WriteByte(' ')
 			w.WriteString(QuoteDataType(list.Types[i]))
 		}
+		if i < len(list.Collations) && list.Collations[i] != nil {
+			w.WriteString(list.Collations[i].SQL())
+		}
 	}
 }
 

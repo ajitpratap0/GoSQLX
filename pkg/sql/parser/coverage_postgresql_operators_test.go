@@ -42,7 +42,7 @@ func TestCoveragePostgreSQLOperatorTree(t *testing.T) {
 
 func TestCoveragePostgreSQLCustomOperatorDialect(t *testing.T) {
 	for _, d := range []keywords.SQLDialect{keywords.DialectGeneric, keywords.DialectMySQL, keywords.DialectSQLite, keywords.DialectSQLServer, keywords.DialectDuckDB} {
-		for _, sql := range []string{"SELECT a <+> b", "SELECT @@ box '((0,0),(2,2))'", "SELECT a ORDER BY a USING ~<~", "SELECT array_agg(a ORDER BY a USING <)"} {
+		for _, sql := range []string{"SELECT a <+> b", "SELECT <#> x", "SELECT a ORDER BY a USING ~<~", "SELECT array_agg(a ORDER BY a USING <)"} {
 			if err := ValidateWithDialect(sql, d); err == nil {
 				t.Errorf("%s accepted %s", d, sql)
 			}

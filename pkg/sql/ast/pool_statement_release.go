@@ -645,6 +645,10 @@ func releaseValues(v *Values, mode releaseMode) {
 	if v == nil {
 		return
 	}
+	if v.With != nil {
+		releaseWithClause(v.With, mode)
+		v.With = nil
+	}
 	for _, row := range v.Rows {
 		for i := range row {
 			releaseExpression(row[i], mode)

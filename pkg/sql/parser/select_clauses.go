@@ -352,6 +352,10 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	if p.dialectTyped == dialect.PostgreSQL && p.postgresJoinGroupAliasAhead() {
+		ref, err := p.postgresJoinGroupAlias([]ast.TableReference{first}, joins)
+		return ref, nil, err
+	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++

@@ -76,7 +76,9 @@ type SelectExtras struct {
 	OffsetRows    bool       // OFFSET n ROW / ROWS
 	LimitWithTies bool       // ClickHouse LIMIT n WITH TIES
 	LimitComma    bool       // MySQL / MariaDB / SQLite / ClickHouse LIMIT offset, count
-	OffsetFirst   bool       // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
+	// AllRows preserves an explicit ALL on PostgreSQL's empty target list.
+	AllRows     bool
+	OffsetFirst bool // OFFSET m LIMIT n: OFFSET written before LIMIT (PostgreSQL)
 	// WithBeforeParens reports that the WITH clause was written before the
 	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
 	WithBeforeParens bool `astjson:"after=OuterParens"`

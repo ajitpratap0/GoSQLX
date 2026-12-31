@@ -315,6 +315,8 @@ type ColumnAliasList struct {
 	// Types holds a column type per name for PostgreSQL record-returning
 	// functions (jsonb_to_recordset(j) AS t(a int, b text)); nil otherwise.
 	Types []string
+	// Collations holds an optional collation for each typed definition.
+	Collations []*CollateExpression
 	// Quotes holds the NameQuote of each name by index; it is nil when no
 	// name keeps delimiters.
 	Quotes []NameQuote
@@ -389,6 +391,12 @@ func (t TableReference) Children() []Node {
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		nodes = append(nodes, g.Group)
 	}
+	if t.Modifiers != nil {
+		for _, item := range t.Modifiers.RowsFrom {
+			nodes = appendRecordCollationChildren(nodes, item.Columns)
+		}
+	}
+	nodes = appendRecordCollationChildren(nodes, t.ColumnAliases)
 	return nodes
 }
 

@@ -751,6 +751,11 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || p.isBareTableHintListStart() {
 		return nil
 	}
+	if p.IsPostgreSQL() && p.postgresTypedAliasAhead(ref) {
+		var err error
+		ref.ColumnAliases, err = p.postgresRecordColumns()
+		return err
+	}
 	p.advance() // Consume (
 	list := &ast.ColumnAliasList{}
 	ref.ColumnAliases = list
@@ -761,18 +766,6 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 		list.Quotes = nameQuoteList(list.Quotes, len(list.Names), p.currentNameQuote())
 		list.Names = append(list.Names, p.currentToken.Token.Value)
 		p.advance()
-		// A column type follows only a built-in type keyword, so a
-		// missing comma (g(x y)) is still reported.
-		if p.IsPostgreSQL() && ref.TableFunc != nil && p.isDataTypeKeyword() {
-			typ, err := p.parseDataType()
-			if err != nil {
-				return err
-			}
-			for len(list.Types) < len(list.Names)-1 {
-				list.Types = append(list.Types, "")
-			}
-			list.Types = append(list.Types, typ)
-		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance()
 			if !p.duckDB() || !p.isType(models.TokenTypeRParen) {
@@ -783,11 +776,6 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 			return p.expectedError(") after table column aliases")
 		}
 		p.advance() // Consume )
-		if len(list.Types) > 0 {
-			for len(list.Types) < len(list.Names) {
-				list.Types = append(list.Types, "")
-			}
-		}
 		return nil
 	}
 }

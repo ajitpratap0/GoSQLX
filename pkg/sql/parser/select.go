@@ -117,7 +117,12 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	// return has anything to unwind. FROM follows the list directly or after
 	// INTO, so the table slot is reserved unless the list ends the statement.
 	colBase := p.exprMark()
-	if err = p.pushSelectColumns(); err != nil {
+	emptyTargets := p.IsPostgreSQL() && p.postgresEmptyProjection(isDistinct)
+	emptyAll := emptyTargets && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeAll
+	if !emptyTargets {
+		err = p.pushSelectColumns()
+	}
+	if err != nil {
 		p.exprDrop(colBase)
 		return nil, err
 	}
@@ -146,7 +151,12 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	if fromFirst != nil && p.isType(models.TokenTypeFrom) {
 		return nil, p.expectedError("one FROM clause")
 	}
-	tableName, tables, joins, err := p.parseFromClause(fromBuf)
+	var tableName string
+	var tables []ast.TableReference
+	var joins []ast.JoinClause
+	if !emptyTargets || !p.atSelectEnd() {
+		tableName, tables, joins, err = p.parseFromClause(fromBuf)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +179,9 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	}
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
+	}
+	if emptyAll {
+		selectStmt.EnsureExtras().AllRows = true
 	}
 	selectStmt.FromFirst = fromFirst != nil
 	return p.parseSelectRest(selectStmt)

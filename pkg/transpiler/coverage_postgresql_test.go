@@ -24,3 +24,20 @@ func TestCoveragePostgreSQLOperatorRefusal(t *testing.T) {
 		})
 	}
 }
+
+func TestCoveragePostgreSQLQueryRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		"SELECT ALL FROM t":                     "SELECT with an empty target list",
+		"SELECT * FROM f() AS (a text)":         "table function record column definitions",
+		"SELECT * FROM f() f(a public.ty)":      "table function record column definitions",
+		"SELECT * FROM (a JOIN b USING (id)) j": "alias on a parenthesized join",
+		"WITH x AS (SELECT 1) VALUES (FALSE)":   "WITH ... VALUES",
+	} {
+		t.Run(sql, func(t *testing.T) {
+			_, err := Transpile(sql, dPostgres, dMySQL)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("got %v, want refusal naming %s", err, want)
+			}
+		})
+	}
+}

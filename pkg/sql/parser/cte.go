@@ -89,6 +89,10 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		Pos:          withPos,
 	}
 
+	if p.isType(models.TokenTypeValues) && p.IsPostgreSQL() {
+		return p.postgresWithValues(withClause)
+	}
+
 	// A parenthesized query after the WITH clause: WITH c AS (...) (A UNION B)
 	// INTERSECT C. The clause scopes over the whole query expression.
 	if p.isType(models.TokenTypeLParen) {

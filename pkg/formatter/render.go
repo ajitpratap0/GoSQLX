@@ -262,6 +262,12 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderCreateTable(v, opts)
 	case *ast.SetOperation:
 		return renderSetOperation(v, opts)
+	case *ast.Values:
+		if v != nil && v.With != nil {
+			return renderPostgresWithValues(v, opts)
+		}
+		return stmtSQL(v)
+
 	case *ast.RedshiftPolicyStatement:
 		return renderStyled(v, opts)
 	case *ast.DatashareStatement:
@@ -565,6 +571,13 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 // writeSelectClause writes SELECT [DISTINCT] and the select list.
 func writeSelectClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
 	sb.WriteString(f.kw("SELECT"))
+	if len(s.Columns) == 0 && s.Pos.Line != 0 {
+		if selectExtras(s).AllRows {
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("ALL"))
+		}
+		return
+	}
 	sb.WriteString(" ")
 
 	if mode := s.Privacy.String(); mode != "" {
@@ -1608,6 +1621,9 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		} else {
 			sb.WriteString(")")
 		}
+		if t.Alias != "" {
+			writePostgresJoinGroupAlias(&sb, t, f)
+		}
 		return sb.String()
 	}
 	if t.Lateral {
@@ -1677,6 +1693,11 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(" ")
 			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
 		}
+		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
+	} else if t.Alias == "" && t.ColumnAliases != nil && t.HasRecordDefinition() {
+		sb.WriteString(" ")
+		sb.WriteString(f.kw("AS"))
+		sb.WriteString(" ")
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	} else {
 		sb.WriteString(ast.TableRefSourceAliasSQLWith(t, f.nq))

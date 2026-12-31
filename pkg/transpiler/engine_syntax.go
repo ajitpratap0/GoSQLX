@@ -1086,6 +1086,21 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 	case *ast.PrefixOperatorExpression:
 		return s.Operator + " prefix operator"
+	case *ast.SelectStatement:
+		if len(s.Columns) == 0 {
+			return "SELECT with an empty target list"
+		}
+	case *ast.TableReference:
+		if s.HasRecordDefinition() {
+			return "table function record column definitions"
+		}
+		if s.Alias != "" && ast.TableRefJoinGroup(s) != nil {
+			return "alias on a parenthesized join"
+		}
+	case *ast.Values:
+		if s.With != nil {
+			return "WITH ... VALUES"
+		}
 	case *ast.OrderByExpression:
 		if s.UsingOperator != "" {
 			return "ORDER BY USING " + s.UsingOperator

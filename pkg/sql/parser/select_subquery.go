@@ -177,6 +177,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		return tableRef, err
 	}
 
+	if p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.postgresAnonymousRecordAhead(&tableRef) {
+		err := p.postgresAnonymousRecord(&tableRef)
+		return tableRef, err
+	}
+
 	// Check for table alias (required for derived tables, optional for regular tables).
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
@@ -202,6 +207,9 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 			if err := p.parseTableColumnAliases(&tableRef); err != nil {
 				return tableRef, err
+			}
+			if as && tableRef.ColumnAliases != nil && len(tableRef.ColumnAliases.Types) > 0 {
+				tableRef.AliasAS = true
 			}
 		}
 	}
@@ -405,6 +413,11 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		return ref, err
 	}
 
+	if p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.postgresAnonymousRecordAhead(&ref) {
+		err := p.postgresAnonymousRecord(&ref)
+		return ref, err
+	}
+
 	// Optional alias.
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
@@ -425,6 +438,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			p.advance()
 			if err := p.parseTableColumnAliases(&ref); err != nil {
 				return ref, err
+			}
+			if as && ref.ColumnAliases != nil && len(ref.ColumnAliases.Types) > 0 {
+				ref.AliasAS = true
 			}
 		}
 	}
@@ -601,6 +617,9 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	}
 	p.advance() // Consume )
 
+	if p.IsPostgreSQL() && p.postgresJoinGroupAliasAhead() {
+		return p.postgresJoinGroupAlias(tables, joins)
+	}
 	if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
 		return ast.TableReference{}, goerrors.UnsupportedFeatureError(
 			"alias after a parenthesized join group",

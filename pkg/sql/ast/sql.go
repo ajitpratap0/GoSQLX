@@ -1734,6 +1734,13 @@ func (s *SelectStatement) writeWindowClause(buf *bytes.Buffer) {
 
 // writeSelectClause writes SELECT [DISTINCT] and the select list.
 func (s *SelectStatement) writeSelectClause(buf *bytes.Buffer, x *SelectExtras) {
+	if len(s.Columns) == 0 && s.Pos.Line != 0 {
+		buf.WriteString("SELECT")
+		if x.AllRows {
+			buf.WriteString(" ALL")
+		}
+		return
+	}
 	buf.WriteString("SELECT ")
 	if mode := s.Privacy.String(); mode != "" {
 		buf.WriteString("WITH ")
@@ -2198,6 +2205,10 @@ func (v *Values) writeSQL(buf *bytes.Buffer) {
 	if v == nil {
 		return
 	}
+	if v.With != nil {
+		v.With.writeSQL(buf)
+		buf.WriteByte(' ')
+	}
 	buf.WriteString("VALUES ")
 	if v.RowConstructor {
 		writeRowConstructorRows(buf, v.Rows)
@@ -2651,6 +2662,9 @@ func tableRefSQL(t *TableReference) string {
 func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	if g := t.joinGroup(); g != nil {
 		writeJoinGroup(buf, g)
+		if t.Alias != "" {
+			writePostgresJoinGroupAlias(buf, t)
+		}
 		return
 	}
 	if t.Lateral {
@@ -2710,6 +2724,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 			buf.WriteString("AS ")
 		}
 		writeTableAliasQ(buf, t.Alias, t.AliasQuote)
+		writeTableColumnAliases(buf, t)
+	} else if t.Alias == "" && t.ColumnAliases != nil && t.HasRecordDefinition() {
+		buf.WriteString(" AS ")
 		writeTableColumnAliases(buf, t)
 	} else if alias, q := tableRefSourceAlias(t); alias != "" {
 		buf.WriteByte(' ')

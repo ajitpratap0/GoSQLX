@@ -200,8 +200,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	ruleList := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
-	// BigQuery and Redshift have no hazard table, only grouping rows
-	// (grouping.go), which act on GROUP BY alone.
+	// BigQuery and Redshift have no hazard table, so screen for grouping
+	// and the few other checks they share with the named targets.
 	checkTargets := !prefilter || targetCheckNeeded(sql, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
@@ -209,6 +209,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if prefilter {
 		words = findWords(sql)
 	}
+	checkTargets = checkTargets || words.has(wordNamedSyntax) && (to == dBigQuery || to == dRedshift)
 	groupingCalls := words.has(wordGrouping)
 	hints := from != to && needsHints(sql, from, words)
 	nameCase := nameCaseNeeded(sql, from, to, prefilter)
@@ -431,7 +432,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	}
 	if refused.any() {
 		if params == nil {
-			checkOutputs(tree, from, to, &refused)
+			checkOutputs(tree, sql, from, to, &refused)
 		}
 		return "", fmt.Errorf("rewrite: %w", refused.err(tree))
 	}
@@ -462,7 +463,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if from != to && to == keywords.DialectBigQuery {
 		if err := checkBigQueryNames(out); err != nil {
 			if params == nil {
-				checkOutputs(tree, from, to, &refused)
+				checkOutputs(tree, sql, from, to, &refused)
 			}
 			return "", fmt.Errorf("rewrite: %w", refused.or(tree, refusal(err, to)))
 		}
@@ -473,9 +474,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if from != to && to != "" && to != keywords.DialectGeneric {
 		if err := verifyTarget(out, to); err != nil {
 			if params == nil {
-				checkOutputs(tree, from, to, &refused)
+				checkOutputs(tree, sql, from, to, &refused)
 			}
-			return "", fmt.Errorf("verify: %w", refused.or(tree, err))
+			if !refused.any() {
+				nameVerification(tree, sql, out, from, &refused, err)
+			}
+			return "", fmt.Errorf("rewrite: %w", refused.err(tree))
 		}
 	}
 	if mayHaveComment(sql, from) {

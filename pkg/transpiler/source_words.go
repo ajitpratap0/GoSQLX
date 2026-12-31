@@ -83,6 +83,7 @@ const (
 	wordIndex
 	wordPlan
 	wordLock
+	wordNamedSyntax
 	// The functions, not the joins.
 	wordLeftCall
 	wordLeftSpaceCall
@@ -98,6 +99,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"bool", "every", "role", "tval", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat", "listagg", "date", "time", "interval", "to_char", "now", "qualify", "locate", "signed", "mid(",
 	"apply|lateral", "index|key", "priority|quick|delayed|straight|ignore", "with|option|lock|read|snapshot|serializable|force",
+	"xor|ilike|glob|match|sounds|struct|value|model|json|xml",
 	"left(", "left (", "right(", "right ("}
 
 // wordStarts[0] and wordStarts[1] hold the words with a given first and

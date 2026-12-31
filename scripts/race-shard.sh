@@ -65,11 +65,12 @@ internal/tokclass    3
 '
 
 # Packages whose whole race run comes near the 120s limit on a slow CI runner
-# (cmd/gosqlx/cmd took 77 to over 120s there, pkg/formatter 78 to over 120s),
-# and how many parts to run.
+# (cmd/gosqlx/cmd took 77 to over 120s there, pkg/formatter 78 to over 120s,
+# pkg/sql/parser 108 to over 120s), and how many parts to run.
 parts='
 cmd/gosqlx/cmd 2
 pkg/formatter  2
+pkg/sql/parser 2
 '
 
 mod=$(go list -m)

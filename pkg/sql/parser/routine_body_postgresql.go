@@ -273,7 +273,7 @@ func (r *pgRoutineParser) pgQuotedBody(b *ast.RoutineBody, body models.TokenWith
 	if err != nil {
 		return false
 	}
-	pgBodyPositions(tokens, body, r.IsRedshift())
+	routineLiteralPositions(tokens, body, r.IsRedshift())
 
 	p := GetParser()
 	defer PutParser(p)
@@ -301,11 +301,11 @@ func (r *pgRoutineParser) pgQuotedBody(b *ast.RoutineBody, body models.TokenWith
 	return inner.atEnd()
 }
 
-// Dollar tags are omitted from tokens. Their widths can be recovered from
-// the outer span and the last line of the literal. Plain PostgreSQL string
-// literals have just one transformation: each decoded quote occupied two
+// routineLiteralPositions maps tokens in a quoted SQL body back to source.
+// The outer span and the last line of the literal give the width of omitted
+// dollar tags. In plain quoted strings each decoded quote occupied two
 // source columns. The Redshift lexer can also consume backslash escapes.
-func pgBodyPositions(tokens []models.TokenWithSpan, body models.TokenWithSpan, redshift bool) {
+func routineLiteralPositions(tokens []models.TokenWithSpan, body models.TokenWithSpan, redshift bool) {
 	value := body.Token.Value
 	lastLine := value[strings.LastIndexByte(value, '\n')+1:]
 	width := body.End.Column - len(lastLine)

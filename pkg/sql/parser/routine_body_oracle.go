@@ -714,11 +714,17 @@ func (r *routineParser) oracleIndexedAssignmentEnd(i int) bool {
 	return false
 }
 
-func (r *routineParser) oracleIndexedAssignment(s *ast.ProcedureStatement, nameEnd int) bool {
-	view := r.enterTokenView(nameEnd)
+func (r *routineParser) oracleIndexedBase(end int) (ast.Expression, bool) {
+	view := r.enterTokenView(end)
 	target, err := r.parsePrimaryExpression()
-	ok := err == nil && r.currentPos == nameEnd
+	_, named := target.(*ast.Identifier)
+	ok := err == nil && named && r.currentPos == end
 	r.leaveTokenView(&view)
+	return target, ok
+}
+
+func (r *routineParser) oracleIndexedAssignment(s *ast.ProcedureStatement, nameEnd int) bool {
+	target, ok := r.oracleIndexedBase(nameEnd)
 	if !ok {
 		return false
 	}
@@ -877,6 +883,11 @@ func (r *routineParser) oracleForall(s *ast.ProcedureStatement) bool {
 	default:
 		for i := r.currentPos; i < r.viewEndIndex(); i++ {
 			switch r.utilityWord(i) {
+			case "EXECUTE":
+				if !r.IsOracle() || r.utilityWord(i+1) != "IMMEDIATE" {
+					continue
+				}
+				fallthrough
 			case "INSERT", "UPDATE", "DELETE", "MERGE", "SAVE":
 				if !r.oracleBounds(s, i, true) {
 					return false
@@ -895,6 +906,13 @@ func (r *routineParser) oracleForall(s *ast.ProcedureStatement) bool {
 	case "INSERT", "UPDATE", "DELETE", "MERGE":
 		s.Query = r.sql(r.viewEndIndex())
 		return true
+	case "EXECUTE":
+		if r.IsOracle() && r.wordAt(1) == "IMMEDIATE" {
+			s.Query = r.simple("EXECUTE IMMEDIATE", r.viewEndIndex(), func(dynamic *ast.ProcedureStatement) bool {
+				return r.oracleForallImmediate(dynamic, name)
+			})
+			return true
+		}
 	}
 	return false
 }

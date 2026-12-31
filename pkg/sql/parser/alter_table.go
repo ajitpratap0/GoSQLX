@@ -82,6 +82,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		wrapped := p.isType(models.TokenTypeLParen) && p.dialectTyped == dialect.ClickHouse
 		if wrapped {
 			p.advance()
+			opStart = p.currentPos
 		}
 		var op *ast.AlterTableOperation
 		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
@@ -93,6 +94,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 			return nil, err
 		}
 		op.Pos = opPos
+		opEnd := p.currentPos
 		if wrapped {
 			if !p.matchType(models.TokenTypeRParen) {
 				return nil, p.expectedError(") after ALTER TABLE action")
@@ -100,7 +102,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 			op.ActionParens = true
 		}
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
-			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
+			op.Unchecked = p.unchecked("ALTER TABLE", opStart, opEnd)
 		}
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
@@ -109,8 +111,8 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		p.advance()
 	}
 	stmt.Operation = stmt.Operations[0]
-	if p.hasStatementSettings() {
-		stmt.Settings, err = p.parseQuerySettingsList()
+	if p.hasClickHouseSettingsOrFormat() {
+		stmt.Settings, stmt.OutputFormat, err = p.parseClickHouseStatementTail()
 		if err != nil {
 			return nil, err
 		}
@@ -1032,7 +1034,7 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 		if w == "" || p.tokenIsEq(p.currentPos+1) {
 			break
 		}
-		if len(kw) > 0 && !isAlterKeywordWord(w) {
+		if len(kw) > 0 && (!isAlterKeywordWord(w) || p.hasStatementSettings() && p.peekTypeAt(2) == models.TokenTypeEq) {
 			break
 		}
 		kw = append(kw, w)
@@ -1056,6 +1058,9 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 	end, err := p.alterActionEnd(commaInside)
 	if err != nil {
 		return nil, err
+	}
+	if p.dialectTyped == dialect.ClickHouse {
+		end = p.clickHouseGenericActionEnd(end)
 	}
 	op.Keyword = strings.Join(kw, " ")
 	op.Text = p.renderTokenRange(p.currentPos, end)
@@ -1102,6 +1107,9 @@ func (p *Parser) alterActionEnd(commaInside bool) (int, error) {
 		case models.TokenTypeRParen:
 			depth--
 			if depth < 0 {
+				if p.dialectTyped == dialect.ClickHouse {
+					return i, nil
+				}
 				p.seek(i)
 				return 0, p.expectedError("end of ALTER TABLE action")
 			}

@@ -133,8 +133,8 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	}
 
-	if p.isClickHouseDeleteCluster() {
-		if err := p.parseClickHouseDeleteCluster(x.EnsureClickHouseDelete()); err != nil {
+	if p.isClickHouseDeleteTargetTail() {
+		if err := p.parseClickHouseDeleteTargetTail(stmt, &x); err != nil {
 			return nil, err
 		}
 	}

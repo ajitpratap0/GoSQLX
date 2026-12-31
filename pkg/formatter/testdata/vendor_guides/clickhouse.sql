@@ -247,3 +247,30 @@ EXECUTE AS u SET max_threads = 1
 EXECUTE AS u
 ALTER ROLE r ADD SETTING max_threads = 1 DROP SETTING max_block_size
 ALTER ROLE r ADD SETTING max_threads = 1 ADD PROFILE p
+INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)
+DROP TABLE t NO DELAY SETTINGS max_threads = 1
+DROP TABLE t FORMAT Null SETTINGS max_threads = 1
+DROP DATABASE IF EXISTS {d:Identifier} NO DELAY SETTINGS max_threads = 1 FORMAT Null
+DROP DICTIONARY {d:Identifier}.{t:Identifier} ON CLUSTER c SETTINGS max_threads = 1
+DROP TABLE a, {t:Identifier} ON CLUSTER c SYNC SETTINGS max_threads = 1
+DROP TEMPORARY TABLE t SETTINGS max_threads = 1
+ALTER TABLE t MODIFY SETTING a = 1, b = 2 SETTINGS max_threads = 1
+ALTER TABLE t (MODIFY SETTING a = 1, b = 2) SETTINGS max_threads = 1
+ALTER TABLE t MODIFY TTL ts + INTERVAL 6 MONTH SETTINGS max_threads = 1
+ALTER TABLE t MATERIALIZE INDEX i SETTINGS max_threads = 1
+ALTER TABLE t DELETE WHERE a = 1 SETTINGS mutations_sync = 2 FORMAT Null
+DELETE FROM t ON CLUSTER c IN PARTITION ID 'p' WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+DELETE FROM t IN PARTITION ALL WHERE a = 1 SETTINGS max_threads = 1
+DELETE FROM t IN PARTITION 'p' WHERE a = 1
+CREATE VIEW v AS SELECT 1 SETTINGS max_threads = 1 FORMAT Null
+CREATE VIEW v AS SELECT 1 FORMAT Null SETTINGS max_threads = 1
+CREATE VIEW v AS ((SELECT 1 SETTINGS max_threads = 1))
+CREATE MATERIALIZED VIEW v TO dst AS (SELECT 1 SETTINGS max_threads = 1)
+DESCRIBE TABLE (SELECT 1 SETTINGS max_threads = 1) SETTINGS describe_compact_output = 1
+DESCRIBE TABLE (SELECT 1 SETTINGS max_threads = 1) FORMAT Null
+DESCRIBE t FORMAT Null SETTINGS max_threads = 1
+DESC t SETTINGS describe_compact_output = 1 FORMAT Null
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY tuple(a DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a ASCENDING, b DESCENDING)
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY () DESC
+CREATE TABLE ts ENGINE = TimeSeries(data_table, tags_table, metrics_table)

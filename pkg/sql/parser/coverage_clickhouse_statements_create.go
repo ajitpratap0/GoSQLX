@@ -43,7 +43,7 @@ func (p *Parser) parseCreateTableName(stmt *ast.CreateTableStatement) error {
 }
 
 func (p *Parser) parseDropName(stmt *ast.DropStatement) error {
-	if p.clickHouseDDLParameterStart() && stmt.ObjectType != "INDEX" {
+	if p.clickHouseDDLParameterStart() && clickHouseDropWithSettings(stmt.ObjectType) {
 		name, err := p.parseClickHouseDDLName()
 		if err != nil {
 			return err

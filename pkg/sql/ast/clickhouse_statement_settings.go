@@ -28,10 +28,34 @@ func writeStatementSettings(buf *bytes.Buffer, settings []QuerySetting, st DDLSt
 	}
 }
 
-func statementSettingsSQL(settings []QuerySetting, st DDLStyle) string {
+// ClickHouseStatementFormat records the placement of an output FORMAT
+// relative to the SETTINGS on a statement.
+type ClickHouseStatementFormat struct {
+	Name           string
+	BeforeSettings bool
+}
+
+func writeClickHouseStatementTail(buf *bytes.Buffer, settings []QuerySetting, format *ClickHouseStatementFormat, st DDLStyle) {
+	if format != nil && format.BeforeSettings {
+		writeClickHouseStatementFormat(buf, format.Name, st)
+	}
+	writeStatementSettings(buf, settings, st)
+	if format != nil && !format.BeforeSettings {
+		writeClickHouseStatementFormat(buf, format.Name, st)
+	}
+}
+
+func writeClickHouseStatementFormat(buf *bytes.Buffer, name string, st DDLStyle) {
+	if name = FormatNameText(name); name != "" {
+		st.writeKw(buf, " FORMAT ")
+		buf.WriteString(name)
+	}
+}
+
+func statementSettingsSQL(settings []QuerySetting, format *ClickHouseStatementFormat, st DDLStyle) string {
 	buf := getBuf()
 	defer putBuf(buf)
-	writeStatementSettings(buf, settings, st)
+	writeClickHouseStatementTail(buf, settings, format, st)
 	return buf.String()
 }
 
@@ -40,4 +64,40 @@ func releaseStatementSettings(settings *[]QuerySetting, mode releaseMode) {
 		releaseExpression(setting.Value, mode)
 	}
 	*settings = nil
+}
+
+// ClickHouseQueryGroup preserves parentheses that delimit query SETTINGS
+// within a statement, even when redundant query parentheses are normalized.
+type ClickHouseQueryGroup struct {
+	Query        Statement
+	Parens       int
+	Settings     []QuerySetting
+	OutputFormat *ClickHouseStatementFormat
+}
+
+func (*ClickHouseQueryGroup) statementNode()       {}
+func (*ClickHouseQueryGroup) queryExpressionNode() {}
+func (*ClickHouseQueryGroup) TokenLiteral() string { return "query" }
+func (g *ClickHouseQueryGroup) Children() []Node {
+	var children []Node
+	if g.Query != nil {
+		children = append(children, g.Query)
+	}
+	return appendSettingValues(children, g.Settings)
+}
+
+func (g *ClickHouseQueryGroup) SQL() string { return g.RenderSQL(DDLStyle{}) }
+
+func (g *ClickHouseQueryGroup) RenderSQL(st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	for range g.Parens {
+		buf.WriteByte('(')
+	}
+	st.writeStmt(buf, g.Query)
+	writeClickHouseStatementTail(buf, g.Settings, g.OutputFormat, st)
+	for range g.Parens {
+		buf.WriteByte(')')
+	}
+	return buf.String()
 }

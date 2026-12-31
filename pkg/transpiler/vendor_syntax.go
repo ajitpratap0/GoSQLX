@@ -120,6 +120,8 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "cluster") || strings.EqualFold(word, "execute")
 		case 8:
 			return strings.EqualFold(word, "describe") || strings.EqualFold(word, "settings")
+		case 9:
+			return strings.EqualFold(word, "partition")
 		}
 		return false
 	}

@@ -123,7 +123,8 @@ type AlterStatement struct {
 	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
 	Wait string
 	// Settings holds ClickHouse ALTER TABLE trailing SETTINGS.
-	Settings []QuerySetting
+	Settings     []QuerySetting
+	OutputFormat *ClickHouseStatementFormat
 }
 
 func (a *AlterStatement) statementNode() {}

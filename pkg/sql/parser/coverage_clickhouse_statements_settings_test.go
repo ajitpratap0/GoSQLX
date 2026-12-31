@@ -100,3 +100,54 @@ func rejectClickHouseStatementElsewhere(t *testing.T, sql string, alsoAccepted .
 		}
 	}
 }
+
+func TestClickHouseStatementSettingsVariants(t *testing.T) {
+	t.Run("drop output before settings", func(t *testing.T) {
+		const sql = "DROP TABLE t NO DELAY FORMAT Null SETTINGS max_threads = 1"
+		tree := parseClickHouseSelect(t, sql)
+		defer ast.ReleaseAST(tree)
+		s := tree.Statements[0].(*ast.DropStatement)
+		if !s.NoDelay || s.Sync || len(s.Settings) != 1 || s.OutputFormat == nil ||
+			s.OutputFormat.Name != "Null" || !s.OutputFormat.BeforeSettings || s.SQL() != sql {
+			t.Fatalf("unexpected DROP tree: %#v", s)
+		}
+		rejectClickHouseStatementElsewhere(t, sql)
+	})
+	t.Run("delete partition and cluster", func(t *testing.T) {
+		const sql = "DELETE FROM t ON CLUSTER c IN PARTITION ID 'p' WHERE a = 1 SETTINGS max_threads = 1"
+		tree := parseClickHouseSelect(t, sql)
+		defer ast.ReleaseAST(tree)
+		s := tree.Statements[0].(*ast.DeleteStatement)
+		opts := s.Extras.ClickHouseDelete
+		if opts.PartitionMode != ast.CHPartitionID || opts.PartitionExpr.(*ast.LiteralValue).Value != "p" ||
+			opts.OnCluster.TokenLiteral() != "c" || len(opts.Settings) != 1 || s.SQL() != sql {
+			t.Fatalf("unexpected DELETE tree: %#v", opts)
+		}
+		rejectClickHouseStatementElsewhere(t, sql)
+	})
+	t.Run("insert source settings inside parentheses", func(t *testing.T) {
+		const sql = "INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)"
+		tree := parseClickHouseSelect(t, sql)
+		defer ast.ReleaseAST(tree)
+		s := tree.Statements[0].(*ast.InsertStatement)
+		group := s.Query.(*ast.ClickHouseQueryGroup)
+		if len(group.Settings) != 1 || group.Settings[0].Name != "max_threads" || s.SQL() != sql {
+			t.Fatalf("unexpected INSERT SELECT SQL: %s", s.SQL())
+		}
+		rejectClickHouseStatementElsewhere(t, sql)
+	})
+	for _, sql := range []string{
+		"DROP MATERIALIZED VIEW v SETTINGS max_threads = 1",
+		"DELETE FROM t AS alias WHERE a = 1 SETTINGS max_threads = 1",
+		"DELETE FROM t IN PARTITION 1 ON CLUSTER c WHERE a = 1",
+		"DELETE FROM t WHERE a = 1 SETTINGS max_threads = 1 FORMAT Null",
+		"INSERT INTO t (SELECT 1) SETTINGS max_threads = 1",
+		"INSERT INTO t SELECT 1 FORMAT Null SETTINGS max_threads = 1",
+	} {
+		tree, err := gosqlx.ParseWithDialect(sql, keywords.DialectClickHouse)
+		if err == nil {
+			ast.ReleaseAST(tree)
+			t.Errorf("accepted unsupported clause placement: %q", sql)
+		}
+	}
+}

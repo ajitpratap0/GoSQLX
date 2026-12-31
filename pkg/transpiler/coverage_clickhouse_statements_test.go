@@ -79,3 +79,17 @@ func TestClickHouseAccessAndSchedulingRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseStatementSettingsVariantsRefused(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)", "INSERT SELECT SETTINGS"},
+		{"DROP DICTIONARY d SETTINGS max_threads = 1", "DROP SETTINGS"},
+		{"DROP TABLE t NO DELAY", "NO DELAY"},
+		{"DELETE FROM t IN PARTITION 1 WHERE a = 1", "IN PARTITION"},
+		{"CREATE MATERIALIZED VIEW v TO dst AS (SELECT 1 SETTINGS max_threads = 1)", "CREATE MATERIALIZED VIEW SETTINGS"},
+	} {
+		for _, to := range chFormTargets {
+			wantRefusal(t, tc.sql, dClickHouse, to, tc.name)
+		}
+	}
+}

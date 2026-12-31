@@ -351,7 +351,7 @@ func clickHouseStatementSyntax(n ast.Node) string {
 			return "ClickHouse ALTER ROLE"
 		}
 	case *ast.InsertStatement:
-		if s.Extras != nil && len(s.Extras.TrailingSettings) > 0 {
+		if s.Extras != nil && len(s.Extras.TrailingSettings) > 0 || clickHouseQueryHasSettings(s.Query) {
 			return "INSERT SELECT SETTINGS"
 		}
 	case *ast.DropStatement:
@@ -361,9 +361,18 @@ func clickHouseStatementSyntax(n ast.Node) string {
 		if len(s.ParameterizedNames) > 0 {
 			return "DROP identifier parameter"
 		}
+		if s.NoDelay {
+			return "DROP NO DELAY"
+		}
+		if s.OutputFormat != nil {
+			return "DROP FORMAT"
+		}
 	case *ast.AlterStatement:
 		if len(s.Settings) > 0 {
 			return "ALTER TABLE SETTINGS"
+		}
+		if s.OutputFormat != nil {
+			return "ALTER TABLE FORMAT"
 		}
 	case *ast.AlterTableOperation:
 		if x := s.ClickHouse; x != nil {
@@ -397,6 +406,9 @@ func clickHouseStatementSyntax(n ast.Node) string {
 			if opts.OnCluster != nil {
 				return "DELETE ON CLUSTER"
 			}
+			if opts.PartitionExpr != nil || opts.PartitionMode == ast.CHPartitionAll {
+				return "DELETE IN PARTITION"
+			}
 		}
 	case *ast.CreateTableStatement:
 		if ch := s.ClickHouse; ch != nil {
@@ -428,19 +440,40 @@ func clickHouseStatementSyntax(n ast.Node) string {
 			return "column STATISTICS"
 		}
 	case *ast.CreateViewStatement:
-		if len(s.QuerySettings) > 0 {
+		if len(s.QuerySettings) > 0 || clickHouseQueryHasSettings(s.Query) {
 			return "CREATE VIEW SETTINGS"
 		}
 	case *ast.CreateMaterializedViewStatement:
-		if len(s.QuerySettings) > 0 {
+		if len(s.QuerySettings) > 0 || clickHouseQueryHasSettings(s.Query) {
 			return "CREATE MATERIALIZED VIEW SETTINGS"
 		}
 	case *ast.DescribeStatement:
 		if len(s.Settings) > 0 {
 			return "DESCRIBE SETTINGS"
 		}
+		if s.OutputFormat != nil {
+			return "DESCRIBE FORMAT"
+		}
 	}
 	return ""
+}
+
+func clickHouseQueryHasSettings(stmt ast.Statement) bool {
+	for {
+		switch q := stmt.(type) {
+		case *ast.SelectStatement:
+			return len(q.Settings) > 0
+		case *ast.ClickHouseQueryGroup:
+			if len(q.Settings) > 0 {
+				return true
+			}
+			stmt = q.Query
+		case *ast.SetOperation:
+			stmt = q.Right
+		default:
+			return false
+		}
+	}
 }
 
 // checkEngineSyntax checks one node of the target-side walk.

@@ -100,6 +100,14 @@ func (p *Parser) parseClickHouseAlterAction(op *ast.AlterTableOperation, verb st
 			return true, err
 		}
 	case "ADD", "DROP", "CLEAR", "MATERIALIZE", "MODIFY":
+		if verb == "MODIFY" && p.utilityWord(p.currentPos+1) == "SETTING" && p.clickHouseModifyTableSettingHasTail() {
+			p.advance()
+			op.Type = ast.ClickHouseAlterTable
+			op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHModifyTableSetting}
+			settings, err := p.parseQuerySettingsList()
+			op.ClickHouse.Settings = settings
+			return true, err
+		}
 		if verb == "ADD" && p.utilityWord(p.currentPos+1) == "PROJECTION" {
 			return true, p.parseClickHouseAddProjection(op)
 		}
@@ -291,4 +299,23 @@ func (p *Parser) parseClickHouseDropNestedColumn(op *ast.AlterTableOperation) (*
 	op.Type = ast.ClickHouseAlterTable
 	op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHDropNestedColumn, Column: &column}
 	return op, nil
+}
+
+func (p *Parser) clickHouseModifyTableSettingHasTail() bool {
+	// Wrapped actions are a ClickHouse form on their own. A plain
+	// MODIFY SETTING retains its existing representation.
+	return p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeLParen ||
+		p.topLevelWord(p.currentPos+2, "SETTINGS") >= 0
+}
+
+// Checked utility actions retain their existing AST. Stop the utility
+// reader before the structured query output tail, when present.
+func (p *Parser) clickHouseGenericActionEnd(end int) int {
+	if i := p.topLevelWord(p.currentPos, "SETTINGS"); i >= 0 && i < end && p.tokenIsEq(i+2) {
+		if i > p.currentPos+1 && p.utilityWord(i-2) == "FORMAT" {
+			return i - 2
+		}
+		return i
+	}
+	return end
 }

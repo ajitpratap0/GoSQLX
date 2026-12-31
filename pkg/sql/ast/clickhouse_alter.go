@@ -18,6 +18,8 @@
 
 package ast
 
+import "bytes"
+
 // ClickHouseAlterFields carries the operands of ClickHouse-specific table actions.
 type ClickHouseAlterFields struct {
 	Command        ClickHouseAlterCommand
@@ -44,6 +46,7 @@ const (
 	CHMaterializeStatistics
 	CHApplyPatches
 	CHDropNestedColumn
+	CHModifyTableSetting
 )
 
 // SQL returns the keywords identifying the action.
@@ -51,6 +54,8 @@ func (c ClickHouseAlterCommand) SQL(plural bool) string {
 	switch c {
 	case CHResetTableSetting:
 		return "RESET SETTING"
+	case CHModifyTableSetting:
+		return "MODIFY SETTING"
 	case CHRemoveColumnProperty:
 		return "REMOVE"
 	case CHModifyColumnSetting:
@@ -179,14 +184,26 @@ const (
 )
 
 func (w alterWriter) writeClickHousePartition(op *AlterTableOperation) {
+	writeClickHousePartitionClause(w.buf, op.PartitionExpr, op.PartitionMode, w.st)
+}
+
+// ClickHousePartitionSQL renders a ClickHouse IN PARTITION clause.
+func ClickHousePartitionSQL(expr Expression, mode ClickHousePartitionMode, st DDLStyle) string {
+	buf := getBuf()
+	defer putBuf(buf)
+	writeClickHousePartitionClause(buf, expr, mode, st)
+	return buf.String()
+}
+
+func writeClickHousePartitionClause(buf *bytes.Buffer, expr Expression, mode ClickHousePartitionMode, st DDLStyle) {
 	switch {
-	case op.PartitionMode == CHPartitionAll:
-		w.kwStr(" IN PARTITION ALL")
-	case op.PartitionExpr != nil:
-		w.kwStr(" IN PARTITION ")
-		if op.PartitionMode == CHPartitionID {
-			w.kwStr("ID ")
+	case mode == CHPartitionAll:
+		st.writeKw(buf, " IN PARTITION ALL")
+	case expr != nil:
+		st.writeKw(buf, " IN PARTITION ")
+		if mode == CHPartitionID {
+			st.writeKw(buf, "ID ")
 		}
-		w.expr(op.PartitionExpr)
+		st.writeExpr(buf, expr)
 	}
 }

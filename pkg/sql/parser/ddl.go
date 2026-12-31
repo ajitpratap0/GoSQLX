@@ -795,7 +795,12 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
 	}
-	if kind := p.dropVerbatimKind(); kind != "" {
+	kind := p.dropVerbatimKind()
+	structured, err := p.clickHouseDropKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	if kind != "" && structured == "" {
 		return p.parseVerbatimFrom(dropIdx, kind)
 	}
 	stmt := &ast.DropStatement{}
@@ -807,7 +812,10 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	}
 
 	// Determine object type
-	if p.IsBigQuery() && p.bigQueryDropStart() {
+	if structured != "" {
+		p.advance()
+		stmt.ObjectType = structured
+	} else if p.IsBigQuery() && p.bigQueryDropStart() {
 		return p.parseBigQueryDrop(stmt)
 	} else if p.isType(models.TokenTypeMaterialized) {
 		p.advance() // Consume MATERIALIZED
@@ -861,7 +869,6 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		break
 	}
 
-	var err error
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
 	}
@@ -896,16 +903,13 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		stmt.Purge = true
 		p.advance()
 	}
-	if p.dialect == string(keywords.DialectClickHouse) && p.wordAt(0) == "SYNC" {
+	if p.dialectTyped == dialect.ClickHouse && clickHouseDropWithSettings(stmt.ObjectType) {
+		return p.finishClickHouseDrop(stmt)
+	}
+	// Preserve the established spelling for existing DROP kinds.
+	if p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SYNC") {
 		stmt.Sync = true
 		p.advance()
-	}
-
-	if p.hasStatementSettings() && stmt.ObjectType != "INDEX" {
-		stmt.Settings, err = p.parseQuerySettingsList()
-		if err != nil {
-			return nil, err
-		}
 	}
 	return stmt, nil
 }

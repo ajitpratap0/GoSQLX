@@ -93,8 +93,8 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sb.WriteString(s.Filter)
 	}
-	if len(s.Settings) > 0 {
-		writeStatementSettings(f, s.Settings)
+	if len(s.Settings) > 0 || s.OutputFormat != nil {
+		writeClickHouseStatementTail(f, s.Settings, s.OutputFormat)
 	}
 	return sb.String()
 }

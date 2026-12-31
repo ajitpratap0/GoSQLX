@@ -1945,6 +1945,9 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(" ON CLUSTER ")
 		writeExpr(buf, opts.OnCluster)
 	}
+	if opts := x.ClickHouseDelete; opts != nil {
+		writeClickHousePartitionClause(buf, opts.PartitionExpr, opts.PartitionMode, DDLStyle{})
+	}
 	if x.IndexedBy != "" {
 		buf.WriteString(" INDEXED BY ")
 		writeTableAliasQ(buf, x.IndexedBy, x.IndexQuote)
@@ -3261,8 +3264,8 @@ func (d *DescribeStatement) SQL() string {
 			out += " " + d.Filter
 		}
 	}
-	if len(d.Settings) > 0 {
-		out += statementSettingsSQL(d.Settings, DDLStyle{})
+	if len(d.Settings) > 0 || d.OutputFormat != nil {
+		out += statementSettingsSQL(d.Settings, d.OutputFormat, DDLStyle{})
 	}
 	return out
 }

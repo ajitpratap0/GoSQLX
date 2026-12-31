@@ -1084,8 +1084,8 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
-	if len(c.QuerySettings) > 0 {
-		writeStatementSettings(buf, c.QuerySettings, st)
+	if len(c.QuerySettings) > 0 || c.QueryOutputFormat != nil {
+		writeClickHouseStatementTail(buf, c.QuerySettings, c.QueryOutputFormat, st)
 	}
 	if c.Duality && len(c.DualityActions) > 0 {
 		st.writeKw(buf, " WITH")
@@ -1231,8 +1231,8 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
-	if len(c.QuerySettings) > 0 {
-		writeStatementSettings(buf, c.QuerySettings, st)
+	if len(c.QuerySettings) > 0 || c.QueryOutputFormat != nil {
+		writeClickHouseStatementTail(buf, c.QuerySettings, c.QueryOutputFormat, st)
 	}
 	writeWithData(buf, c.WithData, st)
 }
@@ -1284,9 +1284,11 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.Sync {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "SYNC")
+	} else if d.NoDelay {
+		st.writeKw(buf, " NO DELAY")
 	}
-	if len(d.Settings) > 0 {
-		writeStatementSettings(buf, d.Settings, st)
+	if len(d.Settings) > 0 || d.OutputFormat != nil {
+		writeClickHouseStatementTail(buf, d.Settings, d.OutputFormat, st)
 	}
 }
 

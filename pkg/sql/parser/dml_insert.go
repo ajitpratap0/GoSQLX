@@ -865,11 +865,21 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
+	if parens > 0 && p.hasStatementSettings() {
+		group, err := p.parseClickHouseInsertGroup(stmt, parens)
+		if err != nil {
+			return nil, err
+		}
+		stmt = group
+	}
 	for ; open > 0; open-- {
 		if !p.isType(models.TokenTypeRParen) {
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
+	}
+	if parens > 0 && p.hasStatementSettings() {
+		return nil, p.expectedError("end of parenthesized INSERT source")
 	}
 	p.recordQueryParens(stmt, parens)
 	return stmt, nil

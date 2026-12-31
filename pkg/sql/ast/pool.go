@@ -639,6 +639,10 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *ClickHouseQueryGroup:
+		releaseStatement(s.Query, mode)
+		releaseStatementSettings(&s.Settings, mode)
+		*s = ClickHouseQueryGroup{}
 	case *CreateWorkloadStatement:
 		releaseExpression(s.Cluster, mode)
 		for _, setting := range s.Settings {
@@ -1047,6 +1051,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	releaseExpression(stmt.Source, releaseAll)
 	stmt.Source = nil
 	releaseStatementSettings(&stmt.Settings, releaseAll)
+	stmt.OutputFormat = nil
 	describeStmtPool.Put(stmt)
 }
 
@@ -1124,6 +1129,7 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.OnCluster = ""
 	stmt.Wait = ""
 	releaseStatementSettings(&stmt.Settings, mode)
+	stmt.OutputFormat = nil
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

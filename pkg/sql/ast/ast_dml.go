@@ -65,8 +65,10 @@ type DMLTargetFields struct {
 
 // ClickHouseDeleteOptions holds the optional clauses of a lightweight DELETE.
 type ClickHouseDeleteOptions struct {
-	OnCluster Expression // cluster identifier or string literal
-	Settings  []QuerySetting
+	OnCluster     Expression // cluster identifier or string literal
+	PartitionExpr Expression
+	PartitionMode ClickHousePartitionMode
+	Settings      []QuerySetting
 }
 
 func (d *DMLTargetFields) EnsureClickHouseDelete() *ClickHouseDeleteOptions {
@@ -175,7 +177,9 @@ func (d *DMLTargetFields) dmlTargetChildren(children []Node) []Node {
 		children = append(children, nodifyExpressions([]Expression{d.PortionOf.From, d.PortionOf.To})...)
 	}
 	if opts := d.ClickHouseDelete; opts != nil {
-		children = appendSettingValues(appendExprChild(children, opts.OnCluster), opts.Settings)
+		children = appendExprChild(children, opts.OnCluster)
+		children = appendExprChild(children, opts.PartitionExpr)
+		children = appendSettingValues(children, opts.Settings)
 	}
 	return children
 }

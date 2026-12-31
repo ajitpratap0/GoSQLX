@@ -76,6 +76,11 @@ func (p *Parser) parseClickHouseDescribe(keyword, kind string) (ast.Statement, e
 		if err != nil {
 			return nil, err
 		}
+		if p.hasStatementSettings() {
+			if err := p.parseTrailingSelectSettings(q); err != nil {
+				return nil, err
+			}
+		}
 		if !p.matchType(models.TokenTypeRParen) {
 			return nil, p.expectedError(") after query")
 		}

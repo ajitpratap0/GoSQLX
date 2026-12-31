@@ -302,7 +302,8 @@ type ViewExtras struct {
 	RefreshStart Expression
 	RefreshNext  Expression
 	// QuerySettings is the ClickHouse SETTINGS tail after AS query.
-	QuerySettings []QuerySetting
+	QuerySettings     []QuerySetting
+	QueryOutputFormat *ClickHouseStatementFormat
 }
 
 // DropExtras holds the DROP forms beyond the core. It is embedded in
@@ -322,7 +323,9 @@ type DropExtras struct {
 	// Purge is Oracle PURGE.
 	Purge bool
 	// Sync is ClickHouse SYNC.
-	Sync bool
+	Sync         bool
+	NoDelay      bool // ClickHouse spelling of SYNC
+	OutputFormat *ClickHouseStatementFormat
 	// Settings holds ClickHouse trailing SETTINGS.
 	Settings           []QuerySetting
 	ParameterizedNames []*ClickHouseParameterizedName // sparse, indexed by Names

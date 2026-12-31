@@ -1177,9 +1177,10 @@ type DescribeStatement struct {
 	// Source is what DESCRIBE reads when that is not a named object: a
 	// ClickHouse subquery or table function, or the query id of Snowflake
 	// DESC RESULT (ObjectKind is RESULT).
-	Settings  []QuerySetting // ClickHouse trailing SETTINGS
-	Source    Expression
-	TableName string
+	Settings     []QuerySetting // ClickHouse trailing SETTINGS
+	OutputFormat *ClickHouseStatementFormat
+	Source       Expression
+	TableName    string
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
 	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased

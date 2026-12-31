@@ -31,3 +31,24 @@ func writeStatementSettings(f *nodeFormatter, settings []ast.QuerySetting) {
 		f.sb.WriteString(setting.SQL())
 	}
 }
+
+func writeClickHouseStatementTail(f *nodeFormatter, settings []ast.QuerySetting, format *ast.ClickHouseStatementFormat) {
+	if format != nil && format.BeforeSettings {
+		writeClickHouseStatementFormat(f, format.Name)
+	}
+	if len(settings) > 0 {
+		writeStatementSettings(f, settings)
+	}
+	if format != nil && !format.BeforeSettings {
+		writeClickHouseStatementFormat(f, format.Name)
+	}
+}
+
+func writeClickHouseStatementFormat(f *nodeFormatter, name string) {
+	if name = ast.FormatNameText(name); name != "" {
+		f.sb.WriteString(f.clauseSep())
+		f.sb.WriteString(f.kw("FORMAT"))
+		f.sb.WriteByte(' ')
+		f.sb.WriteString(name)
+	}
+}

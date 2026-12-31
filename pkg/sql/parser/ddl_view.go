@@ -144,7 +144,7 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 	if !p.isQueryStart() && !isValues {
 		return nil, p.expectedError("SELECT")
 	}
-	query, err := p.parseQueryExpression("SELECT")
+	query, err := p.parseViewQuery()
 	if err != nil {
 		if isValues {
 			// The VALUES error carries its own position; wrapping it
@@ -160,7 +160,7 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		)
 	}
 	stmt.Query = query
-	if p.hasStatementSettings() {
+	if p.hasClickHouseSettingsOrFormat() {
 		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
 			return nil, err
 		}
@@ -476,7 +476,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 	if !p.isQueryStart() {
 		return nil, p.expectedError("SELECT")
 	}
-	query, err := p.parseQueryExpression("SELECT")
+	query, err := p.parseViewQuery()
 	if err != nil {
 		return nil, goerrors.WrapError(
 			goerrors.ErrCodeInvalidSyntax,
@@ -487,7 +487,7 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		)
 	}
 	stmt.Query = query
-	if p.hasStatementSettings() {
+	if p.hasClickHouseSettingsOrFormat() {
 		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
 			return nil, err
 		}

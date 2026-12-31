@@ -58,6 +58,7 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 	}
 	if opts := d.ClickHouseDelete; opts != nil {
 		releaseExpression(opts.OnCluster, mode)
+		releaseExpression(opts.PartitionExpr, mode)
 		releaseStatementSettings(&opts.Settings, mode)
 	}
 	*d = DMLTargetFields{}

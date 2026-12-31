@@ -315,7 +315,7 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderTSQLBlock(v, opts)
 	case *ast.CreateTableFunctionStatement:
 		return renderStyled(v, opts)
-	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement:
+	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement, *ast.ClickHouseQueryGroup:
 		return renderStyled(v.(styledStatement), opts)
 	case *ast.ModelOptionsStatement:
 		return renderStyled(v, opts)
@@ -852,6 +852,9 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 	if opts := x.ClickHouseDelete; opts != nil && opts.OnCluster != nil {
 		sb.WriteString(f.kw(" ON CLUSTER "))
 		sb.WriteString(f.exprSQL(opts.OnCluster))
+	}
+	if ext := x.ClickHouseDelete; ext != nil && (ext.PartitionExpr != nil || ext.PartitionMode == ast.CHPartitionAll) {
+		sb.WriteString(ast.ClickHousePartitionSQL(ext.PartitionExpr, ext.PartitionMode, f.ddlStyle()))
 	}
 	if x.IndexedBy != "" {
 		sb.WriteString(f.kw(" INDEXED BY "))

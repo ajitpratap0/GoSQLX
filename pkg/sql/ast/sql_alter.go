@@ -52,8 +52,8 @@ func AlterSQL(a *AlterStatement, st DDLStyle) string {
 		return buf.String()
 	}
 	w.writeTable(a)
-	if len(a.Settings) > 0 {
-		writeStatementSettings(buf, a.Settings, st)
+	if len(a.Settings) > 0 || a.OutputFormat != nil {
+		writeClickHouseStatementTail(buf, a.Settings, a.OutputFormat, st)
 	}
 	return buf.String()
 }

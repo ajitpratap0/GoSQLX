@@ -1,0 +1,3 @@
+- SQL Server `ALTER PROC` parses; only `ALTER PROCEDURE` did.
+- `transpile` refuses SQL Server `CREATE PROC` where it refuses `CREATE PROCEDURE`. The short spelling was copied unchanged into the target dialect.
+- A SQL Server procedure body may start with `;` (`AS ;WITH c AS (...) SELECT ...`).

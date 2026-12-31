@@ -1,0 +1,3 @@
+- SQL Server `CREATE [OR ALTER]` and `ALTER` of `PROCEDURE`, `PROC` and `FUNCTION` now parse to `*ast.CreateRoutineStatement`, with the name, the parameters and the statements of the body typed. Inline table-valued functions (`RETURN SELECT ...`, `RETURN (WITH ... SELECT ...)`), functions without `AS` and `AS EXTERNAL NAME` are included. A body statement GoSQLX cannot parse stays a verbatim `*ast.UtilityStatement` inside the body.
+- `BREAK` and `CONTINUE` parse to `*ast.BreakStatement` and `*ast.ContinueStatement` in SQL Server.
+- New fields: `ReturnStatement.Query`; `BreakStatement.Text`, `ContinueStatement.Text`; `CreateRoutineStatement.Text`, `ParamsParens`, `OmitAs` and `BodyUnterminated`; `RoutineParam.NotNull` and `Out`.

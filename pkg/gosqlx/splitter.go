@@ -472,9 +472,15 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				i++
 				continue
 			}
+			if next, ok := st.inOpenBody(src, i); ok {
+				st.semicolon()
+				i = next
+				continue
+			}
 			out = append(out, src[start:i])
 			i++
 			start = i
+			st.routine = routineNone
 			st.semicolon()
 
 		case isWordByte(c):
@@ -483,6 +489,9 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				j++
 			}
 			if c >= '0' && c <= '9' || prevIsQualifier(src, i) {
+				if i > 0 && src[i-1] == '@' {
+					st.variable(j)
+				}
 				i = j
 				continue
 			}

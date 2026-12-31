@@ -126,7 +126,8 @@ func tsqlS3Statements(node ast.Node) []tsqlS3Statement {
 			case *ast.SetVariableStatement:
 				result = append(result, tsqlS3Statement{Kind: "*ast.SetStatement"})
 				return
-			case *ast.DeclareStatement, *ast.PrintStatement, *ast.ReturnStatement, *ast.ThrowStatement, *ast.RaiserrorStatement, *ast.WaitForStatement, *ast.ExecStatement:
+			case *ast.DeclareStatement, *ast.PrintStatement, *ast.ReturnStatement, *ast.ThrowStatement, *ast.RaiserrorStatement, *ast.WaitForStatement, *ast.ExecStatement,
+				*ast.BreakStatement, *ast.ContinueStatement, *ast.CreateRoutineStatement:
 				result = append(result, tsqlS3Statement{Kind: ast.StatementKind(stmt)})
 				return
 			case *ast.IfStatement:

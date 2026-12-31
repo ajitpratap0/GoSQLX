@@ -16,7 +16,10 @@ package gosqlx
 
 import (
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/internal/scaletest"
 )
 
 // proceduralSplitCases are the procedural scripts of
@@ -51,6 +54,20 @@ END`
 			[]string{"BEGIN TRY SELECT 1/0; END TRY BEGIN CATCH SELECT 2; END CATCH", " SELECT 3"}},
 		{"tsql begin transaction", "BEGIN TRANSACTION; UPDATE t SET a = 1; COMMIT TRANSACTION", "sqlserver",
 			[]string{"BEGIN TRANSACTION", " UPDATE t SET a = 1", " COMMIT TRANSACTION"}},
+		{"tsql open procedure body runs to go", "CREATE PROC p @a AS INT, @b INT = 1 WITH EXECUTE AS OWNER AS SET NOCOUNT ON; SELECT 1;;\nSELECT 2;\nGO\nSELECT 3; SELECT 4", "sqlserver",
+			[]string{"CREATE PROC p @a AS INT, @b INT = 1 WITH EXECUTE AS OWNER AS SET NOCOUNT ON; SELECT 1;;\nSELECT 2", "SELECT 3", " SELECT 4"}},
+		{"tsql open bodies", "ALTER PROC p AS BEGIN TRY SELECT 1; END TRY BEGIN CATCH THROW; END CATCH; SELECT 2;", "sqlserver",
+			[]string{"ALTER PROC p AS BEGIN TRY SELECT 1; END TRY BEGIN CATCH THROW; END CATCH; SELECT 2"}},
+		{"tsql open trigger body", "CREATE TRIGGER g ON t AFTER INSERT AS BEGIN TRAN; COMMIT; SELECT 2", "sqlserver",
+			[]string{"CREATE TRIGGER g ON t AFTER INSERT AS BEGIN TRAN; COMMIT; SELECT 2"}},
+		{"tsql parameter type in brackets before as", "CREATE PROC p @a [int] AS SELECT 1; SELECT 2", "sqlserver",
+			[]string{"CREATE PROC p @a [int] AS SELECT 1; SELECT 2"}},
+		{"tsql body starts with a semicolon", "CREATE PROC p AS ;WITH c AS (SELECT 1 AS a) SELECT a FROM c; SELECT 2", "sqlserver",
+			[]string{"CREATE PROC p AS ;WITH c AS (SELECT 1 AS a) SELECT a FROM c; SELECT 2"}},
+		{"tsql external and function bodies end at semicolon", "CREATE PROC p AS EXTERNAL NAME a.b.c; CREATE FUNCTION f() RETURNS TABLE AS RETURN SELECT 1 AS a; SELECT 2", "sqlserver",
+			[]string{"CREATE PROC p AS EXTERNAL NAME a.b.c", " CREATE FUNCTION f() RETURNS TABLE AS RETURN SELECT 1 AS a", " SELECT 2"}},
+		{"tsql grant create procedure", "GRANT CREATE PROCEDURE TO u AS dbo; SELECT 1", "sqlserver",
+			[]string{"GRANT CREATE PROCEDURE TO u AS dbo", " SELECT 1"}},
 		{"tsql begin tran in proc", "CREATE PROC p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END; SELECT 1", "sqlserver",
 			[]string{"CREATE PROC p AS BEGIN BEGIN TRAN; UPDATE t SET a = 1; COMMIT; END", " SELECT 1"}},
 		{"tsql end then if without semicolon", "IF @a = 1 BEGIN SELECT 1; END IF @b = 1 BEGIN SELECT 2; END; SELECT 3", "sqlserver",
@@ -274,5 +291,29 @@ func TestSplitStatements_MariaDBDeclareWithoutBlock(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %q, want %q", d, got, want)
 		}
+	}
+}
+
+// TestSplitStatements_TSQLOpenBodyLinear: runs of ';' in a body that ends
+// with the batch, and AS words in its header, are read once.
+func TestSplitStatements_TSQLOpenBodyLinear(t *testing.T) {
+	for name, script := range map[string]func(n int) string{
+		"semicolons": func(n int) string {
+			return "CREATE PROC p AS SELECT 1" + strings.Repeat(" ;", n) + "SELECT 2"
+		},
+		"as": func(n int) string {
+			return "CREATE PROC p @a " + strings.Repeat("/* c */ ", n) + strings.Repeat("AS ", n) + "INT AS SELECT 1; SELECT 2"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			split := func(sql string) func() {
+				return func() {
+					if got := SplitStatements(sql, "sqlserver"); len(got) != 1 {
+						t.Fatalf("%d pieces, want 1", len(got))
+					}
+				}
+			}
+			scaletest.AssertLinearGrowth(t, name, 10, split(script(10000)), split(script(40000)))
+		})
 	}
 }

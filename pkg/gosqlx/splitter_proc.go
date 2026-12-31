@@ -90,7 +90,20 @@ type procState struct {
 	typeBodyHdr bool
 	withDecl    bool
 	prevType    bool // the previous word was TYPE
+	// routine is how far a T-SQL CREATE / ALTER PROCEDURE or TRIGGER has been
+	// read (see tsqlRoutineWord); notBody is the end of the last word whose
+	// directly following AS does not start the body.
+	routine uint8
+	notBody int
 }
+
+// The values of procState.routine.
+const (
+	routineNone uint8 = iota
+	routineCreate
+	routineHeader
+	routineOpen // in a body without BEGIN ... END, which ends with the batch
+)
 
 func (s *procState) init(p dialectProfile) {
 	s.on = !p.noBlocks
@@ -114,6 +127,9 @@ func (s *procState) semicolon() {
 	s.stmtStart = true
 	s.routineHdr = false
 	s.loopHeader = false
+	if s.routine != routineOpen {
+		s.routine = routineNone
+	}
 	if s.depth == 0 {
 		s.createN = 0
 		s.trigHdr = false
@@ -212,6 +228,9 @@ func (s *procState) word(src string, i, j int) int {
 	was := s.stmtStart
 	s.stmtStart = false
 	s.lblCand = was && s.depth == 0
+	if s.tsql && s.depth == 0 {
+		s.tsqlRoutineWord(src, i, j, was)
+	}
 	prevType := s.prevType
 	s.prevType = k == kwType
 	if s.withDecl && was && s.depth == 1 && k != kwRoutine {
@@ -415,6 +434,89 @@ func (s *procState) word(src string, i, j int) int {
 		}
 	}
 	return j
+}
+
+// tsqlRoutineWord follows a T-SQL CREATE [OR ALTER] / ALTER PROCEDURE or
+// TRIGGER up to its body. SQL Server reads everything up to the end of the
+// batch as the body, so the ';' between the statements of a body written
+// without BEGIN ... END do not end the definition; a BEGIN ... END body ends
+// with its END. It mirrors the parser's tsqlOpenRoutineBody.
+func (s *procState) tsqlRoutineWord(src string, i, j int, was bool) {
+	if s.routine == routineOpen || s.routine == routineNone && !was {
+		return
+	}
+	var b [12]byte
+	word := foldWord(&b, src[i:j])
+	switch s.routine {
+	case routineNone:
+		if string(word) == "create" || string(word) == "alter" {
+			s.routine = routineCreate
+		}
+	case routineCreate:
+		switch string(word) {
+		case "or", "alter":
+		case "proc", "procedure", "trigger":
+			s.routine, s.notBody = routineHeader, -1
+		default:
+			s.routine = routineNone
+		}
+	case routineHeader:
+		switch string(word) {
+		case "exec", "execute":
+			s.notBody = j // WITH EXECUTE AS OWNER
+		case "as":
+			if at := s.notBody; at >= 0 {
+				s.notBody = -1
+				if _, _, end := peekWordWithHash(src, at, s.hashComments); end == j {
+					return
+				}
+			}
+			s.routine = routineOpen
+			w, _, end := peekWordWithHash(src, j, s.hashComments)
+			switch {
+			case equalFoldASCII(w, "external"):
+				s.routine = routineNone
+			case equalFoldASCII(w, "begin"):
+				if !nextWordIs(src, end, s.hashComments, "try") && beginIsBlock(src, end, s.hashComments) {
+					s.routine = routineNone
+				}
+			}
+		}
+	}
+}
+
+// variable notes the T-SQL variable name ending at j: the AS in the
+// parameter declaration @p AS INT does not start the body.
+func (s *procState) variable(j int) {
+	if s.routine == routineHeader {
+		s.notBody = j
+	}
+}
+
+// inOpenBody reports whether the ';' at src[i] separates two statements of a
+// T-SQL routine body that ends with the batch. next is the index after the
+// run of ';' that starts at i.
+func (s *procState) inOpenBody(src string, i int) (next int, ok bool) {
+	if s.routine != routineOpen {
+		return 0, false
+	}
+	next = i + 1
+	for {
+		w, c, end := peekWordWithHash(src, next, s.hashComments)
+		if c == ';' {
+			next = end + 1
+			continue
+		}
+		if c == 0 {
+			return 0, false
+		}
+		if equalFoldASCII(w, "go") {
+			if _, _, isGo := goLine(src, end-len(w), end); isGo {
+				return 0, false
+			}
+		}
+		return next, true
+	}
 }
 
 // procKind classifies a word case-insensitively without allocating.

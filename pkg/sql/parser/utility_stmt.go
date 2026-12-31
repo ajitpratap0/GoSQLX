@@ -1316,6 +1316,9 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 	blk := p.newBlockScan()
 	cases := 0       // open CASE expressions outside any block
 	grantee := false // a GRANT / REVOKE / DENY statement reached TO / FROM
+	// openBody: a T-SQL procedure or trigger body without BEGIN ... END, which
+	// the ';' between its statements do not end.
+	openBody := blocks && policy == implicitNone && p.tsqlOpenRoutineBody(start)
 	i := start
 	for ; i < len(p.tokens); i++ {
 		if i > start {
@@ -1381,7 +1384,14 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 			}
 		case models.TokenTypeSemicolon:
 			if depth == 0 && blk.depth == 0 {
-				return i, false, nil
+				if !openBody {
+					return i, false, nil
+				}
+				last, batchEnds := p.semicolonRun(i)
+				if batchEnds {
+					return i, false, nil
+				}
+				i = last
 			}
 		case models.TokenTypeEOF:
 			if depth != 0 {

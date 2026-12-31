@@ -626,7 +626,7 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 		{"DECLARE c CURSOR FOR SELECT id + open FROM t", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT id + open FROM t"}},
 		{"DECLARE c CURSOR FOR SELECT id FROM t WHERE close > 0", []string{"DECLARE"}, []string{"DECLARE c CURSOR FOR SELECT id FROM t WHERE close > 0"}},
 		{"DECLARE c CURSOR FOR SELECT id, open FROM t ORDER BY open OPEN c", []string{"DECLARE", "OPEN"}, nil},
-		{"oPeN c; fEtCh c; cLoSe c; bReAk; cOnTiNuE; gOtO Lbl; Lbl:", []string{"OPEN", "FETCH", "CLOSE", "BREAK", "CONTINUE", "GOTO", "LABEL"}, []string{"oPeN c", "fEtCh c", "cLoSe c", "bReAk", "cOnTiNuE", "gOtO Lbl", "Lbl:"}},
+		{"oPeN c; fEtCh c; cLoSe c; bReAk; cOnTiNuE; gOtO Lbl; Lbl:", []string{"OPEN", "FETCH", "CLOSE", "BREAK", "CONTINUE", "GOTO", "LABEL"}, []string{"oPeN c", "fEtCh c", "cLoSe c", "BREAK", "CONTINUE", "gOtO Lbl", "Lbl:"}},
 		{"FETCH PRIOR FROM c; FETCH FIRST FROM c; FETCH LAST FROM c; FETCH RELATIVE -2 FROM c;", []string{"FETCH", "FETCH", "FETCH", "FETCH"}, nil},
 		{"WHILE @@FETCH_STATUS = 0 BEGIN FETCH NEXT FROM c INTO @id; IF @id > 10 BREAK; CONTINUE; END", []string{"WHILE"}, nil},
 		{"lbl: PRINT 1; GOTO lbl;", []string{"LABEL", "PRINT", "GOTO"}, []string{"lbl:", "PRINT 1", "GOTO lbl"}},
@@ -678,6 +678,14 @@ func TestTSQLCursorLoopLabel(t *testing.T) {
 				case "WHILE":
 					if _, ok := stmt.(*ast.WhileStatement); !ok {
 						t.Fatalf("statement %d: got %T, want *ast.WhileStatement", i, stmt)
+					}
+				case "BREAK":
+					if _, ok := stmt.(*ast.BreakStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.BreakStatement", i, stmt)
+					}
+				case "CONTINUE":
+					if _, ok := stmt.(*ast.ContinueStatement); !ok {
+						t.Fatalf("statement %d: got %T, want *ast.ContinueStatement", i, stmt)
 					}
 				default:
 					if _, ok := stmt.(*ast.UtilityStatement); !ok {

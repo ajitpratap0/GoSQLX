@@ -18,7 +18,7 @@ func fieldFunction(name string, from keywords.SQLDialect) bool {
 		return mysqlFamily(from) || from == dSQLServer || from == dSnowflake
 	case "QUARTER", "HOUR", "MINUTE", "SECOND", "DAYOFMONTH", "DAYOFYEAR", "DAYOFWEEK", "WEEKOFYEAR":
 		return mysqlFamily(from) || from == dSnowflake
-	case "WEEKDAY", "WEEK":
+	case "WEEKDAY", "WEEK", "YEARWEEK":
 		return mysqlFamily(from)
 	case "DAYOFWEEKISO", "WEEKISO", "YEAROFWEEKISO":
 		return from == dSnowflake
@@ -30,7 +30,7 @@ func fieldFunction(name string, from keywords.SQLDialect) bool {
 // counts from another number.
 func translateField(f *ast.FunctionCall, name string, from, to keywords.SQLDialect) (ast.Expression, error) {
 	a := f.Arguments
-	if len(a) != 1 && !(name == "WEEK" && len(a) == 2) {
+	if len(a) != 1 && !((name == "WEEK" || name == "YEARWEEK") && len(a) == 2) {
 		return f, nil
 	}
 	if mysqlFamily(from) && mysqlFamily(to) {
@@ -60,6 +60,12 @@ func translateField(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 		unit = "ISO_WEEK"
 	case "YEAROFWEEKISO":
 		unit = "ISOYEAR"
+	case "YEARWEEK":
+		// ClickHouse has the function with the modes of MySQL.
+		if to == dClickHouse {
+			return f, nil
+		}
+		return nil, dateFormatError(f, to, "write the year and the week with the target's functions")
 	case "WEEK":
 		// Modes 1 and 3 differ at the start of the year only. toWeek has the
 		// modes of MySQL.

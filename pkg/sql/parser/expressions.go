@@ -221,7 +221,7 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 // operator. When || is logical OR (p.pipesAsOr, MySQL/MariaDB default) the loop
 // does not consume it, leaving it for parseExpression at OR precedence.
 func (p *Parser) parseStringConcatExpression() (ast.Expression, error) {
-	if p.IsPostgreSQL() {
+	if p.otherOperatorsEqual() {
 		return p.parseBitwiseExpression(1)
 	}
 	// Parse the left side using additive expression
@@ -236,7 +236,7 @@ func (p *Parser) parseStringConcatExpression() (ast.Expression, error) {
 // left operand.
 func (p *Parser) parseStringConcatTail(left ast.Expression) (ast.Expression, error) {
 	// Handle || (string concatenation) operator (left-associative)
-	for !p.pipesAsOr && p.isType(models.TokenTypeStringConcat) && !p.IsPostgreSQL() {
+	for !p.pipesAsOr && p.isType(models.TokenTypeStringConcat) && !p.otherOperatorsEqual() {
 		opPos := p.currentLocation()
 		operator := p.currentToken.Token.Value
 		p.advance() // Consume ||

@@ -692,12 +692,8 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		}
 		return true, nil
 
-	case p.isUnquotedWord("SRID") && p.peekTypeAt(1) == models.TokenTypeNumber &&
-		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
-		p.advance() // Consume SRID
-		c.Type, c.Value = "SRID", p.currentToken.Token.Value
-		p.advance()
-		return true, nil
+	case p.isUnquotedWord("SRID") && p.dialectAllows(dialect.MySQL):
+		return true, p.parseSpatialReference(c)
 
 	case p.isUnquotedWord("OPTIONS") && p.peekTypeAt(1) == models.TokenTypeLParen && p.IsBigQuery():
 		// BigQuery: OPTIONS (name = value, ...) on a column.

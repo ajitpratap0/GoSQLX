@@ -135,3 +135,39 @@ func TestFaithfulParallelWith(t *testing.T) {
 	rejectFaithful(t, first+" PARALLEL WITH", "clickhouse")
 	rejectFaithful(t, first+" PARALLEL WITH ; CREATE TABLE b (x UInt8)", "clickhouse")
 }
+
+func TestFaithfulCharsets(t *testing.T) {
+	const sql = "SELECT CONVERT(x USING `my charset`), CAST(x AS CHAR(10) CHARACTER SET `my charset`), CAST(y AS CHAR CHARSET `A``B`)"
+	for _, d := range []keywords.SQLDialect{"mysql", "mariadb"} {
+		tree := parseWith(t, sql, d)
+		columns := tree.Statements[0].(*ast.SelectStatement).Columns
+		k := columns[0].(*ast.FunctionCall).Arguments[1].(*ast.KeywordArgument)
+		c := columns[1].(*ast.CastExpression)
+		if k.Value.(*ast.Identifier).Name != "my charset" || c.Type != "CHAR(10)" || c.Charset.Name != "my charset" || len(c.Children()) != 2 {
+			t.Error(tree.SQL())
+		}
+		for _, out := range formatterOutputs(tree) {
+			if !strings.EqualFold(strings.TrimSuffix(strings.Join(strings.Fields(out), " "), ";"), sql) || !strings.Contains(out, "`A``B`") {
+				t.Errorf("%s: %s", d, out)
+			}
+		}
+	}
+	for _, q := range []string{"SELECT CONVERT(x USING utf8mb4)", "SELECT CAST(x AS CHAR CHARACTER SET utf8mb4)", "SELECT CAST(x AS CHAR CHARSET `my charset`)"} {
+		rejectFaithful(t, q, "postgresql", "sqlite", "clickhouse", "sqlserver", "bigquery")
+	}
+}
+func TestFaithfulSRID(t *testing.T) {
+	for _, v := range []string{"0x10E6", "0b110", "4326"} {
+		sql := "CREATE TABLE t (p POINT SRID " + v + ")"
+		tree := parseWith(t, sql, "mysql")
+		if tree.SQL() != sql {
+			t.Error(tree.SQL())
+		}
+		rejectFaithful(t, sql, "postgresql", "sqlite", "sqlserver", "mariadb", "clickhouse")
+	}
+	for _, v := range []string{"0x", "0b2", "0xF;DROP", "2e3", "1.2"} {
+		if ast.ValidSRIDLiteral(v) {
+			t.Errorf("accepted invalid SRID %q", v)
+		}
+	}
+}

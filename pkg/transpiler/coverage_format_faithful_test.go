@@ -34,3 +34,15 @@ func TestFaithfulClickHouseDDL(t *testing.T) {
 		wantRefusal(t, sql, dClickHouse, dBigQuery, name)
 	}
 }
+
+func TestFaithfulMySQL(t *testing.T) {
+	for sql, name := range map[string]string{
+		"SELECT CONVERT(x USING `my charset`)":              "CONVERT USING",
+		"SELECT CAST(x AS CHAR CHARACTER SET `my charset`)": "CHARACTER SET",
+		"SELECT CAST(x AS CHAR(10) CHARSET `my charset`)":   "CHARSET",
+		"CREATE TABLE t (p POINT SRID 0x10E6)":              "SRID",
+	} {
+		wantRefusal(t, sql, dMySQL, dBigQuery, name)
+		wantRefusal(t, sql, dMySQL, dPostgres, name)
+	}
+}

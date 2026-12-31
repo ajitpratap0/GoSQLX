@@ -120,3 +120,8 @@ CLONE LOCAL DATA DIRECTORY '/data/clone'
 SHOW INDEX FROM db.`tab.with.dots`
 SHOW TABLES FROM `db.with.dots`
 DESCRIBE `db.name`.`t.name`
+SELECT CONVERT(x USING `my charset`)
+SELECT CAST(x AS CHAR CHARACTER SET `my charset`)
+CREATE TABLE t (p POINT SRID 0x10E6)
+SELECT CAST(a AS CHAR(10) CHARSET `my charset`), CONVERT(b USING `weird``name`) FROM t
+CREATE TABLE t (p POINT SRID 0b101)

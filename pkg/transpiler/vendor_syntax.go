@@ -40,6 +40,13 @@ func checkVendorSyntax(stmt ast.Statement, from, to keywords.SQLDialect) error {
 // bigQuerySyntax or clickHouseSyntax is written with. A false positive only
 // costs a walk. A new form there needs its word in vendorWord.
 func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if from != to && mysqlFamily(from) {
+		// Only delimited charset names and non-decimal SRIDs need
+		// the extra source check.
+		return !mysqlFamily(to) && strings.IndexByte(sql, '`') >= 0 &&
+			(operatorWord(sql, "using") || operatorWord(sql, "charset") || operatorWord(sql, "character")) ||
+			from == dMySQL && strings.IndexByte(sql, '0') >= 0 && operatorWord(sql, "srid")
+	}
 	if from == dPostgres && from != to {
 		return strings.Contains(sql, "~~") || strings.IndexByte(sql, '?') >= 0
 	}
@@ -167,6 +174,8 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	var name string
 	if w.from == dPostgres {
 		name = postgresSymbolSyntax(n)
+	} else if mysqlFamily(w.from) {
+		name = mysqlLiteralSyntax(n, w.to)
 	} else if w.from == dBigQuery {
 		name = bigQuerySyntax(n, w.to)
 	} else {

@@ -191,6 +191,9 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	if !try && !p.isType(models.TokenTypeRParen) && p.startsCastCharset() {
+		return p.parseCastCharset(expr, dataType)
+	}
 	array := p.scope == scopeIndexKey && p.IsMySQL() && p.isWord("ARRAY") && isMySQLJSONValueType(dataType)
 	if array {
 		p.advance()

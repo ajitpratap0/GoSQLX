@@ -180,7 +180,7 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		writeExpr(buf, c.Expr)
 	case "SRID":
 		buf.WriteString("SRID ")
-		if isDigits(c.Value) {
+		if ValidSRIDLiteral(c.Value) {
 			buf.WriteString(c.Value)
 		}
 	case "IDENTITY":
@@ -252,6 +252,31 @@ func writeAutoIncrement(buf *bytes.Buffer, c *ColumnConstraint) {
 		buf.WriteString("AUTO_INCREMENT")
 	}
 	writeSpacedArgs(buf, c.Args)
+}
+
+// ValidSRIDLiteral recognizes the unsigned integer spellings the MySQL
+// tokenizer emits, without allowing arbitrary SQL from hand-built nodes.
+func ValidSRIDLiteral(s string) bool {
+	if len(s) > 2 && s[0] == '0' {
+		switch s[1] {
+		case 'x', 'X':
+			for i := 2; i < len(s); i++ {
+				c := s[i]
+				if !(c >= '0' && c <= '9' || c|32 >= 'a' && c|32 <= 'f') {
+					return false
+				}
+			}
+			return true
+		case 'b', 'B':
+			for i := 2; i < len(s); i++ {
+				if s[i] != '0' && s[i] != '1' {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return isDigits(s)
 }
 
 func isDigits(s string) bool {

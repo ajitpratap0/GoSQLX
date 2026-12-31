@@ -768,10 +768,12 @@ func (n NamedArgument) Children() []Node {
 // Server / BigQuery), which returns NULL on conversion failure instead of
 // raising an error.
 type CastExpression struct {
-	ConversionDefault Expression // Oracle DEFAULT ... ON CONVERSION ERROR
-	Array             bool       // MySQL multi-valued index CAST(... AS type ARRAY)
+	ConversionDefault Expression  // Oracle DEFAULT ... ON CONVERSION ERROR
+	Charset           *Identifier // Delimited MySQL/MariaDB character set after the type
 	Expr              Expression
 	Type              string
+	Array             bool // MySQL multi-valued index CAST(... AS type ARRAY)
+	CharsetShort      bool // CHARSET instead of CHARACTER SET
 	Try               bool
 	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
 	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
@@ -802,6 +804,9 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
+	}
+	if c.Charset != nil {
+		return []Node{c.Expr, c.Charset}
 	}
 	if c.ConversionDefault != nil {
 		if c.Format != nil {

@@ -738,6 +738,14 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" AS ")
 		writeDataType(buf, c.Type)
+		if c.Charset != nil {
+			if c.CharsetShort {
+				buf.WriteString(" CHARSET ")
+			} else {
+				buf.WriteString(" CHARACTER SET ")
+			}
+			c.Charset.writeSQL(buf)
+		}
 		if c.Array {
 			buf.WriteString(" ARRAY")
 		}

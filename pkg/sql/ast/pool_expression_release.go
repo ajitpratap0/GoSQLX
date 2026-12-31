@@ -533,6 +533,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			*e = FieldAccessExpression{}
 
 		case *CastExpression:
+			if e.Charset != nil {
+				workQueue = append(workQueue, e.Charset)
+			}
 			if e.ConversionDefault != nil {
 				workQueue = append(workQueue, e.ConversionDefault)
 			}

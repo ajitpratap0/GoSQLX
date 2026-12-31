@@ -1114,3 +1114,27 @@ func clickHouseOrderedSyntax(n ast.Node) string {
 	}
 	return ""
 }
+
+// Check delimited character sets before data type and call rewriting.
+func mysqlLiteralSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch x := n.(type) {
+	case *ast.ColumnConstraint:
+		if x.Type == "SRID" && to != dMySQL {
+			return "column SRID"
+		}
+	case *ast.CastExpression:
+		if x.Charset != nil && !mysqlFamily(to) {
+			if x.CharsetShort {
+				return "CAST CHARSET"
+			}
+			return "CAST CHARACTER SET"
+		}
+	case *ast.FunctionCall:
+		if len(x.Arguments) == 2 && strings.EqualFold(x.Name, "CONVERT") && !mysqlFamily(to) {
+			if k, ok := x.Arguments[1].(*ast.KeywordArgument); ok && k.Keyword == "USING" && k.Value != nil {
+				return "CONVERT USING"
+			}
+		}
+	}
+	return ""
+}

@@ -253,6 +253,9 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
+		if t.Charset != nil {
+			dst = append(dst, t.Charset)
+		}
 		if t.ConversionDefault != nil {
 			dst = append(dst, t.ConversionDefault)
 		}

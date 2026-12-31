@@ -228,13 +228,7 @@ func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) erro
 			}
 		case formConvert:
 			if p.isType(models.TokenTypeUsing) {
-				p.advance() // Consume USING
-				if !p.isIdentifier() && !p.isType(models.TokenTypeKeyword) {
-					return p.expectedError("character set name after USING")
-				}
-				*args = append(*args, &ast.KeywordArgument{Keyword: "USING", TypeName: p.currentToken.Token.Value, Pos: pos})
-				p.advance() // Consume charset
-				continue
+				return p.parseConvertUsing(args, pos)
 			}
 		case formParse, formColumnGet, formTreat:
 			if p.isType(models.TokenTypeAs) {

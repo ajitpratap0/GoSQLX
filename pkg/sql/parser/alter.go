@@ -61,6 +61,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 		if p.duckDB() && (p.utilityWord(p.currentPos) == "VIEW" || p.utilityWord(p.currentPos) == "SEQUENCE") {
 			return p.parseAlterVerbatim(p.utilityWord(p.currentPos))
 		}
+		if stmt, err := p.parseAdministrativeDDL("ALTER", 0); stmt != nil || err != nil {
+			return stmt, err
+		}
 		if word, ok := p.alterObjectWord(); ok {
 			return p.parseAlterVerbatim(word)
 		}

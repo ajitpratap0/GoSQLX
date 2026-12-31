@@ -47,6 +47,8 @@ type UtilityStatement struct {
 	// forms it knows, so the statement may be invalid. See
 	// AST.UncheckedStatements.
 	Unchecked bool
+	// Administrative marks engine-specific object commands.
+	Administrative bool
 }
 
 func (u *UtilityStatement) statementNode()      {}

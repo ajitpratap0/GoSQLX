@@ -166,6 +166,12 @@ var (
 	hzSearchCycle = &hazard{name: "recursive CTE SEARCH / CYCLE clause", accepts: []keywords.SQLDialect{dPostgres, dOracle}}
 )
 
+// administrativeRefusal names an engine-specific statement before any rewrite
+// can interpret words in its verbatim text as portable syntax.
+func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) error {
+	return &UnsupportedConstructError{Construct: u.Kind, Pos: u.Pos, Target: to}
+}
+
 // checkOpenSourceSyntax covers forms with no cross-engine rewrite, including
 // targets that have no general support table. Keep this in the existing walk
 // so ordinary queries need no additional traversal.

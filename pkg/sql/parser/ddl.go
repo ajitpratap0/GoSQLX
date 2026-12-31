@@ -58,6 +58,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if stmt, err := p.parseAdministrativeDDL("CREATE", 0); stmt != nil || err != nil {
+		return stmt, err
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -788,6 +791,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		if kind := p.duckDBObjectKind(); kind != "" {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
+	}
+	if stmt, err := p.parseAdministrativeDDL("DROP", 0); stmt != nil || err != nil {
+		return stmt, err
 	}
 	if kind := p.dropVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(dropIdx, kind)

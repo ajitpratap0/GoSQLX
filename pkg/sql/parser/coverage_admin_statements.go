@@ -1,0 +1,60 @@
+// Copyright 2026 GoSQLX Authors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package parser
+
+import (
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
+)
+
+// parseAdministrativeDDL runs only on CREATE, ALTER and DROP. An object
+// phrase can be specific to one engine even when the first word is shared
+// (for example ALTER EVENT SESSION and MySQL's ALTER EVENT).
+func (p *Parser) parseAdministrativeDDL(verb string, offset int) (ast.Statement, error) {
+	kind := p.sqlServerAdministrativeKind(verb, offset)
+	if kind == "" {
+		return nil, nil
+	}
+	if p.dialectTyped != dialect.SQLServer {
+		return nil, p.expectedError("SQL Server for " + kind)
+	}
+	start := p.currentPos - 1
+	headEnd := p.currentPos + offset + strings.Count(kind, " ")
+	return p.parseAdministrativeUtility(kind, start, headEnd)
+}
+
+// parseAdministrativeUtility keeps the text of a recognized object command.
+// The forms validate the whole command while leaving future clauses available
+// to callers as unchecked statements.
+func (p *Parser) parseAdministrativeUtility(kind string, start, headEnd int) (ast.Statement, error) {
+	p.seek(start)
+	end, err := p.utilityStatementEnd()
+	if err != nil {
+		return nil, err
+	}
+	p.seek(end)
+	if end <= headEnd {
+		return nil, p.expectedError("arguments after " + kind)
+	}
+	if err := p.verbatimTailError(start, end); err != nil {
+		return nil, err
+	}
+	return &ast.UtilityStatement{
+		Kind: kind, Text: p.renderTokenRange(start, end), Pos: p.tokens[start].Start,
+		Administrative: true, Unchecked: p.unchecked(kind, start, end),
+	}, nil
+}

@@ -39,7 +39,13 @@ import (
 //     triggers or PL/pgSQL functions).
 func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	u, ok := stmt.(*ast.UtilityStatement)
-	if !ok || u == nil || from == to || to == dGeneric {
+	if !ok || u == nil || from == to {
+		return nil
+	}
+	if u.Administrative {
+		return administrativeRefusal(u, from, to)
+	}
+	if to == dGeneric {
 		return nil
 	}
 	if e := checkPreparedStatement(u, from, to); e != nil {

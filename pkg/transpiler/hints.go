@@ -72,7 +72,8 @@ func (q *queryForms) refuse(pos models.Location, name, hint string) {
 func needsHints(sql string, from keywords.SQLDialect, words wordSet) bool {
 	switch from {
 	case dMySQL, dMariaDB:
-		return words.has(wordPlan) || words.has(wordIndex) && (containsFold(sql, "force") || containsFold(sql, "use"))
+		return words.has(wordPlan) || hasSQLModifier(sql) ||
+			words.has(wordIndex) && (containsFold(sql, "force") || containsFold(sql, "use"))
 	case dSQLite:
 		return words.has(wordIndex)
 	case dSQLServer:
@@ -90,7 +91,8 @@ func needsHints(sql string, from keywords.SQLDialect, words wordSet) bool {
 // https://mariadb.com/docs/server/reference/sql-statements/data-manipulation/changing-deleting-data/delete
 func planModifier(m string) bool {
 	switch m {
-	case "LOW_PRIORITY", "HIGH_PRIORITY", "DELAYED", "QUICK", "STRAIGHT_JOIN":
+	case "SQL_NO_CACHE", "SQL_CACHE", "SQL_SMALL_RESULT", "SQL_BIG_RESULT", "SQL_BUFFER_RESULT",
+		"LOW_PRIORITY", "HIGH_PRIORITY", "DELAYED", "QUICK", "STRAIGHT_JOIN":
 		return true
 	}
 	return false
@@ -110,7 +112,7 @@ func (q *queryForms) hints(n ast.Node) {
 		if q.from == dSQLServer {
 			q.selectHints(s)
 		} else if mysqlFamily(q.from) && s.Extras != nil {
-			s.Extras.SelectModifiers = slices.DeleteFunc(s.Extras.SelectModifiers, planModifier)
+			q.selectModifiers(s)
 		}
 	case *ast.InsertStatement:
 		q.pos = s.Pos

@@ -384,3 +384,42 @@ func logicalXOR(b *ast.BinaryExpression, to keywords.SQLDialect) (ast.Expression
 	right := opExpr(negate(truthOperand(a)), "AND", paren(truthOperand(c)))
 	return opExpr(paren(left), "OR", paren(right)), nil
 }
+
+func hasSQLModifier(sql string) bool {
+	for {
+		i := strings.IndexByte(sql, '_')
+		if i < 0 {
+			return false
+		}
+		if i >= 3 && strings.EqualFold(sql[i-3:i], "sql") {
+			return true
+		}
+		sql = sql[i+1:]
+	}
+}
+
+// Cache and result-size hints affect the plan. SQL_CALC_FOUND_ROWS
+// changes what the next FOUND_ROWS() observes even across statements.
+// https://dev.mysql.com/doc/refman/8.4/en/select.html
+// https://dev.mysql.com/doc/refman/8.4/en/information-functions.html#function_found-rows
+// https://mariadb.com/kb/en/select/
+// https://mariadb.com/kb/en/found_rows/
+func (q *queryForms) selectModifiers(s *ast.SelectStatement) {
+	mods := s.Extras.SelectModifiers
+	kept := mods[:0]
+	for _, m := range mods {
+		if strings.HasPrefix(m, "SQL_") {
+			if mysqlFamily(q.to) || q.to == dGeneric {
+				kept = append(kept, m)
+				continue
+			}
+			if m == "SQL_CALC_FOUND_ROWS" {
+				q.refuse(s.Pos, m, "compute the unbounded count separately instead of calling FOUND_ROWS()")
+			}
+		}
+		if !planModifier(m) {
+			kept = append(kept, m)
+		}
+	}
+	s.Extras.SelectModifiers = kept
+}

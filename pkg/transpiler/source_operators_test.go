@@ -87,3 +87,16 @@ func TestSourceOpLogic(t *testing.T) {
 		}
 	}
 }
+
+func TestSourceOpSelectModifiers(t *testing.T) {
+	for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB} {
+		for _, to := range []keywords.SQLDialect{dPostgres, dSQLite, dClickHouse, dSQLServer, dOracle, dRedshift, dBigQuery, dSnowflake} {
+			for _, m := range []string{"SQL_NO_CACHE", "sql_cache", "SQL_SMALL_RESULT", "SQL_BIG_RESULT", "SQL_BUFFER_RESULT"} {
+				wantTranspiled(t, "SELECT "+m+" a FROM t", from, to, "SELECT a FROM t")
+			}
+			wantRefusal(t, "SELECT SQL_CALC_FOUND_ROWS a FROM t", from, to, "SQL_CALC_FOUND_ROWS")
+		}
+	}
+	wantTranspiled(t, "SELECT SQL_CACHE a FROM t", dMySQL, dMariaDB, "SELECT SQL_CACHE a FROM t")
+	wantTranspiled(t, "SELECT 'SQL_CACHE' FROM t", dMariaDB, dPostgres, "SELECT 'SQL_CACHE' FROM t")
+}

@@ -157,3 +157,12 @@ SELECT * FROM 02267_t
 SELECT * FROM db.01_t
 CREATE TABLE 1_t (a UInt8) ENGINE = Memory
 SELECT 1x, db.2t.3col, 1_000, 1e3, 0xFF FROM 01_t
+SELECT and(1, 2), or(1, 0), not(1), xor(1, 0)
+SELECT array('a'), left('abc', 1), right('abc', 1), interval, key FROM t
+SELECT offset, all, ties, values FROM t
+SELECT c.null, arr.size0, m.keys, m.values FROM t
+SELECT all, offset, values, interval FROM t ORDER BY offset LIMIT 3 OFFSET 1
+SELECT array(1, 2)[1], and(a > 0, not(b)), x OR y FROM t
+SELECT INTERVAL 1 DAY, count(ALL a) FROM t
+SELECT 2abc AS 3def FROM 4table AS 5x
+CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory

@@ -1075,8 +1075,12 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 }
 
 // sharedQuerySyntax checks forms that must survive rewriting as a unit.
-func sharedQuerySyntax(n ast.Node, to dialect.Dialect) string {
+func sharedQuerySyntax(n ast.Node, from, to dialect.Dialect) string {
 	switch s := n.(type) {
+	case *ast.FunctionCall:
+		if s.NameQuote == 0 {
+			return sharedCallSyntax(s.Name, from, to)
+		}
 	case *ast.ExistsExpression:
 		if !to.WrappedExists() && wrappedQuery(s.Subquery) {
 			return "EXISTS with parenthesized subquery"
@@ -1136,4 +1140,30 @@ func wrappedQuery(q ast.Statement) bool {
 		return s.Parens > 0 || s.OuterParens > 0 || s.LeftParenthesized
 	}
 	return false
+}
+
+// These names are operators or constructors on other engines. A call
+// cannot be copied to a target that only accepts the operator spelling.
+func sharedCallSyntax(name string, from, to dialect.Dialect) string {
+	switch from {
+	case dialect.ClickHouse:
+		switch {
+		case strings.EqualFold(name, "AND"), strings.EqualFold(name, "OR"), strings.EqualFold(name, "NOT"), strings.EqualFold(name, "XOR"):
+			return "ClickHouse " + strings.ToUpper(name) + "() function"
+		case strings.EqualFold(name, "ARRAY") && to != dialect.Redshift:
+			return "ARRAY() function"
+		}
+	case dialect.Redshift:
+		if strings.EqualFold(name, "ARRAY") && to != dialect.ClickHouse {
+			return "ARRAY() function"
+		}
+	case dialect.Snowflake, dialect.SQLite:
+		if strings.EqualFold(name, "LIKE") && to != dialect.Snowflake && to != dialect.SQLite && to != dialect.ClickHouse {
+			return "LIKE() function"
+		}
+		if strings.EqualFold(name, "ILIKE") && to != dialect.ClickHouse {
+			return "ILIKE() function"
+		}
+	}
+	return ""
 }

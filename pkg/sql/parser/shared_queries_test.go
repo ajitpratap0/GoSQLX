@@ -60,6 +60,11 @@ func TestSharedQueryRejections(t *testing.T) {
 		{"bigquery", "SELECT * FROM 144A"},
 		{"postgresql", "SELECT * FROM db.01_t"},
 		{"clickhouse", "SELECT 1.23abc"},
+		{"postgresql", "SELECT offset FROM t"},
+		{"postgresql", "SELECT and(1,2)"},
+		{"mysql", "SELECT LIKE(a, 'x%') FROM t"},
+		{"oracle", "SELECT TOP 3 a FROM t"},
+		{"bigquery", "SELECT ARRAY(1,2)"},
 		{"mysql", "SELECT * FROM (a JOIN b USING (id)) j"},
 		{"sqlserver", "SELECT * FROM (a JOIN b ON a.i=b.i) AS j"},
 		{"postgresql", "SELECT {fn NOW()}"},
@@ -126,5 +131,42 @@ func TestSharedQueryDigitNames(t *testing.T) {
 	id := s.Columns[0].(*ast.Identifier)
 	if id.Table != "foo.bar" || id.Name != "25x" || s.From[0].Name != "p.d.144A" {
 		t.Fatal("incorrect path")
+	}
+}
+
+func TestSharedQueryWords(t *testing.T) {
+	s := sharedSelect(t, "clickhouse", "SELECT all, offset, values, interval, key, ties FROM t")
+	for _, e := range s.Columns {
+		if _, ok := e.(*ast.Identifier); !ok {
+			t.Fatalf("want column, got %T", e)
+		}
+	}
+	s = sharedSelect(t, "clickhouse", "SELECT and(a,b), or(a,b), not(b), xor(a,b), array(1), left(s,2), right(s,2) FROM t")
+	for _, e := range s.Columns {
+		if _, ok := e.(*ast.FunctionCall); !ok {
+			t.Fatalf("want call, got %T", e)
+		}
+	}
+	s = sharedSelect(t, "bigquery", "SELECT offset FROM UNNEST([1]) AS x WITH OFFSET AS offset ORDER BY offset")
+	if s.From[0].Modifiers.WithOffset.Alias != "offset" || s.Columns[0].(*ast.Identifier).Name != "offset" {
+		t.Fatal("missing OFFSET alias")
+	}
+	s = sharedSelect(t, "redshift", "SELECT ARRAY(1, 2), ARRAY[1, 2]")
+	if len(s.Columns[0].(*ast.FunctionCall).Arguments) != 2 || len(s.Columns[1].(*ast.ArrayConstructorExpression).Elements) != 2 {
+		t.Fatal("array call and constructor confused")
+	}
+}
+
+func TestSharedQueryKeywords(t *testing.T) {
+	s := sharedSelect(t, "clickhouse", "SELECT ALL x, INTERVAL 1 DAY FROM a LEFT JOIN b ON a.id=b.id WHERE x AND NOT y LIMIT 2 OFFSET 1")
+	if len(s.Columns) != 2 || s.Joins[0].Type != "LEFT" || s.Offset == nil || s.Where.(*ast.BinaryExpression).Operator != "AND" {
+		t.Fatal("lost keyword")
+	}
+	if _, ok := s.Columns[1].(*ast.IntervalExpression); !ok {
+		t.Fatal("lost interval")
+	}
+	s = sharedSelect(t, "snowflake", "SELECT a LIKE b, a ILIKE b FROM t")
+	if s.Columns[0].(*ast.BinaryExpression).Operator != "LIKE" || s.Columns[1].(*ast.BinaryExpression).Operator != "ILIKE" {
+		t.Fatal("lost LIKE operator")
 	}
 }

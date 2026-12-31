@@ -45,6 +45,12 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	src, dst := dialect.Dialect(from), dialect.Dialect(to)
+	if (src == dialect.SQLite || src == dialect.Snowflake) && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "like") {
+		return true
+	}
+	if src == dialect.Redshift && strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array") {
+		return true
+	}
 	if src == dialect.Snowflake && strings.IndexByte(sql, '$') >= 0 && strings.IndexByte(sql, '.') >= 0 {
 		return true
 	}
@@ -114,7 +120,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("0123456789nivpcdaox", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -130,13 +136,15 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.IndexByte(word, '_') > 0 // 1_000
 		}
 		switch len(word) {
+		case 2:
+			return strings.EqualFold(word, "or")
 		case 3:
-			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
+			return strings.EqualFold(word, "and") || strings.EqualFold(word, "not") || strings.EqualFold(word, "xor") || strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
 			// DESC is mostly a sort order: the caller looks at the statement.
 			return strings.EqualFold(word, "view")
 		case 5:
-			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
+			return strings.EqualFold(word, "array") || strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
 			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
 		case 8:
@@ -170,7 +178,7 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	if !ok {
 		return
 	}
-	name := sharedQuerySyntax(n, dialect.Dialect(w.to))
+	name := sharedQuerySyntax(n, dialect.Dialect(w.from), dialect.Dialect(w.to))
 	if name == "" {
 		switch w.from {
 		case dBigQuery:

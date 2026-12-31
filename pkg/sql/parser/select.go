@@ -79,7 +79,7 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	// Reject TOP in dialects that use LIMIT/OFFSET or ROWNUM/FETCH FIRST instead.
 	// String comparison is used here because the lexer has no TokenTypeTOP constant;
 	// TOP is emitted as an identifier literal (see parseTopClause comment).
-	if p.isNonTopDialect() && p.isUnquotedWord("TOP") {
+	if p.isNonTopDialect() && p.isUnquotedWord("TOP") && !(p.dialectTyped == dialect.Oracle && p.sharedNamePosition()) {
 		if p.dialect == string(keywords.DialectOracle) {
 			return nil, goerrors.UnsupportedFeatureError(
 				"TOP clause is not supported in Oracle; use ROWNUM or FETCH FIRST … ROWS ONLY instead",
@@ -635,7 +635,7 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinct
 			}
 			p.advance() // Consume )
 		}
-	} else if p.isType(models.TokenTypeAll) {
+	} else if p.isType(models.TokenTypeAll) && !(p.dialectTyped == dialect.ClickHouse && p.sharedNamePosition()) {
 		p.advance() // ALL is the default; just consume it
 	}
 	return isDistinct, "", distinctOnColumns, nil

@@ -147,3 +147,5 @@ SELECT * FROM t PIVOT (SUM(a) FOR (b, c) IN (('x', 1) AS x1, ('y', 2) AS y2))
 SELECT * FROM t JOIN u ON t.a = u.a PIVOT (SUM(b) FOR c IN ('x' AS x))
 SELECT * FROM t PIVOT XML (SUM(a) FOR (b, c) IN (ANY))
 SELECT * FROM t PIVOT (SUM(a) AS s, COUNT(*) AS n FOR (b, c) IN (('x', 1) x1, ('y', 2) AS y2)) p
+SELECT top, over FROM t
+SELECT top AS t1, over AS t2, SUM(a) OVER (ORDER BY top) FROM t

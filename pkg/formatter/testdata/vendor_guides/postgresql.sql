@@ -193,3 +193,4 @@ SELECT * FROM a JOIN b JOIN c JOIN d USING (id) USING (id) USING (id)
 SELECT (c).f, (arr[1]).f, c2[2].f2 FROM t
 SELECT a[1].b[2].c, x[1:3].f FROM t
 SELECT EXISTS(((SELECT 1))), ARRAY((SELECT 1 UNION SELECT 2))
+INSERT INTO excluded AS target VALUES (1, '2') ON CONFLICT (key) DO UPDATE SET data = target.data

@@ -115,7 +115,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	// unambiguous and accepted regardless of dialect.
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
-		if !p.isIdentifier() || p.isReservedTopName() {
+		if !p.isIdentifier() && !(p.IsPostgreSQL() && p.isNonReservedAliasKeyword()) || p.isReservedTopName() {
 			return nil, p.expectedError("alias after AS")
 		}
 		x := stmt.EnsureExtras()

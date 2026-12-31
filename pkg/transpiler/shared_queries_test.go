@@ -16,6 +16,10 @@ func TestSharedQueryRefusals(t *testing.T) {
 	}{
 		{dBigQuery, dOracle, "SELECT * FROM p PIVOT (SUM(a) FOR p.b IN (1))", "PIVOT FOR qualified"},
 		{dOracle, dSnowflake, "SELECT * FROM t PIVOT (SUM(a) FOR (b,c) IN ((1,2)))", "PIVOT FOR (column list)"},
+		{dClickHouse, dPostgres, "SELECT and(a,b) FROM t", "AND() function"},
+		{dRedshift, dMySQL, "SELECT ARRAY(1, 2)", "ARRAY() function"},
+		{dSnowflake, dPostgres, "SELECT ILIKE(a, 'x') FROM t", "ILIKE() function"},
+		{dSQLite, dPostgres, "SELECT LIKE('x', a) FROM t", "LIKE() function"},
 		{dPostgres, dMySQL, "SELECT a[1].b FROM t", "field after array subscript"},
 		{dMySQL, dSQLite, "SELECT EXISTS((SELECT 1))", "EXISTS with parenthesized"},
 		{dBigQuery, dSQLServer, "SELECT ARRAY((SELECT 1))", "ARRAY with parenthesized"},

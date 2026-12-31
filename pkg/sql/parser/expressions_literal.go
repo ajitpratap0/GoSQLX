@@ -62,6 +62,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
 		return p.parseStringLiteralExpr(), nil
 	}
+	if p.currentToken.Token.Type >= models.TokenRangeKeywordStart && p.sharedOperandName() {
+		return p.parseSharedName()
+	}
 	if p.IsBigQuery() {
 		switch p.currentToken.Token.Type {
 		case models.TokenTypeWith:
@@ -817,8 +820,8 @@ func (p *Parser) isQualifiedNamePart() bool {
 	return p.isIdentifier() || p.isNonReservedKeyword() || p.isKeywordColumnName() ||
 		(p.isMySQLFamily() && p.isType(models.TokenTypeRow)) || // t.row: any word follows a dot
 		(p.duckDB() && p.isWordToken()) ||
-		(p.dialect == string(keywords.DialectClickHouse) && p.isNumericLiteral()) ||
-		p.isSnowflakePositionalColumn()
+		(p.dialectTyped == dialect.ClickHouse && (p.isNumericLiteral() || p.isFieldLabelWord())) ||
+		p.isSnowflakePositionalColumn() || p.sharedColumnWord()
 }
 
 // pgPrefixOperator reports the PostgreSQL prefix operator that starts at the

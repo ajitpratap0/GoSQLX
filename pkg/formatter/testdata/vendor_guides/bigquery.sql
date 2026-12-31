@@ -249,3 +249,9 @@ SELECT EXISTS((SELECT 1)), ARRAY(((SELECT 1)))
 SELECT * FROM p.d.144A
 SELECT foo.bar.25x FROM t
 SELECT a.25x, t.b.144A FROM p.d.01_t
+SELECT * FROM UNNEST([1, 2]) AS x WITH OFFSET AS offset
+SELECT * FROM UNNEST([1, 2]) AS x WITH OFFSET offset ORDER BY offset
+SELECT offset, values FROM t
+SELECT offset, values, a[OFFSET(0)] FROM t LIMIT 1 OFFSET 2
+SELECT * FROM UNNEST([1, 2]) WITH OFFSET AS offset ORDER BY offset
+SELECT x.offset, x.values, x.25foo FROM p.123table x

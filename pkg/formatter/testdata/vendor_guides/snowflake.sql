@@ -217,3 +217,6 @@ SELECT array_col[0].a, v:a[0].b.c::INT FROM t
 SELECT $1:a, $1.elem, t.$1 FROM @s t
 SELECT x:from, x:select, x:values, x:"a b" FROM t
 SELECT a[0].b[1].c::INT, $2.name FROM @s
+SELECT LIKE(a, 'x%'), ILIKE(a, 'x%', '!') FROM t
+SELECT exclude, rename, a AS group_ FROM t
+SELECT exclude, rename, a LIKE 'x%', b ILIKE 'y%' FROM t

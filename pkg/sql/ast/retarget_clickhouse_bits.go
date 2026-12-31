@@ -78,8 +78,18 @@ func (r *operatorRetargeter) widenBits(e Expression, shift bool) Expression {
 			}
 			return e
 		case "bitAnd", "bitOr", "bitXor":
-			// The result has the wider type of the two.
-			if len(x.Arguments) == 2 && !wideBits(x.Arguments[0]) && !wideBits(x.Arguments[1]) {
+			// The result has the wider type of the two, so one is enough. The
+			// 1 of (a | 1) << 2 makes a SMALLINT column an INTEGER.
+			if len(x.Arguments) != 2 {
+				return e
+			}
+			for i, arg := range x.Arguments {
+				if shift && intLiteral(arg) && !converted(x.Arguments[1-i]) {
+					x.Arguments[i] = r.widenBits(arg, shift)
+					return e
+				}
+			}
+			if !wideBits(x.Arguments[0]) && !wideBits(x.Arguments[1]) {
 				x.Arguments[0] = r.widenBits(x.Arguments[0], false)
 			}
 			return e
@@ -101,14 +111,22 @@ func (r *operatorRetargeter) bits32() bool {
 
 // wideBits reports whether widenBits leaves e as it is.
 func wideBits(e Expression) bool {
-	switch x := withoutParens(e).(type) {
+	switch withoutParens(e).(type) {
 	case *Identifier, *CastExpression:
 		return true
-	case *FunctionCall:
-		switch x.Name {
-		case "bitShiftLeft", "bitNot", "toInt32", "toInt64":
-			return true
-		}
+	}
+	return converted(e)
+}
+
+// converted reports whether e has a type that widenBits chose.
+func converted(e Expression) bool {
+	call, ok := withoutParens(e).(*FunctionCall)
+	if !ok {
+		return false
+	}
+	switch call.Name {
+	case "bitShiftLeft", "bitNot", "toInt32", "toInt64":
+		return true
 	}
 	return false
 }

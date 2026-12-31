@@ -629,6 +629,8 @@ ClickHouse reads the second `name` as the alias and most other dialects read it
 as the column. Also not resolved:
 
 - `EXISTS`, which depends on rows and not on column values
+- columns read from a name that a later CTE of the same WITH defines: SQLite and
+  ClickHouse see that CTE, most other dialects a table
 - columns of PIVOT, UNPIVOT, MATCH_RECOGNIZE and data-modifying CTEs
 - columns of table functions other than built-in ones such as `UNNEST`,
   `FLATTEN` and `jsonb_each`, whose columns depend on the arguments

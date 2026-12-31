@@ -152,6 +152,10 @@ func TestTraceColumnLineage(t *testing.T) {
 		{"recursion or outer table", ms, `WITH archived AS (SELECT org_id AS id, name FROM orgs UNION ALL
 			SELECT org_id, archived.name FROM archived, orgs) SELECT id, name FROM archived`, "id=orgs.org_id, name=?"},
 		{"later cte", pg, "WITH RECURSIVE a AS (SELECT id FROM b), b AS (SELECT id FROM users) SELECT id FROM a", "id=?"},
+		{"later cte without RECURSIVE", pg, "WITH w AS (SELECT id, 1 AS one FROM users), users AS (SELECT id FROM orders) SELECT id, one, (SELECT max(id) FROM users) AS top FROM w",
+			"id=?, one=, top=orders.id"},
+		{"later cte named in a nested query", pg, "WITH w AS (SELECT z.id FROM (WITH v AS (SELECT id FROM users) SELECT id FROM v) z), users AS (SELECT id FROM orders) SELECT id FROM w", "id=?"},
+		{"earlier cte and own name", pg, "WITH a AS (SELECT id FROM orders), users AS (SELECT u.id FROM users u, a) SELECT id FROM users", "id=users.id"},
 		{"search and cycle", pg, `WITH RECURSIVE t AS (SELECT org_id, parent FROM orgs UNION ALL SELECT g.org_id, g.parent FROM orgs g, t)
 			SEARCH DEPTH FIRST BY org_id SET ord CYCLE parent SET is_cycle USING path SELECT ord, is_cycle, path FROM t`,
 			"ord=orgs.org_id, is_cycle=orgs.parent, path=orgs.parent"},

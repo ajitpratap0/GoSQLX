@@ -147,8 +147,6 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 		if mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
 			return &ast.CastExpression{Expr: args[0], Type: "DATE"}
 		}
-	case "DATEDIFF":
-		return w.adaptDateDiff(f)
 	case "POSITION":
 		if k := positionOf(args); k != nil && (w.to == dSQLServer || w.to == dOracle) && nonEmptyString(args[0]) {
 			if f.Name = "CHARINDEX"; w.to == dOracle {
@@ -221,33 +219,6 @@ func positionOf(args []ast.Expression) ast.Expression {
 		return k.Value
 	}
 	return nil
-}
-
-// adaptDateDiff writes the argument order and the unit SQL Server reads.
-func (w *hazardWalk) adaptDateDiff(f *ast.FunctionCall) ast.Expression {
-	if w.to != dSQLServer || w.from == dSQLServer {
-		return f
-	}
-	switch args := f.Arguments; {
-	case len(args) == 2 && mysqlFamily(w.from):
-		// MySQL: the days from the second date to the first.
-		f.Arguments = []ast.Expression{&ast.Identifier{Name: "day"}, args[1], args[0]}
-	case len(args) == 2:
-		w.refuseGap("DATEDIFF(a, b)", "SQL Server writes DATEDIFF(day, start, end)", f.Pos)
-	case len(args) == 3 && w.from == dClickHouse:
-		// Both count the unit boundaries crossed. Weeks start on Monday in
-		// ClickHouse and on Sunday in SQL Server.
-		l, ok := args[0].(*ast.LiteralValue)
-		unit, isString := pathString(l, ok)
-		switch unit = strings.ToLower(unit); {
-		case !isString:
-		case unit == "second", unit == "minute", unit == "hour", unit == "day", unit == "month", unit == "quarter", unit == "year":
-			f.Arguments[0] = &ast.Identifier{Name: unit}
-		default:
-			w.refuseGap("dateDiff('"+unit+"', ...)", "SQL Server writes the unit as a bare word and starts weeks on Sunday", f.Pos)
-		}
-	}
-	return f
 }
 
 // adaptTrimSide writes TRIM(LEADING | TRAILING ...) for SQL Server before

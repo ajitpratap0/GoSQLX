@@ -48,6 +48,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			translateLike(b, from, to)
 			return translateDateBinary(b, from, to)
 		}
+		if x, ok := e.(*ast.ExtractExpression); ok && to == dSQLite && from != dGeneric {
+			return sqliteExtract(x, from)
+		}
 		if from == dSQLite && to != dGeneric && bareDateWord(e, "CURRENT_TIMESTAMP") {
 			return utcTimestamp(to), nil
 		}
@@ -77,6 +80,8 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			return clickDate(f, name, to)
 		}
 		switch name {
+		case "DATEDIFF", "DATEPART", "DATENAME", "ADD_MONTHS":
+			return datePartsCall(f, name, from, to)
 		case "GREATEST", "LEAST":
 			return translateExtreme(f, from, to)
 		case "REGEXP_REPLACE":

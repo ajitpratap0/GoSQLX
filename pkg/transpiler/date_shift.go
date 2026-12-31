@@ -17,6 +17,9 @@ import (
 // Screen the common substrings in UPDATE, updated_at and TIMESTAMP
 // before paying for an expression walk.
 func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bool {
+	if to == dSQLite && containsFold(sql, "extract") || from == dOracle && containsFold(sql, "months") {
+		return true
+	}
 	if from == dClickHouse && clickDateNeeded(sql) {
 		return true
 	}
@@ -33,7 +36,7 @@ func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bo
 	for i := 0; i+4 <= len(sql); i++ {
 		switch sql[i] | 0x20 {
 		case 'd':
-			if hasPrefixFold(sql[i:], "date_") || hasPrefixFold(sql[i:], "dateadd") {
+			if hasPrefixFold(sql[i:], "date_") || hasPrefixFold(sql[i:], "dateadd") || hasPrefixFold(sql[i:], "datediff") || hasPrefixFold(sql[i:], "datepart") || hasPrefixFold(sql[i:], "datename") {
 				return true
 			}
 		case 'a':
@@ -116,7 +119,7 @@ func quotedDateCall(f *ast.FunctionCall, sql string, lines *[]int) bool {
 
 func dateFunction(name string) bool {
 	switch name {
-	case "DATE", "TIME", "DATETIME", "JULIANDAY", "UNIXEPOCH", "CURRENT_TIMESTAMP", "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "NOW",
+	case "DATEDIFF", "DATEPART", "DATENAME", "ADD_MONTHS", "DATE", "TIME", "DATETIME", "JULIANDAY", "UNIXEPOCH", "CURRENT_TIMESTAMP", "DATE_ADD", "DATE_SUB", "ADDDATE", "SUBDATE", "DATEADD", "CURDATE", "CURRENT_DATE", "CURTIME", "NOW",
 		"GETDATE", "GETUTCDATE", "SYSUTCDATETIME", "DATE_FORMAT", "TO_CHAR", "STRFTIME", "DATE_TRUNC", "TRUNC":
 		return true
 	}
@@ -549,6 +552,10 @@ func negativeAmount(e ast.Expression, num string) ast.Expression {
 func (s dateShift) sqlite(num string) (ast.Expression, error) {
 	switch s.unit {
 	case "DAY", "HOUR", "MINUTE", "SECOND":
+	case "MONTH":
+		if !s.firstOfMonth {
+			return s.refuse(dSQLite, "use a month shift only from the start of a month")
+		}
 	default:
 		return s.refuse(dSQLite, "use whole days or seconds because SQLite rolls invalid dates forward")
 	}

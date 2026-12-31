@@ -27,10 +27,10 @@ import (
 // 8.4, MariaDB 11, SQL Server (Azure SQL Edge), Oracle 23ai, ClickHouse 26 and
 // SQLite 3.54.
 
-// dateAddsDays reports whether date + n adds n days in d. MySQL, MariaDB and
+// DateAddsDays reports whether date + n adds n days in d. MySQL, MariaDB and
 // SQLite instead do numeric arithmetic on the date (DATE '2026-12-31' + 1 is
 // 20261232 in MySQL and 2027 in SQLite); SQL Server rejects date + int.
-func dateAddsDays(d keywords.SQLDialect) bool {
+func DateAddsDays(d keywords.SQLDialect) bool {
 	switch d {
 	case keywords.DialectPostgreSQL, keywords.DialectOracle, keywords.DialectSnowflake,
 		keywords.DialectRedshift, keywords.DialectBigQuery, keywords.DialectClickHouse:
@@ -87,7 +87,7 @@ func dateArithStep(from, to keywords.SQLDialect) (step, bool) {
 			}
 			return e, nil
 		}), true
-	case dateAddsDays(from):
+	case DateAddsDays(from):
 		switch to {
 		case keywords.DialectSQLServer, keywords.DialectMySQL, keywords.DialectMariaDB, keywords.DialectSQLite:
 		default:
@@ -364,11 +364,11 @@ func rewriteDateArith(e ast.Expression, from, to keywords.SQLDialect) (ast.Expre
 	}
 	switch {
 	case leftDate && rightDate && b.Operator == "-":
-		return dateDiff(b.Left, b.Right, to), nil
+		return DateDiff(b.Left, b.Right, to), nil
 	case leftDate && isIntegerTyped(b.Right):
-		return addDays(b.Left, b.Right, b.Operator == "-", to), nil
+		return AddDays(b.Left, b.Right, b.Operator == "-", to), nil
 	case rightDate && b.Operator == "+" && isIntegerTyped(b.Left):
-		return addDays(b.Right, b.Left, false, to), nil
+		return AddDays(b.Right, b.Left, false, to), nil
 	}
 	if !leftDate && !rightDate {
 		// Neither operand is a DATE the rewrite can prove, but one is a date
@@ -387,7 +387,7 @@ func exprSQL(e ast.Expression) string {
 	return "this arithmetic"
 }
 
-// isAddedDate reports whether e is a date that addDays built for the target
+// isAddedDate reports whether e is a date that AddDays built for the target
 // to: DATEADD(day, n, d), DATE_ADD or DATE_SUB(d, INTERVAL n DAY), or
 // DATE(d, modifier).
 func isAddedDate(e ast.Expression, to keywords.SQLDialect) bool {
@@ -414,8 +414,8 @@ func isAddedDate(e ast.Expression, to keywords.SQLDialect) bool {
 	return false
 }
 
-// addDays returns date + n days (date - n days when minus) for the target.
-func addDays(date, n ast.Expression, minus bool, to keywords.SQLDialect) ast.Expression {
+// AddDays returns date + n days (date - n days when minus) for the target.
+func AddDays(date, n ast.Expression, minus bool, to keywords.SQLDialect) ast.Expression {
 	switch to {
 	case keywords.DialectSQLServer:
 		if minus {
@@ -452,8 +452,8 @@ func addDays(date, n ast.Expression, minus bool, to keywords.SQLDialect) ast.Exp
 	return &ast.FunctionCall{Name: name, Arguments: []ast.Expression{date, &ast.IntervalExpression{ValueExpr: amount, Unit: "DAY", Value: "DAY"}}}
 }
 
-// dateDiff returns the whole days from b to a (a - b) for the target.
-func dateDiff(a, b ast.Expression, to keywords.SQLDialect) ast.Expression {
+// DateDiff returns the whole days from b to a (a - b) for the target.
+func DateDiff(a, b ast.Expression, to keywords.SQLDialect) ast.Expression {
 	switch to {
 	case keywords.DialectSQLServer:
 		return &ast.FunctionCall{Name: "DATEDIFF", Arguments: []ast.Expression{identNamed("day"), b, a}}

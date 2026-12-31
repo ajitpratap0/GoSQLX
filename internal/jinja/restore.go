@@ -125,7 +125,9 @@ func (t *Template) locate(out string) ([]span, error) {
 
 // neighbors tracks the two significant SQL tokens bracketing each tag.
 // Comments, optional keywords and statement terminators are transparent.
-func neighbors(sql string, spans []span) [][2]string {
+// With escapes set, a backslash in a literal escapes the character after it.
+// With brackets set, [name] is one token, as in SQL Server and SQLite.
+func neighbors(sql string, spans []span, escapes, brackets bool) [][2]string {
 	result := make([][2]string, len(spans))
 	left, right := 0, 0
 	prev := ""
@@ -142,7 +144,9 @@ func neighbors(sql string, spans []span) [][2]string {
 		if delim := delimiter(sql, i); delim != "" {
 			i += len(delim)
 			for i < len(sql) {
-				if strings.HasPrefix(sql[i:], delim) {
+				if escapes && len(delim) == 1 && sql[i] == '\\' && i+1 < len(sql) {
+					i += 2
+				} else if strings.HasPrefix(sql[i:], delim) {
 					i += len(delim)
 					if len(delim) > 1 || !strings.HasPrefix(sql[i:], delim) {
 						break
@@ -152,6 +156,8 @@ func neighbors(sql string, spans []span) [][2]string {
 					i++
 				}
 			}
+		} else if n := bracketName(sql[i:]); brackets && n > 0 {
+			i += n
 		} else if nameByte(sql[i]) {
 			i += len(prefixWord(sql[i:]))
 		} else {
@@ -183,6 +189,67 @@ func neighbors(sql string, spans []span) [][2]string {
 	return result
 }
 
+// keptPlace returns a function that reports whether construct i stands between
+// the same tokens in t.sql and in out. What a backslash or a bracket means
+// depends on the dialect, so any reading of them will do.
+func (t *Template) keptPlace(out string, before, after []span) func(i int) bool {
+	type sides struct{ src, dst [][2]string }
+	read := func(escapes, brackets bool) sides {
+		return sides{neighbors(t.sql, before, escapes, brackets), neighbors(out, after, escapes, brackets)}
+	}
+	readings := []sides{read(false, false)}
+	if strings.Contains(t.sql, `\`) || strings.Contains(out, `\`) {
+		readings = append(readings, read(true, false))
+	}
+	if strings.Contains(t.sql, "[") {
+		readings = append(readings, read(false, true))
+	}
+	return func(i int) bool {
+		for _, r := range readings {
+			if sameToken(r.src[i][0], r.dst[i][0]) && sameToken(r.src[i][1], r.dst[i][1]) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+var quoteMarks = strings.NewReplacer("`", "", `"`, "", "'", "", `\`, "", "[", "", "]", "")
+
+// sameToken reports whether a formatter can have written b for a. It can drop
+// the quotes of a name, or write a string in other quotes. It never turns a
+// string in single quotes into a name.
+func sameToken(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	if a == "" || b == "" || !quotable(a[0]) || !quotable(b[0]) {
+		return false
+	}
+	if a[0] == '\'' && b[0] != '"' && b[0] != '\'' || b[0] == '\'' && a[0] != '"' && a[0] != '\'' {
+		return false
+	}
+	return strings.EqualFold(quoteMarks.Replace(a), quoteMarks.Replace(b))
+}
+
+// quotable reports whether c can start a name or a quoted token.
+func quotable(c byte) bool { return nameByte(c) || c == '[' || c == '`' || c == '"' || c == '\'' }
+
+// bracketName returns the length of the [name] that s starts with, or 0.
+func bracketName(s string) int {
+	if s[0] != '[' {
+		return 0
+	}
+	i := 1
+	for i < len(s) && (nameByte(s[i]) || i > 1 && s[i] == ' ') {
+		i++
+	}
+	if i == 1 || i == len(s) || s[i] != ']' {
+		return 0
+	}
+	return i + 1
+}
+
 // Restore refuses to write a template if the SQL consumer lost a construct,
 // duplicated it, changed its order or moved a tag across a SQL token.
 func (t *Template) Restore(out string) (string, error) {
@@ -197,7 +264,7 @@ func (t *Template) Restore(out string) (string, error) {
 	for i, m := range t.masks {
 		before[i] = m.span
 	}
-	src, dst := neighbors(t.sql, before), neighbors(out, spans)
+	kept := t.keptPlace(out, before, spans)
 	out, spans = t.dropInserted(out, before, spans)
 	if out, err = t.keepQuotes(out, spans); err != nil {
 		return "", err
@@ -210,7 +277,7 @@ func (t *Template) Restore(out string) (string, error) {
 			return "", fmt.Errorf("brackets around Jinja construct %d changed", i+1)
 		}
 		if p.role == comment {
-			if !strings.EqualFold(src[i][0], dst[i][0]) || !strings.EqualFold(src[i][1], dst[i][1]) {
+			if !kept(i) {
 				return "", fmt.Errorf("tokens around Jinja tag %d changed", i+1)
 			}
 			if p.start > 0 && p.end < len(t.src) && nameByte(t.src[p.start-1]) && nameByte(t.src[p.end]) {
@@ -272,6 +339,11 @@ func (t *Template) keepQuotes(out string, spans []span) (string, error) {
 	var b []byte
 	for i, p := range t.parts {
 		if !p.double {
+			continue
+		}
+		// The text before the construct can hold a single quote of its own.
+		text := t.sql[strings.LastIndexByte(t.sql[:t.masks[i].start], '"')+1 : t.masks[i].start]
+		if strings.HasSuffix(out[:spans[i].start], `"`+text) {
 			continue
 		}
 		open := strings.LastIndexAny(out[:spans[i].start], `'"`)

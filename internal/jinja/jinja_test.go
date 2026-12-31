@@ -245,8 +245,24 @@ func TestBlockWithoutPartner(t *testing.T) {
 	}
 }
 
+func TestSameToken(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"`b`", "b", true}, {`"b"`, "b", true}, {"[b]", "b", true}, {"[order id]", `"order id"`, true},
+		{`"x"`, "'x'", true}, {`"it's"`, `'it\'s'`, true}, {`"""x"""`, "'x'", true}, {"'it''s'", `'it\'s'`, true},
+		{"'b'", "b", false}, {"b", "'b'", false}, {"`b`", "'b'", false}, {"`b`", "c", false},
+		{"", "b", false}, {"''", "", false}, {"(", "[", false}, {",", "b", false},
+	} {
+		if got := sameToken(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameToken(%q, %q) = %v", tc.a, tc.b, got)
+		}
+	}
+}
+
 func FuzzRestore(f *testing.F) {
-	for _, s := range []string{"select 1", "select {{x}}", "{{ config() }}\n{% if x %}foo{% else %}bar{% endif %}", "'{{ var('a') }}'", "{#\r\n#}select a{{x}}{{y}}", "{{\n}}", "a{% x %}b", "{{00}}0{%%}0", "x{%%}x{{\n}}", "as{% x %}as ", "select \xff, {{ x }}"} {
+	for _, s := range []string{"select 1", "select {{x}}", "{{ config() }}\n{% if x %}foo{% else %}bar{% endif %}", "'{{ var('a') }}'", "{#\r\n#}select a{{x}}{{y}}", "{{\n}}", "a{% x %}b", "{{00}}0{%%}0", "x{%%}x{{\n}}", "as{% x %}as ", "select \xff, {{ x }}", "\"a'b{%%}c\""} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

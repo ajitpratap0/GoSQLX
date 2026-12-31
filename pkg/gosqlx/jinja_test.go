@@ -154,3 +154,27 @@ func TestJinjaKeepsSQL(t *testing.T) {
 		t.Errorf("%q, %v", out, err)
 	}
 }
+
+// TestJinjaRequotedNeighbor formats models in which the formatter changes the
+// quotes of the token next to a tag.
+func TestJinjaRequotedNeighbor(t *testing.T) {
+	squash := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	for _, tc := range []struct {
+		dialect   keywords.SQLDialect
+		sql, want string
+	}{
+		{"mysql", "SELECT a {% if x %}, `b` {% endif %} FROM t", "SELECT a {% if x %}, b {% endif %} FROM t"},
+		{"bigquery", "SELECT {% for c in d %} `a`, {% endfor %} b FROM t", "SELECT {% for c in d %} a, {% endfor %} b FROM t"},
+		{"bigquery", "SELECT a FROM t WHERE b = {% if x %} \"x\" {% else %} \"y\" {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'x' {% else %} \"y\" {% endif %}"},
+		{"bigquery", "SELECT a FROM t WHERE b = {% if x %} \"it's\" {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'it\\'s' {% endif %}"},
+		{"mysql", "SELECT a FROM t WHERE b = {% if x %} 'it\\'s' {% endif %}", "SELECT a FROM t WHERE b = {% if x %} 'it''s' {% endif %}"},
+		{"postgresql", "SELECT a AS \"it's {{ x }}\" FROM t", "SELECT a AS \"it's {{ x }}\" FROM t"},
+		{"sqlserver", "SELECT {% if x %} [b], {% endif %} c FROM t", "SELECT {% if x %} b, {% endif %} c FROM t"},
+		{"sqlite", "SELECT c {% if x %}, [b] {% endif %} FROM t", "SELECT c {% if x %}, b {% endif %} FROM t"},
+	} {
+		out, err := FormatWithDialect(tc.sql, FormatOptions{Jinja: true}, tc.dialect)
+		if err != nil || squash(out) != squash(tc.want) {
+			t.Errorf("%s: %q:\n got %q, %v\nwant %q", tc.dialect, tc.sql, out, err, tc.want)
+		}
+	}
+}

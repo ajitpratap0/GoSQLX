@@ -132,17 +132,6 @@ func (w *hazardWalk) adaptShape(f *ast.FunctionCall, name string) ast.Expression
 		if w.to == dPostgres && len(args) == 0 && plain {
 			return &ast.Identifier{Name: "CURRENT_ROLE", Pos: f.Pos}
 		}
-	case "MAX", "MIN":
-		if w.from == dSQLite && w.to != dSQLite && len(args) > 1 {
-			if !mysqlFamily(w.to) {
-				w.refuseGap(name+"() of several values", "write GREATEST or LEAST and test the values for NULL, which makes SQLite return NULL", f.Pos)
-				return f
-			}
-			// NULL when any value is NULL, as in SQLite.
-			if f.Name = "GREATEST"; name == "MIN" {
-				f.Name = "LEAST"
-			}
-		}
 	case "DATE":
 		if mysqlFamily(w.from) && w.to == dSQLServer && len(args) == 1 && plain {
 			return &ast.CastExpression{Expr: args[0], Type: "DATE"}

@@ -48,6 +48,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			translateLike(b, from, to)
 			return translateDateBinary(b, from, to)
 		}
+		if x, ok := e.(*ast.CastExpression); ok && x.Try && from == dSQLServer && to != dGeneric {
+			return serverTryCast(x, to, stmt)
+		}
 		if x, ok := e.(*ast.ExtractExpression); ok && to == dSQLite && from != dGeneric {
 			return sqliteExtract(x, from)
 		}
@@ -66,11 +69,15 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		}
 		name := strings.ToUpper(f.Name)
 		clickDateCall := from == dClickHouse && clickDateFunction(name)
-		if (dateFunction(name) || clickDateCall) && quotedDateCall(f, sql, &lines) {
+		small := smallFunction(name, from) && to != dGeneric
+		if (dateFunction(name) || clickDateCall || small) && quotedDateCall(f, sql, &lines) {
 			return f, nil
 		}
 		if name == "STDDEV" || name == "VARIANCE" {
 			return translateSample(f, name, from, to)
+		}
+		if small {
+			return translateSmall(f, name, from, to)
 		}
 		if f.Over != nil || f.Filter != nil || f.Distinct ||
 			len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 || len(f.Parameters) > 0 {

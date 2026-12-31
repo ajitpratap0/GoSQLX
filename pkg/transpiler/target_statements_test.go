@@ -46,7 +46,7 @@ func TestTranspileTargetCalls(t *testing.T) {
 		refuse(tgPg, tgMs, "SELECT TRIM(LEADING '0' FROM s) FROM t", "TRIM(LEADING characters FROM s)"),
 		refuse(tgPg, tgMs, "SELECT POSITION(a IN s) FROM t", "POSITION(x IN s)"),
 		refuse(tgPg, tgOr, "SELECT bool_and(a) FROM t", "bool_and()"),
-		refuse(tgSl, tgPg, "SELECT max(a, b) FROM t", "MAX() of several values"),
+		{name: "SQLite MAX with NULL", from: tgSl, to: tgPg, sql: "SELECT max(a, b) FROM t", want: "SELECT CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE GREATEST(a, b) END FROM t"},
 		{name: "SQLite UTC", from: tgSl, to: tgPg, sql: "SELECT datetime('now')", want: "SELECT CURRENT_TIMESTAMP AT TIME ZONE 'UTC'"},
 		{name: "strftime", from: tgSl, to: tgMy, sql: "SELECT strftime('%Y', a) FROM t", want: "SELECT DATE_FORMAT(a, '%Y') FROM t"},
 		refuse(tgSl, tgPg, "SELECT random()", "random()"),

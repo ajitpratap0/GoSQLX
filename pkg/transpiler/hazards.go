@@ -254,12 +254,9 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 		{"MONTHS_BETWEEN", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"LAST_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake, dMySQL, dMariaDB}},
 		{"NEXT_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"DECODE", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"NVL2", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"SYSTIMESTAMP", -1, []keywords.SQLDialect{dOracle}},
 	},
 	dSnowflake: {
-		{"DIV0", -1, []keywords.SQLDialect{dSnowflake}},
 		{"DIV0NULL", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TRY_TO_*", -1, []keywords.SQLDialect{dSnowflake}},
 		{"DATEADD", -1, []keywords.SQLDialect{dSnowflake, dSQLServer}},
@@ -274,9 +271,7 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	},
 	dSQLServer: {
 		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
-		{"CONVERT", -1, []keywords.SQLDialect{dSQLServer}},
 		{"DATEADD", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
-		{"CHARINDEX", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"LEN", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"NEWID", -1, []keywords.SQLDialect{dSQLServer}},
 		{"GETUTCDATE", -1, []keywords.SQLDialect{dSQLServer}},
@@ -1422,7 +1417,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
 		return
 	}
-	if f.NameQuote != 0 && dateFunction(strings.ToUpper(f.Name)) || w.checkValuesCall(f, pos) {
+	if f.NameQuote != 0 && (dateFunction(strings.ToUpper(f.Name)) || smallFunction(strings.ToUpper(f.Name), w.from)) || w.checkValuesCall(f, pos) {
 		return
 	}
 	refused := false

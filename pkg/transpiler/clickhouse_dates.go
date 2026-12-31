@@ -88,7 +88,7 @@ func clickDate(f *ast.FunctionCall, name string, to keywords.SQLDialect) (ast.Ex
 	case "TODATE":
 		// Numbers can mean either days or seconds since 1970.
 		// https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions#toDate
-		if numberExpression(x) || numericDateCast(x) {
+		if numericDateInput(x) {
 			return refuse("specify whether the number counts days or seconds since 1970")
 		}
 		switch to {
@@ -128,8 +128,15 @@ func clickDate(f *ast.FunctionCall, name string, to keywords.SQLDialect) (ast.Ex
 	return refuse("supply a date and a whole number of units")
 }
 
-func numericDateCast(e ast.Expression) bool {
+func numericDateInput(e ast.Expression) bool {
+	if numberExpression(e) {
+		return true
+	}
 	switch x := withoutParens(e).(type) {
+	case *ast.BinaryExpression:
+		return (x.Operator == "+" || x.Operator == "-") && numericDateInput(x.Left) && numericDateInput(x.Right)
+	case *ast.UnaryExpression:
+		return (x.Operator == ast.Plus || x.Operator == ast.Minus) && numericDateInput(x.Expr)
 	case *ast.CastExpression:
 		name := strings.ToUpper(x.Type)
 		return strings.HasPrefix(name, "INT") || strings.HasPrefix(name, "UINT") || strings.HasPrefix(name, "FLOAT") || strings.HasPrefix(name, "DECIMAL")
@@ -141,7 +148,7 @@ func numericDateCast(e ast.Expression) bool {
 }
 
 func repeatCopy(x ast.Expression) (ast.Expression, bool) {
-	if !repeatable(x) {
+	if !repeatable(x) || tooLargeToRepeat(x) {
 		return nil, false
 	}
 	return cloneExpression(x)

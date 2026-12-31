@@ -17,6 +17,9 @@ import (
 // Screen the common substrings in UPDATE, updated_at and TIMESTAMP
 // before paying for an expression walk.
 func dateCallsNeeded(words wordSet, sql string, from, to keywords.SQLDialect) bool {
+	if smallCallsNeeded(words, sql, from) {
+		return true
+	}
 	if to == dSQLite && containsFold(sql, "extract") || from == dOracle && containsFold(sql, "months") {
 		return true
 	}

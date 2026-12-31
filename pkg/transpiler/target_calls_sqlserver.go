@@ -290,7 +290,6 @@ var missingInSQLServer = []missingCalls{
 	{inOracle | inMySQL, hintNewID, "SYS_GUID"},
 	{inMySQL, hintNewID, "UUID UUID_SHORT UUID_TO_BIN BIN_TO_UUID IS_UUID"},
 	{inSnowflake, hintNewID, "UUID_STRING"},
-	{inSnowflake, hintCondition, "DECODE NVL2"},
 	{inOracle, hintCondition, "LNNVL"},
 	{inOracle, hintNone, "DUMP VSIZE"},
 

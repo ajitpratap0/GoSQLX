@@ -81,6 +81,9 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		{"mysql date_format to sqlite", `SELECT DATE_FORMAT(a, '%Y') FROM t`, my, sl, `SELECT strftime('%Y', a) FROM t`},
 		{"mysql date_sub", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, ora, `SELECT CURRENT_TIMESTAMP - NUMTODSINTERVAL(1, 'DAY') FROM DUAL`},
 		{"mysql date_sub to sqlite", `SELECT DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 DAY)`, my, sl, `SELECT datetime('now', '-1 days')`},
+		{"oracle decode", `SELECT DECODE(a, 1, 'x', 'y') FROM t`, ora, pg, `SELECT CASE WHEN a = 1 THEN 'x' ELSE 'y' END FROM t`},
+		{"snowflake div0", `SELECT DIV0(a, b) FROM t`, sf, pg, `SELECT CASE WHEN b = 0 THEN 0 ELSE a / b END FROM t`},
+		{"sqlserver convert to sqlite", `SELECT CONVERT(VARCHAR(10), a) + b FROM t`, ms, sl, `SELECT CAST(a AS VARCHAR(10)) || b FROM t`},
 		{"array to clickhouse", `SELECT ARRAY[1, 2]`, pg, ch, `SELECT [1, 2]`},
 	}
 	for _, tc := range cases {
@@ -124,7 +127,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"mariadb sequence", `CREATE SEQUENCE s`, mar, my, "sequence"},
 		{"sequence to sqlite", `CREATE SEQUENCE s`, pg, sl, "sequence"},
 		{"generic sequence to mysql", `CREATE SEQUENCE s`, gen, my, "sequence"},
-		{"oracle decode", `SELECT DECODE(a, 1, 'x', 'y') FROM t`, ora, pg, "DECODE"},
 		{"oracle rownum", `SELECT * FROM t WHERE ROWNUM <= 5 ORDER BY id`, ora, pg, "ROWNUM"},
 		{"oracle outer join", `SELECT * FROM a, b WHERE a.x = b.x(+)`, ora, pg, "(+)"},
 		{"oracle connect by", `SELECT id FROM t CONNECT BY PRIOR id = pid`, ora, pg, "CONNECT BY"},
@@ -137,7 +139,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"sqlserver getdate plus", `SELECT 1 + GETDATE()`, ms, my, "GETDATE() in date arithmetic"},
 		{"oracle dual with alias", `SELECT d.dummy FROM dual d`, ora, pg, "DUAL"},
 		{"oracle dual with join", `SELECT 1 FROM dual, t`, ora, pg, "DUAL"},
-		{"snowflake div0", `SELECT DIV0(a, b) FROM t`, sf, pg, "DIV0"},
 		{"snowflake div0null", `SELECT DIV0NULL(a, b) FROM t`, sf, my, "DIV0NULL"},
 		{"snowflake try_to_number", `SELECT TRY_TO_NUMBER(a) FROM t`, sf, pg, "TRY_TO_NUMBER"},
 		{"snowflake try_to_date", `SELECT try_to_date(a) FROM t`, sf, ms, "TRY_TO_DATE"},
@@ -316,7 +317,6 @@ func TestTranspileMoreFailClosed(t *testing.T) {
 		{"pg interval to sqlite", `SELECT d + INTERVAL '3 MONTH' FROM t`, pg, sl, "INTERVAL"},
 		{"oracle months_between", `SELECT MONTHS_BETWEEN(SYSDATE, x) FROM t`, ora, pg, "MONTHS_BETWEEN"},
 		{"oracle wrapped sysdate arithmetic", `SELECT CAST(SYSDATE AS DATE) - 1 FROM dual`, ora, pg, "SYSDATE"},
-		{"sqlserver convert to sqlite", `SELECT CONVERT(VARCHAR(10), a) + b FROM t`, ms, sl, "CONVERT"},
 		{"sqlserver plus column to oracle", `SELECT a + 'b' FROM t`, ms, ora, "NULL"},
 	}
 	for _, tc := range cases {

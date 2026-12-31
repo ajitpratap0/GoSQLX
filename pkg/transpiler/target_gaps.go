@@ -381,7 +381,7 @@ func (w *hazardWalk) gapCall(f *ast.FunctionCall, pos models.Location) {
 		if mysqlFamily(w.to) {
 			refuse("divide by SUM(x) OVER (...)")
 		}
-	case "SUMIF", "AVGIF", "MINIF", "MAXIF", "UNIQIF":
+	case "UNIQIF":
 		// Over no matching rows ClickHouse gives 0 or the type's default,
 		// where the CASE form gives NULL.
 		if w.from == dClickHouse && w.to != dClickHouse {

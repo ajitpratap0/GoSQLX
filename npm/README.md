@@ -53,6 +53,8 @@ sql.lineage('SELECT name AS n FROM users', { schema }).outputs[0].inputs;
 // [{ schema: 'default', table: 'users', column: 'name' }]
 ```
 
+`lineage` follows `WITH` queries, subqueries, `UNION` and wildcards. Columns that
+only choose rows, as in `WHERE` and `ON`, are not listed.
 Check `complete` before you use a lineage report, and `resolved` before you use
 the `inputs` of an output.
 

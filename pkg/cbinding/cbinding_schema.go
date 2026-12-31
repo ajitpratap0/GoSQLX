@@ -98,7 +98,8 @@ func gosqlx_check_schema(sql, ddl, dialect *C.char) (result *C.char) {
 }
 
 // gosqlx_lineage reports the table columns behind each result column of one
-// SELECT, given the CREATE TABLE statements in ddl.
+// query, given the CREATE TABLE statements in ddl. Columns that only choose
+// rows, as in WHERE and ON, are not listed.
 //
 // The result is {"success": true, "complete": bool, "outputs": [...],
 // "issues": [...]}. Each output has ordinal, name, resolved and inputs, a list

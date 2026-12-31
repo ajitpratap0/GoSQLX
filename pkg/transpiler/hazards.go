@@ -46,23 +46,24 @@ type UnsupportedConstructError struct {
 	// Construct names the construct, for example "ClickHouse FINAL" or
 	// "ON DUPLICATE KEY UPDATE".
 	Construct string
-	// Pos is the construct's position in the source SQL (or, when Output is
-	// true, in the rendered output); the zero value means unknown. The
-	// position of a construct without its own location is that of the
-	// enclosing statement, clause or expression that has one.
+	// Pos is the construct's position in the source SQL; the zero value means
+	// unknown. The position of a construct without its own location is that
+	// of the enclosing statement, clause or expression that has one.
 	Pos models.Location
 	// Target is the dialect that cannot represent the construct.
 	Target keywords.SQLDialect
-	// Output is true when the construct was found by re-parsing the rendered
-	// SQL with the target dialect's parser rather than in the source tree.
+	// Output marks an error of the target's parser about the rendered SQL.
+	// Transpile names the source construct behind it before it returns, so
+	// Output is false in the errors a caller sees.
 	Output bool
 	// Hint suggests an alternative, when there is one.
 	Hint string
 	// Statement is the 1-based number of the source statement that holds the
 	// construct. It is set in an UnsupportedConstructsError only.
 	Statement int
-	// Cause is the target parser error for an Output failure, or the error
-	// a rewrite rule returned.
+	// Cause is the target parser's error when the source construct behind it
+	// has no name (Construct then quotes the source), or the error a rewrite
+	// rule returned.
 	Cause error
 	// Reason, when set, is the complete refusal sentence of a rewrite rule
 	// (it names the construct and the target); Error writes it in place of
@@ -96,7 +97,7 @@ func (e *UnsupportedConstructError) Error() string {
 	return b.String()
 }
 
-// Unwrap returns the target parser error of an Output failure.
+// Unwrap returns Cause.
 func (e *UnsupportedConstructError) Unwrap() error { return e.Cause }
 
 // dialects used by the support tables below.
@@ -132,9 +133,9 @@ var (
 	hzPrewhere  = &hazard{name: "ClickHouse PREWHERE", accepts: []keywords.SQLDialect{dClickHouse}, hint: "use WHERE"}
 	hzSample    = &hazard{name: "ClickHouse SAMPLE", accepts: []keywords.SQLDialect{dClickHouse}}
 	hzArrayJoin = &hazard{name: "ClickHouse ARRAY JOIN", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzLimitBy   = &hazard{name: "ClickHouse LIMIT .. BY", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSettings  = &hazard{name: "ClickHouse SETTINGS", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzFormat    = &hazard{name: "ClickHouse FORMAT", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzLimitBy   = &hazard{name: "ClickHouse LIMIT .. BY", hint: "filter ROW_NUMBER() over each group in an outer query", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzSettings  = &hazard{name: "ClickHouse SETTINGS", hint: "set the corresponding query options on the connection", accepts: []keywords.SQLDialect{dClickHouse}}
+	hzFormat    = &hazard{name: "ClickHouse FORMAT", hint: "format the result rows in the client", accepts: []keywords.SQLDialect{dClickHouse}}
 	// hzCHColumnMatcher covers the ClickHouse-only wildcard modifiers:
 	// * LIKE, EXCEPT STRICT, EXCEPT ('regexp'), REPLACE STRICT and APPLY.
 	hzCHColumnMatcher = &hazard{name: "ClickHouse column matcher (* LIKE, EXCEPT STRICT, EXCEPT (regexp), REPLACE STRICT, APPLY)", accepts: []keywords.SQLDialect{dClickHouse}}
@@ -143,7 +144,6 @@ var (
 	hzInsertFunc      = &hazard{name: "ClickHouse INSERT INTO FUNCTION", accepts: []keywords.SQLDialect{dClickHouse}}
 	hzTableHints      = &hazard{name: "SQL Server table hint (WITH (...))", accepts: []keywords.SQLDialect{dSQLServer}}
 	hzQueryHints      = &hazard{name: "SQL Server OPTION (...) query hint", accepts: []keywords.SQLDialect{dSQLServer}}
-	hzForOutput       = &hazard{name: "SQL Server FOR JSON / FOR XML", accepts: []keywords.SQLDialect{dSQLServer}}
 	hzOutput          = &hazard{name: "SQL Server OUTPUT clause", accepts: []keywords.SQLDialect{dSQLServer}, hint: "use RETURNING where the target supports it"}
 	// QUALIFY: ClickHouse filters after the window functions as Snowflake
 	// does (checked on a live server). Oracle stays refused: the supported
@@ -165,13 +165,12 @@ var (
 	hzDMLOrder     = &hazard{name: "ORDER BY / LIMIT in UPDATE or DELETE", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzSystemTime   = &hazard{name: "FOR SYSTEM_TIME", accepts: []keywords.SQLDialect{dMariaDB, dSQLServer}}
 	hzVersioning   = &hazard{name: "WITH SYSTEM VERSIONING / PERIOD FOR", accepts: []keywords.SQLDialect{dMariaDB}}
-	hzSelectAs     = &hazard{name: "BigQuery SELECT AS STRUCT / AS VALUE", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzCallDBLink   = &hazard{name: "Oracle function call over a database link (f@link(...))", accepts: []keywords.SQLDialect{dOracle}}
 	hzBQAggClause  = &hazard{name: "BigQuery aggregate clause (IGNORE NULLS inside the call, HAVING MAX / MIN, LIMIT)", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzInsertRow    = &hazard{name: "BigQuery MERGE ... INSERT ROW", accepts: []keywords.SQLDialect{dBigQuery}, hint: "list the columns: INSERT (a, b) VALUES (s.a, s.b)"}
 	hzCastFormat   = &hazard{name: "BigQuery CAST ... FORMAT", accepts: []keywords.SQLDialect{dBigQuery}}
 	hzRelationArg  = &hazard{name: "BigQuery MODEL / TABLE function argument", accepts: []keywords.SQLDialect{dBigQuery}}
-	hzModel        = &hazard{name: "Oracle MODEL clause", accepts: []keywords.SQLDialect{dOracle}}
+	hzModel        = &hazard{name: "Oracle MODEL clause", hint: "express the cell rules as joins and window calculations", accepts: []keywords.SQLDialect{dOracle}}
 	// hzCharsetHex is a MySQL character-set introducer before a hex or bit
 	// value (_latin1 X'41', _binary 0x41): elsewhere the value has no
 	// character set, and X'..' / 0x.. mean other types.
@@ -760,6 +759,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		return
 	}
 	if w.groupingOnly {
+		w.checkSharedSyntax(t, v, pos)
 		if t == selectType {
 			if s := addr[ast.SelectStatement](v); s != nil {
 				w.checkGrouping(s, pos)
@@ -1275,12 +1275,7 @@ func foldOrderName(name string) string {
 }
 
 func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location) {
-	if x.Model != nil {
-		w.require(hzModel, pos)
-	}
-	if x.SelectAs != ast.SelectAsNone {
-		w.require(hzSelectAs, pos)
-	}
+	w.checkSelectShape(x, pos)
 	if x.GroupByModifiers.All {
 		w.require(hzGroupByAll, pos)
 	}
@@ -1309,9 +1304,6 @@ func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location)
 	}
 	if x.OutputFormat != "" {
 		w.require(hzFormat, pos)
-	}
-	if x.ForOutput != nil {
-		w.require(hzForOutput, pos)
 	}
 	if len(x.QueryHints) > 0 {
 		w.require(hzQueryHints, pos)

@@ -220,6 +220,7 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 		}
 	case engineTableRef:
 		if r := addr[ast.TableReference](v); r != nil {
+			w.checkPivot(r, pos)
 			if r.Lateral {
 				w.requireChecked(hzLateral, pos)
 			}
@@ -245,6 +246,7 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 		}
 	case engineBinary:
 		if b := addr[ast.BinaryExpression](v); b != nil {
+			w.checkNamedOperator(b, pos)
 			w.checkOperatorSyntax(b, pos)
 		}
 	case engineInterval:

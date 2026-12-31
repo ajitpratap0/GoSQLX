@@ -80,6 +80,7 @@ const (
 	wordIndex
 	wordPlan
 	wordLock // LIMIT too, which SQL Server lacks
+	wordNamedSyntax
 	// The functions, not the joins.
 	wordLeftCall
 	wordLeftSpaceCall
@@ -96,6 +97,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"bool", "every", "role", "tval|next|previous", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat|any|tod|tos|toy|tom|toh|add|subtract|yesterday|final|sample|fill|global|setting", "listagg", "date", "time", "interval|extract|months", "to_char", "now", "qualify|ties|percent|prewhere|rownum|numbers|generat|seq4|seq8", "locate", "signed", "mid(",
 	"apply|lateral", "index|key", "priority|quick|delayed|straight|ignore|hash|merge|loop|remote|nowait|noexpand", "with|option|lock|read|snapshot|serializable|force|limit",
+	"ilike|glob|match|sounds|struct|value|model|json|xml",
 	"left(", "left (", "right(", "right ("}
 
 // maxSourceWords bounds the words above, counting each one between bars.

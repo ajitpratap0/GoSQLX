@@ -552,7 +552,8 @@ func (r *aliasResolver) formNode(v reflect.Value, t reflect.Type) {
 // https://docs.aws.amazon.com/redshift/latest/dg/r_pg_keywords.html
 func (r *aliasResolver) quoteColumn(id *ast.Identifier) {
 	if id == nil || id.Pseudo != 0 || id.Quoted || id.Quotes.Part(0) || len(id.Name) < 2 ||
-		id.Name == "CURRENT_DATE" && id.Pos.IsZero() { // written for today()
+		id.Name == "CURRENT_DATE" && id.Pos.IsZero() || // written for today()
+		id.Table == "" && strings.EqualFold(id.Name, "ALL") { // ORDER BY ALL
 		return
 	}
 	if r.columnWord(id.Name) {

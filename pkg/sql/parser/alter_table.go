@@ -84,7 +84,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		}
 		op.Pos = opPos
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
-			op.Unchecked = !p.utilityChecked("ALTER TABLE", opStart, p.currentPos)
+			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
 		}
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {

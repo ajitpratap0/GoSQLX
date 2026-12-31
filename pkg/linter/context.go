@@ -80,6 +80,8 @@ type Context struct {
 
 	// Parsing results (nil if parsing failed). In LintString the tree and all
 	// reachable nodes are borrowed until Check returns and must not be retained.
+	// LintString parses with parser.WithoutStatementChecks, so the Unchecked
+	// fields are false; gosqlx validate reports unchecked statements.
 	AST *ast.AST
 
 	// Parse error (non-nil if parsing failed, nil if successful or not attempted)

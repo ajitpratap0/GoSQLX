@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -180,7 +181,6 @@ var (
 	hzLocking      = &hazard{name: "FOR UPDATE / FOR SHARE locking clause", accepts: []keywords.SQLDialect{dPostgres, dMySQL, dMariaDB, dOracle}}
 	hzTableOptions = &hazard{name: "MySQL table option (ENGINE, CHARSET, ...)", accepts: []keywords.SQLDialect{dMySQL, dMariaDB}}
 	hzCHTableOpts  = &hazard{name: "ClickHouse table engine clause (ENGINE=...)", accepts: []keywords.SQLDialect{dClickHouse}}
-	hzSeqRef       = &hazard{name: "sequence NEXTVAL / CURRVAL reference", accepts: []keywords.SQLDialect{dOracle, dSnowflake}, hint: "use the target's sequence function"}
 	hzUnsigned     = &hazard{name: "MySQL UNSIGNED / ZEROFILL / SIGNED type", accepts: []keywords.SQLDialect{dMySQL, dMariaDB},
 		hint: "write CAST(x AS BIGINT) for SIGNED; UNSIGNED needs a wider type, such as DECIMAL(20,0) for BIGINT UNSIGNED"}
 	hzPipesConcat = &hazard{name: "|| string concatenation", accepts: []keywords.SQLDialect{dPostgres, dSQLite, dOracle, dSnowflake, dClickHouse}, hint: "use CONCAT() (note it treats NULL differently)"}
@@ -217,14 +217,12 @@ var mysqlFuncHazards = []funcHazard{
 	{"DATE_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"TIME_FORMAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"STR_TO_DATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
-	{"GROUP_CONCAT", -1, []keywords.SQLDialect{dMySQL, dMariaDB, dSQLite}},
 	{"UNIX_TIMESTAMP", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"FROM_UNIXTIME", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"DATE_SUB", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"DATE_ADD", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"ADDDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"SUBDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
-	{"DATEDIFF", 2, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"FIND_IN_SET", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"LAST_INSERT_ID", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
 	{"SYSDATE", -1, []keywords.SQLDialect{dMySQL, dMariaDB}},
@@ -245,29 +243,21 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	dMySQL:   mysqlFuncHazards,
 	dMariaDB: mysqlFuncHazards,
 	dPostgres: {
-		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
-		{"STRING_AGG", -1, []keywords.SQLDialect{dPostgres, dSQLServer}},
-		{"GENERATE_SERIES", -1, []keywords.SQLDialect{dPostgres}},
+		{"DATE_TRUNC", -1, []keywords.SQLDialect{dPostgres, dSnowflake, dClickHouse}},
 		{"ARRAY_AGG", -1, []keywords.SQLDialect{dPostgres, dSnowflake}},
 		{"TO_CHAR", -1, []keywords.SQLDialect{dPostgres, dOracle, dSnowflake}},
 		{"AGE", -1, []keywords.SQLDialect{dPostgres}},
 	},
 	dOracle: {
 		{"MONTHS_BETWEEN", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"ADD_MONTHS", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"LAST_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake, dMySQL, dMariaDB}},
 		{"NEXT_DAY", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"LISTAGG", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"DECODE", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
-		{"NVL2", -1, []keywords.SQLDialect{dOracle, dSnowflake}},
 		{"SYSTIMESTAMP", -1, []keywords.SQLDialect{dOracle}},
 	},
 	dSnowflake: {
-		{"DIV0", -1, []keywords.SQLDialect{dSnowflake}},
 		{"DIV0NULL", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TRY_TO_*", -1, []keywords.SQLDialect{dSnowflake}},
 		{"DATEADD", -1, []keywords.SQLDialect{dSnowflake, dSQLServer}},
-		{"DATEDIFF", 3, []keywords.SQLDialect{dSnowflake, dSQLServer}},
 		{"TIMESTAMPADD", -1, []keywords.SQLDialect{dSnowflake}},
 		{"TIMESTAMPDIFF", 3, []keywords.SQLDialect{dSnowflake, dMySQL, dMariaDB}},
 		{"PARSE_JSON", -1, []keywords.SQLDialect{dSnowflake}},
@@ -279,12 +269,7 @@ var funcHazards = map[keywords.SQLDialect][]funcHazard{
 	},
 	dSQLServer: {
 		{"GETDATE", 0, []keywords.SQLDialect{dSQLServer}},
-		{"CONVERT", -1, []keywords.SQLDialect{dSQLServer}},
 		{"DATEADD", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
-		{"DATEPART", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
-		{"DATEDIFF", 3, []keywords.SQLDialect{dSQLServer, dSnowflake}},
-		{"DATENAME", -1, []keywords.SQLDialect{dSQLServer}},
-		{"CHARINDEX", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"LEN", -1, []keywords.SQLDialect{dSQLServer, dSnowflake}},
 		{"NEWID", -1, []keywords.SQLDialect{dSQLServer}},
 		{"GETUTCDATE", -1, []keywords.SQLDialect{dSQLServer}},
@@ -320,9 +305,11 @@ type hazardWalk struct {
 	found        []*UnsupportedConstructError
 	late         []*UnsupportedConstructError // reported only when found is empty
 	changed      bool
-	plusToConcat bool // a T-SQL + chain became ||
-	dqOnly       bool // only the double-quoted string translation (from == to or unchecked target)
-	groupingOnly bool // a target with no support table but a grouping row (BigQuery, Redshift)
+	mergeSource  *ast.TableReference // the USING query of the MERGE being checked; its alias is SourceAlias
+	derived      int                 // aliases given to derived tables
+	plusToConcat bool                // a T-SQL + chain became ||
+	dqOnly       bool                // only the double-quoted string translation (from == to or unchecked target)
+	groupingOnly bool                // a target with no support table but a grouping row (BigQuery, Redshift)
 	// groupingCalls: the source may hold a GROUPING() call (its text has
 	// "grouping" in some letter case), so a SELECT is searched for one.
 	groupingCalls bool
@@ -522,6 +509,9 @@ func (w *hazardWalk) replaceSlot(e reflect.Value, konst bool, pos models.Locatio
 		return nil
 	}
 	if w.from == dOracle {
+		if w.deferSysdate(x) {
+			return x
+		}
 		if repl, today := w.oracleToday(x); today {
 			return repl
 		}
@@ -602,7 +592,7 @@ func isCurrentTime(e ast.Expression, from keywords.SQLDialect) bool {
 		return from == dOracle && x != nil && (strings.EqualFold(x.Name, "SYSDATE") || strings.EqualFold(x.Name, "CURRENT_DATE")) &&
 			x.Table == "" && x.QuoteStyle == 0 && !x.Quoted
 	case *ast.FunctionCall:
-		return from == dSQLServer && x != nil && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
+		return from == dSQLServer && x != nil && x.NameQuote == 0 && strings.EqualFold(x.Name, "GETDATE") && len(x.Arguments) == 0 &&
 			x.Over == nil && x.Filter == nil && !x.Distinct
 	}
 	return false
@@ -796,9 +786,6 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			break
 		}
 		if id.Table != "" {
-			if strings.EqualFold(id.Name, "NEXTVAL") || strings.EqualFold(id.Name, "CURRVAL") {
-				w.require(hzSeqRef, pos)
-			}
 			break
 		}
 		if id.QuoteStyle != 0 || id.Quoted {
@@ -838,10 +825,9 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 			// an alias (MySQL error 1248, a syntax error in the others);
 			// Oracle, PostgreSQL 16+, SQLite, Snowflake and ClickHouse
 			// accept it.
-			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" &&
+			if (r.Subquery != nil || r.SetSubquery != nil) && r.Alias == "" && r != w.mergeSource &&
 				(mysqlFamily(w.to) || w.to == dSQLServer) {
-				w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table without an alias", Pos: pos, Target: w.to,
-					Hint: "give the subquery in FROM an alias"})
+				w.nameDerivedTable(r, pos)
 			}
 			if len(r.TableHints) > 0 {
 				w.require(hzTableHints, pos)
@@ -1332,6 +1318,48 @@ func (w *hazardWalk) checkSelectExtras(x *ast.SelectExtras, pos models.Location)
 	}
 }
 
+// nameDerivedTable gives derived table r the alias the target requires. No
+// name of the source can refer to it, since it had none. SQL Server also needs
+// a name for each of its columns (Msg 8155), which is refused where missing.
+func (w *hazardWalk) nameDerivedTable(r *ast.TableReference, pos models.Location) {
+	if w.to == dSQLServer {
+		q := ast.Statement(r.SetSubquery)
+		if r.Subquery != nil {
+			q = r.Subquery
+		}
+		if !namesColumns(q) {
+			w.found = append(w.found, &UnsupportedConstructError{Construct: "derived table with a column that has no name", Pos: pos, Target: w.to,
+				Hint: "give every expression of the subquery in FROM an alias"})
+			return
+		}
+	}
+	w.derived++
+	r.Alias = "derived_" + strconv.Itoa(w.derived)
+}
+
+// namesColumns reports whether every column of query q has a name.
+func namesColumns(q ast.Statement) bool {
+	for {
+		op, ok := q.(*ast.SetOperation)
+		if !ok || op == nil {
+			break
+		}
+		q = op.Left
+	}
+	s, ok := q.(*ast.SelectStatement)
+	if !ok || s == nil {
+		return false
+	}
+	for _, c := range s.Columns {
+		switch c.(type) {
+		case *ast.Identifier, *ast.AliasedExpression, *ast.StarExpression:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func (w *hazardWalk) checkInsert(s *ast.InsertStatement, pos models.Location) {
 	if s.OnDuplicateKey != nil {
 		w.require(hzOnDuplicate, pos)
@@ -1384,7 +1412,7 @@ func (w *hazardWalk) checkFunction(f *ast.FunctionCall, pos models.Location) {
 			Hint: "ClickHouse aggregates take no ordering; drop the ORDER BY if the order does not matter, or aggregate a sorted subquery and check the result"})
 		return
 	}
-	if w.checkValuesCall(f, pos) {
+	if f.NameQuote != 0 && (dateFunction(strings.ToUpper(f.Name)) || smallFunction(strings.ToUpper(f.Name), w.from)) || w.checkValuesCall(f, pos) {
 		return
 	}
 	refused := false
@@ -1469,7 +1497,7 @@ func (w *hazardWalk) visitSource(t reflect.Type, v reflect.Value) {
 		}
 	case funcCallType:
 		if f := addr[ast.FunctionCall](v); f != nil {
-			if w.from == dOracle && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
+			if w.from == dOracle && f.NameQuote == 0 && (strings.EqualFold(f.Name, "TRUNC") || strings.EqualFold(f.Name, "ROUND")) {
 				// TRUNC/ROUND of a date shift to day precision in Oracle only.
 				for _, a := range f.Arguments {
 					w.markCurrentTimeBelow(a, strings.ToUpper(f.Name))
@@ -1603,7 +1631,7 @@ func (w *hazardWalk) translateFunction(f *ast.FunctionCall) {
 
 // translateSource rewrites the constructs of the source dialect that have an
 // exact equivalent in the target (see hazardWalk.visitSource and replaceSlot).
-func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
+func translateSource(stmt ast.Statement, from, to keywords.SQLDialect, oracleClocks bool) error {
 	if stmt == nil {
 		return nil
 	}
@@ -1611,12 +1639,9 @@ func translateSource(stmt ast.Statement, from, to keywords.SQLDialect) error {
 	// target, including the source dialect itself: written back as an
 	// identifier it would become a column.
 	full := from != to && hazardKnown(to) && (from == dSQLServer || from == dOracle || stringDoubleQuotes(from))
+	full = full || oracleClocks
 	if !full && !stringDoubleQuotes(from) {
 		return nil
-	}
-	if full && from == dOracle {
-		// WHERE ROWNUM <= n of a plain query block is a row limit (rownum.go).
-		rownumToFetch(stmt)
 	}
 	w := &hazardWalk{from: from, to: to, translate: true, dqOnly: !full, concats: map[*ast.BinaryExpression]struct{}{}}
 	w.run(reflect.ValueOf(stmt))

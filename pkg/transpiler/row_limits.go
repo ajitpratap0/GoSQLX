@@ -124,7 +124,7 @@ func rowLimitRule(from, to keywords.SQLDialect, plan *rules.Plan) RewriteRule {
 			}
 			if s.Top != nil && to != keywords.DialectSQLServer {
 				top := s.Top
-				if top.IsPercent || top.WithTies {
+				if top.IsPercent || top.WithTies { // see translateTiedRows
 					rewriteErr = fmt.Errorf("TOP PERCENT or WITH TIES cannot be transpiled to %s", to)
 					return false
 				}
@@ -246,8 +246,8 @@ func bareOffset(s *ast.SelectStatement) bool {
 		s.Limit == nil && s.DialectExtras().LimitExpr == nil
 }
 
-// normalizeTies preserves tied-row semantics, refusing targets without an
-// equivalent FETCH WITH TIES clause rather than silently lowering to ONLY.
+// normalizeTies refuses WITH TIES that translateTiedRows left for a target
+// without an equivalent clause rather than silently lowering it to ONLY.
 func normalizeTies(s *ast.SelectStatement, to keywords.SQLDialect) error {
 	limitTies := s.DialectExtras().LimitWithTies
 	fetchTies := s.Fetch != nil && s.Fetch.WithTies
@@ -258,7 +258,7 @@ func normalizeTies(s *ast.SelectStatement, to keywords.SQLDialect) error {
 		return nil
 	}
 	switch to {
-	case keywords.DialectPostgreSQL, keywords.DialectOracle, keywords.DialectGeneric, "":
+	case keywords.DialectPostgreSQL, keywords.DialectOracle, keywords.DialectMariaDB, keywords.DialectGeneric, "":
 		if limitTies {
 			fetch := &ast.FetchClause{FetchType: "FIRST", WithTies: true}
 			if s.Limit != nil {
@@ -302,6 +302,9 @@ func limitForm(s *ast.SelectStatement, from, to keywords.SQLDialect) error {
 		return nil
 	}
 	if f := s.Fetch; f != nil {
+		if f.WithTies && !f.IsPercent && to == keywords.DialectMariaDB {
+			return nil
+		}
 		if f.IsPercent || f.WithTies {
 			return fmt.Errorf("FETCH ... PERCENT or WITH TIES cannot be transpiled to %s", to)
 		}

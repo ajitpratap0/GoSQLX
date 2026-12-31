@@ -361,7 +361,7 @@ func intervalToDateAdd(stmt ast.Statement) error {
 		if f, ok := e.(*ast.FunctionCall); ok && f != nil && len(f.Arguments) == 2 && f.Over == nil {
 			// DATE_ADD(d, INTERVAL n unit) and DATE_SUB(d, INTERVAL n unit).
 			negate := strings.EqualFold(f.Name, "DATE_SUB") || strings.EqualFold(f.Name, "SUBDATE")
-			if iv, isIv := f.Arguments[1].(*ast.IntervalExpression); isIv && iv != nil &&
+			if iv, isIv := f.Arguments[1].(*ast.IntervalExpression); isIv && iv != nil && f.NameQuote == 0 &&
 				(negate || strings.EqualFold(f.Name, "DATE_ADD") || strings.EqualFold(f.Name, "ADDDATE")) {
 				unit, amount, err := intervalParts(iv)
 				if err != nil {

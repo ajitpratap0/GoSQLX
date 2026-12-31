@@ -37,7 +37,7 @@ func TestTranspileSubstringComputedStart(t *testing.T) {
 		{dMySQL, dSQLite, "SUBSTR(s, -3)", "SUBSTR(s, CASE WHEN LENGTH(s) < 3 THEN LENGTH(s) + 1 ELSE -3 END)"},
 		{dMySQL, dSQLite, "SUBSTR(s, -1)", "SUBSTR(s, -1)"},
 		// Starts that are never below 1, and the caller's own values.
-		{dMySQL, dPostgres, "SUBSTR(s, LOCATE('x', s) + 1)", "SUBSTR(s, LOCATE('x', s) + 1)"},
+		{dMySQL, dPostgres, "SUBSTR(s, LOCATE('x', s) + 1)", "SUBSTR(s, POSITION('x' IN s) + 1)"},
 		{dSQLite, dMySQL, "SUBSTR(s, INSTR(s, 'x') + LENGTH('x'))", ""},
 		{dPostgres, dMySQL, "SUBSTR(s, GREATEST(n, 1), 3)", ""},
 	} {

@@ -158,6 +158,7 @@ func (w *hazardWalk) checkGrouping(s *ast.SelectStatement, pos models.Location) 
 	if !ok {
 		return
 	}
+	expandPositions(s, g, w.from)
 	flattenRowKeys(s, g, w.from)
 	rewriteGroupingModifiers(s, g)
 	e := groupingRefusal(s, g, w.from, w.groupingCalls)

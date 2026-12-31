@@ -115,6 +115,9 @@ SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+SELECT id FROM users WHERE dept <=> NULL ORDER BY id
+SELECT id, id = 1 XOR id < 3 FROM users ORDER BY id
+SELECT id FROM users WHERE !(id = 1) ORDER BY id
 
 -- Statements that write. The query after them reads the result.
 UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
@@ -139,3 +142,23 @@ CREATE TABLE items (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(20) NOT NULL
 ? SELECT id, name, price, qty FROM items ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, SUBSTR(name, 2, id - 3) FROM users ORDER BY id
+SELECT id, SUBSTR(email, 1, LOCATE('@', name) - 1), LEFT(name, id - 2), RIGHT(name, id - 2), RIGHT(name, 2) FROM users ORDER BY id
+INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON DUPLICATE KEY UPDATE dept = VALUES(dept)
+? SELECT id, name, dept FROM users ORDER BY id
+CREATE TABLE stock (sku INT PRIMARY KEY, qty INT); INSERT INTO stock (sku, qty) VALUES (1, 5), (2, 6); INSERT INTO stock (sku, qty) VALUES (1, 10), (3, 7) ON DUPLICATE KEY UPDATE qty = qty + VALUES(qty)
+? SELECT sku, qty FROM stock ORDER BY sku
+SELECT id, IF(salary > 60000, 'high', 'low'), IFNULL(dept, '-') FROM users ORDER BY id
+SELECT id, CAST(salary AS SIGNED), LOCATE('a', name) FROM users ORDER BY id
+SELECT id, DATE_FORMAT(created_at, '%Y-%m') FROM users ORDER BY id
+SELECT id, DATE_ADD(created_at, INTERVAL 1 MONTH) FROM users ORDER BY id
+UPDATE orders o JOIN users u ON o.user_id = u.id SET o.status = u.name WHERE u.dept = 'eng'
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+UPDATE orders SET status = 'x' ORDER BY amount DESC, id LIMIT 2
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+DELETE o FROM orders o JOIN users u ON o.user_id = u.id WHERE u.dept = 'eng'
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+DELETE FROM orders ORDER BY id LIMIT 2
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+SELECT u.id, x.amount FROM users u LEFT JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ON TRUE ORDER BY u.id
+SELECT o.id FROM users u STRAIGHT_JOIN orders o ON o.user_id = u.id ORDER BY o.id

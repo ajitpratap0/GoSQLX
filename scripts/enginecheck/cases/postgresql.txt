@@ -138,6 +138,9 @@ SELECT SUBSTR(name, 1 - 2, 3) FROM users ORDER BY id
 SELECT id FROM users WHERE name LIKE '%\_1' ORDER BY id
 SELECT id FROM users WHERE name LIKE '%!_1' ESCAPE '!' ORDER BY id
 SELECT id FROM users WHERE name NOT LIKE '%\_1' ORDER BY id
+SELECT n, u.id FROM generate_series(1, 7) AS n LEFT JOIN users u ON u.id = n WHERE n > 2 ORDER BY n
+SELECT user_id, id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id FETCH FIRST 2 ROWS WITH TIES
+SELECT EXTRACT(WEEK FROM ordered_on), EXTRACT(DOY FROM ordered_on) FROM orders ORDER BY id
 
 -- Statements that write. The query after them reads the result.
 UPDATE users SET salary = salary + 1, name = UPPER(name) WHERE id > 2
@@ -160,3 +163,24 @@ CREATE TABLE items (id INT PRIMARY KEY, name VARCHAR(20) NOT NULL DEFAULT 'x', p
 ? SELECT id, name, price, qty FROM items ORDER BY id
 CREATE VIEW totals AS SELECT user_id AS id, SUM(amount) AS total FROM orders WHERE user_id IS NOT NULL GROUP BY user_id
 ? SELECT id, total FROM totals ORDER BY id
+SELECT id, LEFT(name, id - 3), RIGHT(name, id - 3) FROM users ORDER BY id
+INSERT INTO users (id, name, dept) VALUES (1, 'Ann', 'hr'), (7, 'Gus', 'hr') ON CONFLICT (id) DO UPDATE SET dept = EXCLUDED.dept WHERE users.name <> 'x'
+? SELECT id, name, dept FROM users ORDER BY id
+INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO NOTHING
+? SELECT id, name FROM users ORDER BY id
+SELECT dept, STRING_AGG(DISTINCT dept, ',' ORDER BY dept DESC) FROM users GROUP BY dept ORDER BY dept NULLS LAST
+SELECT STRING_AGG(id::text, '|' ORDER BY id) FILTER (WHERE id > 1) FROM users
+SELECT id, STRING_AGG(name, ',') OVER (PARTITION BY dept ORDER BY id) FROM users ORDER BY id
+SELECT STRING_AGG(name, ',') FROM users WHERE id < 0
+SELECT id, TO_CHAR(created_at, 'YYYY-MM-DD HH24:MI') FROM users ORDER BY id
+SELECT DATE_TRUNC('month', created_at), COUNT(*) FROM users GROUP BY DATE_TRUNC('month', created_at) ORDER BY 1
+UPDATE orders AS o SET status = u.name FROM users u WHERE o.user_id = u.id
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+DELETE FROM orders o USING users u WHERE o.user_id = u.id AND u.dept = 'eng'
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+UPDATE orders SET status = 'y' WHERE id = 1 RETURNING id, status
+? SELECT id, user_id, amount, status FROM orders ORDER BY id
+SELECT DISTINCT ON (user_id) user_id, id, amount FROM orders ORDER BY user_id, amount DESC, id
+SELECT DISTINCT ON (dept) id FROM users ORDER BY dept, id DESC
+SELECT u.id, x.amount FROM users u CROSS JOIN LATERAL (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id LIMIT 1) x ORDER BY u.id
+SELECT 3 AS c, dept, COUNT(*) FROM users GROUP BY 1, 2 ORDER BY 2

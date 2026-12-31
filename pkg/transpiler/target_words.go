@@ -188,6 +188,21 @@ func (w *hazardWalk) quoteTargetWords(stmt ast.Statement) {
 			}
 		case *ast.DeleteStatement:
 			w.quoteTargetTable(x.TableName, &x.TableNameQuote, quote)
+		case *ast.SetClause:
+			w.quoteTargetColumn(x.Column, &x.ColumnQuote, quote)
+		case *ast.MergeAction:
+			for i, c := range x.Columns {
+				have := ast.NameQuote(0)
+				if i < len(x.ColumnQuotes) {
+					have = x.ColumnQuotes[i]
+				}
+				if q := have; w.quoteTargetColumn(c, &q, quote) {
+					for len(x.ColumnQuotes) <= i {
+						x.ColumnQuotes = append(x.ColumnQuotes, 0)
+					}
+					x.ColumnQuotes[i] = q
+				}
+			}
 		case *ast.AliasedExpression:
 			if writtenBare(x.AliasQuote) && reservedIn(x.Alias, w.to) {
 				x.AliasQuote = q
@@ -239,6 +254,21 @@ func partQuote(parts []string, style rune, to keywords.SQLDialect) ast.NameQuote
 		q = q.AppendPart(reservedIn(p, to))
 	}
 	return q
+}
+
+// quoteTargetColumn delimits the reserved parts of a column name that is not an
+// expression (MERGE) and reports whether it did.
+func (w *hazardWalk) quoteTargetColumn(name string, have *ast.NameQuote, quote func(string, ast.NameQuote) ast.NameQuote) bool {
+	q := quote(name, *have)
+	if name == "" || q == *have {
+		return false
+	}
+	if w.to == dOracle {
+		w.refuseGap("unquoted name "+name+" (reserved in Oracle)", "quote the name in the source, in the case the table has it", models.Location{})
+		return false
+	}
+	*have = q
+	return true
 }
 
 // quoteTargetTable delimits the reserved parts of the table a statement

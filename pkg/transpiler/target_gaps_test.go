@@ -88,7 +88,7 @@ func TestTranspileTargetGaps(t *testing.T) {
 		refuse(tgMy, tgMs, "SELECT j ->> '$.b' FROM t", "->>"),
 		refuse(tgPg, tgMy, "ALTER TABLE t ALTER COLUMN a SET NOT NULL", "NOT NULL"),
 		refuse(tgPg, tgOr, "ALTER TABLE t ALTER COLUMN a DROP DEFAULT", "DEFAULT"),
-		refuse(tgSl, tgMy, "UPDATE t SET (a, b) = (1, 2)", "UPDATE ... SET (a, b)"),
+		{name: "SQLite row assignment", from: tgSl, to: tgMy, sql: "UPDATE t SET (a, b) = (1, 2)", want: "UPDATE t SET a = 1, b = 2"},
 		refuse(tgPg, tgMs, "CREATE TABLE IF NOT EXISTS t (a INT)", "IF NOT EXISTS"),
 		refuse(tgOr, tgCh, "SELECT * FROM t SAMPLE (10)", "SAMPLE"),
 		refuse(tgPg, tgOr, "CREATE INDEX i ON t (a) WHERE a > 0", "partial index"),

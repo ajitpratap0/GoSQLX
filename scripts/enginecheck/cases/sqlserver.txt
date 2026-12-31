@@ -47,3 +47,19 @@ SELECT SUBSTRING(name, 0, 3) FROM users ORDER BY id
 = SELECT substring(name from 0 for 3) FROM users ORDER BY id
 SELECT ROUND(amount, 0) FROM orders ORDER BY id
 = SELECT round(amount,0) FROM orders ORDER BY id
+SELECT u.id, x.amount FROM users u OUTER APPLY (SELECT TOP 1 amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC, id) x ORDER BY u.id
+= SELECT u.id, (SELECT amount FROM orders WHERE orders.user_id = u.id ORDER BY amount DESC NULLS LAST, id LIMIT 1) FROM users u ORDER BY u.id
+SELECT id FROM users WITH (NOLOCK) ORDER BY id OPTION (MAXDOP 1)
+= SELECT id FROM users ORDER BY id
+SELECT TOP (2) WITH TIES user_id, id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id
+= SELECT user_id, id FROM orders WHERE user_id IS NOT NULL ORDER BY user_id FETCH FIRST 2 ROWS WITH TIES
+SELECT TOP 30 PERCENT id, name FROM users ORDER BY id
+= SELECT id, name FROM users ORDER BY id LIMIT (SELECT CEIL(COUNT(*) * 0.3) FROM users)
+SELECT TOP 30 PERCENT WITH TIES dept AS d FROM users WHERE dept IS NOT NULL ORDER BY d
+= SELECT dept FROM users WHERE dept IS NOT NULL ORDER BY dept FETCH FIRST (SELECT CEIL(COUNT(*) * 0.3) FROM users WHERE dept IS NOT NULL) ROWS WITH TIES
+SELECT id, N'a ' + name FROM users WHERE name <> N'é' ORDER BY id
+= SELECT id, 'a ' || name FROM users WHERE name <> 'é' ORDER BY id
+SELECT id, CONVERT(VARCHAR(10), ordered_on, 23) FROM orders ORDER BY id
+= SELECT id, TO_CHAR(ordered_on, 'YYYY-MM-DD') FROM orders ORDER BY id
+SELECT DATEPART(quarter, ordered_on), DATEPART(dayofyear, ordered_on) FROM orders ORDER BY id
+= SELECT extract(quarter from ordered_on)::int, extract(doy from ordered_on)::int FROM orders ORDER BY id

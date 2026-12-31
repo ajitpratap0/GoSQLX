@@ -52,6 +52,8 @@ type selectCtx struct {
 	// wrapped in, where only the result column names bind: every key is
 	// rewritten to the name of the column it sorts.
 	derived bool
+	// grouped reports a GROUP BY.
+	grouped bool
 }
 
 // setOrderBy returns the ORDER BY that sorts the whole set operation s: its
@@ -436,6 +438,17 @@ func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.Orde
 	key := w.sortKey(it.Expression, ctx)
 	if key == nil {
 		return it, nil
+	}
+	// Under ONLY_FULL_GROUP_BY MySQL accepts a grouped expression as a whole
+	// sort key but not inside another expression. The MIN of a key in its
+	// group is the key.
+	// https://dev.mysql.com/doc/refman/8.4/en/group-by-handling.html
+	if w.to == dMySQL && ctx != nil && ctx.grouped {
+		if _, column := key.(*ast.Identifier); !column {
+			if agg, win, sub := exprKinds(key); !agg && !win && !sub {
+				key = call("MIN", key)
+			}
+		}
 	}
 	nullRank, otherRank := "1", "0"
 	if want {

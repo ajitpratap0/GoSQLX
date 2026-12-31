@@ -31,7 +31,6 @@ func TestTranspileRefusesEngineOnlyForms(t *testing.T) {
 		{"SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'", keywords.DialectPostgreSQL, keywords.DialectMySQL},
 		{"SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'", keywords.DialectPostgreSQL, keywords.DialectSQLServer},
 		{"SELECT geography::Point(1,2,4326).STDistance(@g)", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
-		{"SELECT NOW() + INTERVAL 1 + 1 HOUR", keywords.DialectMySQL, keywords.DialectPostgreSQL},
 		{"SELECT x AT LOCAL FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
 		{"SELECT TREAT(x AS t) FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
 		{"SELECT JSON_VALUE(d, '$.a' RETURNING NUMBER) FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
@@ -47,8 +46,7 @@ func TestTranspileRefusesEngineOnlyForms(t *testing.T) {
 			t.Errorf("%s -> %s: unexpected error %v", c.from, c.to, err)
 		}
 	}
-	// A target that has the form still gets it.
-	if out, err := Transpile("SELECT NOW() + INTERVAL 1 + 1 HOUR", keywords.DialectMySQL, keywords.DialectMariaDB); err != nil || !strings.Contains(out, "INTERVAL 1 + 1 HOUR") {
-		t.Errorf("mysql -> mariadb: %q, %v", out, err)
-	}
+	const shift = "SELECT NOW() + INTERVAL 1 + 1 HOUR"
+	wantTranspiled(t, shift, dMySQL, dPostgres, "SELECT NOW() + (1 + 1) * INTERVAL '1 HOUR'")
+	wantTranspiled(t, shift, dMySQL, dMariaDB, "SELECT DATE_ADD(NOW(), INTERVAL (1 + 1) HOUR)")
 }

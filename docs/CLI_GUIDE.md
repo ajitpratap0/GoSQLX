@@ -1086,8 +1086,7 @@ construct:
 
 - ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
   `SETTINGS`, `FORMAT`, `WITH FILL`.
-- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
-  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
+- MySQL and MariaDB `REPLACE`, `INSERT IGNORE`, `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
   sequences.
 - Table, index and `ALTER TABLE` options and storage clauses that the target
   engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
@@ -1099,34 +1098,34 @@ construct:
   never equals a `BLOB`. Plain `TRIM(v)` is copied unchanged and has the same
   limit. SQLite's collation applies to the result, so letter case, trailing
   spaces and sort order can differ.
-- `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
-  `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
-- Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
-  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`
-  (kept for ClickHouse; refused for Oracle, whose supported target is 19c).
-- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
+- `ON CONFLICT` and `ON DUPLICATE KEY UPDATE` where the target would store
+  other rows, and always for Redshift and ClickHouse; see [Upserts](#upserts).
+- `RETURNING`, `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do
+  not have them. `RETURNING` and SQL Server `OUTPUT` are written as each other
+  where both read the same row version.
+- Snowflake `TRY_TO_*`, `PARSE_JSON`, `OBJECT_CONSTRUCT` and `ARRAY_CONSTRUCT`.
+- `NEXTVAL` and `CURRVAL` for MySQL, SQLite, ClickHouse, BigQuery and Redshift,
+  which have no sequences, and ClickHouse `ENGINE=` clauses
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
-- Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
-  `DECODE`, `NVL2`, materialized view logs, `ALTER ... COMPILE` (views and
+- Oracle `CONNECT BY`, `ROWNUM` outside the forms in [Common forms](#common-forms),
+  materialized view logs, `ALTER ... COMPILE` (views and
   materialized views included) and the other Oracle-only `ALTER VIEW` actions
   (`READ ONLY`, `READ WRITE`, `EDITIONABLE`, `NONEDITIONABLE` and view
   constraints).
 - Snowflake `COPY INTO` and `CREATE TASK`.
-- A derived table without an alias, for MySQL, MariaDB and SQL Server.
 - Bind parameters and engine variables that the target cannot bind the same
   way (see [Bind parameters and engine variables](#bind-parameters-and-engine-variables)).
-- SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
-  `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
-  functions.
+- SQL Server `READPAST` and the locking hints for a target without `FOR UPDATE`,
+  `OPTION (MAXRECURSION n)` with a bound, `FOR JSON`, `FOR XML`, `LEN` (it does
+  not count trailing blanks) and other T-SQL functions.
 - Functions that other dialects lack or read differently: MySQL and MariaDB
-  `DATE_FORMAT`, `STR_TO_DATE`, `GROUP_CONCAT` (SQLite has it), `UNIX_TIMESTAMP`,
-  `FROM_UNIXTIME`, `DATE_ADD`, `DATE_SUB`, `ADDDATE`, `SUBDATE`, two-argument
-  `DATEDIFF`, `FIND_IN_SET`, `LAST_INSERT_ID`; PostgreSQL `DATE_TRUNC`,
-  `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
-  `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
-  `CONVERT`; plus the ones named above. Each is refused only for targets that
-  do not spell it the same way. For ClickHouse, two forms checked against the
+  `STR_TO_DATE`, `UNIX_TIMESTAMP`, `FROM_UNIXTIME`, `FIND_IN_SET`,
+  `LAST_INSERT_ID`; PostgreSQL `ARRAY_AGG` and `AGE`; Oracle `MONTHS_BETWEEN`,
+  `NEXT_DAY`, `LAST_DAY`, and `ADD_MONTHS` of a date that may be the last day of
+  its month; plus the ones named above. Each is refused only for targets that
+  do not spell it the same way. Date and text functions with an exact form are
+  written in it, see [Common forms](#common-forms). For ClickHouse, two forms checked against the
   source engine are kept: `DATE_FORMAT(d, '...')` with a literal format that
   uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
@@ -1526,12 +1525,48 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | `LOG` | `LOG(x)` is base 10 in PostgreSQL, Redshift and SQLite, base e in MySQL, MariaDB, SQL Server, BigQuery and ClickHouse; SQL Server and BigQuery take the base last | `LOG10(x)`, `LN(x)` or `LOG(10, x)`, with the arguments in the target's order; `LN(x) / LN(base)` for ClickHouse |
 | `SUBSTR(s, n)` with a literal `n` below 1 | PostgreSQL, Redshift and SQL Server count positions before the string; the others count a negative start from the end; 0 is 1 in Oracle, Snowflake and BigQuery and gives `''` in MySQL and MariaDB | To PostgreSQL and Redshift `RIGHT(s, n)`, inside a `CASE` for a source that returns `''` when `s` is shorter; refused for SQL Server. From them, start 1 and a shorter length. A start of 0 from MySQL or MariaDB is refused |
 | `SUBSTR(s, n)` with a computed `n`; a negative start further from the end than `s` is long | The same differences on the rows where `n` is below 1. For a negative start past the beginning, MySQL, MariaDB and Snowflake return `''`, Oracle NULL, BigQuery the text from position 1, SQLite and ClickHouse what is left of it | The start, and the length where it matters, inside a `CASE`: `SUBSTR(s, CASE WHEN n < 1 THEN 1 ELSE n END)`. A start that is never below 1, such as `INSTR(s, 'x') + 1`, `GREATEST(n, 1)` or a literal, is kept. Refused when the start or the string cannot be written twice (`f(n)`, `RAND()`), and from the engines that count from the end to SQL Server. A bound parameter is copied: pass a start of at least 1 |
+| `SUBSTR(s, p, n)` with `n` below 0 | MySQL, MariaDB and Snowflake return `''`, Oracle NULL, SQLite the `-n` characters before `p`, ClickHouse the text without its last `-n` characters; PostgreSQL, Redshift, SQL Server and BigQuery report an error | A `CASE` around the length (and the start from SQLite) when `n` can be below 0: `SUBSTR(s, 2, CASE WHEN n < 0 THEN 0 ELSE n END)`. Kept when it never is, for example `LENGTH(s)`. Refused when `n` cannot be written twice, and from SQLite and ClickHouse when `p` can be below 1. A bound parameter is copied |
+| `LEFT(s, n)`, `RIGHT(s, n)` with `n` below 0 | PostgreSQL, Redshift and ClickHouse leave out `-n` characters at the other end; MySQL, MariaDB and Snowflake return `''`; SQL Server and BigQuery report an error | A `CASE` around the length. `SUBSTR` for SQLite and Oracle, which have neither function |
 | `LIKE` with a backslash in a literal pattern | The default escape character in PostgreSQL, Redshift, MySQL, MariaDB, BigQuery and ClickHouse; text in SQLite, Oracle, SQL Server and Snowflake | `ESCAPE '\'` is added, or the backslash doubled |
 | Oracle and Snowflake `TRUNC(x)` to SQLite | SQLite's `TRUNC` of a date is NULL | Refused unless `x` is a number by its form, such as `a * 1.5` |
 | `MD5(x)`, `SHA1(x)` between ClickHouse or BigQuery and another engine | ClickHouse and BigQuery return the bytes, the others lower-case hexadecimal text | `lower(hex(MD5(x)))`, `TO_HEX(MD5(x))`; from them `UNHEX(MD5(x))` (MySQL, MariaDB), `DECODE(MD5(x), 'hex')` (PostgreSQL), and `hex(MD5(x))` as `UPPER(MD5(x))` |
 | `INSTR(s, x)` between ClickHouse and Oracle, SQLite, BigQuery | ClickHouse's ignores letter case | `position(s, x)`, refused with a start position; from ClickHouse `INSTR(LOWER(s), LOWER(x))` |
 | A correlated `(SELECT COUNT(*) FROM o WHERE o.user_id = u.id)` to ClickHouse | NULL there when no row matches, 0 elsewhere | `ifNull((SELECT COUNT(*) ...), 0)`, also for `COALESCE(SUM(x), 0)`. A computation with the count is refused |
 | `LEFT JOIN r ... WHERE r.col IS NULL` to ClickHouse | ClickHouse fills unmatched rows with type defaults unless `join_use_nulls = 1` | Refused: write the ClickHouse query with `SETTINGS join_use_nulls = 1` |
+
+#### Common forms
+
+These have an exact form in the other engines and are written in it. A use
+without one is refused, and the error's `Hint` says what to change.
+
+| Source | Written as |
+|---|---|
+| Date shifts: `DATE_ADD`, `DATEADD`, `d + INTERVAL ...`, `addDays()`, `date(d, '+1 day')`, `ADD_MONTHS` from the start of a month | The target's own shift. A month shift to SQLite, Oracle or from Oracle is written only from the start of a month, because the engines treat its last days differently |
+| `DATEDIFF`, `dateDiff` | The target's difference with the source's rule: SQL Server, Snowflake and ClickHouse count the boundaries passed, MySQL and MariaDB calendar days |
+| `DATE_TRUNC`, `TRUNC(d, 'MM')`, `toStartOfMonth()`, `toMonday()`, `date(d, 'start of month')` | The target's truncation, or an equal expression for MySQL, MariaDB, SQLite and SQL Server |
+| `DATE_FORMAT`, `TO_CHAR`, `strftime`, `formatDateTime`, `CONVERT` with styles 23, 112, 120, 121 and 126 | The target's format codes. A code without an equal one is refused |
+| `EXTRACT`, `DATEPART`, `YEAR()`, `toYear()` | The target's field, with the source's rule for week numbers |
+| `STRING_AGG`, `GROUP_CONCAT`, `LISTAGG`, `groupConcat` | The target's text aggregate with its order, separator and window |
+| `QUALIFY`, `DISTINCT ON`, `LIMIT n BY` | A window function in a subquery for a target without the clause. `SELECT *` is refused, because the subquery would show the helper column |
+| `TOP n WITH TIES`, `FETCH ... WITH TIES`, `TOP n PERCENT`, `FETCH ... PERCENT` | The target's clause, else a filter on `RANK()` or `ROW_NUMBER()`. The columns must be listed and the query sorted |
+| `ROWNUM <= n`, the three-level Oracle paging query | `LIMIT`, `TOP` or `FETCH`, or `ROW_NUMBER()` |
+| `CROSS APPLY`, `OUTER APPLY`, `LATERAL` | Each other, where the target has either |
+| Oracle `(+)` | `LEFT JOIN` or `RIGHT JOIN` |
+| `generate_series(1, n)`, `numbers(n)`, `TABLE(GENERATOR(ROWCOUNT => n))` | The target's row generator, or a recursive query |
+| `a <=> b`, `IS NOT DISTINCT FROM`, SQLite `a IS b`, `XOR`, `==`, `!a` | The target's operator or an equal condition |
+| `= ANY(ARRAY[...])` and `<> ALL(ARRAY[...])` | `IN (...)` and `NOT IN (...)` |
+| `NEXTVAL('s')`, `s.NEXTVAL`, `NEXT VALUE FOR s` | Each other, for the targets with sequences |
+| `UPDATE` and `DELETE` with a join, `ORDER BY`, `LIMIT` or `TOP` | The target's joined write, or a condition on the table's row identifier (`ctid`, `rowid`, `ROWID`). `ctid` is unique only within one PostgreSQL partition, so do not use that form on a partitioned table |
+| `SELECT ... INTO t` | `CREATE TABLE t AS SELECT ...`, except for Oracle |
+| `DECODE`, `NVL2`, `DIV0`, `CHARINDEX`, `NEWID()`, SQLite `max(a, b)`, `countIf` | `CASE` or the target's function |
+| `N'...'` | `'...'`, except between SQL Server and Oracle |
+| ClickHouse `FORMAT`, `GLOBAL`, `PREWHERE` and settings that only steer execution, such as `max_threads` | Left out, `PREWHERE` as a `WHERE` condition. A setting that can change the rows is refused |
+| ClickHouse `WITH 3 AS k`, `LEFT SEMI JOIN`, `LEFT ANTI JOIN`, `any()` in a grouped query | The value itself, `EXISTS`, `NOT EXISTS`, `MIN()` or `ANY_VALUE()` |
+| Hints that only steer the plan: `NOLOCK`, `RECOMPILE`, `STRAIGHT_JOIN`, `USE INDEX` | Left out |
+
+The forms were compared on PostgreSQL 17, MySQL 8.4, MariaDB 11, ClickHouse 26.12
+and SQLite. Output for SQL Server, Oracle, Snowflake, BigQuery and Redshift
+follows the vendors' documentation and was not run.
 
 #### Data types that change meaning
 
@@ -1572,6 +1607,29 @@ gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMI
 gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS INT) FROM t"
 # SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
 ```
+
+##### Upserts
+
+| Source | Target | `transpile` writes |
+|---|---|---|
+| `ON CONFLICT (k) DO UPDATE SET a = EXCLUDED.a` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE a = VALUES(a)`, in an order where no value reads a column assigned before it; `WHERE c` as `a = CASE WHEN c THEN VALUES(a) ELSE a END` |
+| `ON CONFLICT DO NOTHING` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE k = t.k`, which leaves the row as it is |
+| `ON CONFLICT (k) ...` | SQL Server, Oracle, Snowflake, BigQuery | `MERGE INTO t USING (SELECT 1 AS k, 2 AS a) excluded ON t.k = excluded.k WHEN MATCHED THEN UPDATE ... WHEN NOT MATCHED THEN INSERT ...`, with `WITH (HOLDLOCK)` for SQL Server |
+| `ON DUPLICATE KEY UPDATE` | SQLite | `ON CONFLICT DO UPDATE`, which also reacts to every unique key (SQLite 3.35 and later) |
+| `ON DUPLICATE KEY UPDATE` | PostgreSQL, SQL Server, Oracle, Snowflake, BigQuery | `ON CONFLICT (k) DO UPDATE` or `MERGE`, when the script's `CREATE TABLE` shows one unique key that the insert can meet; otherwise refused |
+
+- `ON DUPLICATE KEY UPDATE` updates the row for a clash with any unique key,
+  where `ON CONFLICT (k)` reports an error for the other keys. It is refused
+  when the script's `CREATE TABLE` shows another key the insert can meet.
+- An insert whose rows may repeat a key is refused where the engines store
+  different rows. Distinct literal keys and a `SELECT` grouped by the key are
+  accepted. PostgreSQL reports an error for a repeated key, and so do SQL Server
+  and Oracle.
+- In Oracle and Snowflake, two sessions that insert the same new key at the same
+  time can both take the `NOT MATCHED` branch. Oracle then reports the unique
+  key; Snowflake does not enforce one.
+- The statements were run on PostgreSQL 17, MySQL 8.4, MariaDB 11.8 and SQLite;
+  the `MERGE` form ran on PostgreSQL 17 only.
 
 ##### Types for BigQuery, Redshift and Snowflake
 

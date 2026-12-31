@@ -1002,7 +1002,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	// Double-quoted strings are treated as identifiers in SQL (e.g., "column_name")
 	// Non-reserved keywords (TARGET, SOURCE, etc.) can also be used as identifiers
 	// Typed literal: DATE '2024-01-01', inet '10.0.0.1' (PostgreSQL).
-	if p.nextIsStringLiteral() {
+	if p.nextMayEndTypedLiteral() {
 		if p.isTypedLiteralStart() {
 			return p.parseTypedLiteral(), nil
 		}

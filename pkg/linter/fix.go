@@ -54,7 +54,7 @@ func (l *Linter) Fix(sql string) (string, error) {
 		if !rule.CanAutoFix() {
 			continue
 		}
-		one := Linter{rules: []Rule{rule}, dialect: l.dialect}
+		one := Linter{rules: []Rule{rule}, dialect: l.dialect, host: l.host}
 		result, silenced := one.lint(sql, "")
 		if result.Error != nil {
 			errs = append(errs, result.Error)

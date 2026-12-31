@@ -105,6 +105,9 @@ type Linter struct {
 	// AST- and token-based rules. The zero value (empty string / DialectUnknown)
 	// uses the default dialect (PostgreSQL). Set via SetDialect.
 	dialect keywords.SQLDialect
+
+	// host is the notation read besides dialect. Set via SetHostSyntax.
+	host models.HostSyntax
 }
 
 // IgnoreMatcher reports whether a given filename should be skipped during
@@ -179,6 +182,22 @@ func (l *Linter) SetDialect(dialect keywords.SQLDialect) {
 	for i, r := range l.rules {
 		if da, ok := r.(DialectAware); ok {
 			r = da.WithDialect(dialect)
+		}
+		bound[i] = r
+	}
+	l.rules = bound
+}
+
+// SetHostSyntax selects the notations of the surrounding program that are read
+// besides the dialect, such as the parameters :id and %s (see
+// models.HostSyntax). Rules that implement HostSyntaxAware are replaced by
+// copies bound to it, as SetDialect does.
+func (l *Linter) SetHostSyntax(host models.HostSyntax) {
+	l.host = host
+	bound := make([]Rule, len(l.rules))
+	for i, r := range l.rules {
+		if ha, ok := r.(HostSyntaxAware); ok {
+			r = ha.WithHostSyntax(host)
 		}
 		bound[i] = r
 	}
@@ -272,6 +291,7 @@ func (l *Linter) lint(sql, filename string) (FileResult, ignores) {
 		tkz.SetDialect(l.dialect)
 		p.ApplyOptions(parser.WithDialect(string(l.dialect)))
 	}
+	tkz.SetHostSyntax(l.host)
 
 	result := FileResult{
 		Filename:   filename,

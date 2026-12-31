@@ -51,6 +51,7 @@ import (
 type RedundantWhitespaceRule struct {
 	linter.BaseRule
 	dialect sqlkeywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewRedundantWhitespaceRule creates a new L010 rule instance.
@@ -85,7 +86,7 @@ func (r *RedundantWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation
 	if !slices.ContainsFunc(ctx.Lines, hasInnerRun) {
 		return violations, nil
 	}
-	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect, r.host)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
@@ -153,7 +154,7 @@ func (r *RedundantWhitespaceRule) Fix(content string, violations []linter.Violat
 
 // FixLines implements linter.LineFixer.
 func (r *RedundantWhitespaceRule) FixLines(content string, include func(line int) bool) (string, error) {
-	kept, ok := findLiterals(content, nil, r.dialect)
+	kept, ok := findLiterals(content, nil, r.dialect, r.host)
 	if !ok {
 		return content, nil
 	}
@@ -227,5 +228,13 @@ func hasInnerRun(line string) bool {
 func (r *RedundantWhitespaceRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
 	c := *r
 	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *RedundantWhitespaceRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
 	return &c
 }

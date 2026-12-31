@@ -214,6 +214,16 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
+		if p.isHostListParam() {
+			// VALUES %s, which the driver replaces by all the rows.
+			rows, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			stmt.Values = [][]ast.Expression{{rows}}
+			stmt.EnsureExtras().ValuesParam = true
+			break
+		}
 		prevClause := p.insertClause
 		p.insertClause = insertClauseValues
 		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())

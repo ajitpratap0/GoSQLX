@@ -124,7 +124,7 @@ func innerMatchDiffMode(src []models.TokenWithSpan, rt []renderedToken, ref func
 // corpus test in the external package. ok is false when out does not
 // tokenize.
 func InnerMatchDiff(src []models.TokenWithSpan, out, dialect string) (matched int, ok bool, err error) {
-	rt, terr := tokenizeRendered(out, dialect)
+	rt, terr := tokenizeRendered(out, dialect, 0)
 	if terr != nil {
 		return 0, false, nil
 	}

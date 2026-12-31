@@ -152,6 +152,9 @@ func validateRun(cmd *cobra.Command, args []string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create validator with injectable output writers
 	validator := NewValidator(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -250,6 +253,9 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create validator
 	validator := NewValidator(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -362,6 +368,9 @@ func validateInlineSQL(cmd *cobra.Command, sql string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 	d, err := keywords.ResolveDialect(opts.Dialect)
 	if err != nil {
 		return fmt.Errorf("validate.dialect: %w", err)
@@ -408,6 +417,7 @@ func init() {
 	validateCmd.Flags().BoolVar(&validateQuiet, "check", false, "check mode (alias for --quiet): exit code only, no output")
 	validateCmd.Flags().BoolVarP(&validateStats, "stats", "s", false, "show performance statistics")
 	validateCmd.Flags().StringVar(&validateDialect, "dialect", "", dialectFlagUsage("config: validate.dialect"))
+	addHostSyntaxFlags(validateCmd)
 	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "fail (exit 1) when procedural code was accepted but not fully checked (config: validate.strict_mode)")
 	validateCmd.Flags().StringVar(&validateOutputFormat, "output-format", "text", "output format: text, json, sarif")
 	validateCmd.Flags().StringVar(&validateOutputFile, "output-file", "", "output file path (default: stdout)")

@@ -108,6 +108,7 @@ type KeywordCaseRule struct {
 	linter.BaseRule
 	preferredStyle CaseStyle
 	dialect        sqlkeywords.SQLDialect
+	host           models.HostSyntax
 }
 
 // NewKeywordCaseRule creates a new L007 rule instance.
@@ -139,6 +140,14 @@ func NewKeywordCaseRule(preferredStyle CaseStyle) *KeywordCaseRule {
 func (r *KeywordCaseRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
 	c := *r
 	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *KeywordCaseRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
 	return &c
 }
 
@@ -204,6 +213,7 @@ func (r *KeywordCaseRule) tokenize(sql string) ([]models.TokenWithSpan, bool) {
 	if r.dialect != "" && r.dialect != sqlkeywords.DialectUnknown {
 		tkz.SetDialect(r.dialect)
 	}
+	tkz.SetHostSyntax(r.host)
 	toks, err := tkz.TokenizeString(sql)
 	if err != nil {
 		return nil, false
@@ -622,7 +632,7 @@ func (r *KeywordCaseRule) FixLines(content string, include func(line int) bool) 
 var termEnd = map[string]bool{
 	",": true, ")": true, ";": true, "]": true, "}": true,
 	"=": true, "<": true, ">": true, "<=": true, ">=": true, "<>": true, "!=": true,
-	"+": true, "-": true, "/": true, "%": true, "||": true, "::": true,
+	"+": true, "-": true, "/": true, "%": true, "%%": true, "||": true, "::": true,
 	"FROM": true, "WHERE": true, "AND": true, "OR": true, "AS": true, "ASC": true,
 	"DESC": true, "IS": true, "IN": true, "LIKE": true, "THEN": true, "ELSE": true,
 	"END": true, "WHEN": true, "ON": true, "JOIN": true, "INNER": true, "LEFT": true,
@@ -741,7 +751,7 @@ var clickhouseStructural = map[string]bool{
 // keyword) begins.
 var clickhouseTermStartPunct = map[string]bool{
 	",": true, "(": true, "=": true, "<": true, ">": true, "<=": true, ">=": true,
-	"<>": true, "!=": true, "+": true, "-": true, "*": true, "/": true, "%": true,
+	"<>": true, "!=": true, "+": true, "-": true, "*": true, "/": true, "%": true, "%%": true,
 	"||": true,
 }
 

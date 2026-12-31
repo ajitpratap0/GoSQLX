@@ -519,9 +519,10 @@ func findLeadingWildcardLike(suggestions []Suggestion, expr ast.Expression, rule
 	return suggestions
 }
 
-// isLeadingWildcard checks if a literal value starts with %.
+// isLeadingWildcard checks if a literal value starts with %. The parameters %s
+// and %(name)s do not.
 func isLeadingWildcard(expr ast.Expression) bool {
-	if lit, ok := expr.(*ast.LiteralValue); ok {
+	if lit, ok := expr.(*ast.LiteralValue); ok && lit.Type != "placeholder" {
 		if s, ok := lit.Value.(string); ok {
 			return strings.HasPrefix(s, "%")
 		}

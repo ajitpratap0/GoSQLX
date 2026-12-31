@@ -40,6 +40,8 @@ type CLIParserOptions struct {
 	Format     string
 	Verbose    bool
 	Dialect    string
+	// HostSyntax is read besides Dialect (--params).
+	HostSyntax models.HostSyntax
 	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
 	MaxFileSize int64
 }
@@ -96,6 +98,7 @@ func (p *Parser) ParseContent(content []byte) (*ParserResult, error) {
 		return result, result.Error
 	}
 	defer releaseTkz()
+	tkz.SetHostSyntax(p.Opts.HostSyntax)
 
 	// Tokenize
 	tokens, err := tkz.Tokenize(content)

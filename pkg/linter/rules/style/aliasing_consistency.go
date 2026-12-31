@@ -66,6 +66,7 @@ const (
 type AliasingConsistencyRule struct {
 	linter.BaseRule
 	dialect keywords.SQLDialect
+	host    models.HostSyntax
 	as      AliasStyle
 }
 
@@ -371,6 +372,13 @@ func (r *AliasingConsistencyRule) WithDialect(d keywords.SQLDialect) linter.Rule
 	return &c
 }
 
+// WithHostSyntax implements linter.HostSyntaxAware, so Fix reads what Check does.
+func (r *AliasingConsistencyRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
+}
+
 // The AST identifies aliases but does not store their positions.
 func (r *AliasingConsistencyRule) implicitAliases(ctx *linter.Context, edits *fix.Edits) []linter.Violation {
 	if r.as != AliasExplicit || ctx.ParseErr != nil || ctx.Tokens == nil {
@@ -563,5 +571,5 @@ func tableAliasIndex(ts []models.TokenWithSpan, i int) int {
 
 // Fix inserts AS only for the selected implicit aliases.
 func (r *AliasingConsistencyRule) Fix(content string, violations []linter.Violation) (string, error) {
-	return fix.Apply(r, r.dialect, content, violations, r.implicitAliases)
+	return fix.Apply(r, r.dialect, r.host, content, violations, r.implicitAliases)
 }

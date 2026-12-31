@@ -204,6 +204,19 @@ func (a *Analyzer) displayTableFormat(analysis *AnalysisReport, focus analysisFo
 	return nil
 }
 
+// displayIssueHead writes the severity, title and description of an issue. An
+// issue without a title is headed by its description.
+func (a *Analyzer) displayIssueHead(issue AnalysisIssue) {
+	title, description := issue.Title, issue.Description
+	if title == "" {
+		title, description = description, ""
+	}
+	fmt.Fprintf(a.Out, "   • [%s] %s\n", strings.ToUpper(string(issue.Severity)), title)
+	if description != "" {
+		fmt.Fprintf(a.Out, "     %s\n", description)
+	}
+}
+
 // displaySecurity writes the security part of the table.
 func (a *Analyzer) displaySecurity(analysis *AnalysisReport) {
 	securityIssues := filterIssuesByCategory(analysis.Issues, IssueCategorySecurity)
@@ -212,10 +225,7 @@ func (a *Analyzer) displaySecurity(analysis *AnalysisReport) {
 	if len(securityIssues) > 0 {
 		fmt.Fprintf(a.Out, "   Issues found:\n")
 		for _, issue := range securityIssues {
-			fmt.Fprintf(a.Out, "   • [%s] %s\n", strings.ToUpper(string(issue.Severity)), issue.Title)
-			if issue.Description != "" {
-				fmt.Fprintf(a.Out, "     %s\n", issue.Description)
-			}
+			a.displayIssueHead(issue)
 			if issue.Suggestion != "" {
 				fmt.Fprintf(a.Out, "     → %s\n", issue.Suggestion)
 			}
@@ -234,10 +244,7 @@ func (a *Analyzer) displayPerformance(analysis *AnalysisReport) {
 	if len(performanceIssues) > 0 {
 		fmt.Fprintf(a.Out, "   Issues found:\n")
 		for _, issue := range performanceIssues {
-			fmt.Fprintf(a.Out, "   • [%s] %s\n", strings.ToUpper(string(issue.Severity)), issue.Title)
-			if issue.Description != "" {
-				fmt.Fprintf(a.Out, "     %s\n", issue.Description)
-			}
+			a.displayIssueHead(issue)
 			if issue.Impact != "" {
 				fmt.Fprintf(a.Out, "     Impact: %s\n", issue.Impact)
 			}

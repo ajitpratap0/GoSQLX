@@ -51,6 +51,9 @@ func (t *Template) build() {
 		s := t.src[p.start:p.end]
 		index := strconv.Itoa(i)
 		id := t.marker + strings.Repeat("0", width-len(index)) + index
+		if p.quoted && p.role != comment {
+			id = "-" + id
+		}
 		m := mask{span: span{start: b.Len()}}
 		switch p.role {
 		case comment:
@@ -120,7 +123,8 @@ func (t *Template) candidate(pos int) int {
 		if p.start > pos {
 			continue
 		}
-		if p.end < pos && strings.TrimSpace(t.src[p.end:pos]) != "" {
+		// The error can follow the parentheses around it: FROM ({{ x }}) AS a.
+		if p.end < pos && strings.Trim(t.src[p.end:pos], ") \t\r\n") != "" {
 			break
 		}
 		if p.expr {
@@ -154,24 +158,29 @@ func (t *Template) collapse(pos int) bool {
 	return false
 }
 
+// maxTries bounds the calls that Resolve makes, the last of which reports
+// the error.
+const maxTries = 64
+
 // Resolve tries the SQL consumer first with the default roles. A successful
 // call is always the last one, so consumers can keep its result. On failure
-// restore the initial mask and report its original diagnostic.
+// the last call is the one whose error is reported: that of the roles that
+// read the furthest, without a block hidden, since an error can be in it.
 func (t *Template) Resolve(try func(string) error) error {
 	first := try(t.sql)
 	if first == nil || len(t.parts) == 0 {
 		return first
 	}
-	original := *t
 	t.parts = append([]part(nil), t.parts...)
 	pos := t.position(first)
 	tries := 1
-	for pos >= 0 && tries < 64 {
+	var shown []part // the roles before the first hidden block
+	for pos >= 0 && tries < maxTries-1 {
 		if i := t.candidate(pos); i >= 0 {
 			old := t.parts[i].role
 			best, furthest := old, pos
 			for _, r := range []role{query, comment, name} {
-				if r == old || tries >= 64 {
+				if r == old || tries >= maxTries-1 {
 					continue
 				}
 				t.parts[i].role = r
@@ -191,7 +200,13 @@ func (t *Template) Resolve(try func(string) error) error {
 				continue
 			}
 		}
-		if tries >= 64 || !t.collapse(pos) {
+		if tries >= maxTries-1 {
+			break
+		}
+		if shown == nil {
+			shown = append([]part(nil), t.parts...)
+		}
+		if !t.collapse(pos) {
 			break
 		}
 		t.build()
@@ -202,6 +217,12 @@ func (t *Template) Resolve(try func(string) error) error {
 		}
 		pos = t.position(err)
 	}
-	*t = original
-	return first
+	if tries == 1 {
+		return first
+	}
+	if shown != nil {
+		t.parts = shown
+	}
+	t.build()
+	return try(t.sql)
 }

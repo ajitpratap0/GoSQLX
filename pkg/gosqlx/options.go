@@ -17,6 +17,7 @@ package gosqlx
 import (
 	"time"
 
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -75,8 +76,11 @@ type parseOptions struct {
 	comments bool
 
 	// host is the notation read besides the dialect (WithParameters).
-	host  models.HostSyntax
-	jinja bool
+	host models.HostSyntax
+
+	// jinja reads templates (WithJinja); template is the one being parsed.
+	jinja    bool
+	template *jinja.Template
 
 	// fold selects fingerprint.ModeFolded in Normalize and Fingerprint.
 	fold bool

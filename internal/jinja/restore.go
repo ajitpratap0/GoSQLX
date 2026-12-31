@@ -198,10 +198,14 @@ func (t *Template) Restore(out string) (string, error) {
 		before[i] = m.span
 	}
 	src, dst := neighbors(t.sql, before), neighbors(out, spans)
+	out, spans = t.dropInserted(out, before, spans)
 	var b strings.Builder
 	cursor := 0
 	for i, p := range t.parts {
 		a, z := spans[i].start, spans[i].end
+		if p.role == name && p.start > 0 && t.src[p.start-1] == '[' && (a == 0 || out[a-1] != '[') {
+			return "", fmt.Errorf("brackets around Jinja construct %d changed", i+1)
+		}
 		if p.role == comment {
 			if !strings.EqualFold(src[i][0], dst[i][0]) || !strings.EqualFold(src[i][1], dst[i][1]) {
 				return "", fmt.Errorf("SQL tokens around Jinja tag %d changed", i+1)
@@ -220,6 +224,72 @@ func (t *Template) Restore(out string) (string, error) {
 	}
 	b.WriteString(out[cursor:])
 	return b.String(), nil
+}
+
+// dropInserted removes the optional keywords that a formatter wrote next to a
+// construct. What the construct stands for is unknown: AS in "a AS {{ x }}" is
+// wrong when x is ", b", and INNER in "{{ x }} INNER JOIN" when x is "left".
+func (t *Template) dropInserted(out string, before, after []span) (string, []span) {
+	var b strings.Builder
+	moved := make([]span, len(after))
+	cursor, removed := 0, 0
+	cut := func(s span) {
+		if s.start < cursor || s.start == s.end {
+			return
+		}
+		end := s.end
+		for end < len(out) && space(out[end]) {
+			end++
+		}
+		b.WriteString(out[cursor:s.start])
+		removed += end - s.start
+		cursor = end
+	}
+	for i := range after {
+		if t.parts[i].role != text {
+			if s := optionalBefore(out, after, i); s.end > s.start && optionalBefore(t.sql, before, i) == (span{}) {
+				cut(s)
+			}
+		}
+		moved[i] = span{after[i].start - removed, after[i].end - removed}
+		if t.parts[i].role != text {
+			if s := optionalAfter(out, after, i); s.end > s.start && optionalAfter(t.sql, before, i) == (span{}) {
+				cut(s)
+			}
+		}
+	}
+	b.WriteString(out[cursor:])
+	return b.String(), moved
+}
+
+func optional(word string) bool {
+	return strings.EqualFold(word, "AS") || strings.EqualFold(word, "INNER")
+}
+
+// optionalBefore returns the optional keyword right before construct i.
+func optionalBefore(sql string, spans []span, i int) span {
+	end := spans[i].start
+	for end > 0 && space(sql[end-1]) {
+		end--
+	}
+	w := suffixWord(sql[:end])
+	if !optional(w) {
+		return span{}
+	}
+	return span{end - len(w), end}
+}
+
+// optionalAfter returns the optional keyword right after construct i.
+func optionalAfter(sql string, spans []span, i int) span {
+	start := spans[i].end
+	for start < len(sql) && space(sql[start]) {
+		start++
+	}
+	w := prefixWord(sql[start:])
+	if !optional(w) {
+		return span{}
+	}
+	return span{start, start + len(w)}
 }
 
 // glue removes whitespace around a tag inside an identifier. A formatter

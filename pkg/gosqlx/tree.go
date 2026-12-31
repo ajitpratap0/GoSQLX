@@ -310,6 +310,29 @@ func ParseTree(ctx context.Context, sql string, opts ...Option) (*Tree, error) {
 	return &Tree{ast: astNode, sql: sql}, nil
 }
 
+// parseJinja is parseWithConfig for a template: it parses the SQL with
+// stand-ins for the Jinja constructs, whose text goes back into the tokens.
+//
+//go:noinline
+func parseJinja(ctx context.Context, sql string, cfg parseOptions) (*ast.AST, error) {
+	t, err := jinja.Parse(sql)
+	if err != nil {
+		return nil, newWrap(ErrSyntax, err)
+	}
+	cfg.template = t
+	var tree *ast.AST
+	err = t.Resolve(func(masked string) error {
+		var parseErr error
+		tree, parseErr = parseWithConfig(ctx, masked, cfg)
+		if parseErr != nil && tree != nil {
+			ast.ReleaseAST(tree)
+			tree = nil
+		}
+		return parseErr
+	})
+	return tree, err
+}
+
 // parseWithConfig is the shared implementation used by ParseTree and
 // ParseReader. It resolves dialect, strict mode, and recovery, then drives
 // the tokenizer and parser with the supplied context.
@@ -321,27 +344,12 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
 	}
 	cfg.dialect = string(d)
-	if !cfg.jinja {
-		return parseSQL(ctx, sql, cfg, nil)
+	// The branch is out of line so that a plain parse keeps its stack depth
+	// (see TestStackReserve_CoversPortableCorpus).
+	if cfg.jinja && cfg.template == nil {
+		return parseJinja(ctx, sql, cfg)
 	}
-	t, err := jinja.Parse(sql)
-	if err != nil {
-		return nil, newWrap(ErrSyntax, err)
-	}
-	var tree *ast.AST
-	err = t.Resolve(func(masked string) error {
-		var parseErr error
-		tree, parseErr = parseSQL(ctx, masked, cfg, t)
-		if parseErr != nil && tree != nil {
-			ast.ReleaseAST(tree)
-			tree = nil
-		}
-		return parseErr
-	})
-	return tree, err
-}
 
-func parseSQL(ctx context.Context, sql string, cfg parseOptions, t *jinja.Template) (*ast.AST, error) {
 	// PutTokenizer restores the default dialect, so a dialect configured here
 	// never leaks to a later pool user.
 	tkz := tokenizer.GetTokenizer()
@@ -358,8 +366,8 @@ func parseSQL(ctx context.Context, sql string, cfg parseOptions, t *jinja.Templa
 		return nil, newWrap(ErrTokenize, tokErr)
 	}
 
-	if t != nil {
-		tkz.Comments = t.RestoreTokens(tokens, tkz.Comments)
+	if cfg.template != nil {
+		tkz.Comments = cfg.template.RestoreTokens(tokens, tkz.Comments)
 	}
 	p := parser.GetParser()
 	defer parser.PutParser(p)

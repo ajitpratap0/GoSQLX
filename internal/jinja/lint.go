@@ -17,19 +17,12 @@ func lint(l *linter.Linter, src, path string) (*Template, linter.FileResult) {
 	if err != nil {
 		return nil, linter.FileResult{Filename: path, ParseError: err}
 	}
-	var first, result linter.FileResult
-	initial := true
-	err = t.Resolve(func(s string) error {
+	var result linter.FileResult
+	// The result carries its syntax error.
+	_ = t.Resolve(func(s string) error {
 		result = l.LintString(s, path)
-		if initial {
-			first = result
-			initial = false
-		}
 		return result.SyntaxError()
 	})
-	if err != nil {
-		result = first
-	}
 	if len(t.parts) == 0 {
 		return t, result
 	}

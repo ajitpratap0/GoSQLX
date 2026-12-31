@@ -28,6 +28,9 @@ type part struct {
 	span
 	role role
 	expr bool // can be reinterpreted if the surrounding SQL fails to parse
+	// quoted is set inside a quoted name. The stand-in then needs its quotes:
+	// a formatter drops those of a plain name.
+	quoted bool
 }
 
 // Template keeps all source offsets in bytes. Only the stand-ins change during
@@ -50,6 +53,9 @@ type frame struct {
 	tag             string
 	index, branch   int
 	opaque, atStart bool
+	// hidden is set when an enclosing block is masked as a whole, so the
+	// text of this one is not read as SQL.
+	hidden bool
 }
 
 var (
@@ -80,6 +86,7 @@ func Parse(src string) (*Template, error) {
 			switch {
 			case quote != "":
 				p.role = text
+				p.quoted = quote == `"` || quote == "`"
 			case src[i+1] == '{' && !loopEdge.MatchString(body):
 				p.expr = true
 				p.start -= len(suffixWord(src[max(bom, t.lastEnd()):p.start]))
@@ -92,6 +99,7 @@ func Parse(src string) (*Template, error) {
 					p.role = name
 					scan.atStart = false
 				}
+				p.quoted = bracketed(src, p.span)
 			case src[i+1] == '%':
 				scan.tag(&p, body)
 			}
@@ -115,7 +123,7 @@ func Parse(src string) (*Template, error) {
 			}
 			continue
 		}
-		if n := len(scan.stack); n > 0 && (scan.stack[n-1].opaque || scan.stack[n-1].branch >= 0) {
+		if n := len(scan.stack); n > 0 && scan.stack[n-1].masked() {
 			// An opaque region can contain arbitrary text, even unbalanced SQL quotes.
 			i++
 			continue
@@ -144,6 +152,9 @@ func Parse(src string) (*Template, error) {
 	return t, nil
 }
 
+// masked reports whether the text at this point ends up inside a comment.
+func (f *frame) masked() bool { return f.hidden || f.opaque || f.branch >= 0 }
+
 // tag folds a region only after finding its matching end. Keeping the
 // ordinary if/for spans in closing order gives Resolve the innermost first.
 func (s *scanner) tag(p *part, body string) {
@@ -154,12 +165,13 @@ func (s *scanner) tag(p *part, body string) {
 			p.end += match[1]
 		}
 		return
-	case "macro", "call", "filter", "test", "materialization", "set", "if", "for":
+	case "macro", "call", "filter", "test", "data_test", "materialization", "set", "if", "for":
 		if tag == "set" && strings.Contains(body, "=") {
 			return
 		}
+		n := len(s.stack)
 		s.stack = append(s.stack, frame{
-			tag: tag, index: len(s.parts), branch: -1, atStart: s.atStart,
+			hidden: n > 0 && s.stack[n-1].masked(), tag: tag, index: len(s.parts), branch: -1, atStart: s.atStart,
 			opaque: tag != "for" && (tag != "if" || loopCondition.MatchString(body)),
 		})
 		return
@@ -257,6 +269,16 @@ func construct(s string, start int) (int, string) {
 func nameByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == '$' || b >= 128
 }
+
+// bracketed reports whether s is a whole SQL Server name ([{{ x }}]) and not
+// a subscript.
+func bracketed(src string, s span) bool {
+	if s.start == 0 || s.end >= len(src) || src[s.start-1] != '[' || src[s.end] != ']' {
+		return false
+	}
+	return s.start == 1 || !nameByte(src[s.start-2]) && src[s.start-2] != ']' && src[s.start-2] != ')'
+}
+
 func space(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f' || b == '\v'
 }
@@ -289,6 +311,12 @@ func skipComment(s string, i int) int {
 		return len(s)
 	}
 	if strings.HasPrefix(s[i:], "/*") {
+		// Only some dialects nest comments. When the nested reading finds no
+		// end, the first */ ends the comment.
+		first := len(s)
+		if n := strings.Index(s[i+2:], "*/"); n >= 0 {
+			first = i + 2 + n + 2
+		}
 		depth := 1
 		for j := i + 2; j < len(s)-1; j++ {
 			switch s[j : j+2] {
@@ -303,7 +331,7 @@ func skipComment(s string, i int) int {
 				j++
 			}
 		}
-		return len(s)
+		return first
 	}
 	return i
 }

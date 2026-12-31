@@ -115,3 +115,36 @@ func TestJinjaTreeMultilineComments(t *testing.T) {
 		t.Errorf("tables %v", tree.Tables())
 	}
 }
+
+// Formatting may change only the case and the spacing of the SQL around the
+// constructs: what a construct stands for is unknown.
+func TestJinjaKeepsSQL(t *testing.T) {
+	squash := func(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), "")) }
+	for _, sql := range []string{
+		"select id {{ extra() }} from t",
+		"select {{ 'distinct' if x }} id from t",
+		"select id {% if x %} {{ extra() }} {% endif %} from t",
+		"select * from a {{ side }} join b on a.i = b.i",
+		"select * from a {% for z in y %}{% if loop.first %}left{% endif %}{% endfor %} join b on a.i = b.i",
+		"select a as {{ b }}, sum(x) {{ c }} from t {{ d }}",
+		"select \"{{ q }}\", \"a{{ q }}b\", t.\"{{ c }}\" from t",
+		"select ({{ a }}), -({{ b }}), not ({{ c }}) from ({{ sql }}) q where ({{ x }}) and (a or {{ y }})",
+		"select {% if a %}distinct{% endif %} id {%- for m in ms %} , sum({{ m }}) as {{ m }}_total {%- endfor %} from {{ ref('o') }}",
+		"select {% for c in cs %} {{ c }} as {{ c }}_x{{ \",\" if not loop.last }} {% endfor %} from t",
+		"with a as (select 1 as id) {% if x %}, b as (select 2 as id) {% endif %} select * from a {% if x %} union all select * from b {% endif %}",
+		"insert into {{ this }} ({{ cols }}) values ({{ vals }})",
+	} {
+		for _, d := range []keywords.SQLDialect{"postgresql", "snowflake", "redshift", "sqlserver"} {
+			out, err := FormatWithDialect(sql, FormatOptions{UppercaseKeywords: true, Jinja: true}, d)
+			if err != nil {
+				t.Errorf("%s: %q: %v", d, sql, err)
+			} else if squash(out) != squash(sql) {
+				t.Errorf("%s: %q became %q", d, sql, out)
+			}
+		}
+	}
+	const brackets = "SELECT [{{ x }}], [a_{{ x }}] FROM t"
+	if out, err := FormatWithDialect(brackets, FormatOptions{Jinja: true}, "sqlserver"); err != nil || squash(out) != squash(brackets) {
+		t.Errorf("%q, %v", out, err)
+	}
+}

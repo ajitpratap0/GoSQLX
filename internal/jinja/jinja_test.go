@@ -141,17 +141,44 @@ func TestResolveBlocksAndFailure(t *testing.T) {
 	}
 	m = parse(t, "select "+strings.Repeat("{{ value }}, ", 80))
 	first := at(8)
-	original := m.Mask()
-	tries := 0
-	err = m.Resolve(func(string) error {
+	tries, last := 0, ""
+	err = m.Resolve(func(s string) error {
 		tries++
+		last = s
 		if tries == 1 {
 			return first
 		}
 		return at(m.masks[tries/2].start + 1)
 	})
-	if err != first || tries != 64 || m.Mask() != original {
+	if err == nil || tries != maxTries || m.Mask() != last {
 		t.Errorf("failure: %d tries, %v", tries, err)
+	}
+	// Nothing to reinterpret: the first error stands.
+	m, tries = parse(t, "select a {# c #} x y"), 0
+	if err = m.Resolve(func(string) error { tries++; return first }); err != first || tries != 1 {
+		t.Errorf("no candidate: %d tries, %v", tries, err)
+	}
+	// Hiding a block must not hide an error inside it.
+	m = parse(t, "select a {% if x %} BAD {% endif %} WORSE")
+	err = m.Resolve(func(s string) error {
+		if i := strings.Index(s, "BAD"); i >= 0 {
+			return at(i + 1)
+		}
+		return at(strings.Index(s, "WORSE") + 1)
+	})
+	if want := strings.Index(m.src, "BAD"); m.position(err) != want {
+		t.Errorf("error at %d, want %d", m.position(err), want)
+	}
+}
+
+func TestHiddenBlocksAreNotSQL(t *testing.T) {
+	src := "{% macro m() %}{% if x %} it's {{ a }} {% else %} it's {% endif %}{% endmacro %}\nselect 1"
+	if m := parse(t, src); len(m.parts) != 1 || !strings.HasSuffix(m.sql, "*/\nselect 1") {
+		t.Errorf("%q: %d parts", m.sql, len(m.parts))
+	}
+	src = "/* a /* b */ select {{ x }}" // no nested end: one comment, one expression
+	if m := parse(t, src); len(m.parts) != 1 {
+		t.Errorf("%q: %d parts", m.sql, len(m.parts))
 	}
 }
 

@@ -984,6 +984,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.ContinueIdentity = false
 	stmt.CascadeType = ""
 	stmt.Storage = ""
+	stmt.MaterializedView = false
 	for _, r := range stmt.Partitions {
 		if r.Start != nil {
 			releaseExpression(r.Start, releaseAll)
@@ -1034,6 +1035,7 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Filter = ""
 	releaseExpression(stmt.Source, releaseAll)
 	stmt.Source = nil
+	stmt.Details = nil
 	describeStmtPool.Put(stmt)
 }
 

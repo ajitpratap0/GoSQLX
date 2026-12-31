@@ -1146,6 +1146,9 @@ func (p *Parser) warehouseStatement() (ast.Statement, error) {
 			return p.parseBigQueryModel(true)
 		}
 	case dialect.Snowflake:
+		if p.isUnquotedWord("RM") {
+			return p.parseAdministrativeUtility("RM", p.currentPos, p.currentPos+1)
+		}
 		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
 			return p.snowflakeProcedure()
 		}

@@ -3246,6 +3246,9 @@ func (d *DescribeStatement) SQL() string {
 	if d.Source != nil {
 		return d.Prefix() + " " + exprSQL(d.Source)
 	}
+	if d.Details != nil {
+		return d.Prefix() + " " + d.Details.RenderSQL(DDLStyle{})
+	}
 	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
 	if d.Filter != "" {
 		out += " " + d.Filter

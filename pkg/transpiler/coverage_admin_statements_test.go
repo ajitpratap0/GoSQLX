@@ -51,3 +51,12 @@ func TestPostgreSQLAdministrativeRefusal(t *testing.T) {
 	assertAdministrativeRefusal(t, dPostgres, "ALTER PUBLICATION p ADD TABLE t", "ALTER PUBLICATION", dRedshift, dSnowflake, dGeneric)
 	assertAdministrativeRefusal(t, dPostgres, "DECLARE c CURSOR WITH HOLD FOR SELECT 1", "DECLARE", dRedshift, dSQLite)
 }
+
+func TestSnowflakeAdministrativeRefusal(t *testing.T) {
+	assertAdministrativeRefusal(t, dSnowflake, "ALTER TAG t RENAME TO u", "ALTER TAG", dPostgres, dRedshift, dGeneric)
+	assertAdministrativeRefusal(t, dSnowflake, "RM @s", "RM", dPostgres, dGeneric)
+	assertAdministrativeRefusal(t, dSnowflake, "DESCRIBE FUNCTION f(INT)", "DESCRIBE FUNCTION", dPostgres, dBigQuery, dGeneric)
+	assertAdministrativeRefusal(t, dSnowflake, "DESCRIBE TABLE t TYPE = STAGE", "DESCRIBE TABLE", dClickHouse, dGeneric)
+	assertAdministrativeRefusal(t, dSnowflake, "DESC TRANSACTION 1", "DESC TRANSACTION", dSQLServer, dGeneric)
+	assertAdministrativeRefusal(t, dSnowflake, "TRUNCATE MATERIALIZED VIEW v", "TRUNCATE MATERIALIZED VIEW", dPostgres, dGeneric)
+}

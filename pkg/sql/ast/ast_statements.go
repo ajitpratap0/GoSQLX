@@ -1114,13 +1114,20 @@ type TruncateStatement struct {
 	tableDots   []NameDots
 	// IfExists is the IF EXISTS of TRUNCATE TABLE IF EXISTS (ClickHouse).
 	IfExists bool
+	// MaterializedView records Snowflake TRUNCATE MATERIALIZED VIEW.
+	MaterializedView bool
 	// Only marks, by index into Tables, the names written with the
 	// PostgreSQL ONLY modifier (TRUNCATE ONLY t); nil when none is.
 	Only []bool
 }
 
-func (t *TruncateStatement) statementNode()      {}
-func (t TruncateStatement) TokenLiteral() string { return "TRUNCATE TABLE" }
+func (t *TruncateStatement) statementNode() {}
+func (t TruncateStatement) TokenLiteral() string {
+	if t.MaterializedView {
+		return "TRUNCATE MATERIALIZED VIEW"
+	}
+	return "TRUNCATE TABLE"
+}
 func (t TruncateStatement) Children() []Node {
 	var out []Node
 	for _, r := range t.Partitions {
@@ -1173,14 +1180,21 @@ type DescribeStatement struct {
 	Source    Expression
 	TableName string
 
-	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
-	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
-	Filter     string // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
+	Keyword    string                 // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
+	ObjectKind string                 // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
+	Filter     string                 // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
+	Details    *DescribeObjectDetails // Snowflake routine signature or table description type
 }
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d.Source) }
+func (d DescribeStatement) Children() []Node {
+	nodes := appendExprChild(nil, d.Source)
+	if d.Details != nil {
+		nodes = append(nodes, &d.Details.Name)
+	}
+	return nodes
+}
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",

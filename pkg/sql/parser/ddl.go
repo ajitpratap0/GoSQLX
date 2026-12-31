@@ -58,7 +58,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
-	if stmt, err := p.parseAdministrativeDDL("CREATE", 0); stmt != nil || err != nil {
+	if stmt, err := p.parseAdministrativeDDL("CREATE"); stmt != nil || err != nil {
 		return stmt, err
 	}
 	if kind := p.createVerbatimKind(); kind != "" {
@@ -792,7 +792,7 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
 	}
-	if stmt, err := p.parseAdministrativeDDL("DROP", 0); stmt != nil || err != nil {
+	if stmt, err := p.parseAdministrativeDDL("DROP"); stmt != nil || err != nil {
 		return stmt, err
 	}
 	if kind := p.dropVerbatimKind(); kind != "" {
@@ -925,6 +925,9 @@ func (p *Parser) nextIsTruncateName() bool {
 // parseTruncateStatement parses TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
+	if p.IsSnowflake() && p.isType(models.TokenTypeMaterialized) && p.peekTypeAt(1) == models.TokenTypeView {
+		return p.parseSnowflakeTruncateMaterializedView()
+	}
 	stmt := &ast.TruncateStatement{}
 
 	// Optional TABLE keyword

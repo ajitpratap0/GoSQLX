@@ -168,3 +168,60 @@ func TestPostgreSQLAdministrativeStatements(t *testing.T) {
 	}
 	assertAdministrativeUtility(t, keywords.DialectRedshift, "DECLARE c CURSOR FOR SELECT 1", "DECLARE", false)
 }
+
+func TestSnowflakeAdministrativeStatements(t *testing.T) {
+	for _, tc := range []struct {
+		sql, kind string
+		unchecked bool
+	}{
+		{"ALTER TAG t SET PROPAGATE = ON_DEPENDENCY", "ALTER TAG", false},
+		{"ALTER STORAGE INTEGRATION i SET ENABLED = TRUE", "ALTER STORAGE INTEGRATION", false},
+		{"ALTER ALERT a SUSPEND", "ALTER ALERT", false},
+		{"ALTER ICEBERG TABLE t REFRESH 'metadata.json'", "ALTER ICEBERG TABLE", false},
+		{"CREATE REPLICATION GROUP g AS REPLICA OF o.a.primary_group", "CREATE REPLICATION GROUP", false},
+		{"CREATE OR REPLACE SESSION POLICY p SESSION_UI_IDLE_TIMEOUT_MINS = 45", "CREATE SESSION POLICY", false},
+		{"RM @s/incoming PATTERN = '.*[.]csv'", "RM", false},
+		{"ALTER ROW ACCESS POLICY p nonsense", "ALTER ROW ACCESS POLICY", true},
+		{"CREATE CONNECTION c nonsense", "CREATE CONNECTION", true},
+		{"RM @s nonsense", "RM", true},
+	} {
+		assertAdministrativeUtility(t, keywords.DialectSnowflake, tc.sql, tc.kind, tc.unchecked)
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, tc.sql)
+	}
+}
+
+func TestSnowflakeAdministrativeTree(t *testing.T) {
+	const d = keywords.DialectSnowflake
+	const routine = `DESC FUNCTION "Routine"(NUMBER(12, 2), VARCHAR)`
+	s := utilParseOne(t, d, routine).(*ast.DescribeStatement)
+	if s.ObjectKind != "FUNCTION" || s.Details == nil || s.Details.Name.Name != "Routine" ||
+		len(s.Details.ParameterTypes) != 2 || len(s.Children()) != 1 || s.SQL() != `DESC FUNCTION "Routine"(NUMBER(12,2), VARCHAR)` {
+		t.Errorf("%q parsed as %+v, rendering %q", routine, s, s.SQL())
+	}
+	ast.ReleaseStatements([]ast.Statement{s})
+	if s.Details != nil {
+		t.Fatal("release kept DESCRIBE details")
+	}
+	table := utilParseOne(t, d, "DESCRIBE TABLE t TYPE = STAGE").(*ast.DescribeStatement)
+	if table.Details == nil || table.Details.TableType != "STAGE" {
+		t.Errorf("missing DESCRIBE TABLE type: %+v", table)
+	}
+	ast.ReleaseStatements([]ast.Statement{table})
+	txn := utilParseOne(t, d, "DESCRIBE TRANSACTION 1").(*ast.DescribeStatement)
+	if txn.ObjectKind != "TRANSACTION" || txn.Source == nil || len(txn.Children()) != 1 {
+		t.Errorf("missing DESCRIBE TRANSACTION ID: %+v", txn)
+	}
+	ast.ReleaseStatements([]ast.Statement{txn})
+	const trunc = "TRUNCATE MATERIALIZED VIEW IF EXISTS s.v"
+	mv := utilParseOne(t, d, trunc).(*ast.TruncateStatement)
+	if !mv.MaterializedView || !mv.IfExists || len(mv.Tables) != 1 || mv.SQL() != trunc {
+		t.Errorf("%q parsed as %+v, rendering %q", trunc, mv, mv.SQL())
+	}
+	ast.ReleaseStatements([]ast.Statement{mv})
+	if mv.MaterializedView {
+		t.Fatal("release kept TRUNCATE MATERIALIZED VIEW flag")
+	}
+	for _, sql := range []string{routine, "DESCRIBE TABLE t TYPE = STAGE", "DESCRIBE TRANSACTION 1", trunc} {
+		assertAdministrativeRejection(t, keywords.DialectPostgreSQL, sql)
+	}
+}

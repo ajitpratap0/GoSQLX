@@ -81,6 +81,10 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 	sb := f.sb
 
 	sb.WriteString(f.kw(s.Prefix()))
+	if s.Details != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(s.Details.RenderSQL(f.ddlStyle()))
+	}
 	if s.Source != nil {
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(s.Source))

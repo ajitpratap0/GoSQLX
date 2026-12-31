@@ -299,7 +299,7 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
 	vendorForms := (from == dBigQuery || from == dClickHouse) && from != to && (!prefilter || vendorSyntaxNeeded(sql, from, to))
-	adminSource := from == dRedshift && from != to
+	adminSource := (from == dRedshift || from == dSnowflake) && from != to
 	var checkedAdminWords, adminWords bool
 	for i, stmt := range tree.Statements {
 		_, describe := stmt.(*ast.DescribeStatement)

@@ -78,6 +78,8 @@ func administrativeVendorSyntaxNeeded(sql string, from keywords.SQLDialect) bool
 	switch from {
 	case dRedshift:
 		return containsFold(sql, "refresh") || containsFold(sql, "datashare")
+	case dSnowflake:
+		return containsFold(sql, "desc") || containsFold(sql, "truncate")
 	}
 	return false
 }

@@ -205,12 +205,20 @@ func administrativeVendorCandidate(stmt ast.Statement, from keywords.SQLDialect)
 		case *ast.DatashareStatement:
 			return s.IfExists || s.Verb == "DESC"
 		}
+	case dSnowflake:
+		switch s := stmt.(type) {
+		case *ast.DescribeStatement:
+			return s.Details != nil || s.ObjectKind == "TRANSACTION"
+		case *ast.TruncateStatement:
+			return s.MaterializedView
+		}
 	}
 	return false
 }
 
 func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) string {
-	if from == dRedshift {
+	switch from {
+	case dRedshift:
 		switch s := node.(type) {
 		case *ast.RefreshMaterializedViewStatement:
 			if mode := s.DependencyMode.String(); mode != "" {
@@ -222,6 +230,17 @@ func administrativeVendorConstruct(node ast.Node, from keywords.SQLDialect) stri
 			}
 			if s.Verb == "DESC" {
 				return "DESC DATASHARE"
+			}
+		}
+	case dSnowflake:
+		switch s := node.(type) {
+		case *ast.DescribeStatement:
+			if s.Details != nil || s.ObjectKind == "TRANSACTION" {
+				return s.Prefix()
+			}
+		case *ast.TruncateStatement:
+			if s.MaterializedView {
+				return s.TokenLiteral()
 			}
 		}
 	}

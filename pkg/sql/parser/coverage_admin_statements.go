@@ -24,8 +24,12 @@ import (
 // parseAdministrativeDDL runs only on CREATE, ALTER and DROP. An object
 // phrase can be specific to one engine even when the first word is shared
 // (for example ALTER EVENT SESSION and MySQL's ALTER EVENT).
-func (p *Parser) parseAdministrativeDDL(verb string, offset int) (ast.Statement, error) {
-	kind, allowed := p.administrativeDDLKind(verb, p.wordAt(offset), offset)
+func (p *Parser) parseAdministrativeDDL(verb string) (ast.Statement, error) {
+	offset, word := 0, p.wordAt(0)
+	if verb == "CREATE" && word == "OR" && p.dialectTyped == dialect.Snowflake && p.wordAt(1) == "REPLACE" {
+		offset, word = 2, p.wordAt(2)
+	}
+	kind, allowed := p.administrativeDDLKind(verb, word, offset)
 	if kind == "" {
 		return nil, nil
 	}
@@ -49,6 +53,9 @@ func (p *Parser) administrativeDDLKind(verb, word string, i int) (string, bool) 
 	}
 	if kind := p.postgresAdministrativeKind(verb, word, i); kind != "" {
 		return kind, p.dialectTyped == dialect.PostgreSQL
+	}
+	if kind := p.snowflakeAdministrativeKind(verb, word, i); kind != "" {
+		return kind, p.dialectTyped == dialect.Snowflake
 	}
 	return "", false
 }

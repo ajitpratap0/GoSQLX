@@ -1263,7 +1263,8 @@ func TruncateSQL(t *TruncateStatement, st DDLStyle) string {
 }
 
 func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
-	st.writeKw(buf, "TRUNCATE TABLE ")
+	st.writeKw(buf, t.TokenLiteral())
+	buf.WriteByte(' ')
 	if t.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}

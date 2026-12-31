@@ -276,6 +276,10 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 			return f.kw("CALL") + " " + f.exprSQL(v.ModelMethod)
 		}
 		return v.SQL()
+	case *ast.SnowflakeShowTablesStatement:
+		return renderStyled(v, opts)
+	case *ast.CreateSemanticViewStatement:
+		return renderStyled(v, opts)
 	case *ast.FlowStatement:
 		return renderStyled(v, opts)
 	case *ast.CommentStatement:

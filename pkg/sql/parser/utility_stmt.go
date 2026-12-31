@@ -1760,6 +1760,9 @@ func (p *Parser) parseShowOrUtility() (ast.Statement, error) {
 	if p.showTailMissing() {
 		return nil, p.expectedError("object after SHOW")
 	}
+	if p.IsSnowflake() && p.coverageShowTablesAhead() {
+		return p.parseCoverageShowTables()
+	}
 	stmt, err := p.parseShowStatement()
 	if err == nil && p.isType(models.TokenTypeLongArrow) {
 		if !p.IsSnowflake() {

@@ -6,6 +6,7 @@ package transpiler_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,8 @@ func TestSnowflakeCoverageRefusals(t *testing.T) {
 		{`SELECT * FROM @"stage"`, "Snowflake stage reference"},
 		{"SELECT * FROM '@stage/path' (FILE_FORMAT => 'f')", "Snowflake stage reference"},
 		{"SELECT * FROM @ns.%t/path", "Snowflake stage reference"},
+		{"SHOW TABLES LIKE 'a%' IN SCHEMA s ->> SELECT * FROM $1", "Snowflake SHOW TABLES clauses"},
+		{"CREATE SEMANTIC VIEW v TABLES (t PRIMARY KEY (a)) METRICS (t.c AS COUNT(*))", "CREATE SEMANTIC VIEW"},
 	} {
 		t.Run(tc.clause, func(t *testing.T) {
 			for _, target := range keywords.AllDialects() {
@@ -42,10 +45,20 @@ func TestSnowflakeCoverageRefusals(t *testing.T) {
 					target == keywords.DialectSQLServer && tc.clause == "inline FOREIGN KEY REFERENCES" {
 					continue
 				}
-				_, err := transpiler.Transpile(tc.sql, keywords.DialectSnowflake, target)
-				var unsupported *transpiler.UnsupportedConstructError
-				if !errors.As(err, &unsupported) || unsupported.Construct != tc.clause {
-					t.Errorf("%s: got %v, want unsupported %s", target, err, tc.clause)
+				out, err := transpiler.Transpile(tc.sql, keywords.DialectSnowflake, target)
+				match := func(e *transpiler.UnsupportedConstructError) bool {
+					return e.Construct == tc.clause && e.Target == target && !e.Output
+				}
+				var group *transpiler.UnsupportedConstructsError
+				var one *transpiler.UnsupportedConstructError
+				found := false
+				if errors.As(err, &group) {
+					found = slices.ContainsFunc(group.Errors, match)
+				} else if errors.As(err, &one) {
+					found = match(one)
+				}
+				if !found || out != "" {
+					t.Errorf("%s: got %q, %v, want unsupported %s", target, out, err, tc.clause)
 				}
 			}
 		})

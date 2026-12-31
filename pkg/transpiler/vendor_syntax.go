@@ -104,7 +104,7 @@ var vendorBytes = func() (t [256]uint8) {
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
-	mark("acefint", vendorFirstSnowflake)
+	mark("acefinst", vendorFirstSnowflake)
 	t['!'], t['{'], t['@'] = vendorSnowflakePunct, vendorSnowflakePunct, vendorSnowflakePunct
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
@@ -121,7 +121,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 2:
 			return strings.EqualFold(word, "if")
 		case 4:
-			return strings.EqualFold(word, "copy")
+			return strings.EqualFold(word, "copy") || strings.EqualFold(word, "show")
 		case 5:
 			return strings.EqualFold(word, "table")
 		case 6:
@@ -129,7 +129,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 7:
 			return strings.EqualFold(word, "changes") || strings.EqualFold(word, "foreign")
 		case 8:
-			return strings.EqualFold(word, "identity")
+			return strings.EqualFold(word, "identity") || strings.EqualFold(word, "semantic")
 		case 9:
 			return strings.EqualFold(word, "nth_value")
 		case 10:

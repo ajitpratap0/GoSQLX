@@ -121,6 +121,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsOracle() && !orAlter && modText == "" && p.takeWords("JSON", "RELATIONAL", "DUALITY", "VIEW") {
 		return p.parseCreateView(orReplace, false, true)
 	}
+	if p.IsSnowflake() && !orAlter && modText == "" && p.acceptWords("SEMANTIC", "VIEW") {
+		return p.parseSnowflakeCreateSemanticView(orReplace)
+	}
 	// Determine object type
 	switch {
 	case p.isType(models.TokenTypeMaterialized):

@@ -757,6 +757,10 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 			releaseExpression(s.ModelMethod, mode)
 		}
 		*s = CallStatement{}
+	case *SnowflakeShowTablesStatement:
+		s.release(mode)
+	case *CreateSemanticViewStatement:
+		s.release(mode)
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)

@@ -31,7 +31,7 @@ import (
 // TestVendorSyntaxPrefilter checks that vendorSyntaxNeeded never skips a
 // statement in which checkVendorSyntax would have found something.
 func TestVendorSyntaxPrefilter(t *testing.T) {
-	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dSnowflake} {
 		data, err := os.ReadFile("../formatter/testdata/vendor_guides/" + string(from) + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -136,7 +136,7 @@ func TestVendorWordFirstLetters(t *testing.T) {
 	words := 0
 	for _, part := range strings.Split(body, "EqualFold(word, \"")[1:] {
 		word, _, _ := strings.Cut(part, "\"")
-		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dSnowflake} {
 			if !vendorWord(word, from) {
 				continue
 			}

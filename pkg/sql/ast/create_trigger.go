@@ -10,12 +10,12 @@ import "strings"
 // it was when the statement was kept as a verbatim UtilityStatement.
 //
 // The trigger body is held as statements where the parser already parses
-// them, and as a verbatim UtilityStatement leaf where it does not:
+// them, and as a verbatim UtilityStatement where it does not:
 //
 //   - PostgreSQL: EXECUTE FUNCTION | PROCEDURE f(args), in Exec; Body is
 //     empty.
 //   - MySQL / MariaDB: one statement; a BEGIN ... END compound statement is
-//     a verbatim leaf.
+//     kept verbatim with an optional analysis tree in UtilityStatement.Body.
 //   - SQLite: BEGIN stmt; ... END, with BodyBlock set and each statement
 //     in Body.
 //   - SQL Server: the statements after AS, typed as in a T-SQL batch
@@ -283,6 +283,9 @@ func (c *CreateTriggerStatement) writeBody(sb *strings.Builder, r DDLStyle) {
 	case c.TableFirst:
 		sb.WriteByte(' ')
 		sb.WriteString(r.kw("AS"))
+		if tsqlBodyRunsPastBlock(c.Body, &c.BodyUnterminated) {
+			sb.WriteByte(';')
+		}
 		for i, s := range c.Body {
 			sb.WriteString(sep)
 			text := strings.TrimRight(strings.TrimSpace(r.stmtText(s)), "; \t\r\n")

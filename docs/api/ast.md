@@ -612,6 +612,48 @@ if block, ok := tree2.Statements[0].(*ast.BlockStatement); ok {
 }
 ```
 
+## Routine bodies of other dialects
+
+Since v1.21.0 the parser reads the bodies of PL/SQL, PL/pgSQL, MySQL and MariaDB routines, events and blocks. The statement stays a `*ast.UtilityStatement`: its `Text` is what `SQL()` and the formatter write back, and `Body` is the parsed form for analysis, so changing `Body` does not change the output. A `CREATE TRIGGER` has its statements in `CreateTriggerStatement.Body`. SQL Server routines have their own type, `*ast.CreateRoutineStatement`.
+
+```go
+type RoutineBody struct {
+    Language       string         // "PL/SQL", "plpgsql", "sql"; "SQL" for MySQL and MariaDB
+    Names          []string       // parameters and variables visible in the whole body
+    Declarations   *ProcedurePart // Oracle package body: declarations before the routines
+    Statements     []Statement
+    Initialization *ProcedurePart // Oracle package body: the BEGIN section
+}
+
+type ProcedureStatement struct { // BEGIN, IF, CASE, LOOP, ASSIGN, OPEN, FETCH, ...
+    StmtSpan
+    Kind, Label, Text string
+    Names             []string      // names declared here
+    Exprs             []Expression  // operands
+    Query             Statement     // the query of a cursor, FORALL or a labelled statement
+    Parts             []ProcedurePart
+}
+
+type ProcedurePart struct { // a branch or section: THEN, ELSE, DECLARE, EXCEPTION, ...
+    Word       string
+    Condition  Expression
+    Statements []Statement
+    Pos        models.Location
+}
+```
+
+SQL statements in a body have their usual types. One that cannot be parsed is a `*ast.UtilityStatement` without a `Body`, and `UncheckedStatements` lists it. `Body` is nil when the routine cannot be read as a whole, for example a function in another language, and then the routine itself is listed.
+
+```go
+tree, err := gosqlx.ParseWithDialect(
+    "CREATE PROCEDURE p(IN x INT) BEGIN IF x > 0 THEN DELETE FROM t WHERE id = x; END IF; END",
+    keywords.DialectMySQL)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(gosqlx.ExtractTables(tree)) // [t]
+```
+
 ## Typed raw statements
 
 Since v1.19.0, statements that earlier releases kept as a verbatim `*ast.UtilityStatement` parse to typed nodes. The verbatim scan still decides where each statement starts and ends and whether it is accepted; the typed node is built from the same tokens, and a statement outside the typed grammar stays a `UtilityStatement`. `ast.StatementKind` returns the same kind for both forms, and AST JSON names the new type (`"type": "CopyIntoStatement"`).

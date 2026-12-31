@@ -63,29 +63,19 @@ func (p *Parser) utilityWordMax(i, limit int) string {
 		models.TokenTypeNumber, models.TokenTypePlaceholder:
 		return ""
 	}
-	lower := false
-	for j := 0; j < len(v); j++ {
-		c := v[j]
-		if c != '_' && (c|0x20 < 'a' || c|0x20 > 'z') {
-			return ""
-		}
-		lower = lower || c >= 'a'
+	class := wordClass(v)
+	if class >= wordDigit {
+		return ""
 	}
-	if !lower {
+	if class == wordUpper {
 		return v // already upper case, as strings.ToUpper would return it
 	}
 	if !p.IsSQLServer() {
-		return upperASCIIWord(v, nil)
-	}
-	// The memo lives in tsqlNestState, allocated here on the first
-	// lower-case word of a SQL Server parse even when it has no blocks; it
-	// stays on the pooled parser like the rest of that state.
-	if p.tsqlNest == nil {
-		p.tsqlNest = &tsqlNestState{}
+		return upperASCIIWord(v, &p.nestState().strs)
 	}
 	// A token view shortens p.tokens to a prefix of tokenBuf, which then
 	// holds the whole parse.
-	return p.tsqlNest.upperWord(i, max(len(p.tokens), len(p.tokenBuf)), v)
+	return p.nestState().upperWord(i, max(len(p.tokens), len(p.tokenBuf)), v)
 }
 
 // maxUpperWordLen bounds the words upperASCIIWord upper-cases on the stack:
@@ -100,7 +90,7 @@ const maxUpperWordLen = maxReplicationWordLen
 func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
 	if i >= len(n.words) {
 		if i >= maxTSQLWords {
-			return upperASCIIWord(v, nil)
+			return upperASCIIWord(v, &n.strs)
 		}
 		n.growWords(i+1, tokens)
 	}
@@ -114,17 +104,14 @@ func (n *tsqlNestState) upperWord(i, tokens int, v string) string {
 	return w
 }
 
-// upperOf reports whether upper is the ASCII upper-case form of v.
+// upperOf reports whether upper is the ASCII upper-case form of v, which holds
+// only letters and '_' (clearing 0x20 upper-cases a letter and keeps '_').
 func upperOf(upper, v string) bool {
 	if len(upper) != len(v) || upper == "" {
 		return false
 	}
 	for j := 0; j < len(v); j++ {
-		c := v[j]
-		if 'a' <= c && c <= 'z' {
-			c -= 'a' - 'A'
-		}
-		if upper[j] != c {
+		if upper[j] != v[j]&^0x20 {
 			return false
 		}
 	}
@@ -134,7 +121,7 @@ func upperOf(upper, v string) bool {
 // upperASCIIWord is strings.ToUpper for a word of ASCII letters and '_'. The
 // word is upper-cased into a stack buffer and looked up in
 // utilityWordIntern, which does not allocate; only words that are not
-// keywords allocate their upper-case copy, in arena unless it is nil.
+// keywords allocate their upper-case copy, in arena.
 func upperASCIIWord(v string, arena *textArena) string {
 	var buf [maxUpperWordLen]byte
 	if len(v) > len(buf) {
@@ -151,10 +138,7 @@ func upperASCIIWord(v string, arena *textArena) string {
 	if w, ok := utilityWordIntern()[string(b)]; ok {
 		return w
 	}
-	if arena != nil {
-		return arena.copy(b)
-	}
-	return string(b)
+	return arena.copy(b)
 }
 
 // utilityWordIntern returns a map from the upper-case keywords utilityWord
@@ -1090,6 +1074,12 @@ func (p *Parser) mariaDBBodyBadToken(start, end int, oracle bool) int {
 			return start
 		}
 	}
+	return p.mariaDBBodyStatementsBadToken(start, end, oracle)
+}
+
+// Check the statements without applying the anonymous-block entry rules.
+// A stored program can begin with BEGIN in both SQL modes.
+func (p *Parser) mariaDBBodyStatementsBadToken(start, end int, oracle bool) int {
 	var caseStack []bool // true: a CASE statement, false: a CASE expression
 	atStart, needStmt, inDeclare := true, false, false
 	for i := start; i < end; i++ {
@@ -1312,22 +1302,31 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 	depth := 0
 	start := p.currentPos
 	policy := p.implicitEndPolicy(start)
-	if policy == implicitLineBody {
-		end, fallback, ok, err := p.lineBodyEnd(start)
-		if ok || err != nil {
-			return end, false, err
-		}
-		policy = fallback
-	}
 	blk := p.newBlockScan()
+	firstInner := 0 // first ';' in a single MySQL compound body
+	i := start
+	if policy == implicitLineBody {
+		b := p.lineBodyStart(start)
+		if b.kind == bodyMySQLCompound {
+			// As inside BEGIN, only the body's first word starts a block.
+			// Keep the outer statement's start for its text and span.
+			i, policy = b.at, implicitNone
+			blk.mysqlCompound = true
+		} else {
+			end, fallback, ok, err := p.lineBodyEnd(b)
+			if ok || err != nil {
+				return end, false, err
+			}
+			policy = fallback
+		}
+	}
 	cases := 0       // open CASE expressions outside any block
 	grantee := false // a GRANT / REVOKE / DENY statement reached TO / FROM
 	// openBody: a T-SQL procedure or trigger body without BEGIN ... END, which
 	// the ';' between its statements do not end.
 	openBody := blocks && policy == implicitNone && p.tsqlOpenRoutineBody(start)
-	i := start
 	for ; i < len(p.tokens); i++ {
-		if i > start {
+		if i > start && p.mayBeBatchLine(i) {
 			if _, ok := p.batchSeparatorEnd(i); ok {
 				if err := p.unclosedBlockError(i, policy, blocks, &blk); err != nil {
 					return 0, false, err
@@ -1389,6 +1388,9 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 				return 0, false, p.expectedError("end of statement")
 			}
 		case models.TokenTypeSemicolon:
+			if depth == 0 && blk.mysqlCompound && firstInner == 0 {
+				firstInner = i
+			}
 			if depth == 0 && blk.depth == 0 {
 				if !openBody {
 					return i, false, nil
@@ -1410,6 +1412,13 @@ func (p *Parser) scanStatementEnd(blocks bool) (end int, open bool, err error) {
 			return i, blk.depth > 0, nil
 		}
 		if blocks {
+			// A later routine's END IF cannot close this routine.
+			if firstInner > 0 && blk.stmtStart && p.utilityWord(i) == "CREATE" {
+				switch p.utilityWord(p.createObjectAt(i)) {
+				case "PROCEDURE", "FUNCTION", "TRIGGER", "EVENT":
+					return firstInner, false, nil
+				}
+			}
 			i = blk.token(p, i)
 		}
 	}
@@ -1434,13 +1443,20 @@ func (p *Parser) unclosedBlockError(i int, policy implicitPolicy, blocks bool, b
 }
 
 // consumeUtilityText consumes the rest of the statement and returns its text.
-func (p *Parser) consumeUtilityText() (string, error) {
+// With index set, it also records the text of each token for the statements of
+// a routine body (see routineParser.useRendering).
+func (p *Parser) consumeUtilityText(index bool) (string, error) {
 	start := p.currentPos
 	end, err := p.utilityStatementEnd()
 	if err != nil {
 		return "", err
 	}
-	text := p.renderTokenRange(start, end)
+	var text string
+	if index {
+		text = p.nestState().render(p, start, end)
+	} else {
+		text = p.renderTokenRange(start, end)
+	}
 	p.seek(end)
 	return text, nil
 }
@@ -1486,7 +1502,7 @@ func (p *Parser) parseVerbatimArgs(kind string) (ast.Statement, bool, error) {
 func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error) {
 	pos := p.currentLocation()
 	start := p.currentPos
-	text, err := p.consumeUtilityText()
+	text, err := p.consumeUtilityText(p.hasIndexedBody(kind, start))
 	if err != nil {
 		return nil, true, err
 	}
@@ -1506,7 +1522,7 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if typed != nil {
 		return typed, true, nil
 	}
-	u.Unchecked = p.unchecked(kind, start, p.currentPos)
+	u.Unchecked = u.Body == nil && p.unchecked(kind, start, p.currentPos)
 	return u, true, nil
 }
 
@@ -1830,7 +1846,7 @@ func (p *Parser) needsSpaceBefore(a, b *models.TokenWithSpan) bool {
 
 // writeTokenSource writes a token in source form.
 func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan) {
-	t := tok.Token
+	t := &tok.Token
 	switch t.Type {
 	case models.TokenTypeSingleQuotedString:
 		if intro := bigQuerySourceIntroducer(t.Quote); intro != "" {
@@ -1885,6 +1901,7 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 		return
 	}
 	switch t.Quote {
+	case 0:
 	case '[':
 		writeDelimited(sb, '[', ']', t.Value)
 		return

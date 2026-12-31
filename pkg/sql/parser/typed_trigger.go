@@ -59,6 +59,7 @@ func (p *Parser) decodeCreateTrigger() (ast.Statement, bool) {
 	if p.IsSQLServer() {
 		return s, p.decodeSQLServerTrigger(s)
 	}
+	nameEnd := p.currentPos
 	if !p.decodeTriggerPeriod(s) || !p.decodeTriggerEvents(s) || !p.decodeTriggerTarget(s) {
 		return s, false
 	}
@@ -66,11 +67,11 @@ func (p *Parser) decodeCreateTrigger() (ast.Statement, bool) {
 	case p.IsPostgreSQL():
 		return s, p.decodePostgresTriggerTail(s)
 	case p.IsOracle():
-		return s, p.decodeOracleTriggerTail(s)
+		return s, p.decodeOracleTriggerTail(s, p.tokens[nameEnd-1].Token.Value)
 	case p.IsSQLite():
 		return s, p.decodeSQLiteTriggerTail(s)
 	default: // MySQL, MariaDB
-		return s, p.decodeMySQLTriggerTail(s)
+		return s, p.decodeMySQLTriggerTail(s, p.tokens[nameEnd-1].Token.Value)
 	}
 }
 
@@ -415,8 +416,8 @@ func (p *Parser) decodePostgresExecute(s *ast.CreateTriggerStatement) bool {
 
 // decodeOracleTriggerTail reads [REFERENCING ...] [FOR EACH ROW]
 // [FOLLOWS | PRECEDES t, ...] [ENABLE | DISABLE] [WHEN (cond)] and keeps the
-// body (PL/SQL block, CALL or COMPOUND TRIGGER section) as a verbatim leaf.
-func (p *Parser) decodeOracleTriggerTail(s *ast.CreateTriggerStatement) bool {
+// body as a verbatim leaf with an optional PL/SQL analysis tree.
+func (p *Parser) decodeOracleTriggerTail(s *ast.CreateTriggerStatement, name string) bool {
 	if !p.decodeTriggerReferencing(s) || !p.decodeTriggerForEach(s, false) || !p.decodeTriggerOrder(s, true) {
 		return false
 	}
@@ -432,14 +433,19 @@ func (p *Parser) decodeOracleTriggerTail(s *ast.CreateTriggerStatement) bool {
 	default:
 		return false
 	}
-	s.Body = []ast.Statement{p.verbatimLeaf(p.currentPos, p.viewEndIndex())}
+	start, end := p.currentPos, p.viewEndIndex()
+	leaf := p.verbatimLeaf(start, end)
+	p.decodePLSQLBody(leaf, start, end, func(r *routineParser, b *ast.RoutineBody) bool {
+		return r.oracleTrigger(b, name)
+	})
+	s.Body = []ast.Statement{leaf}
 	return true
 }
 
 // decodeMySQLTriggerTail reads FOR EACH ROW [FOLLOWS | PRECEDES t] and the
-// body: one statement, or a BEGIN ... END compound statement kept as a
-// verbatim leaf.
-func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
+// body: one simple statement, or a compound statement kept as a
+// verbatim statement with an optional analysis tree.
+func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement, name string) bool {
 	if !p.isType(models.TokenTypeFor) || !p.decodeTriggerForEach(s, false) || !p.decodeTriggerOrder(s, false) {
 		return false
 	}
@@ -447,7 +453,11 @@ func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 	if p.currentPos >= end {
 		return false
 	}
-	compound := p.wordAt(0) == "BEGIN" ||
+	if leaf := p.decodeMariaDBPLSQLTrigger(p.currentPos, end, name); leaf != nil {
+		s.Body = []ast.Statement{leaf}
+		return true
+	}
+	compound := p.mysqlCompoundAt(p.currentPos) >= 0 || p.wordAt(0) == "BEGIN" ||
 		(p.tokenAt(1).Token.Type == models.TokenTypeColon && p.wordAt(2) == "BEGIN")
 	if !compound {
 		if body, ok := p.decodeStatementTo(end); ok {
@@ -455,7 +465,10 @@ func (p *Parser) decodeMySQLTriggerTail(s *ast.CreateTriggerStatement) bool {
 			return true
 		}
 	}
-	s.Body = []ast.Statement{p.verbatimLeaf(p.currentPos, end)}
+	start := p.currentPos
+	leaf := p.verbatimLeaf(start, end)
+	p.decodeRoutineBody(leaf, start, end, (*routineParser).mysqlBody)
+	s.Body = []ast.Statement{leaf}
 	return true
 }
 

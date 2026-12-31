@@ -501,8 +501,9 @@ func (p *Parser) currentColumnIdent() *ast.Identifier {
 // recordUnicodeIdentifiers captures spelling only for statements that need it.
 func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 	hasUnicode := false
-	for i := start; i < end; i++ {
-		w := p.tokens[i].Token.Word
+	tokens := p.tokens[start:end]
+	for i := range tokens {
+		w := tokens[i].Token.Word
 		if w != nil && w.QuoteStyle == 'U' {
 			hasUnicode = true
 			break

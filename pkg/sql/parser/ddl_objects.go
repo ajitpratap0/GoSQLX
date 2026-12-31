@@ -1212,18 +1212,7 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 	case p.isType(models.TokenTypeAs) && p.dialect == string(keywords.DialectClickHouse) &&
 		!p.isSubqueryStartType(p.tokenAt(1).Token.Type) &&
 		p.tokenAt(1).Token.Type != models.TokenTypeLParen:
-		p.advance() // AS
-		from, noted := p.currentPos, p.hasLostDelimiter
-		name, q, err := p.parseQualifiedNameQuoted()
-		if err != nil {
-			return true, p.qualifiedNameError(err, "source table after AS")
-		}
-		stmt.AsTable = name
-		stmt.SourceQuote = q
-		if p.hasLostDelimiter != noted {
-			stmt.SetSourceDots(p.recoverNameDots(from))
-		}
-		return true, nil
+		return true, p.parseClickHouseCreateTableSource(stmt, false)
 	}
 	return false, nil
 }
@@ -1401,11 +1390,19 @@ func (p *Parser) parseEngineClauses(e *ast.TableEngineClauses) error {
 			dst = &e.SampleBy
 		}
 		if dst != nil {
-			if *dst != nil {
+			if *dst != nil || word == "ORDER" && e.StorageOrder != nil {
 				return p.expectedError("a single " + word + " clause")
 			}
 			p.advance() // ORDER / PARTITION / PRIMARY / SAMPLE
 			p.advance() // BY / KEY
+			if word == "ORDER" {
+				order, err := p.parseClickHouseStorageOrder(e)
+				if err != nil {
+					return err
+				}
+				*dst = order
+				continue
+			}
 			x, err := p.parseEngineExpr()
 			if err != nil {
 				return err
@@ -1678,6 +1675,10 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 		case stmt.AsConflict == "" && stmt.AsQuery == nil && p.mysqlCTASConflict():
 			stmt.AsConflict = p.wordAt(0)
 			p.advance()
+		case clickhouse && p.isUnquotedWord("EMPTY"):
+			return p.parseClickHouseEmptyTableSource(stmt)
+		case clickhouse && p.isType(models.TokenTypeAs) && !p.isSubqueryStartType(p.peekTypeAt(1)) && p.peekTypeAt(1) != models.TokenTypeLParen:
+			return p.parseClickHouseCreateTableSource(stmt, len(stmt.Columns)+len(stmt.Constraints) > 0)
 		case stmt.AsQuery == nil && (p.isType(models.TokenTypeAs) || p.mysqlBareQuery()):
 			stmt.OmitQueryAS = !p.isType(models.TokenTypeAs)
 			if !stmt.OmitQueryAS {

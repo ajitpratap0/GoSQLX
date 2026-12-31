@@ -221,6 +221,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	case "TTL":
 		buf.WriteString("TTL ")
 		writeExpr(buf, c.Expr)
+	case "STATISTICS":
+		buf.WriteString("STATISTICS")
+		writeExpr(buf, c.Expr)
 	case "CODEC":
 		buf.WriteString("CODEC")
 		writeRawArgs(buf, c.Args)
@@ -462,9 +465,7 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			}
 		}
 	case "PROJECTION":
-		buf.WriteString("PROJECTION ")
-		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
-		writeSpacedArgs(buf, tc.Text)
+		writeProjection(buf, tc, false, DDLStyle{})
 	default:
 		// The parser only stores the kinds above; any other kind can only
 		// come from a hand-built AST and is dropped, leaving a constraint

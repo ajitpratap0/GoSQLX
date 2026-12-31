@@ -341,6 +341,12 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.writeColumnDefs(op)
 		}
 		w.writeColumnPosition(op)
+	case AddProjection:
+		if op.Constraint != nil {
+			w.kwStr("ADD ")
+			writeProjection(w.buf, op.Constraint, op.IfNotExists, w.st)
+			w.writeColumnPosition(op)
+		}
 	case AddConstraint:
 		w.kwStr("ADD")
 		if op.Constraint != nil {

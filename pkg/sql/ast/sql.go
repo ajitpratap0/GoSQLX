@@ -2011,6 +2011,9 @@ func (c *CreateTableStatement) SQL() string {
 			func(i int) { parts = append(parts, c.PeriodDefinitions[i].SQL()) },
 			func(i int) { parts = append(parts, tableConstraintSQL(&c.Constraints[i])) })
 		sb.WriteString(strings.Join(parts, ", "))
+		if c.ClickHouse != nil && c.ClickHouse.TrailingComma {
+			sb.WriteByte(',')
+		}
 		sb.WriteString(")")
 	}
 	writeCreateTableTail(sb, c, DDLStyle{})

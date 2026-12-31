@@ -46,3 +46,23 @@ func TestClickHouseAlterActionsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseCreateTableFormsRefused(t *testing.T) {
+	for _, tc := range []struct{ sql, name string }{
+		{"DROP TABLE {db:Identifier}.{t:Identifier}", "DROP identifier parameter"},
+		{"CREATE TABLE {db:Identifier}.t (a UInt8) ENGINE = Memory", "parameter"},
+		{"CREATE TABLE t (a UInt8, b UInt8,) ENGINE = Memory", "trailing column comma"},
+		{"CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY ()", "ORDER BY ()"},
+		{"CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a, b DESC)", "storage ORDER BY"},
+		{"CREATE TABLE t (a UInt8 STATISTICS(tdigest)) ENGINE = MergeTree ORDER BY a", "column STATISTICS"},
+		{"CREATE TABLE t ENGINE = Memory EMPTY AS SELECT 1 AS a", "EMPTY AS"},
+		{"CREATE TABLE t AS numbers(10)", "AS table function"},
+		{"CREATE TABLE ts ENGINE = TimeSeries", "TimeSeries"},
+		{"CREATE TABLE t (a UInt8, PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)) ENGINE = MergeTree ORDER BY a", "PROJECTION WITH SETTINGS"},
+		{"ALTER TABLE t ADD PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)", "PROJECTION WITH SETTINGS"},
+	} {
+		for _, to := range chFormTargets {
+			wantRefusal(t, tc.sql, dClickHouse, to, tc.name)
+		}
+	}
+}

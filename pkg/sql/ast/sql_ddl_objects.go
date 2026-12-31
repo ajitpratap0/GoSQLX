@@ -144,7 +144,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
-	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
+	if c.ClickHouse != nil && c.ClickHouse.Name != nil {
+		c.ClickHouse.Name.writeSQL(buf)
+	} else {
+		writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
+	}
 	writeOnCluster(buf, c.OnCluster, st)
 	if c.OfType != "" {
 		st.writeKw(buf, " OF ")
@@ -195,6 +199,9 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		if c.AsTableKeyword {
 			st.writeKw(buf, "AS TABLE ")
 		} else {
+			if c.ClickHouse != nil && c.ClickHouse.Empty {
+				st.writeKw(buf, "EMPTY ")
+			}
 			st.writeKw(buf, "AS ")
 		}
 		writeQualifiedNameDots(buf, c.AsTable, st.nq(c.SourceQuote), c.SourceDots())
@@ -323,6 +330,14 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.AsTableKeyword {
 		writeWithData(buf, c.WithData, st)
 	}
+	if c.HasClickHouseTableFunction() {
+		buf.WriteByte(' ')
+		if c.ClickHouse.Empty {
+			st.writeKw(buf, "EMPTY ")
+		}
+		st.writeKw(buf, "AS ")
+		st.writeExpr(buf, c.ClickHouse.AsFunction)
+	}
 	if c.AsQuery != nil {
 		if c.AsConflict == "IGNORE" || c.AsConflict == "REPLACE" {
 			buf.WriteByte(' ')
@@ -330,6 +345,9 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		}
 		if !c.OmitQueryAS {
 			buf.WriteByte(' ')
+			if c.ClickHouse != nil && c.ClickHouse.Empty {
+				st.writeKw(buf, "EMPTY ")
+			}
 			st.writeKw(buf, "AS")
 		}
 		buf.WriteString(st.sep())
@@ -730,7 +748,12 @@ func writeEngineClauses(buf *bytes.Buffer, e *TableEngineClauses, st DDLStyle) {
 	}
 	clause("PARTITION BY", e.PartitionBy)
 	clause("PRIMARY KEY", e.PrimaryKey)
-	clause("ORDER BY", e.OrderBy)
+	if e.StorageOrder != nil {
+		st.writeKw(buf, " ORDER BY ")
+		e.StorageOrder.writeSQL(buf, st)
+	} else {
+		clause("ORDER BY", e.OrderBy)
+	}
 	clause("SAMPLE BY", e.SampleBy)
 	if len(e.TTL) > 0 {
 		buf.WriteByte(' ')
@@ -1239,7 +1262,11 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}
-	writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
+	if len(d.ParameterizedNames) > 0 {
+		writeParameterizedDropNames(buf, d, st)
+	} else {
+		writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
+	}
 	writeOnCluster(buf, d.OnCluster, st)
 	if d.OnTable != "" {
 		buf.WriteByte(' ')

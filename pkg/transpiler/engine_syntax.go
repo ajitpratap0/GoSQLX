@@ -349,6 +349,9 @@ func clickHouseStatementSyntax(n ast.Node) string {
 		if len(s.Settings) > 0 {
 			return "DROP SETTINGS"
 		}
+		if len(s.ParameterizedNames) > 0 {
+			return "DROP identifier parameter"
+		}
 	case *ast.AlterStatement:
 		if len(s.Settings) > 0 {
 			return "ALTER TABLE SETTINGS"
@@ -385,6 +388,35 @@ func clickHouseStatementSyntax(n ast.Node) string {
 			if opts.OnCluster != nil {
 				return "DELETE ON CLUSTER"
 			}
+		}
+	case *ast.CreateTableStatement:
+		if ch := s.ClickHouse; ch != nil {
+			switch {
+			case ch.Name != nil:
+				return "CREATE TABLE identifier parameter"
+			case ch.Empty:
+				return "CREATE TABLE EMPTY AS"
+			case ch.AsFunction != nil:
+				return "CREATE TABLE AS table function"
+			case ch.ImplicitSchema:
+				return "CREATE TABLE with implicit TimeSeries schema"
+			case ch.TrailingComma:
+				return "CREATE TABLE trailing column comma"
+			}
+		}
+		if s.Engine != nil && s.Engine.StorageOrder != nil {
+			if len(s.Engine.StorageOrder.Keys) == 0 {
+				return "CREATE TABLE ORDER BY ()"
+			}
+			return "CREATE TABLE storage ORDER BY keys"
+		}
+	case *ast.ClickHouseProjection:
+		if len(s.Settings) > 0 {
+			return "PROJECTION WITH SETTINGS"
+		}
+	case *ast.ColumnConstraint:
+		if s.Type == "STATISTICS" {
+			return "column STATISTICS"
 		}
 	case *ast.CreateViewStatement:
 		if len(s.QuerySettings) > 0 {

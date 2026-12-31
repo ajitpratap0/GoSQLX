@@ -111,11 +111,11 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
 			// DESC is mostly a sort order: the caller looks at the statement.
-			return strings.EqualFold(word, "view")
+			return strings.EqualFold(word, "view") || strings.EqualFold(word, "drop")
 		case 5:
 			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone") || strings.EqualFold(word, "alter")
 		case 6:
-			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile") || strings.EqualFold(word, "create")
 		case 7:
 			return strings.EqualFold(word, "cluster")
 		case 8:

@@ -511,17 +511,7 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) error {
 		return p.parseLikeElement(tc)
 
 	case p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("PROJECTION"):
-		p.advance() // Consume PROJECTION
-		tc.Type = "PROJECTION"
-		tc.IndexName = p.currentToken.Token.Value
-		tc.IndexNameQuote = p.currentNameQuote()
-		p.advance()
-		body, err := p.parseTypeArgsString()
-		if err != nil {
-			return err
-		}
-		tc.Text = body
-		return nil
+		return p.parseClickHouseProjection(tc)
 
 	case p.dialectTyped == dialect.ClickHouse:
 		return p.parseClickHouseIndex(tc)

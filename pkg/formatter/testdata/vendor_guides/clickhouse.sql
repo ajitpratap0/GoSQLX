@@ -195,3 +195,29 @@ ALTER TABLE t APPLY PATCHES IN PARTITION ID 'p'
 ALTER TABLE t (DELETE WHERE a = 1) SETTINGS mutations_sync = 2
 ALTER TABLE t (RESET SETTING a), (ADD COLUMN x UInt8) SETTINGS max_threads = 1
 ALTER TABLE t DELETE IN PARTITION ID 'p' WHERE a = 1 SETTINGS mutations_sync = 2
+DROP TABLE {db:Identifier}.{t:Identifier}
+DROP TABLE {t:Identifier}
+DROP TABLE db.{t:Identifier}
+DROP TABLE `database.name`.{t:Identifier}
+CREATE TABLE {db:Identifier}.t (a UInt8) ENGINE = Memory
+CREATE TABLE {db:Identifier}.`table.name` (a UInt8) ENGINE = Memory
+CREATE TABLE db.{t:Identifier} (a UInt8) ENGINE = Memory
+CREATE TABLE t (a UInt8, b UInt8,) ENGINE = Memory
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY ()
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a, b DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a ASC, b DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a, b) DESC
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY (a,)
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY a DESC
+CREATE TABLE t (a UInt8 STATISTICS(tdigest)) ENGINE = MergeTree ORDER BY a
+CREATE TABLE t (a UInt8 STATISTICS(tdigest(1), uniq)) ENGINE = MergeTree ORDER BY a
+CREATE TABLE t ENGINE = Memory EMPTY AS SELECT 1 AS a
+CREATE TEMPORARY TABLE t EMPTY AS SELECT 1
+CREATE TABLE t EMPTY AS numbers(10)
+CREATE TABLE t EMPTY AS other
+CREATE TABLE t AS numbers(10)
+CREATE TABLE t (a UInt8) AS numbers(10)
+CREATE TABLE ts ENGINE = TimeSeries
+CREATE TABLE ts ENGINE = TimeSeries() SETTINGS max_threads = 1
+CREATE TABLE t (a UInt8, PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)) ENGINE = MergeTree ORDER BY a
+ALTER TABLE t ADD PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)

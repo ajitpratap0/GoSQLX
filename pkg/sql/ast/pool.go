@@ -1070,6 +1070,10 @@ func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
 	}
+	if op.Type == AddProjection && op.Constraint != nil {
+		releaseTableConstraint(op.Constraint, mode)
+		op.Constraint = nil
+	}
 	if op.PartitionExpr != nil {
 		releaseExpression(op.PartitionExpr, mode)
 		op.PartitionExpr = nil

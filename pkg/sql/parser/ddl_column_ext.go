@@ -795,6 +795,8 @@ func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (bool, err
 			c.Expr = expr
 		}
 		return true, nil
+	case p.isUnquotedWord("STATISTICS"):
+		return p.parseClickHouseColumnStatistics(c)
 	case p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen:
 		p.advance() // Consume CODEC
 		args, err := p.parseTypeArgsString()

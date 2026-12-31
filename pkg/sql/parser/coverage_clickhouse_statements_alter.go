@@ -100,6 +100,9 @@ func (p *Parser) parseClickHouseAlterAction(op *ast.AlterTableOperation, verb st
 			return true, err
 		}
 	case "ADD", "DROP", "CLEAR", "MATERIALIZE", "MODIFY":
+		if verb == "ADD" && p.utilityWord(p.currentPos+1) == "PROJECTION" {
+			return true, p.parseClickHouseAddProjection(op)
+		}
 		if p.utilityWord(p.currentPos+1) == "STATISTICS" && p.peekTypeAt(2) != models.TokenTypeEOF {
 			return true, p.parseClickHouseAlterStatistics(op, verb)
 		}

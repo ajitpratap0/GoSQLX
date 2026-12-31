@@ -73,6 +73,9 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 				parts[i] = f.indentStr() + parts[i]
 			}
 			sb.WriteString(strings.Join(parts, ",\n"))
+			if c.ClickHouse != nil && c.ClickHouse.TrailingComma {
+				sb.WriteByte(',')
+			}
 			f.depth--
 			sb.WriteString("\n")
 			sb.WriteString(f.indentStr())
@@ -80,6 +83,9 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 		} else {
 			sb.WriteString(" (")
 			sb.WriteString(strings.Join(parts, ", "))
+			if c.ClickHouse != nil && c.ClickHouse.TrailingComma {
+				sb.WriteByte(',')
+			}
 			sb.WriteString(")")
 		}
 	}

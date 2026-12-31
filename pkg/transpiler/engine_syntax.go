@@ -16,6 +16,7 @@ package transpiler
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -74,9 +75,22 @@ const (
 	enginePipeQuery
 	engineColumnMatch
 	engineMatchRecognize
+	engineColumnConstraint
+	engineTableConstraint
+	enginePartitionDefinition
+	engineInsert
+	engineKeywordArgument
+	engineDMLTarget
 )
 
 var engineNodes = map[reflect.Type]engineNode{
+	reflect.TypeFor[ast.ColumnConstraint]():    engineColumnConstraint,
+	reflect.TypeFor[ast.TableConstraint]():     engineTableConstraint,
+	reflect.TypeFor[ast.PartitionDefinition](): enginePartitionDefinition,
+	reflect.TypeFor[ast.InsertStatement]():     engineInsert,
+	reflect.TypeFor[ast.KeywordArgument]():     engineKeywordArgument,
+	reflect.TypeFor[ast.DMLTargetFields]():     engineDMLTarget,
+
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
 	reflect.TypeFor[ast.AnyExpression]():                    engineQuantified,
@@ -151,6 +165,171 @@ var (
 		hint: "write the steps as a SELECT with subqueries or common table expressions"}
 	hzSearchCycle = &hazard{name: "recursive CTE SEARCH / CYCLE clause", accepts: []keywords.SQLDialect{dPostgres, dOracle}}
 )
+
+// checkOpenSourceSyntax covers forms with no cross-engine rewrite, including
+// targets that have no general support table. Keep this in the existing walk
+// so ordinary queries need no additional traversal.
+func (w *hazardWalk) checkOpenSourceSyntax(n engineNode, v reflect.Value, pos models.Location) {
+	refuse := func(name string) {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
+	}
+	checkKey := func(kind, keyword string, r *ast.ReferenceDefinition, tail *ast.ConstraintTail) {
+		if w.to == dPostgres {
+			return
+		}
+		if keyword == "NULLS NOT DISTINCT" || keyword == "NULLS DISTINCT" {
+			refuse("UNIQUE " + keyword)
+		}
+		if r != nil && len(r.DeleteColumns) > 0 {
+			refuse("ON DELETE " + r.OnDelete + " (columns)")
+		}
+		if kind == "CHECK" && tail != nil && tail.NotValid {
+			refuse("constraint NOT VALID")
+		}
+	}
+	switch n {
+	case engineColumnConstraint:
+		if c := addr[ast.ColumnConstraint](v); c != nil {
+			checkKey(c.Type, c.Keyword, c.References, c.Tail)
+			switch {
+			case c.Type == "COMPRESSION" && w.to != dPostgres:
+				refuse("column COMPRESSION")
+			case c.Type == "COMPRESSED" && w.to != dMariaDB:
+				refuse("COMPRESSED column")
+			case c.Keyword == "VIRTUAL" && c.Expr != nil && w.from == dPostgres && !mysqlFamily(w.to) && w.to != dSQLite && w.to != dOracle:
+				refuse("VIRTUAL generated column")
+			}
+		}
+	case engineTableConstraint:
+		if c := addr[ast.TableConstraint](v); c != nil {
+			checkKey(c.Type, c.Keyword, c.References, c.Tail)
+			if c.Exclude != nil && w.to != dPostgres {
+				refuse("EXCLUDE constraint")
+			}
+			if c.Type == "VECTOR" && w.to != dMariaDB {
+				refuse("VECTOR INDEX")
+			}
+			// MariaDB names an application-time period. PostgreSQL names a range.
+			if w.from != w.to && slices.Contains(c.ColumnSuffix, "WITHOUT OVERLAPS") {
+				refuse("WITHOUT OVERLAPS")
+			}
+		}
+	case engineAlterTableOp:
+		// gapAlter already names NOT VALID on targets with a support table,
+		// except SQLite, where it stops at the unsupported ADD action.
+		if op := addr[ast.AlterTableOperation](v); (!w.checksTarget() || w.to == dSQLite) && op != nil && op.Constraint != nil &&
+			op.Constraint.Type == "CHECK" && strings.Contains(strings.ToUpper(op.ConstraintSuffix), "NOT VALID") {
+			refuse("constraint NOT VALID")
+		}
+	case engineCreateTable:
+		if c := addr[ast.CreateTableStatement](v); c != nil {
+			if c.OfType != "" && w.to != dPostgres {
+				refuse("CREATE TABLE OF")
+			}
+			if c.AsConflict != "" && !mysqlFamily(w.to) {
+				refuse("CREATE TABLE " + c.AsConflict + " AS SELECT")
+			}
+		}
+	case engineCreateView:
+		if c := addr[ast.CreateViewStatement](v); c != nil && w.from == dPostgres && len(c.Options) > 0 {
+			refuse("CREATE VIEW WITH (options)")
+		}
+	case enginePartitionDefinition:
+		if d := addr[ast.PartitionDefinition](v); d != nil && d.Engine != ast.PartitionEngineDefault && !mysqlFamily(w.to) {
+			refuse("PARTITION ENGINE")
+		}
+	case engineCast:
+		if c := addr[ast.CastExpression](v); c != nil && c.Array && w.to != dMySQL {
+			refuse("CAST AS ... ARRAY")
+		}
+	case engineTableModifiers:
+		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !mysqlFamily(w.to) {
+			refuse("{ OJ ... } outer join")
+		}
+	case engineTableRef:
+		if r := addr[ast.TableReference](v); r != nil && r.ColumnAliases != nil && r.ColumnAliases.UsingAlias != "" && w.to != dPostgres {
+			refuse("JOIN USING (...) AS")
+		}
+	case engineKeywordArgument:
+		if k := addr[ast.KeywordArgument](v); k != nil && k.Keyword == "VARIADIC" && w.to != dPostgres {
+			refuse("VARIADIC argument")
+		}
+	case engineFunctionCall:
+		if f := addr[ast.FunctionCall](v); f != nil {
+			if w.from == dMariaDB && f.Extras != nil && f.Extras.Limit != nil {
+				refuse(f.Name + " LIMIT")
+			}
+			if w.from == dPostgres && f.Extras != nil && len(f.Extras.Tail) > 0 && (strings.EqualFold(f.Name, "JSON_OBJECT") || strings.EqualFold(f.Name, "JSON_ARRAY") || strings.EqualFold(f.Name, "JSON")) {
+				refuse(f.Name + " constructor options")
+			} else if w.from == dPostgres && f.NameQuote == 0 && strings.EqualFold(f.Name, "JSON") && w.to != dSQLite && w.to != dOracle {
+				refuse("JSON() constructor")
+			}
+		}
+	case engineInterval:
+		if iv := addr[ast.IntervalExpression](v); iv != nil && iv.Precision != "" && w.to != dPostgres {
+			refuse("INTERVAL(precision)")
+		}
+	case engineInsertDialect:
+		if x := addr[ast.InsertDialectFields](v); x != nil {
+			if len(x.MoreConflicts) > 0 && w.to != dSQLite {
+				refuse("multiple ON CONFLICT clauses")
+			}
+			if len(x.ReturningAliases) > 0 && w.to != dPostgres {
+				refuse("RETURNING WITH")
+			}
+		}
+	case engineDMLTarget:
+		if x := addr[ast.DMLTargetFields](v); x != nil {
+			if len(x.ReturningAliases) > 0 && w.to != dPostgres {
+				refuse("RETURNING WITH")
+			}
+			if x.IndexedBy != "" && w.to != dSQLite {
+				refuse("DELETE INDEXED BY")
+			}
+		}
+	case engineMerge:
+		if m := addr[ast.MergeStatement](v); m != nil && len(m.ReturningAliases) > 0 && w.to != dPostgres {
+			refuse("RETURNING WITH")
+		}
+	case engineInsert:
+		if i := addr[ast.InsertStatement](v); i != nil && w.from == dPostgres {
+			for _, col := range i.Columns {
+				if name := postgresAssignmentForm(col); name != "" {
+					refuse(name)
+				}
+			}
+		}
+	}
+}
+
+// PostgreSQL dotted assignment targets are fields even when a column
+// name matches the table name. Inspect tuple elements without recursing
+// into arbitrary (possibly cyclic) expression trees.
+func postgresAssignmentForm(e ast.Expression) string {
+	if tuple, ok := e.(*ast.TupleExpression); ok && tuple != nil {
+		for _, item := range tuple.Expressions {
+			if name := postgresTargetPart(item); name != "" {
+				return name
+			}
+		}
+		return ""
+	}
+	return postgresTargetPart(e)
+}
+
+func postgresTargetPart(e ast.Expression) string {
+	switch x := e.(type) {
+	case *ast.Identifier:
+		if x != nil && x.Table != "" {
+			return "composite field assignment target"
+		}
+	case *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:
+		return "array subscript assignment target"
+	case *ast.FieldAccessExpression:
+		return "composite field assignment target"
+	}
+	return ""
+}
 
 // checkEngineSyntax checks one node of the target-side walk.
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
@@ -659,5 +838,231 @@ func (w *hazardWalk) checkIntervalSyntax(iv *ast.IntervalExpression, pos models.
 		w.syntaxError("INTERVAL with an unquoted value or a MySQL compound unit", hint, pos)
 	case mysqlFamily(w.to) && iv.ValueExpr == nil && iv.Qualifier == "":
 		w.syntaxError("INTERVAL string without a separate unit", hint, pos)
+	}
+}
+
+// warehouseCheckNeeded covers the targets with only grouping rules. Other
+// engines already run the target walk. The screen only skips statements
+// that cannot contain any of the source-specific forms below.
+func warehouseCheckNeeded(sql string, from, to keywords.SQLDialect) bool {
+	if from == to || (to != dBigQuery && to != dRedshift) {
+		return false
+	}
+	switch from {
+	case dOracle, dMariaDB:
+		return to == dRedshift && containsFold(sql, "connect")
+	case dSnowflake:
+		return strings.ContainsAny(sql, "{>") || strings.Count(sql, ".") >= 2 ||
+			containsFold(sql, "connect") || containsFold(sql, "merge") ||
+			containsFold(sql, "construct") || containsFold(sql, "semantic") ||
+			containsFold(sql, "create") || containsFold(sql, "alter") ||
+			containsFold(sql, "desc") || containsFold(sql, "comment") || containsFold(sql, "procedure")
+	case dRedshift:
+		return strings.ContainsAny(sql, "#]") || containsFold(sql, "at") ||
+			containsFold(sql, "unpivot") || containsFold(sql, "approximate") ||
+			containsFold(sql, "merge") || containsFold(sql, "minus") ||
+			containsFold(sql, "alter") || containsFold(sql, "create") ||
+			containsFold(sql, "cancel") || containsFold(sql, "use") || containsFold(sql, "policy")
+	}
+	return false
+}
+
+// checkWarehouseSyntax runs on the same target walk as checkEngineSyntax.
+// Inspect the actual node, since many of these words are legal aliases.
+func (w *hazardWalk) checkWarehouseSyntax(node any, pos models.Location) {
+	if w.from == w.to {
+		return
+	}
+	var name string
+	switch x := node.(type) {
+	case *ast.FlowStatement:
+		name = "Snowflake flow operator ->>"
+	case *ast.AnonymousProcedureStatement:
+		name = "Snowflake WITH ... AS PROCEDURE"
+	case *ast.CommentStatement:
+		name = "COMMENT IF EXISTS ON"
+	case *ast.DescribeStatement:
+		if x.Source != nil {
+			name = "DESC RESULT"
+		}
+	case *ast.ObjectLiteral:
+		if x.Wildcard != nil {
+			name = "Snowflake object wildcard {*}"
+		}
+	case *ast.LambdaParameter:
+		name = "Snowflake typed lambda parameter"
+	case *ast.FunctionCall:
+		switch {
+		case x.Extras != nil && x.Extras.Approximate && strings.EqualFold(x.Name, "PERCENTILE_DISC"):
+			name = "Redshift APPROXIMATE PERCENTILE_DISC"
+		case strings.EqualFold(x.Name, "OBJECT_CONSTRUCT") && len(x.Arguments) > 0:
+			if _, ok := x.Arguments[0].(*ast.StarExpression); ok {
+				name = "Snowflake OBJECT_CONSTRUCT(* EXCLUDE)"
+			}
+		}
+	case *ast.SelectStatement:
+		if x.ConnectBy != nil && w.to == dBigQuery {
+			name = "CONNECT BY / START WITH"
+		}
+		if w.from == dRedshift && x.Extras != nil && x.Extras.Into != nil && strings.HasPrefix(x.Extras.Into.Table, "#") && w.to != dSQLServer {
+			name = "Redshift SELECT INTO #temporary table"
+		}
+	case *ast.FieldAccessExpression:
+		if w.from == dRedshift && x.Bare {
+			name = "Redshift SUPER navigation"
+		}
+	case *ast.SetOperation:
+		if x.Minus && w.from == dRedshift && w.to != dOracle && w.to != dSnowflake {
+			name = "Redshift MINUS"
+		}
+	case *ast.InsertStatement:
+		var q ast.NameQuote
+		if x.Extras != nil {
+			q = x.Extras.TableNameQuote
+		}
+		name = w.warehouseObject(x.TableName, q, x.TableNameDots())
+	case *ast.UpdateStatement:
+		name = w.warehouseObject(x.TableName, x.TableNameQuote, x.TableNameDots())
+	case *ast.DeleteStatement:
+		name = w.warehouseObject(x.TableName, x.TableNameQuote, x.TableNameDots())
+	case *ast.AlterStatement:
+		name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+	case *ast.DropStatement:
+		for i, n := range x.Names {
+			if name = w.warehouseObject(n, quoteAt(x.NameQuotes, i), x.NameDots(i)); name != "" {
+				break
+			}
+		}
+	case *ast.TruncateStatement:
+		for i, n := range x.Tables {
+			if name = w.warehouseObject(n, quoteAt(x.TableQuotes, i), x.TableDots(i)); name != "" {
+				break
+			}
+		}
+	case *ast.TableReference:
+		switch {
+		case w.from == dSnowflake && x.TableFunc != nil && strings.EqualFold(x.Name, "SEMANTIC_VIEW"):
+			name = "Snowflake SEMANTIC_VIEW"
+		case x.Modifiers != nil && x.Modifiers.UnpivotObject:
+			name = "Redshift UNPIVOT object AT"
+		case x.Modifiers != nil && x.Modifiers.WithOffset != nil && x.Modifiers.WithOffset.At:
+			name = "Redshift array iteration AT"
+		default:
+			name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		}
+	case *ast.MergeStatement:
+		if x.RemoveDuplicates {
+			name = "Redshift MERGE REMOVE DUPLICATES"
+		}
+		for _, cl := range x.WhenClauses {
+			if cl != nil && cl.Action != nil && cl.Action.AllColumns {
+				name = "Snowflake MERGE " + cl.Action.ActionType + " ALL BY NAME"
+				break
+			}
+		}
+	case *ast.CreateTableStatement:
+		switch {
+		case x.OrAlter:
+			name = "Snowflake CREATE OR ALTER TABLE"
+		case x.UsingTemplate:
+			name = "Snowflake CREATE TABLE USING TEMPLATE"
+		case x.RowAccess != nil:
+			name = "Snowflake ROW ACCESS POLICY"
+		case x.Tags != nil:
+			name = "Snowflake " + x.Tags.Type
+		default:
+			name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		}
+	case *ast.ColumnConstraint:
+		if x.Type == "WITH MASKING POLICY" || x.Type == "WITH TAG" || x.Type == "MASKING POLICY" || x.Type == "TAG" {
+			name = "Snowflake column " + x.Type
+		}
+	case *ast.CreateViewStatement:
+		name = w.warehouseObject(x.Name, x.NameQuote, x.NameDots())
+		switch {
+		case x.RowAccess != nil:
+			name = "Snowflake ROW ACCESS POLICY"
+		case x.Tags != nil:
+			name = "Snowflake " + x.Tags.Type
+		case len(x.ColumnPolicies) > 0:
+			for i := range x.Columns {
+				if policies := x.ColumnPolicies[i]; len(policies) > 0 {
+					name = "Snowflake view column " + policies[0].Type
+					break
+				}
+			}
+		case len(x.ColumnComments) > 0:
+			name = "Snowflake view column COMMENT"
+		default:
+			for _, o := range x.Options {
+				if o.Name == "COPY GRANTS" {
+					name = "Snowflake view COPY GRANTS"
+				}
+			}
+		}
+	case *ast.AlterTableOperation:
+		switch {
+		case x.Encoding != "":
+			name = "Redshift ALTER COLUMN ENCODE"
+		case x.Type == ast.AddExternalPartition:
+			name = "Redshift ADD PARTITION LOCATION"
+		case x.Keyword == "ROW LEVEL SECURITY ON" || x.Keyword == "ROW LEVEL SECURITY OFF":
+			name = "Redshift ROW LEVEL SECURITY"
+		case x.Keyword == "DROP CLUSTERING KEY" || x.Keyword == "SUSPEND RECLUSTER" || x.Keyword == "RESUME RECLUSTER":
+			name = "Snowflake " + x.Keyword
+		case w.from == dSnowflake && x.Type == ast.AddColumn && len(x.ColumnDefs) > 1 && !x.Parenthesized:
+			name = "Snowflake ADD COLUMN with multiple columns"
+		}
+	case *ast.RedshiftPolicyStatement:
+		name = "Redshift " + x.TokenLiteral() + " " + x.Kind + " POLICY"
+	case *ast.DatashareStatement:
+		name = "Redshift " + x.Verb + " DATASHARE"
+	case *ast.CancelStatement:
+		name = "Redshift CANCEL"
+	case *ast.CreateGroupStatement:
+		name = "Redshift CREATE GROUP"
+	case *ast.UseStatement:
+		if w.from == dRedshift && !mysqlFamily(w.to) && w.to != dSQLServer && w.to != dSnowflake && w.to != dClickHouse {
+			name = "Redshift USE"
+		}
+	}
+	if name != "" {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Pos: pos, Target: w.to})
+	}
+}
+
+// warehouseObject checks names in both table references and DDL/DML targets.
+// Quoted names can contain literal dots or a leading hash in any dialect.
+func (w *hazardWalk) warehouseObject(name string, q ast.NameQuote, dots ast.NameDots) string {
+	if w.to == dSQLServer {
+		return ""
+	}
+	if w.from == dSnowflake && dots == 0 && !q.WholeFor(name) && strings.Contains(name, "..") {
+		return "Snowflake database..table"
+	}
+	if w.from == dRedshift && strings.HasPrefix(name, "#") && !q.Part(0) {
+		return "Redshift #temporary table"
+	}
+	return ""
+}
+
+// checkHierarchy sets the scope for pseudo-columns in the current SELECT.
+// A nested SELECT starts its own scope, even in a hierarchical query.
+func (w *hazardWalk) checkHierarchy(s *ast.SelectStatement) bool {
+	if s == nil || s.ConnectBy == nil {
+		return false
+	}
+	if s.ConnectBy.NoCycle {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: "CONNECT BY NOCYCLE", Pos: s.ConnectBy.Pos, Target: w.to})
+	}
+	return true
+}
+
+func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
+	if id == nil || id.Table != "" || id.Quoted || id.QuoteStyle != 0 || id.Quotes.Part(0) {
+		return
+	}
+	if strings.EqualFold(id.Name, "CONNECT_BY_ISLEAF") || strings.EqualFold(id.Name, "CONNECT_BY_ISCYCLE") {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }

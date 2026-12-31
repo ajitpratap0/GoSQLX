@@ -41,7 +41,19 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	}
 
 	// Check for derived table (subquery in parentheses)
-	if p.isRowsFromStart() {
+	if p.IsRedshift() && p.isUnquotedWord("UNPIVOT") && p.peekTypeAt(2) == models.TokenTypePeriod {
+		p.advance()
+		ref, err := p.parseTableReference()
+		if err != nil {
+			return tableRef, err
+		}
+		tableRef = *ref
+		tableRef.EnsureModifiers().UnpivotObject = true
+	} else if p.scope == scopeFlowStep && p.isFlowReference() {
+		tableRef.EnsureModifiers().FlowResult = true
+		tableRef.Name = p.currentToken.Token.Value
+		p.advance()
+	} else if p.isRowsFromStart() {
 		ref, err := p.parseRowsFrom()
 		if err != nil {
 			return tableRef, err
@@ -153,6 +165,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		}
 	}
 
+	if tableRef.TableFunc != nil {
+		if err := p.parseOpenXMLColumns(&tableRef); err != nil {
+			return tableRef, err
+		}
+	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return tableRef, nil
@@ -179,10 +196,15 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && p.aliasKeepsAS()
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
+			if p.IsRedshift() && p.isUnquotedWord("AT") {
+				if err := p.redshiftAtAlias(&tableRef, as); err != nil {
+					return tableRef, err
+				}
+			}
 			if err := p.parseTableColumnAliases(&tableRef); err != nil {
 				return tableRef, err
 			}
@@ -362,6 +384,11 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		}
 	}
 
+	if ref.TableFunc != nil {
+		if err := p.parseOpenXMLColumns(&ref); err != nil {
+			return ref, err
+		}
+	}
 	// Nothing else belongs to the reference at a table-reference end.
 	if p.atTableRefEnd() {
 		return ref, nil
@@ -385,7 +412,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && p.aliasKeepsAS()
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref))
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -441,6 +468,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
+	}
+	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
+		return p.snowflakeSemanticView(ref)
 	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
@@ -547,7 +577,7 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	defer func() { p.depth-- }()
 	if p.depth > MaxRecursionDepth {
 		return ast.TableReference{}, goerrors.RecursionDepthLimitError(
-			p.depth, MaxRecursionDepth, p.currentLocation(), "")
+			int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
 	}
 
 	p.advance() // Consume (

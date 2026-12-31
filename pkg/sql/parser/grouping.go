@@ -104,7 +104,7 @@ func (p *Parser) parseGroupingSets() (*ast.GroupingSetsExpression, error) {
 	p.depth++
 	defer func() { p.depth-- }()
 	if p.depth > MaxRecursionDepth {
-		return nil, goerrors.RecursionDepthLimitError(p.depth, MaxRecursionDepth, p.currentLocation(), "")
+		return nil, goerrors.RecursionDepthLimitError(int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
 	}
 	// Handle both "GROUPING SETS" as compound keyword or separate tokens
 	if p.currentToken.Token.Value == "GROUPING SETS" {

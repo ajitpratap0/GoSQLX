@@ -186,6 +186,10 @@ func childrenCoverageCases() []childrenCoverageCase {
 		{"CreateMaterializedViewStatement", reflect.TypeFor[CreateMaterializedViewStatement]()},
 		{"RefreshMaterializedViewStatement", reflect.TypeFor[RefreshMaterializedViewStatement]()},
 		{"DropStatement", reflect.TypeFor[DropStatement]()},
+		{"SendStatement", reflect.TypeFor[SendStatement]()},
+		{"ReceiveStatement", reflect.TypeFor[ReceiveStatement]()},
+		{"SymmetricKeyStatement", reflect.TypeFor[SymmetricKeyStatement]()},
+		{"WriteExpression", reflect.TypeFor[WriteExpression]()},
 		{"TruncateStatement", reflect.TypeFor[TruncateStatement]()},
 
 		// Misc statements

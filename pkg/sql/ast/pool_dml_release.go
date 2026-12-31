@@ -62,6 +62,9 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 // releaseInsertDialectFields releases the expressions reachable from the
 // INSERT dialect fields and zeroes them.
 func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
+	for _, c := range d.MoreConflicts {
+		releaseConflict(c, mode)
+	}
 	if d.Exec != nil {
 		releaseStatement(d.Exec, mode)
 	}
@@ -79,6 +82,8 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	if d.TableFunction != nil {
 		releaseExpression(d.TableFunction, mode)
 	}
+	releaseExpression(d.Infile, mode)
+	releaseExpression(d.Compression, mode)
 	for i := range d.Settings {
 		releaseExpression(d.Settings[i].Value, mode)
 	}

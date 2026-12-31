@@ -30,7 +30,7 @@ func expressionPrecedence(e Expression) int {
 			return 3
 		case "NOT":
 			return 4
-		case "=", "!=", "<>", "<", ">", "<=", ">=", "==", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "MEMBER OF", "OVERLAPS":
+		case "=", "!=", "<>", "<", ">", "<=", ">=", "==", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "MEMBER OF", "NOT MEMBER OF", "MEMBER", "NOT MEMBER", "SUBMULTISET", "NOT SUBMULTISET", "SUBMULTISET OF", "NOT SUBMULTISET OF", "MULTISET UNION", "MULTISET UNION ALL", "MULTISET UNION DISTINCT", "OVERLAPS":
 			return 5
 		case "+", "-":
 			return 7

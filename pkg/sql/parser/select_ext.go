@@ -34,7 +34,7 @@ import (
 // isUnquotedWord reports whether the current token is an unquoted
 // identifier or keyword whose text equals upper (case-insensitively).
 func (p *Parser) isUnquotedWord(upper string) bool {
-	t := p.currentToken.Token
+	t := &p.currentToken.Token
 	switch t.Type {
 	case models.TokenTypeDoubleQuotedString, models.TokenTypeString,
 		models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString:
@@ -59,7 +59,7 @@ func (p *Parser) isSelectExtClauseStartAt() bool {
 	}
 	switch p.dialect {
 	case string(keywords.DialectClickHouse):
-		return p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
+		return p.isPasteJoin() || p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("GLOBAL") && p.peekStartsJoin())
 	case string(keywords.DialectSnowflake):
 		return p.isJoinStrictnessStart() ||

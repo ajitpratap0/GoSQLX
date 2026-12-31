@@ -246,13 +246,13 @@ realworld/sqlite/11_deep_nesting.sql 33 83814747360dfeaa = b405bc551e5c6ab1 = 83
 realworld/sqlite/12_orm_generated.sql 20 e8f79d89b1685e0e = fa2d23b666467637 = e8f79d89b1685e0e = 9cbf964265efbf29 e8f79d89b1685e0e f91eb087519f6823 e8f79d89b1685e0e =
 realworld/sqlserver/01_app_crud.sql 26 57d7f5c2a9d7e33c = edf1c62992469576 = fdc4c2dbc9c6de41 57d7f5c2a9d7e33c fdc4c2dbc9c6de41 57d7f5c2a9d7e33c = = =
 realworld/sqlserver/02_reporting.sql 26 adfbe2276f0973ec = 07f5c783f2824f8c e87745a139883078 db171fb301b23a7d adfbe2276f0973ec db171fb301b23a7d adfbe2276f0973ec = = =
-realworld/sqlserver/03_ddl_migrations.sql 32 8a558b6afca2ec49 = afa02ef02a90e1cd = bfd603174c5f396d 8a558b6afca2ec49 f766a2e39279cc29 8a558b6afca2ec49 825d8f32a3757a6d 8a558b6afca2ec49 =
+realworld/sqlserver/03_ddl_migrations.sql 32 8a558b6afca2ec49 = afa02ef02a90e1cd = bfd603174c5f396d 8a558b6afca2ec49 f766a2e39279cc29 8a558b6afca2ec49 825d8f32a3757a6d 13ca084d57502901 8a558b6afca2ec49
 realworld/sqlserver/04_window_analytics.sql 17 ad2f955bb505936e = 4ccfc9f6e0a9b425 = ad2f955bb505936e = = = = = =
-realworld/sqlserver/05_dialect_specific.sql 35 eadfce9d139c7fb4 = 6633940f2f58e4a6 = a7a927e38edb418c eadfce9d139c7fb4 71bbde77ffc894de 3b4e637b8e4105a8 95b41debe43a3d85 eadfce9d139c7fb4 =
+realworld/sqlserver/05_dialect_specific.sql 35 eadfce9d139c7fb4 = 6633940f2f58e4a6 = a7a927e38edb418c eadfce9d139c7fb4 71bbde77ffc894de 3b4e637b8e4105a8 95b41debe43a3d85 accf09dec7183aeb eadfce9d139c7fb4
 realworld/sqlserver/06_merge_etl.sql 19 4109089f937db142 = 64d8f47409e968a2 = 4109089f937db142 = = = = = =
 realworld/sqlserver/07_ctes_deep.sql 21 d68774a231e12f2d = b217676fc7af6e01 = d68774a231e12f2d = = b217676fc7af6e01 = = =
 realworld/sqlserver/08_procs_batches.sql 32 bd0b1d2f65b47030 = 252646cbdc6fb729 = cf32ce48306c0124 bd0b1d2f65b47030 cf32ce48306c0124 bd0b1d2f65b47030 = = =
 realworld/sqlserver/09_admin_dmv.sql 20 302a2e265f646287 = 1fb765d3a535b5c8 = 302a2e265f646287 = = = = = =
 realworld/sqlserver/10_etl_mixed.sql 30 00c5837391b766d5 = 9be505e882a4a762 b3c594c7b2a32d89 26f774916c2c06ef 00c5837391b766d5 26f774916c2c06ef 00c5837391b766d5 = = =
-realworld/sqlserver/11_batches_no_semicolons.sql 18 4bb7b0b5c667466c = 2d81d264c148d4e5 = eef17867ca39871b 4bb7b0b5c667466c 7de5bdbc574ba61a 4bb7b0b5c667466c f9b3c2cce8b0333a 4bb7b0b5c667466c =
+realworld/sqlserver/11_batches_no_semicolons.sql 18 4bb7b0b5c667466c = 2d81d264c148d4e5 = eef17867ca39871b 4bb7b0b5c667466c 7de5bdbc574ba61a 4bb7b0b5c667466c f9b3c2cce8b0333a eb5d68951caa22f6 4bb7b0b5c667466c
 realworld/sqlserver/90_review_gaps.sql 1 d7b7e1d92b4d8e1c = = = = = = = = = =

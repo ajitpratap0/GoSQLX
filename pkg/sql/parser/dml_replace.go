@@ -85,7 +85,7 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	var returning []ast.Expression
 	if p.isReturningKeyword() {
 		var into []ast.Expression
-		returning, into, err = p.parseReturningClause()
+		returning, into, err = p.parseReturningClause(nil)
 		if err != nil {
 			return nil, err
 		}

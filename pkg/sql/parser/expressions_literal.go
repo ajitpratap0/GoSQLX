@@ -46,6 +46,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.advance()
 		return expr, nil
 	}
+
 	// A plain identifier is the commonest operand (every column reference).
 	// Only a few of the probes below can match one, so it takes its own path.
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
@@ -60,6 +61,22 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 	if t := p.currentToken.Token.Type; (t == models.TokenTypeSingleQuotedString || t == models.TokenTypeString) &&
 		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
 		return p.parseStringLiteralExpr(), nil
+	}
+	if p.IsBigQuery() {
+		switch p.currentToken.Token.Type {
+		case models.TokenTypeWith:
+			if p.peekTypeAt(1) == models.TokenTypeLParen {
+				return p.parseBigQueryWith()
+			}
+		case models.TokenTypeRange:
+			if p.peekTypeAt(1) == models.TokenTypeLt {
+				return p.parseBigQueryRange()
+			}
+		case models.TokenTypeCollate:
+			if p.peekTypeAt(1) == models.TokenTypeLParen {
+				return p.parseBigQueryBareCall()
+			}
+		}
 	}
 	// Handle unary minus/plus (-6, -3.14, +x)
 	if p.isType(models.TokenTypeMinus) || p.isType(models.TokenTypePlus) {
@@ -732,7 +749,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 	parts[0], parts[1] = ident.Table, ident.Name
 	n := 2
 	lastQuoted := ident.Quoted
-	for p.isType(models.TokenTypePeriod) {
+	for p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
 		p.advance() // Consume .
 		if n == maxColumnRefParts {
 			return goerrors.InvalidSyntaxError(
@@ -911,8 +928,11 @@ func (p *Parser) peekMoneyFraction() bool {
 // parseObjectLiteral parses a Snowflake object constant {'k': v, ...}; the
 // current token is the opening brace.
 func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
-	obj := &ast.ObjectLiteral{Pos: p.currentLocation()}
+	obj := &ast.ObjectLiteral{Pos: p.currentLocation(), JSON: p.IsOracle()}
 	p.advance() // Consume {
+	if p.isAnyType(models.TokenTypeMul, models.TokenTypeAsterisk) {
+		return p.parseSnowflakeObjectStar(obj)
+	}
 	if p.isType(models.TokenTypeRBrace) {
 		p.advance()
 		return obj, nil
@@ -997,6 +1017,10 @@ func (p *Parser) parseConnectByPrior() (ast.Expression, error) {
 // probe there tests for a different token type. For the other tokens it is
 // reached after those probes already failed, and they would fail again.
 func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
+	if p.IsOracle() && p.isUnquotedWord("JSON") && p.peekTypeAt(1) == models.TokenTypeLBrace {
+		p.advance()
+		return p.parseObjectLiteral()
+	}
 	if p.currentToken.Token.Type == models.TokenTypeIdentifier {
 		if expr, ok, err := p.parseIdentifierLedForm(); ok {
 			return expr, err
@@ -1020,8 +1044,8 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	if len(p.currentToken.Token.Value) == len("PREVIOUS") && p.isPreviousValueFor() {
 		return p.parseNextValueFor()
 	}
-	if len(p.currentToken.Token.Value) == len("APPROXIMATE") && p.isApproximateCount() {
-		return p.parseApproximateCount()
+	if len(p.currentToken.Token.Value) == len("APPROXIMATE") && p.isApproximateAggregate() {
+		return p.parseApproximateAggregate()
 	}
 	// Oracle CONNECT_BY_ROOT expr, and PRIOR expr in the select list.
 	if p.isHierarchicalOperator() {
@@ -1102,7 +1126,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 	ident := &ast.Identifier{Name: identName, Pos: identPos, Quoted: identQuote == '"', QuoteStyle: identQuote, Quotes: identQuotes}
 
 	// Check for qualified identifier (table.column) or qualified asterisk (table.*)
-	if p.isType(models.TokenTypePeriod) {
+	if p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Handle table.* (qualified asterisk).
@@ -1173,6 +1197,14 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 		}
 	}
 
+	if p.IsClickHouse() {
+		if p.isType(models.TokenTypePeriod) && p.clickHouseJSONAccess() {
+			return p.parseClickHouseJSONAccess(ident)
+		}
+		if len(identName) == 3 && identQuote == 0 && ident.Table == "" && !p.isType(models.TokenTypeLBracket) && (equalsUpper(identName, "NAN") || equalsUpper(identName, "INF")) {
+			return &ast.LiteralValue{Type: "float", Value: identName}, nil
+		}
+	}
 	// Check for array subscript or slice syntax: identifier[...]
 	// This handles: arr[1], arr[1][2], arr[1:3], arr[2:], arr[:5]
 	if p.isType(models.TokenTypeLBracket) {

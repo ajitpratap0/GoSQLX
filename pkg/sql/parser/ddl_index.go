@@ -91,6 +91,9 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		stmt.SetTableDots(p.recoverNameDots(from))
 	}
 
+	if p.IsBigQuery() && (kind == "SEARCH" || kind == "VECTOR") {
+		return p.parseBigQueryIndex(stmt, kind)
+	}
 	// Parse optional USING method (hash is a keyword)
 	if p.isType(models.TokenTypeUsing) {
 		p.advance() // Consume USING
@@ -105,7 +108,7 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 	// accepts it without a column list (CREATE CLUSTERED COLUMNSTORE INDEX
 	// cci ON t).
 	columnList := true
-	if kind == "CLUSTERED COLUMNSTORE" && !p.isType(models.TokenTypeLParen) {
+	if (kind == "CLUSTERED COLUMNSTORE" || kind == "FULLTEXT" && p.IsSQLServer() && stmt.Name == "" && p.isUnquotedWord("KEY")) && !p.isType(models.TokenTypeLParen) {
 		columnList = false
 	}
 	if columnList {
@@ -120,6 +123,11 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 			col, err := p.parseIndexElement()
 			if err != nil {
 				return nil, err
+			}
+			if kind == "FULLTEXT" && stmt.Name == "" && p.IsSQLServer() && p.takeWords("LANGUAGE") {
+				if col.Language, err = p.parsePrimaryExpression(); err != nil {
+					return nil, err
+				}
 			}
 			stmt.Columns = append(stmt.Columns, col)
 
@@ -137,6 +145,16 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		p.advance() // Consume )
 	}
 
+	if kind == "FULLTEXT" && p.IsSQLServer() && stmt.Name == "" && p.isUnquotedWord("KEY") {
+		if err := p.parseFulltextKey(stmt); err != nil {
+			return nil, err
+		}
+	}
+	if p.IsOracle() {
+		if err := p.parseOracleIndexSuffix(stmt, kind); err != nil {
+			return nil, err
+		}
+	}
 	// INCLUDE (cols): PostgreSQL / SQL Server covering columns
 	if p.wordAt(0) == "INCLUDE" && p.peekToken().Token.Type == models.TokenTypeLParen {
 		p.advance() // INCLUDE
@@ -244,7 +262,7 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 		col.ColumnQuote = p.aliasNameQuote()
 		p.advance()
 	} else {
-		e, err := p.parseExpression()
+		e, err := p.parseIndexKeyExpression()
 		if err != nil {
 			return col, err
 		}

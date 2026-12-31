@@ -597,6 +597,10 @@ named dialect.
 | **`SELECT TOP n`** | SQL Server, Snowflake, Redshift, ClickHouse | ✅ Full | `TOP n [PERCENT] [WITH TIES]` for SQL Server (and Snowflake as before). Redshift and ClickHouse take no `PERCENT` (`TOP 5 PERCENT a` is a column named `PERCENT` in ClickHouse); `WITH TIES` is read for SQL Server, Snowflake and ClickHouse but not Redshift |
 | **`ILIKE`** | PostgreSQL, Snowflake, Redshift, ClickHouse, DuckDB | ✅ Full | Rejected in the dialects without it (MySQL, BigQuery, generic, ...) |
 | **`QUALIFY`** | Snowflake, BigQuery, ClickHouse, Redshift | ✅ Full | ClickHouse reads `FROM t qualify` as the clause, like the engine; an alias needs `AS`. Redshift [needs a table alias](https://docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html) when `QUALIFY` directly follows `FROM` |
+| **`CONNECT BY` / `START WITH`** (Snowflake) | Snowflake | ✅ Full | After `FROM` and `WHERE`; no `NOCYCLE`, `CONNECT_BY_ISLEAF`, `CONNECT_BY_ISCYCLE` or `ORDER SIBLINGS BY`. Oracle and MariaDB queries without those translate to Snowflake and Redshift |
+| **`CREATE VECTOR INDEX`** | BigQuery, SQL Server, Oracle | ✅ Full | Each with its own options; MariaDB has `VECTOR INDEX (v)` inside `CREATE TABLE` |
+| **SQL/JSON constructors** | PostgreSQL, Oracle, SQL Server | ✅ Full | `JSON_OBJECT` and `JSON_ARRAY` with `NULL \| ABSENT ON NULL`; `RETURNING` and `WITH UNIQUE KEYS` for PostgreSQL and Oracle |
+| **Masking and row access policies** | Snowflake, Redshift | ✅ Full | Snowflake `WITH MASKING POLICY`, `ROW ACCESS POLICY` and `TAG` on tables, views and columns; Redshift `CREATE`, `ATTACH` and `DETACH` of `RLS` and `MASKING` policies |
 | **`GROUP BY ALL`** | Snowflake, BigQuery, ClickHouse, Oracle, Redshift | ✅ Full | [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html) takes no `WITH ROLLUP` after it |
 | **`SELECT * EXCLUDE`** (Redshift) | Redshift | ✅ Full | [`SELECT * EXCLUDE col, ...`](https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html), with or without parentheses; `RENAME` and `REPLACE` are not Redshift |
 | **`CONNECT BY` / `START WITH`** (Redshift) | Redshift | ✅ Full | Before `GROUP BY`, as [documented](https://docs.aws.amazon.com/redshift/latest/dg/r_CONNECT_BY_clause.html); no `NOCYCLE`, `SYS_CONNECT_BY_PATH`, `CONNECT_BY_ISLEAF`/`ISCYCLE`, or `PRIOR`/`CONNECT_BY_ROOT` in the select list |
@@ -915,6 +919,7 @@ gosqlx format --dialect mysql query.sql
 - `PRAGMA`, `INSERT OR REPLACE`, `REPLACE INTO`, upserts, `RETURNING`, `UPDATE ... FROM`, `STRICT` and `WITHOUT ROWID` tables, generated columns and `->`/`->>` are parsed
 
 #### Snowflake
+- Flows (`SHOW TABLES ->> SELECT * FROM $1`): one statement, `ast.FlowStatement`; `$1` is a step result, not a table, so table extraction leaves it out
 - 87/87 of the project's Snowflake QA corpus pass (a project-corpus metric, not real-world coverage; the corpus was written alongside the parser)
 - MATCH_RECOGNIZE (SQL:2016 R010), @stage references (`@stage/path`, `@db.schema.stage`, `@~`, `@%table`), SAMPLE/TABLESAMPLE, QUALIFY
 - VARIANT colon-path expressions (`expr:field.sub[0]`)

@@ -78,7 +78,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 
 	for {
 		opPos, opStart := p.currentLocation(), p.currentPos
-		op, err := p.parseAlterTableAction()
+		var op *ast.AlterTableOperation
+		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
+			op, err = p.parseAlterDrop(&ast.AlterTableOperation{DropContinuation: true})
+		} else {
+			op, err = p.parseAlterTableAction()
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -106,6 +111,15 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if p.redshiftActionStart(word) {
+		if !p.IsRedshift() {
+			return nil, p.expectedError("Redshift table action")
+		}
+		return p.redshiftTableAction(op, word)
+	}
+	if p.IsSnowflake() && p.snowflakeClusteringAction(op, word) {
+		return op, nil
+	}
 	if p.alterDialectStrict(dialectMySQLFamily) && p.isMySQLPartitionAction() {
 		if res, ok := p.parseMySQLPartitionActionOrGeneric(op); ok {
 			return res, nil
@@ -144,6 +158,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
 			return p.parseAlterGeneric(op, "")
+		}
+		if p.IsBigQuery() && p.peekValueIs(1, "DEFAULT") && p.peekValueIs(2, "COLLATE") {
+			return p.parseBigQueryDefaultCollate(op)
 		}
 		// BigQuery SET OPTIONS (name = value, ...)
 		if p.IsBigQuery() && p.utilityWord(p.currentPos+1) == "OPTIONS" &&
@@ -306,7 +323,7 @@ func (p *Parser) parseAlterAddColumns(op *ast.AlterTableOperation, withIfNotExis
 }
 
 // parseAlterColumnDefs parses the column definition(s) of an ADD or MODIFY:
-// one definition, an Oracle / MySQL parenthesized list, or (SQL Server) a
+// one definition, an Oracle / MySQL parenthesized list, or (SQL Server, Snowflake) a
 // comma-separated list that follows ADD without repeating it.
 func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
@@ -335,9 +352,9 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		return err
 	}
 	op.ColumnDef = def
-	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
+	for (p.IsSQLServer() || (p.IsSnowflake() && op.Type == ast.AddColumn)) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
 		p.advance()
-		if p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
+		if p.IsSQLServer() && p.isTokenMatch("PERIOD") && p.peekValueIs(1, "FOR") {
 			// SQL Server temporal table: the ADD list ends with the
 			// PERIOD FOR SYSTEM_TIME (start, end) of its period columns.
 			periodPos := p.currentLocation()
@@ -517,6 +534,9 @@ func (p *Parser) parseAlterTail(op *ast.AlterTableOperation) (*ast.AlterTableOpe
 
 // parseAlterDrop parses the action after DROP.
 func (p *Parser) parseAlterDrop(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
+	if p.IsOracle() && p.matchType(models.TokenTypeLParen) {
+		return p.parseOracleDropColumns(op)
+	}
 	word := p.utilityWord(p.currentPos)
 	switch word {
 	case "COLUMN":
@@ -659,6 +679,9 @@ func (p *Parser) parseAlterDropNames(op *ast.AlterTableOperation, what string, s
 	}
 	set(&ast.Ident{Name: name.Name, Quote: name.Quotes})
 	for p.dialect == string(keywords.DialectSQLServer) && p.isType(models.TokenTypeComma) && !p.alterActionStartsAt(p.currentPos+1) {
+		if p.wordAt(1) == "COLUMN" || p.wordAt(1) == "CONSTRAINT" {
+			break
+		}
 		p.advance()
 		more := p.parseColumnName()
 		if more == nil {
@@ -805,6 +828,8 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	w3 := p.utilityWord(p.currentPos + 2)
 	var sub ast.AlterColumnOperation
 	switch {
+	case w1 == "ENCODE":
+		return p.redshiftEncoding(op)
 	case w1 == "SET" && w2 == "DEFAULT", w1 == "DROP" && w2 == "DEFAULT":
 		sub = ast.AlterColumnDropDefault
 		if w1 == "SET" {

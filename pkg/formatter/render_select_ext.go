@@ -495,7 +495,7 @@ func writeSelectEpilogue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 	if x.ForOutput != nil {
 		sb.WriteString(forOutputSQL(x.ForOutput, f))
 	}
-	if len(s.Settings) > 0 {
+	if s.Privacy == ast.NoPrivacyMode && len(s.Settings) > 0 {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("SETTINGS"))
 		sb.WriteString(" ")

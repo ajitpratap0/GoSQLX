@@ -96,6 +96,14 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		return p.parseComparisonOperatorSuffix(left, afterComparison)
 	}
 
+	if p.isType(models.TokenTypeNot) && p.IsSQLite() && p.peekTypeAt(1) == models.TokenTypeNull && p.depth != p.sqliteDefaultDepth {
+		return p.sqliteNotNull(left), suffixPredicate, nil
+	}
+	if p.IsOracle() {
+		if next, ok, err := p.oracleCollectionSuffix(left); ok {
+			return next, suffixPredicate, err
+		}
+	}
 	// Check for NOT prefix for BETWEEN, LIKE, IN operators
 	notPrefix := false
 	if p.isType(models.TokenTypeNot) && p.notOperatorFollows() {
@@ -184,8 +192,8 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 			quantifier := strings.ToUpper(p.currentToken.Token.Value)
 			operator = strings.ToUpper(operator) + " " + quantifier
 			p.advance() // Consume ANY/ALL
-			// Expect a tuple: (pattern, pattern, ...)
-			if !p.isType(models.TokenTypeLParen) {
+			// BigQuery also accepts an array via UNNEST.
+			if !p.isType(models.TokenTypeLParen) && !p.isBigQueryUnnest() {
 				return nil, suffixNone, p.expectedError("( after " + quantifier)
 			}
 			tuple, err := p.parsePrimaryExpression()
@@ -627,7 +635,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 		if p.isBigQuerySubscriptOffset() {
 			// BigQuery arr[OFFSET(i)], arr[ORDINAL(i)]: OFFSET is a
 			// reserved word, so it needs its own call parse.
-			firstExpr, err = p.parseBigQuerySubscriptOffset()
+			firstExpr, err = p.parseBigQueryBareCall()
 		} else {
 			firstExpr, err = p.parseExpression()
 		}

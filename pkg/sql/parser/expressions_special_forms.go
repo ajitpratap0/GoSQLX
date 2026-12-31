@@ -510,6 +510,12 @@ func hasJSONTail(funcName string) bool {
 // Server, SQLite and ClickHouse reject them, and Snowflake, BigQuery and
 // Redshift have no such clauses. JSON_TRANSFORM is Oracle's alone.
 func (p *Parser) jsonTailAllowed(funcName string) bool {
+	if p.IsPostgreSQL() && postgresConstructor(funcName) {
+		return true
+	}
+	if equalsUpper(funcName, "JSON_OBJECT") || equalsUpper(funcName, "JSON_ARRAY") {
+		return p.IsOracle() || p.IsSQLServer() && p.sqlServerJSONNullClause()
+	}
 	if !hasJSONTail(funcName) {
 		return false
 	}
@@ -549,6 +555,9 @@ func isMySQLJSONValueType(typ string) bool {
 // [ARRAY] WRAPPER, WITH|WITHOUT UNIQUE KEYS, <action> ON EMPTY|ERROR|NULL,
 // PRETTY, ASCII, TRUNCATE, STRICT or FORMAT JSON.
 func (p *Parser) isJSONTailStart() bool {
+	if p.IsSQLServer() {
+		return p.sqlServerJSONNullClause()
+	}
 	t := p.currentToken.Token
 	if t.Quote != 0 || p.isStringLiteral() {
 		return false

@@ -83,6 +83,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
 		copy.Format = c.expr(v.Format)
+		copy.ConversionDefault = c.expr(v.ConversionDefault)
 		if !v.TypeAsString {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
@@ -132,6 +133,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			}
 			x.Having = c.expr(x.Having)
 			x.Limit = c.expr(x.Limit)
+			x.Offset = c.expr(x.Offset)
 			copy.Extras = &x
 		}
 		if v.Over != nil {
@@ -247,6 +249,9 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
 	case *ast.FieldAccessExpression:
+		if v.DynamicType || v.Subobject {
+			return v.SQL()
+		}
 		copy := *v
 		copy.Args = c.exprs(v.Args)
 		marker := c.slot("")
@@ -345,6 +350,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return copy.SQL()
 	case *ast.ObjectLiteral:
 		copy := *v
+		copy.Wildcard = c.expr(v.Wildcard)
 		copy.Entries = append([]ast.ObjectEntry(nil), v.Entries...)
 		for i := range copy.Entries {
 			copy.Entries[i].Key = c.expr(copy.Entries[i].Key)

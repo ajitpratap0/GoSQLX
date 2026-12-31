@@ -566,8 +566,8 @@ func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 		}
 		return
 	}
-	if t.TableFunc != nil || t.Stage {
-		return // a table function or a Snowflake stage location is not a table
+	if t.TableFunc != nil || t.Stage || t.IsFlowResult() {
+		return // a table function, a Snowflake stage location or a flow step result is not a table
 	}
 	c.addRelationMarked(t.Name, t.NameQuote, t.NameDots())
 }

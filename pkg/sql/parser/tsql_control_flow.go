@@ -298,7 +298,7 @@ func (p *Parser) tsqlBodyEnd(i int, elseOK bool) (ast.Statement, int, bool) {
 // parserState is the part of the parser state that a speculative parse
 // may change.
 type parserState struct {
-	depth                     int
+	depth                     int32
 	implicitEnd               int32
 	dmlReturning, inConnectBy bool
 }

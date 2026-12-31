@@ -24,6 +24,8 @@ import (
 type WithClause struct {
 	Recursive bool
 	CTEs      []*CommonTableExpr
+	// Prefix is what SQL Server allows before the first CTE. Nil elsewhere.
+	Prefix *WithPrefix
 	// Declarations is the verbatim text of the PL/SQL function and procedure
 	// declarations that open an Oracle WITH clause (WITH FUNCTION f(...)
 	// RETURN ... IS BEGIN ... END; c AS (...) SELECT ...). Empty elsewhere.
@@ -35,9 +37,22 @@ type WithClause struct {
 func (w *WithClause) statementNode()      {}
 func (w WithClause) TokenLiteral() string { return "WITH" }
 func (w WithClause) Children() []Node {
-	children := make([]Node, len(w.CTEs))
-	for i, cte := range w.CTEs {
-		children[i] = cte
+	return w.appendChildren(make([]Node, 0, len(w.CTEs)))
+}
+
+func (w *WithClause) appendChildren(children []Node) []Node {
+	if x := w.Prefix; x != nil {
+		if x.ChangeTrackingContext != nil {
+			children = append(children, x.ChangeTrackingContext)
+		}
+		for _, ns := range x.XMLNamespaces {
+			if ns.URI != nil {
+				children = append(children, ns.URI)
+			}
+		}
+	}
+	for _, cte := range w.CTEs {
+		children = append(children, cte)
 	}
 	return children
 }
@@ -98,6 +113,7 @@ type JoinClause struct {
 	Pos       models.Location // Source position of the JOIN keyword (1-based line and column)
 
 	Global bool // ClickHouse GLOBAL JOIN
+	Outer  bool // Explicit LEFT OUTER JOIN UNNEST in BigQuery
 	Comma  bool // MySQL ", t" after an explicit join: rendered as a comma, Type is CROSS
 	// CloseParens counts the ")" written after this join that close a
 	// parenthesized join group at the left-most position of a FROM clause:
@@ -250,7 +266,7 @@ type TableReference struct {
 	TableFunc *FunctionCall
 	// ColumnAliases is the column alias list of a table function's alias:
 	// unnest(arr) AS g(elem) or generate_series(1, 3) WITH ORDINALITY
-	// AS s(n, idx). It is nil unless TableFunc and Alias are set. It is a
+	// AS s(n, idx). It also holds a PostgreSQL USING alias. It is a
 	// pointer so the many references without a list cost one word instead
 	// of a slice header.
 	ColumnAliases *ColumnAliasList
@@ -285,6 +301,11 @@ type TableReference struct {
 // ColumnAliasList is the column alias list that follows a table alias, as
 // in unnest(arr) AS g(a, b). Names holds the column names in order.
 type ColumnAliasList struct {
+	// UsingAlias belongs to the JOIN whose right operand is this reference.
+	// It names just the merged USING columns, independently of the table alias.
+	UsingAlias      string
+	UsingAliasQuote NameQuote
+
 	Names []string
 	// Types holds a column type per name for PostgreSQL record-returning
 	// functions (jsonb_to_recordset(j) AS t(a int, b text)); nil otherwise.
@@ -537,6 +558,7 @@ func (t TopClause) Children() []Node {
 //   - FETCH FIRST 5 ROWS ONLY
 //   - FETCH FIRST 10 PERCENT ROWS WITH TIES
 type FetchClause struct {
+	Approx bool // Oracle FETCH APPROX FIRST
 	// OffsetValue is the number of rows to skip (OFFSET n ROWS)
 	OffsetValue *int64
 	// FetchValue is the number of rows to fetch (FETCH n ROWS)
@@ -663,7 +685,7 @@ func (u UpsertClause) Children() []Node {
 	return children
 }
 
-// QuerySetting is one name = value pair of a ClickHouse query-level SETTINGS
+// QuerySetting is one name = value pair in BigQuery privacy OPTIONS or a ClickHouse SETTINGS
 // clause (SELECT ... SETTINGS max_threads = 4). It is plain data, not a Node:
 // SelectStatement.Children exposes only Value, so setting names are never
 // mistaken for column references.
@@ -685,6 +707,7 @@ type ColumnDef struct {
 	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
 	// instead of being quoted as one name.
 	FreeFormType bool
+	WithOptions  bool // PostgreSQL typed table column
 }
 
 func (c *ColumnDef) expressionNode()     {}
@@ -837,11 +860,14 @@ func (t TableConstraint) Children() []Node {
 
 // ReferenceDefinition represents a REFERENCES clause
 type ReferenceDefinition struct {
-	Table    string
-	Columns  []string
-	OnDelete string
-	OnUpdate string
-	Match    string
+	// DeleteColumns restricts ON DELETE SET NULL or SET DEFAULT to these referencing columns.
+	DeleteColumns      []string
+	DeleteColumnQuotes []NameQuote
+	Table              string
+	Columns            []string
+	OnDelete           string
+	OnUpdate           string
+	Match              string
 	// UpdateFirst reports that ON UPDATE was written before ON DELETE; the
 	// actions are rendered in that order.
 	UpdateFirst bool
@@ -929,8 +955,9 @@ func (t TableOption) Children() []Node {
 
 // IndexColumn represents a column in an index definition
 type IndexColumn struct {
-	Column  string
-	Collate string
+	Language Expression // SQL Server full-text language identifier
+	Column   string
+	Collate  string
 	// CollateQuoted records that the collation name was written as a
 	// double-quoted identifier (COLLATE "C"); it is re-quoted on output
 	// because PostgreSQL folds a bare C to c.
@@ -952,10 +979,45 @@ type IndexColumn struct {
 func (i *IndexColumn) expressionNode()     {}
 func (i IndexColumn) TokenLiteral() string { return i.Column }
 func (i IndexColumn) Children() []Node {
+	if i.Language != nil {
+		if i.Expr != nil {
+			return []Node{i.Expr, i.Language}
+		}
+		return []Node{i.Language}
+	}
 	if i.Expr != nil {
 		return []Node{i.Expr}
 	}
 	return nil
+}
+
+// PartitionEngine is a MySQL/MariaDB storage engine specified on a
+// subpartition. Zero means the engine was inherited.
+type PartitionEngine uint8
+
+const (
+	PartitionEngineDefault PartitionEngine = iota
+	PartitionEngineInnoDB
+	PartitionEngineMyISAM
+	PartitionEngineNDB
+	PartitionEngineNDBCluster
+	PartitionEngineAria
+)
+
+func (e PartitionEngine) String() string {
+	switch e {
+	case PartitionEngineInnoDB:
+		return "InnoDB"
+	case PartitionEngineMyISAM:
+		return "MyISAM"
+	case PartitionEngineNDB:
+		return "NDB"
+	case PartitionEngineNDBCluster:
+		return "NDBCLUSTER"
+	case PartitionEngineAria:
+		return "Aria"
+	}
+	return ""
 }
 
 // PartitionDefinition represents a partition definition in CREATE TABLE
@@ -967,14 +1029,16 @@ type PartitionDefinition struct {
 	NameQuote NameQuote
 	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
 	// parentheses. It shares NameQuote's word.
-	LessThanBare bool         `astjson:"after=LessThan"`
-	Type         string       // FOR VALUES, IN, LESS THAN
-	Values       []Expression // Partition values or bounds
-	LessThan     Expression   // For RANGE: LESS THAN (value)
-	From         Expression   // For RANGE: FROM (value)
-	To           Expression   // For RANGE: TO (value)
-	InValues     []Expression // For LIST: IN (values)
-	Tablespace   string       // Optional tablespace
+	LessThanBare bool            `astjson:"after=LessThan"`
+	Engine       PartitionEngine // subpartition ENGINE, shares the flag word
+	Storage      bool            // explicit STORAGE before ENGINE
+	Type         string          // FOR VALUES, IN, LESS THAN
+	Values       []Expression    // Partition values or bounds
+	LessThan     Expression      // For RANGE: LESS THAN (value)
+	From         Expression      // For RANGE: FROM (value)
+	To           Expression      // For RANGE: TO (value)
+	InValues     []Expression    // For LIST: IN (values)
+	Tablespace   string          // Optional tablespace
 	// SubPartitions are the SUBPARTITION definitions listed inside the
 	// partition (MySQL, Oracle).
 	SubPartitions []PartitionDefinition

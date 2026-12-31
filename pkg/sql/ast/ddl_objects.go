@@ -214,6 +214,7 @@ type VectorIndexOptions struct {
 // CreateIndexExtras holds the parts of CREATE INDEX beyond the core. It is
 // embedded in CreateIndexStatement.
 type CreateIndexExtras struct {
+	SQLServer       *SQLServerIndexOptions
 	AllColumns      bool                  // BigQuery SEARCH INDEX ON t(ALL COLUMNS)
 	Storing         bool                  // BigQuery VECTOR INDEX STORING (columns) uses Include
 	IndexType       Expression            // Oracle domain index
@@ -346,6 +347,7 @@ var indexKindKeywords = []string{
 	"SEARCH", "VECTOR",
 	"FULLTEXT", "SPATIAL", "BITMAP", "CLUSTERED", "NONCLUSTERED",
 	"COLUMNSTORE", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE",
+	"PRIMARY XML", "XML",
 }
 
 // IndexKindText returns s when it is a CREATE INDEX kind (FULLTEXT,
@@ -481,6 +483,9 @@ func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
 // resetCreateIndexExtras releases the nodes held by x and clears it,
 // keeping the slices' backing arrays.
 func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
+	if x.SQLServer != nil {
+		x.SQLServer.release(mode)
+	}
 	releaseExpression(x.IndexType, mode)
 	releaseExpression(x.IndexParameters, mode)
 	if x.Fulltext != nil {

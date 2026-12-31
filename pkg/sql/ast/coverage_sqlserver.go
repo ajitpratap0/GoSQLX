@@ -58,6 +58,8 @@ type SQLServerOption struct {
 	Minutes           bool
 	// Placement is a DROP INDEX MOVE TO or FILESTREAM_ON destination.
 	Placement *SQLServerPlacement
+	// Arguments are the values of a grouped option such as BOUNDING_BOX.
+	Arguments []Expression
 }
 
 // SQLServerPartitionRange is a partition number or a range of partitions.
@@ -84,6 +86,12 @@ func writeSQLServerOptions(buf *bytes.Buffer, opts []SQLServerOption, st DDLStyl
 			continue
 		}
 		buf.WriteString(" = ")
+		if len(o.Arguments) > 0 {
+			buf.WriteByte('(')
+			st.writeExprList(buf, o.Arguments)
+			buf.WriteByte(')')
+			continue
+		}
 		if o.ValueKind == TableOptionWord && isOptionWords(o.Value) {
 			buf.WriteString(st.kw(o.Value))
 		} else {
@@ -509,4 +517,59 @@ func (p *SQLServerPredict) writeSQL(buf *bytes.Buffer, st DDLStyle, tableSQL fun
 		buf.WriteString(st.kw(", RUNTIME = ONNX"))
 	}
 	buf.WriteByte(')')
+}
+
+// SQLServerIndexOptions holds the suffix of a spatial or XML CREATE INDEX.
+type SQLServerIndexOptions struct {
+	Tessellation string
+	PrimaryXML   ObjectName
+	XMLKind      string
+	With         []SQLServerOption
+	On           *SQLServerPlacement
+}
+
+func (x *SQLServerIndexOptions) children(out []Node) []Node {
+	if x.PrimaryXML.Name != "" {
+		out = append(out, &x.PrimaryXML)
+	}
+	for i := range x.With {
+		out = append(out, nodifyExpressions(x.With[i].Arguments)...)
+	}
+	return out
+}
+
+func (x *SQLServerIndexOptions) release(mode releaseMode) {
+	for i := range x.With {
+		releaseExpressionList(x.With[i].Arguments, mode)
+	}
+}
+
+func (x *SQLServerIndexOptions) writeSQL(buf *bytes.Buffer, st DDLStyle) {
+	if k := sqlServerSpatialTessellation(x.Tessellation); k != "" {
+		st.writeKw(buf, " USING "+k)
+	}
+	if x.PrimaryXML.Name != "" {
+		st.writeKw(buf, " USING XML INDEX ")
+		writeQualifiedNameDots(buf, x.PrimaryXML.Name, st.nq(x.PrimaryXML.Quote), x.PrimaryXML.NameDots())
+		switch x.XMLKind {
+		case "PATH", "VALUE", "PROPERTY":
+			st.writeKw(buf, " FOR "+x.XMLKind)
+		}
+	}
+	if len(x.With) > 0 {
+		st.writeKw(buf, " WITH ")
+		writeSQLServerOptions(buf, x.With, st, true)
+	}
+	if x.On != nil {
+		x.On.writeSQL(buf, st)
+	}
+}
+
+func sqlServerSpatialTessellation(k string) string {
+	switch k {
+	case "GEOMETRY_GRID", "GEOMETRY_AUTO_GRID", "GEOGRAPHY_GRID", "GEOGRAPHY_AUTO_GRID":
+		return k
+	default:
+		return ""
+	}
 }

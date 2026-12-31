@@ -744,6 +744,9 @@ func (c CreateIndexStatement) Children() []Node {
 	if c.Where != nil {
 		children = append(children, c.Where)
 	}
+	if c.SQLServer != nil {
+		children = c.SQLServer.children(children)
+	}
 	return children
 }
 

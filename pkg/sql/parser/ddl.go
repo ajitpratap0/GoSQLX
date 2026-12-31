@@ -58,6 +58,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if p.dialectTyped == dialect.SQLServer && p.sqlServerXMLIndexAhead() {
+		return p.parseSQLServerXMLIndex()
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -209,6 +212,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	indexKind := ""
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
 		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) &&
+		k != "XML" &&
 		(k != "SEARCH" || p.IsBigQuery() && !unique) &&
 		(k != "VECTOR" || p.IsBigQuery() && !unique || p.IsSQLServer() || p.IsOracle()) {
 		indexKind = k

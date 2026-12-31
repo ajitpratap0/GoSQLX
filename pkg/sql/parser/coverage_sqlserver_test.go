@@ -75,6 +75,8 @@ func TestCoverageSQLServerRejectsInOtherDialects(t *testing.T) {
 		"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))",
 		"SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p",
 		"DELETE t OUTPUT deleted.a INTO @x (a) OUTPUT deleted.b",
+		"CREATE PRIMARY XML INDEX px ON t (x)",
+		"CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (0, 0, 500, 200))",
 		"UPDATE t WITH (ROWLOCK) SET a = 1",
 		"DELETE FROM t WITH (ROWLOCK) WHERE a = 1",
 	} {
@@ -277,5 +279,25 @@ func TestCoverageSQLServerOutputAfterInto(t *testing.T) {
 	if !strings.Contains(got, "[row.log]") || !strings.Contains(got, "DELETE FROM t OUTPUT") ||
 		sqlOf(t, parseOne(t, d, got)) != got {
 		t.Fatalf("SQL round trip failed: %s", got)
+	}
+}
+
+func TestCoverageSQLServerSpecialIndexes(t *testing.T) {
+	const d = keywords.DialectSQLServer
+	xml := parseOne(t, d, "CREATE XML INDEX sx ON t ([x]) USING XML INDEX px FOR PATH").(*ast.CreateIndexStatement)
+	si := parseOne(t, d, "CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (0, 0, 500, 200)) ON [PRIMARY]").(*ast.CreateIndexStatement)
+	if xml.Kind != "XML" || xml.Columns[0].Column != "x" || xml.SQLServer.PrimaryXML.Name != "px" ||
+		xml.SQLServer.XMLKind != "PATH" || len(xml.Children()) != 2 {
+		t.Fatalf("unexpected secondary XML index: %+v", xml)
+	}
+	if si.Kind != "SPATIAL" || si.SQLServer.Tessellation != "GEOMETRY_GRID" || si.SQLServer.On.Name != "PRIMARY" ||
+		len(si.SQLServer.With) != 1 || len(si.SQLServer.With[0].Arguments) != 4 || len(si.Children()) != 5 {
+		t.Fatalf("unexpected spatial index: %+v", si)
+	}
+	for _, stmt := range []ast.Statement{xml, si} {
+		first := sqlOf(t, stmt)
+		if again := sqlOf(t, parseOne(t, d, first)); first != again {
+			t.Fatalf("SQL round trip: %q became %q", first, again)
+		}
 	}
 }

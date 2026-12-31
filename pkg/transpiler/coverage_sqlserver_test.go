@@ -41,6 +41,9 @@ func TestCoverageSQLServerRefusesTranslation(t *testing.T) {
 		{"SELECT * FROM n1, e FOR PATH AS e1, n2 FOR PATH AS n3 WHERE MATCH(SHORTEST_PATH(n1(-(e1)->n3)+))", "SHORTEST_PATH"},
 		{"SELECT d.*, p.s FROM PREDICT(MODEL = @m, DATA = dbo.t AS d) WITH (s float) AS p", "PREDICT"},
 		{"DELETE t OUTPUT deleted.a INTO @x (a) OUTPUT deleted.b", "OUTPUT INTO followed by OUTPUT"},
+		{"CREATE PRIMARY XML INDEX px ON t (x)", "PRIMARY XML INDEX"},
+		{"CREATE XML INDEX sx ON t (x) USING XML INDEX px FOR PATH", "XML INDEX"},
+		{"CREATE SPATIAL INDEX si ON t (g) USING GEOMETRY_GRID WITH (BOUNDING_BOX = (0, 0, 500, 200))", "SPATIAL INDEX"},
 
 		{"UPDATE t WITH (ROWLOCK) SET a = 1", "ROWLOCK"},
 		{"DELETE FROM t WITH (READPAST) WHERE a = 1", "READPAST"},

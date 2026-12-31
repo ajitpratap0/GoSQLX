@@ -49,6 +49,11 @@ func (p *Parser) parseSQLServerConstraintTail(t *ast.ConstraintTail) (*ast.Const
 		if err != nil {
 			return nil, err
 		}
+		for _, opt := range x.With {
+			if len(opt.Arguments) > 0 {
+				return nil, p.expectedError("key constraint option value")
+			}
+		}
 	}
 	if hash {
 		if len(x.With) != 1 || x.With[0].Name != "BUCKET_COUNT" || x.With[0].ValueKind != ast.TableOptionNumber {
@@ -113,6 +118,11 @@ func (p *Parser) parseSQLServerOption(nested bool) (ast.SQLServerOption, error) 
 	p.advance()
 	if !p.matchType(models.TokenTypeEq) {
 		return opt, p.expectedError("= after option name")
+	}
+	if !nested && p.isType(models.TokenTypeLParen) && (opt.Name == "BOUNDING_BOX" || opt.Name == "GRIDS") {
+		var err error
+		opt.Arguments, err = p.parseParenExprList()
+		return opt, err
 	}
 	switch {
 	case p.isStringLiteral():

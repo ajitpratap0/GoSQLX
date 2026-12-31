@@ -20,6 +20,7 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // parseCreateIndex parses CREATE [UNIQUE] [kind] INDEX after the INDEX
@@ -91,6 +92,9 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		stmt.SetTableDots(p.recoverNameDots(from))
 	}
 
+	if (kind == "SPATIAL" || kind == "XML" || kind == "PRIMARY XML") && p.dialectTyped == dialect.SQLServer {
+		return p.parseSQLServerSpecialIndex(stmt, kind)
+	}
 	if p.IsBigQuery() && (kind == "SEARCH" || kind == "VECTOR") {
 		return p.parseBigQueryIndex(stmt, kind)
 	}

@@ -862,6 +862,9 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		buf.WriteByte(')')
 	}
 
+	if c.SQLServer != nil {
+		c.SQLServer.writeSQL(buf, st)
+	}
 	if x := c.Fulltext; x != nil {
 		st.writeKw(buf, " KEY INDEX ")
 		st.writeExpr(buf, x.Key)

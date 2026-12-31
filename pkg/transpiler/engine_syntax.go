@@ -1183,6 +1183,15 @@ func sqlServerSyntax(n engineNode, v reflect.Value) string {
 		if i := addr[ast.SelectInto](v); i != nil && i.Filegroup != nil {
 			return "SQL Server SELECT INTO ON filegroup"
 		}
+	case engineCreateIndex:
+		if s := addr[ast.CreateIndexStatement](v); s != nil && s.SQLServer != nil {
+			switch s.Kind {
+			case "PRIMARY XML", "XML":
+				return "SQL Server " + s.Kind + " INDEX"
+			case "SPATIAL":
+				return "SQL Server SPATIAL INDEX"
+			}
+		}
 	case engineOutputInto:
 		if o := addr[ast.OutputInto](v); o != nil && o.Following != nil {
 			return "SQL Server OUTPUT INTO followed by OUTPUT"

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	sqlerr "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -58,11 +59,17 @@ type frame struct {
 	hidden bool
 }
 
+// The patterns are compiled on first use: programs that never read a template
+// do not pay for them at start-up.
 var (
-	loopCondition = regexp.MustCompile(`\bloop\s*\.`)
-	loopEdge      = regexp.MustCompile(`\bloop\s*\.\s*(first|last)\b`)
-	endRaw        = regexp.MustCompile(`\{%[-+]?\s*endraw\s*[-+]?%\}`)
+	loopCondition = lazyPattern(`\bloop\s*\.`)
+	loopEdge      = lazyPattern(`\bloop\s*\.\s*(first|last)\b`)
+	endRaw        = lazyPattern(`\{%[-+]?\s*endraw\s*[-+]?%\}`)
 )
+
+func lazyPattern(expr string) func() *regexp.Regexp {
+	return sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(expr) })
+}
 
 // Parse scans SQL and Jinja together. In particular, a quote inside a Jinja
 // expression cannot close the enclosing SQL literal (or vice versa).
@@ -87,7 +94,7 @@ func Parse(src string) (*Template, error) {
 			case quote != "":
 				p.role = text
 				p.quoted = quote == `"` || quote == "`"
-			case src[i+1] == '{' && !loopEdge.MatchString(body):
+			case src[i+1] == '{' && !loopEdge().MatchString(body):
 				p.expr = true
 				p.start -= len(suffixWord(src[max(bom, t.lastEnd()):p.start]))
 				p.end += len(prefixWord(src[p.end:]))
@@ -161,7 +168,7 @@ func (s *scanner) tag(p *part, body string) {
 	tag := tagName(body)
 	switch tag {
 	case "raw":
-		if match := endRaw.FindStringIndex(s.src[p.end:]); match != nil {
+		if match := endRaw().FindStringIndex(s.src[p.end:]); match != nil {
 			p.end += match[1]
 		}
 		return
@@ -172,7 +179,7 @@ func (s *scanner) tag(p *part, body string) {
 		n := len(s.stack)
 		s.stack = append(s.stack, frame{
 			hidden: n > 0 && s.stack[n-1].masked(), tag: tag, index: len(s.parts), branch: -1, atStart: s.atStart,
-			opaque: tag != "for" && (tag != "if" || loopCondition.MatchString(body)),
+			opaque: tag != "for" && (tag != "if" || loopCondition().MatchString(body)),
 		})
 		return
 	}

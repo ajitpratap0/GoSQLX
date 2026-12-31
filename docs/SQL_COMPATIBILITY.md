@@ -136,6 +136,7 @@ go test -race ./pkg/sql/parser -run '^TestWarehouseV1$' -count=1
   - **UPSERT** - `INSERT ... ON CONFLICT DO UPDATE/NOTHING`
   - **Positional Parameters** - `$1`, `$2` style parameter placeholders (PostgreSQL); `?` placeholders for MySQL/MariaDB/SQLite (dialect-gated); `:1`/`:name` bind variables for Oracle (dialect-gated)
   - **Application Parameters** - `?`, `:name`, `%s` and `%(name)s` in every dialect with `--params` or `gosqlx.WithParameters()`, see the [CLI guide](CLI_GUIDE.md#application-parameters)
+  - **Jinja and dbt Templates** - `{{ }}`, `{% %}` and `{# #}` kept as written with `--jinja` or `gosqlx.WithJinja()`, see the [CLI guide](CLI_GUIDE.md#jinja-and-dbt-templates)
   - **JSONB Operators** - Additional `@?` and `@@` operators; pgvector `<#>`, network `<<=` / `>>=` and `!~~` / `!~~*`; nested block comments
   - **Regex Operators** - `~`, `~*`, `!~`, `!~*` for pattern matching
 - ✅ **ARRAY Constructors**: `ARRAY[1, 2, 3]` expressions with subscript/slice operations

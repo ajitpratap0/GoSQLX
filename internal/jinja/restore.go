@@ -208,13 +208,13 @@ func (t *Template) Restore(out string) (string, error) {
 		}
 		if p.role == comment {
 			if !strings.EqualFold(src[i][0], dst[i][0]) || !strings.EqualFold(src[i][1], dst[i][1]) {
-				return "", fmt.Errorf("SQL tokens around Jinja tag %d changed", i+1)
+				return "", fmt.Errorf("tokens around Jinja tag %d changed", i+1)
 			}
 			if p.start > 0 && p.end < len(t.src) && nameByte(t.src[p.start-1]) && nameByte(t.src[p.end]) {
 				a, z = glue(out, cursor, a, z, t.src, p.span)
 				nextName := i+1 < len(spans) && spans[i+1].start == z && t.parts[i+1].role == name
 				if a == 0 || z == len(out) || !nameByte(out[a-1]) || (!nameByte(out[z]) && !nextName) {
-					return "", fmt.Errorf("Jinja tag %d detached from name", i+1)
+					return "", fmt.Errorf("tag %d (Jinja) detached from name", i+1)
 				}
 			}
 		}

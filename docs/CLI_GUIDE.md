@@ -143,7 +143,7 @@ gosqlx validate [file...] [flags]
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
 | `--check` | bool | false | Alias for `--quiet` |
 | `-s, --stats` | bool | false | Show performance statistics |
-| `--strict` | bool | false | Exit 1 when procedural code was accepted but not fully checked (see below) |
+| `--strict` | bool | false | Exit 1 when a statement was accepted but not fully checked (see below) |
 | `--output-format` | string | text | Output format (text, json, sarif) |
 | `--output-file` | string | stdout | Output file path |
 | `--list-dialects` | bool | false | Print all valid SQL dialects and exit |
@@ -180,7 +180,7 @@ if [ $? -eq 0 ]; then echo "Valid!"; fi
 # Show performance statistics
 gosqlx validate --stats ./queries/
 
-# Fail when procedural code was accepted but not fully checked
+# Fail when a statement was accepted but not fully checked
 gosqlx validate --strict query.sql
 
 # SARIF output for GitHub Code Scanning
@@ -190,7 +190,7 @@ gosqlx validate --output-format sarif --output-file results.sarif queries/
 gosqlx validate --output-format json query.sql > results.json
 ```
 
-#### Procedural code that is not fully checked
+#### Statements that are not fully checked
 
 BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
 PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
@@ -206,6 +206,20 @@ JSON output adds `unchecked_statements` (`count` and `statements` with `file`,
 `line`, `column`, `kind`), and SARIF adds a note-level result with rule
 `sql-unchecked-procedural-code`. With `--strict` (or `validate.strict_mode`) such
 input fails with exit code 1. Validate the bodies with your database engine.
+
+Other statements that GoSQLX keeps as written (`LOAD DATA`, `UNLOAD`, `BULK INSERT`,
+`EXPORT DATA`, `SET`, `SHOW`, `CREATE ROLE`, the less common `ALTER TABLE` actions, ...)
+are compared with the forms of the dialect that GoSQLX knows. `LOAD DATA INFILE 'f' INTO
+TABLE t` matches one and is plain "Valid SQL"; `LOAD DATA nonsense` matches none, so it is
+reported in the same way, with the SARIF rule `sql-unchecked-statement`:
+
+```
+✅ load.sql: Valid SQL (1 statement(s) were not fully checked: line 1)
+```
+
+A statement reported like this can still be right: a newer or rarer option may be
+missing from the list. The check covers the shape of the statement, not whether option
+names and values exist: Snowflake `CREATE WAREHOUSE w FOO = 1` is not reported.
 
 #### Pipeline/Stdin Examples
 
@@ -1928,7 +1942,7 @@ format:
 # Validation settings - controls SQL validation behavior
 validate:
   dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
-  strict_mode: false           # Fail validate when procedural code is not fully checked
+  strict_mode: false           # Fail validate when a statement is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
   security:

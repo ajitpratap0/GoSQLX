@@ -1490,6 +1490,7 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if typed != nil {
 		return typed, true, nil
 	}
+	u.Unchecked = !p.utilityChecked(kind, start, p.currentPos)
 	return u, true, nil
 }
 
@@ -1558,6 +1559,7 @@ func (p *Parser) parseSetStatement() (ast.Statement, bool, error) {
 			return leaf, true, err
 		}
 	}
+	stmt.Unchecked = !p.utilityChecked("SET", start, end)
 	return stmt, true, nil
 }
 
@@ -1611,6 +1613,7 @@ func (p *Parser) parseUseStatement() (ast.Statement, bool, error) {
 	}
 	stmt.Text = p.renderTokenRange(start, end)
 	p.seek(end)
+	stmt.Unchecked = !p.utilityChecked("USE", start, end)
 	return stmt, true, nil
 }
 
@@ -1710,7 +1713,8 @@ const showDialects = txnPostgres | dialectMySQLFamily | dialectSnowflake | diale
 
 // parseShowOrUtility parses SHOW. The forms ShowStatement models are
 // returned as such; any other SHOW (SHOW VARIABLES LIKE '...', SHOW FULL
-// PROCESSLIST, SHOW TABLES IN SCHEMA s, SHOW GRANTS FOR u) is kept verbatim.
+// PROCESSLIST, SHOW TABLES IN SCHEMA s, SHOW GRANTS FOR u) is kept verbatim,
+// as is one that is not a known form (see utilityChecked).
 func (p *Parser) parseShowOrUtility() (ast.Statement, error) {
 	if p.alterMask()&showDialects == 0 {
 		return nil, p.expectedError("statement")
@@ -1722,7 +1726,8 @@ func (p *Parser) parseShowOrUtility() (ast.Statement, error) {
 		return nil, p.expectedError("object after SHOW")
 	}
 	stmt, err := p.parseShowStatement()
-	if err == nil && (p.isType(models.TokenTypeSemicolon) || p.isType(models.TokenTypeEOF)) {
+	if err == nil && (p.isType(models.TokenTypeSemicolon) || p.isType(models.TokenTypeEOF)) &&
+		(!boundary || p.utilityChecked("SHOW", savedPos, p.currentPos)) {
 		return stmt, nil
 	}
 	if isQualifiedNameTooLong(err) || !boundary {

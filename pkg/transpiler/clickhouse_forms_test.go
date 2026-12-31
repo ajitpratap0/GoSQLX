@@ -125,3 +125,22 @@ func TestClickHouseAny(t *testing.T) {
 	wantTranspiled(t, "SELECT `any`(x), `anyLast`(x) FROM t GROUP BY k", dClickHouse, dPostgres, `SELECT "any"(x), "anyLast"(x) FROM t GROUP BY k`)
 	wantTranspiled(t, "SELECT anyLast(x) FROM t GROUP BY k", dMySQL, dPostgres, "SELECT anyLast(x) FROM t GROUP BY k")
 }
+
+func TestClickHouseColumnWords(t *testing.T) {
+	for _, tc := range []struct {
+		to          keywords.SQLDialect
+		left, right string
+	}{
+		{dMySQL, "`", "`"}, {dMariaDB, "`", "`"}, {dBigQuery, "`", "`"}, {dSQLServer, "[", "]"},
+		{dPostgres, `"`, `"`}, {dOracle, `"`, `"`}, {dSQLite, `"`, `"`}, {dSnowflake, `"`, `"`}, {dRedshift, `"`, `"`}, {dGeneric, `"`, `"`},
+	} {
+		for _, word := range []string{"partition", "table", "index", "database", "column", "rows", "view", "key", "default"} {
+			q := tc.left + word + tc.right
+			wantTranspiled(t, "SELECT "+word+" FROM t WHERE "+word+" > 0 GROUP BY "+word, dClickHouse, tc.to, "SELECT "+q+" FROM t WHERE "+q+" > 0 GROUP BY "+q)
+		}
+	}
+	wantTranspiled(t, "SELECT t.partition FROM t WHERE t.table > 1 GROUP BY t.partition ORDER BY t.partition", dClickHouse, dPostgres, `SELECT t."partition" FROM t WHERE t."table" > 1 GROUP BY t."partition" ORDER BY t."partition"`)
+	wantTranspiled(t, "SELECT partition FROM t ORDER BY partition", dClickHouse, dMySQL, "SELECT `partition` FROM t ORDER BY CASE WHEN `partition` IS NULL THEN 1 ELSE 0 END, `partition`")
+	wantTranspiled(t, "SELECT rank FROM t", dClickHouse, dMySQL, "SELECT `rank` FROM t")
+	wantTranspiled(t, "SELECT x AS partition FROM t ORDER BY partition", dClickHouse, dOracle, `SELECT x AS "partition" FROM t ORDER BY "partition"`)
+}

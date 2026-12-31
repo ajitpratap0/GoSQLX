@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -445,6 +446,70 @@ func nonemptyGroups(s *ast.SelectStatement) bool {
 		default:
 			return true
 		}
+	}
+	return false
+}
+
+func (r *aliasResolver) formNode(v reflect.Value, t reflect.Type) {
+	if t == funcCallType {
+		if f := addr[ast.FunctionCall](v); f != nil && f.NameQuote == 0 {
+			r.clickHouseCall(f)
+		}
+	}
+	if t == reflect.TypeFor[ast.AliasedExpression]() {
+		if a := addr[ast.AliasedExpression](v); a != nil && writtenBare(a.AliasQuote) && r.columnWord(a.Alias) {
+			a.AliasQuote = ast.QuotedName(identifierDelimiter(r.to))
+		}
+	}
+	if t == insertType {
+		if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {
+			r.settings(&ins.Extras.Settings)
+		}
+	}
+}
+
+// ClickHouse accepts DDL words as column names. The target parser can
+// reject them even when the engine does not reserve them. quoteTargetWords
+// has a smaller list and runs for only some targets. Mark the column part
+// before copying aliases and sort keys, preserving the source spelling.
+// https://clickhouse.com/docs/sql-reference/syntax#identifiers
+// https://www.postgresql.org/docs/current/sql-keywords-appendix.html
+// https://dev.mysql.com/doc/refman/8.4/en/keywords.html
+// https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/reserved-words
+// https://www.sqlite.org/lang_keywords.html
+// https://learn.microsoft.com/en-us/sql/t-sql/language-elements/reserved-keywords-transact-sql
+// https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Oracle-SQL-Reserved-Words.html
+// https://docs.snowflake.com/en/sql-reference/reserved-keywords
+// https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#reserved_keywords
+// https://docs.aws.amazon.com/redshift/latest/dg/r_pg_keywords.html
+func (r *aliasResolver) quoteColumn(id *ast.Identifier) {
+	if id == nil || id.Pseudo != 0 || id.Quoted || id.Quotes.Part(0) || len(id.Name) < 2 {
+		return
+	}
+	if r.columnWord(id.Name) {
+		id.Quotes = id.Quotes.WithBareHash(false).WithPart(0).WithStyle(identifierDelimiter(r.to))
+	}
+}
+
+// These words can start an expression in parser.isNonReservedWord.
+func (r *aliasResolver) columnWord(name string) bool {
+	if namequote.EngineOf(r.to).NeedsDelimiters(name) {
+		return true
+	}
+	var up [9]byte
+	if len(name) > len(up) {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		up[i] = c
+	}
+	switch string(up[:len(name)]) {
+	case "TABLE", "INDEX", "VIEW", "KEY", "COLUMN", "DATABASE", "PARTITION", "ROWS", "DEFAULT", "TABLES", "DATABASES":
+		return true
 	}
 	return false
 }

@@ -105,6 +105,10 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 			return nil
 		}
 		e := v.Elem()
+		if id, ok := e.Interface().(*ast.Identifier); ok {
+			r.quoteColumn(id)
+			return nil
+		}
 		return r.walk(e, reflplan.Of(e.Type()))
 	case reflect.Pointer:
 		if v.IsNil() {
@@ -134,16 +138,7 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 		}
 		return r.afterAliases(s)
 	case reflect.Struct:
-		if p.Type == funcCallType {
-			if f := addr[ast.FunctionCall](v); f != nil && f.NameQuote == 0 {
-				r.clickHouseCall(f)
-			}
-		}
-		if p.Type == insertType {
-			if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {
-				r.settings(&ins.Extras.Settings)
-			}
-		}
+		r.formNode(v, p.Type)
 		for _, f := range p.Fields {
 			if err := r.walk(v.Field(f.Index), f.Plan); err != nil {
 				return err

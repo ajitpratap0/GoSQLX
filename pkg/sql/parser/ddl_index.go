@@ -244,7 +244,7 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 		col.ColumnQuote = p.aliasNameQuote()
 		p.advance()
 	} else {
-		e, err := p.parseExpression()
+		e, err := p.parseIndexKeyExpression()
 		if err != nil {
 			return col, err
 		}

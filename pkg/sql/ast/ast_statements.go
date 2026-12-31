@@ -721,6 +721,7 @@ func (c CreateIndexStatement) Children() []Node {
 //	WHEN NOT MATCHED THEN INSERT
 //	WHEN NOT MATCHED BY SOURCE THEN UPDATE/DELETE
 type MergeStatement struct {
+	ReturningAliases []ReturningAlias
 	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
 	// Server); nil when there is none.
 	With        *WithClause

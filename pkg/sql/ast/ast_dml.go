@@ -25,6 +25,8 @@ package ast
 // or all of them when TableName is empty (a derived-table target such as
 // Oracle UPDATE (SELECT ...) SET ...).
 type DMLTargetFields struct {
+	IndexedBy  string // SQLite DELETE FROM ... INDEXED BY
+	IndexQuote NameQuote
 	// Modifiers are the keywords written between the verb and the target,
 	// upper-cased and in source order: MySQL LOW_PRIORITY, QUICK, IGNORE;
 	// SQLite OR ROLLBACK / OR ABORT / OR REPLACE / OR FAIL / OR IGNORE.
@@ -49,13 +51,21 @@ type DMLTargetFields struct {
 	OrderBy []OrderByExpression
 	Limit   Expression
 	// ReturningInto holds the Oracle RETURNING ... INTO :bind targets.
-	ReturningInto []Expression
+	ReturningInto    []Expression
+	ReturningAliases []ReturningAlias
 	// History holds the MariaDB DELETE HISTORY partition list and BEFORE
 	// SYSTEM_TIME unit; nil for every other statement.
 	History *DeleteHistoryOptions
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+}
+
+// ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
+type ReturningAlias struct {
+	Old   bool
+	Name  string
+	Quote NameQuote
 }
 
 // ForPortionOf is the MariaDB (10.4+) application-time period clause
@@ -121,7 +131,7 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
 		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && d.History == nil && d.PortionOf == nil
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -168,6 +178,7 @@ func (o OutputInto) Children() []Node     { return nodifyExpressions(o.Columns) 
 // InsertDialectFields holds the dialect-specific parts of INSERT. It is
 // held behind InsertStatement.Extras, allocated only for dialect clauses.
 type InsertDialectFields struct {
+	MoreConflicts []*OnConflict // subsequent SQLite UPSERT clauses
 	// Exec is the SQL Server INSERT ... EXEC source.
 	Exec *ExecStatement
 	// Top is the SQL Server TOP (expression) [PERCENT] row limit.
@@ -187,7 +198,8 @@ type InsertDialectFields struct {
 	// OutputInto is the SQL Server OUTPUT ... INTO target.
 	OutputInto *OutputInto
 	// ReturningInto holds the Oracle RETURNING ... INTO :bind targets.
-	ReturningInto []Expression
+	ReturningInto    []Expression
+	ReturningAliases []ReturningAlias
 	// TableFunction is the ClickHouse INSERT INTO FUNCTION f(...) target;
 	// TableName is empty when it is set.
 	TableFunction *FunctionCall
@@ -273,6 +285,11 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 		children = append(children, d.OutputInto)
 	}
 	children = append(children, nodifyExpressions(d.ReturningInto)...)
+	for _, c := range d.MoreConflicts {
+		if c != nil {
+			children = append(children, c)
+		}
+	}
 	for i := range d.Settings {
 		if v := d.Settings[i].Value; v != nil {
 			children = append(children, v)

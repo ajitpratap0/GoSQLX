@@ -215,6 +215,7 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
+	ODBC bool // MySQL and MariaDB { OJ ... } escape
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -274,7 +275,11 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 // writeJoinGroup writes g in parentheses: its tables separated by ", ", then
 // its joins.
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
-	buf.WriteByte('(')
+	if g.ODBC {
+		buf.WriteString("{ OJ ")
+	} else {
+		buf.WriteByte('(')
+	}
 	writeOpenParens(buf, g.Joins)
 	writeTableRefList(buf, g.Tables)
 	for i := range g.Joins {
@@ -283,7 +288,11 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 		}
 		writeJoin(buf, &g.Joins[i])
 	}
-	buf.WriteByte(')')
+	if g.ODBC {
+		buf.WriteString(" }")
+	} else {
+		buf.WriteByte(')')
+	}
 }
 
 // OpenJSONColumn is one column of a SQL Server OPENJSON WITH schema:

@@ -250,7 +250,7 @@ type TableReference struct {
 	TableFunc *FunctionCall
 	// ColumnAliases is the column alias list of a table function's alias:
 	// unnest(arr) AS g(elem) or generate_series(1, 3) WITH ORDINALITY
-	// AS s(n, idx). It is nil unless TableFunc and Alias are set. It is a
+	// AS s(n, idx). It also holds a PostgreSQL USING alias. It is a
 	// pointer so the many references without a list cost one word instead
 	// of a slice header.
 	ColumnAliases *ColumnAliasList
@@ -285,6 +285,11 @@ type TableReference struct {
 // ColumnAliasList is the column alias list that follows a table alias, as
 // in unnest(arr) AS g(a, b). Names holds the column names in order.
 type ColumnAliasList struct {
+	// UsingAlias belongs to the JOIN whose right operand is this reference.
+	// It names just the merged USING columns, independently of the table alias.
+	UsingAlias      string
+	UsingAliasQuote NameQuote
+
 	Names []string
 	// Types holds a column type per name for PostgreSQL record-returning
 	// functions (jsonb_to_recordset(j) AS t(a int, b text)); nil otherwise.
@@ -685,6 +690,7 @@ type ColumnDef struct {
 	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
 	// instead of being quoted as one name.
 	FreeFormType bool
+	WithOptions  bool // PostgreSQL typed table column
 }
 
 func (c *ColumnDef) expressionNode()     {}
@@ -837,11 +843,14 @@ func (t TableConstraint) Children() []Node {
 
 // ReferenceDefinition represents a REFERENCES clause
 type ReferenceDefinition struct {
-	Table    string
-	Columns  []string
-	OnDelete string
-	OnUpdate string
-	Match    string
+	// DeleteColumns restricts ON DELETE SET NULL or SET DEFAULT to these referencing columns.
+	DeleteColumns      []string
+	DeleteColumnQuotes []NameQuote
+	Table              string
+	Columns            []string
+	OnDelete           string
+	OnUpdate           string
+	Match              string
 	// UpdateFirst reports that ON UPDATE was written before ON DELETE; the
 	// actions are rendered in that order.
 	UpdateFirst bool
@@ -958,6 +967,35 @@ func (i IndexColumn) Children() []Node {
 	return nil
 }
 
+// PartitionEngine is a MySQL/MariaDB storage engine specified on a
+// subpartition. Zero means the engine was inherited.
+type PartitionEngine uint8
+
+const (
+	PartitionEngineDefault PartitionEngine = iota
+	PartitionEngineInnoDB
+	PartitionEngineMyISAM
+	PartitionEngineNDB
+	PartitionEngineNDBCluster
+	PartitionEngineAria
+)
+
+func (e PartitionEngine) String() string {
+	switch e {
+	case PartitionEngineInnoDB:
+		return "InnoDB"
+	case PartitionEngineMyISAM:
+		return "MyISAM"
+	case PartitionEngineNDB:
+		return "NDB"
+	case PartitionEngineNDBCluster:
+		return "NDBCLUSTER"
+	case PartitionEngineAria:
+		return "Aria"
+	}
+	return ""
+}
+
 // PartitionDefinition represents a partition definition in CREATE TABLE
 // Syntax: PARTITION name VALUES { LESS THAN (expr) | IN (list) | FROM (expr) TO (expr) }
 type PartitionDefinition struct {
@@ -967,14 +1005,16 @@ type PartitionDefinition struct {
 	NameQuote NameQuote
 	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
 	// parentheses. It shares NameQuote's word.
-	LessThanBare bool         `astjson:"after=LessThan"`
-	Type         string       // FOR VALUES, IN, LESS THAN
-	Values       []Expression // Partition values or bounds
-	LessThan     Expression   // For RANGE: LESS THAN (value)
-	From         Expression   // For RANGE: FROM (value)
-	To           Expression   // For RANGE: TO (value)
-	InValues     []Expression // For LIST: IN (values)
-	Tablespace   string       // Optional tablespace
+	LessThanBare bool            `astjson:"after=LessThan"`
+	Engine       PartitionEngine // subpartition ENGINE, shares the flag word
+	Storage      bool            // explicit STORAGE before ENGINE
+	Type         string          // FOR VALUES, IN, LESS THAN
+	Values       []Expression    // Partition values or bounds
+	LessThan     Expression      // For RANGE: LESS THAN (value)
+	From         Expression      // For RANGE: FROM (value)
+	To           Expression      // For RANGE: TO (value)
+	InValues     []Expression    // For LIST: IN (values)
+	Tablespace   string          // Optional tablespace
 	// SubPartitions are the SUBPARTITION definitions listed inside the
 	// partition (MySQL, Oracle).
 	SubPartitions []PartitionDefinition

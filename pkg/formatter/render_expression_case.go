@@ -132,6 +132,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			}
 			x.Having = c.expr(x.Having)
 			x.Limit = c.expr(x.Limit)
+			x.Offset = c.expr(x.Offset)
 			copy.Extras = &x
 		}
 		if v.Over != nil {

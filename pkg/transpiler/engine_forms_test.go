@@ -32,7 +32,7 @@ func TestTranspileRefusesEngineOnlyForms(t *testing.T) {
 		{"SELECT TIMESTAMP WITH TIME ZONE '2024-01-01 00:00:00+00'", keywords.DialectPostgreSQL, keywords.DialectSQLServer},
 		{"SELECT geography::Point(1,2,4326).STDistance(@g)", keywords.DialectSQLServer, keywords.DialectPostgreSQL},
 		{"SELECT NOW() + INTERVAL 1 + 1 HOUR", keywords.DialectMySQL, keywords.DialectPostgreSQL},
-		{"SELECT x AT LOCAL FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
+		{"SELECT x AT LOCAL FROM t", keywords.DialectOracle, keywords.DialectMySQL},
 		{"SELECT TREAT(x AS t) FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
 		{"SELECT JSON_VALUE(d, '$.a' RETURNING NUMBER) FROM t", keywords.DialectOracle, keywords.DialectPostgreSQL},
 		{"SELECT value(p).name FROM t p", keywords.DialectOracle, keywords.DialectPostgreSQL},

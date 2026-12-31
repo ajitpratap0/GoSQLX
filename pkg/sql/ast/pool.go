@@ -627,6 +627,26 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *SignalStatement:
+		for _, item := range s.Items {
+			releaseExpression(item.Value, mode)
+		}
+		s.Items = nil
+	case *GetDiagnosticsStatement:
+		releaseExpression(s.Condition, mode)
+		for _, item := range s.Items {
+			releaseExpression(item.Value, mode)
+		}
+		s.Condition, s.Items = nil, nil
+	case *CloneStatement:
+		releaseExpression(s.LocalDirectory, mode)
+		s.LocalDirectory = nil
+	case *ImportTableStatement:
+		for _, e := range s.Files {
+			releaseExpression(e, mode)
+		}
+		s.Files = nil
+
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
 	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,

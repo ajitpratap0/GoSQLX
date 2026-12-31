@@ -769,6 +769,9 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		w.visitSource(t, v)
 		return
 	}
+	if sf.engine != engineNone {
+		w.checkVendorSyntax(sf.engine, v, pos)
+	}
 	if w.groupingOnly {
 		if t == selectType {
 			if s := addr[ast.SelectStatement](v); s != nil {
@@ -1014,7 +1017,7 @@ func (w *hazardWalk) visit(t reflect.Type, sf *structFlags, v reflect.Value, pos
 		}
 		if f := addr[ast.FunctionCall](v); f != nil {
 			w.checkFunction(f, pos)
-			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil) {
+			if x := f.Extras; x != nil && (x.NullsInside != "" || x.Having != nil || x.Limit != nil && w.from != dMariaDB) {
 				w.require(hzBQAggClause, pos)
 			}
 			if x := f.Extras; x != nil && x.DBLink != "" {

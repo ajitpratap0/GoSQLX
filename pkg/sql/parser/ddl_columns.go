@@ -253,6 +253,10 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
+		if kw := p.postgresNullTreatment(); kw != "" {
+			constraint.Keyword = kw
+			return true, nil
+		}
 		constraint.Keyword = p.parseClusterKeyword()
 		return true, nil
 	}
@@ -283,8 +287,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 			}
 		}
 
-		// Parse default value - can be a literal, function call, or expression in parentheses
-		expr, err := p.parseExpression()
+		expr, err := p.parseColumnDefault()
 		if err != nil {
 			return false, err
 		}
@@ -400,6 +403,13 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 			p.advance() // Consume ON
 			p.advance() // Consume DELETE
 			r.OnDelete = p.parseReferentialAction()
+			if p.IsPostgreSQL() && (r.OnDelete == "SET NULL" || r.OnDelete == "SET DEFAULT") && p.isType(models.TokenTypeLParen) {
+				var err error
+				r.DeleteColumns, r.DeleteColumnQuotes, err = p.parseConstraintColumnListQuoted()
+				if err != nil {
+					return err
+				}
+			}
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE

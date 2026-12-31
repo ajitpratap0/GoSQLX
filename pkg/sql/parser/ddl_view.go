@@ -90,6 +90,11 @@ func (p *Parser) parseCreateView(orReplace, temporary bool) (*ast.CreateViewStat
 	if stmt.Attributes, err = p.parseViewAttributes(); err != nil {
 		return nil, err
 	}
+	if p.IsPostgreSQL() && p.isWord("WITH") {
+		if stmt.Options, err = p.parseTableOptions(postgresViewOptions, stmt.Options); err != nil {
+			return nil, err
+		}
+	}
 	// Snowflake: COMMENT = '...', COPY GRANTS, CHANGE_TRACKING = ...
 	if p.alterDialect(dialectSnowflake) {
 		if stmt.Options, err = p.parseTableOptions(viewOptionSpecs, stmt.Options); err != nil {

@@ -191,6 +191,10 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	array := p.inIndexKey && p.IsMySQL() && p.isWord("ARRAY") && isMySQLJSONValueType(dataType)
+	if array {
+		p.advance()
+	}
 	// BigQuery CAST(expr AS type FORMAT fmt).
 	var format ast.Expression
 	if p.dialectTyped == dialect.BigQuery && p.isUnquotedWord("FORMAT") {
@@ -209,6 +213,7 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	return &ast.CastExpression{
 		Expr:   expr,
 		Type:   dataType,
+		Array:  array,
 		Try:    try,
 		Format: format,
 	}, nil
@@ -234,6 +239,9 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	// Consume INTERVAL keyword
 	p.advance()
 
+	if p.IsPostgreSQL() && p.isType(models.TokenTypeLParen) && p.peekTypeAt(1) == models.TokenTypeNumber && p.peekTypeAt(2) == models.TokenTypeRParen && p.isStringLiteralAt(3) {
+		return p.postgresIntervalPrecision()
+	}
 	// Support both PostgreSQL style: INTERVAL '1 day'
 	// and MySQL style: INTERVAL 30 DAY, INTERVAL 1 HOUR
 	if p.isStringLiteral() {

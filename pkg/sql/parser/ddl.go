@@ -285,7 +285,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		} else if err := p.parseCreateTableElements(stmt); err != nil {
 			return nil, err
 		}
-	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
+	} else if !hasSource && !p.mysqlCTASConflict() && !p.mysqlBareQuery() && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
 		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
 		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
@@ -397,7 +397,13 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			// Parse column definition into a local value (no heap
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
-			if err := p.parseColumnDefInto(&colDef); err != nil {
+			var err error
+			if stmt.OfType != "" {
+				err = p.postgresTypedColumn(&colDef)
+			} else {
+				err = p.parseColumnDefInto(&colDef)
+			}
+			if err != nil {
 				return err
 			}
 			stmt.Columns = append(stmt.Columns, colDef)
@@ -593,6 +599,11 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 		}
 	}
 
+	if sub && p.isMySQLFamily() && (p.isWord("ENGINE") || p.isWord("STORAGE") && p.peekValueIs(1, "ENGINE")) {
+		if err := p.mysqlPartitionEngine(partDef); err != nil {
+			return nil, err
+		}
+	}
 	// Parse optional TABLESPACE
 	if p.isTokenMatch("TABLESPACE") {
 		p.advance() // Consume TABLESPACE

@@ -67,7 +67,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		arguments = args
-	} else if !p.isType(models.TokenTypeRParen) {
+	} else if !p.isType(models.TokenTypeRParen) && !p.postgresEmptyConstructor(funcName) {
 		// Arguments are collected on the parser's scratch stack and copied once
 		// into the call's co-allocated storage (see newFunctionCall). Every
 		// error return in the loop drops the stack back to argBase first: a
@@ -121,6 +121,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			var arg ast.Expression
 			var err error
 			pushed := false
+			if p.IsPostgreSQL() && p.isWord("VARIADIC") && p.postgresVariadicAhead() {
+				if err := p.pushPostgresVariadic(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+				break // VARIADIC must be the final argument.
+			}
 			if p.dialectTyped == dialect.BigQuery && p.isBigQueryRelationArg() {
 				// BigQuery ML.PREDICT(MODEL m, TABLE t): a model or table
 				// named as an argument.
@@ -221,8 +228,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
 				// JSON_VALUE(doc, path RETURNING type ...); parsed below.
 				break
-			} else if p.isBigQueryAggregateClause() {
-				// BigQuery IGNORE NULLS / HAVING MAX / LIMIT; parsed below.
+			} else if p.isBigQueryAggregateClause() || p.mariaAggregateLimit(funcName) {
+				// BigQuery aggregate clauses or MariaDB LIMIT, parsed below.
 				break
 			} else if quirky && p.isClauseArgument(funcName) {
 				// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
@@ -335,8 +342,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				break // Let SEPARATOR be handled below
 			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
 				break // Let the JSON clauses be handled below
-			} else if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
-				break // BigQuery ARRAY_AGG(x ORDER BY y LIMIT n)
+			} else if p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)) {
+				break // BigQuery or MariaDB aggregate LIMIT
 			} else {
 				return nil, p.expectedError(", or )")
 			}
@@ -364,7 +371,13 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		if funcCall == nil {
 			funcCall = &ast.FunctionCall{Arguments: arguments}
 		}
-		if err := p.parseJSONTailInto(funcCall); err != nil {
+		var err error
+		if p.IsPostgreSQL() && postgresConstructor(funcName) {
+			err = p.postgresConstructorOptions(funcName, funcCall)
+		} else {
+			err = p.parseJSONTailInto(funcCall)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -378,6 +391,15 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		separator = sep
+	}
+
+	if p.mariaAggregateLimit(funcName) {
+		if funcCall == nil {
+			funcCall = &ast.FunctionCall{Arguments: arguments}
+		}
+		if err := p.parseMariaAggregateLimit(funcCall.EnsureExtras()); err != nil {
+			return nil, err
+		}
 	}
 
 	// Expect closing parenthesis

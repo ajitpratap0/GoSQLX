@@ -153,7 +153,7 @@ func (w *hazardWalk) checkDMLTarget(x *ast.DMLTargetFields, pos models.Location)
 // one table qualified with that table's own name or alias, where the two
 // mean the same, and refuses every other qualified column.
 func (w *hazardWalk) unqualifySetTargets(s *ast.UpdateStatement, pos models.Location) {
-	if w.to != dPostgres && w.to != dSQLite || !w.checksTarget() {
+	if w.from == dPostgres || w.to != dPostgres && w.to != dSQLite || !w.checksTarget() {
 		return
 	}
 	single := len(s.From) == 0 && (s.Extras == nil || len(s.Extras.Tables) == 0 && len(s.Extras.Joins) == 0)

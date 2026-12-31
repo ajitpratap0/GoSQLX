@@ -27,7 +27,7 @@ type AtTimeZoneExpression struct {
 	Expr Expression
 	Zone Expression      // nil for the Oracle form AT LOCAL
 	Pos  models.Location // Source position of the AT keyword
-	// Local is set for Oracle's AT LOCAL, which converts to the session time
+	// Local is set for Oracle and PostgreSQL AT LOCAL, which converts to the session time
 	// zone and takes no zone operand.
 	Local bool
 }

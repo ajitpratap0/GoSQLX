@@ -99,22 +99,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 
 	// ── ON CONFLICT (PostgreSQL) ──────────────────────────────────────
 	if stmt.OnConflict != nil {
-		for i := range stmt.OnConflict.Target {
-			releaseExpression(stmt.OnConflict.Target[i], mode)
-			stmt.OnConflict.Target[i] = nil
-		}
-		stmt.OnConflict.Target = nil
-		for i := range stmt.OnConflict.Action.DoUpdate {
-			releaseExpression(stmt.OnConflict.Action.DoUpdate[i].Column, mode)
-			releaseExpression(stmt.OnConflict.Action.DoUpdate[i].Value, mode)
-			stmt.OnConflict.Action.DoUpdate[i].Column = nil
-			stmt.OnConflict.Action.DoUpdate[i].Value = nil
-		}
-		stmt.OnConflict.Action.DoUpdate = nil
-		releaseExpression(stmt.OnConflict.Action.Where, mode)
-		stmt.OnConflict.Action.Where = nil
-		releaseExpression(stmt.OnConflict.TargetWhere, mode)
-		stmt.OnConflict.TargetWhere = nil
+		releaseConflict(stmt.OnConflict, mode)
 		stmt.OnConflict = nil
 	}
 
@@ -723,6 +708,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Columns[i].Name = ""
 		stmt.Columns[i].Type = ""
 		stmt.Columns[i].NameQuote = 0
+		stmt.Columns[i].WithOptions = false
 	}
 	stmt.Columns = stmt.Columns[:0]
 
@@ -767,6 +753,8 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Partitions[i].NameQuote = 0
 		stmt.Partitions[i].Type = ""
 		stmt.Partitions[i].Tablespace = ""
+		stmt.Partitions[i].Engine = PartitionEngineDefault
+		stmt.Partitions[i].SubPartitions = nil
 	}
 	stmt.Partitions = stmt.Partitions[:0]
 
@@ -925,6 +913,8 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	}
 	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
+	stmt.ReturningAliases = nil
+
 	// Release and reset TargetTable / SourceTable. A derived-table source
 	// (USING (SELECT ...) AS s) owns a subquery statement.
 	releaseTableReference(&stmt.TargetTable, mode)
@@ -1017,4 +1007,26 @@ func releaseTimeTravelClause(c *TimeTravelClause, mode releaseMode) {
 	c.Chained = nil
 	c.Named = nil
 	c.Kind = ""
+}
+
+func releaseConflict(c *OnConflict, mode releaseMode) {
+	if c == nil {
+		return
+	}
+	for i := range c.Target {
+		releaseExpression(c.Target[i], mode)
+		c.Target[i] = nil
+	}
+	c.Target = nil
+	for i := range c.Action.DoUpdate {
+		releaseExpression(c.Action.DoUpdate[i].Column, mode)
+		releaseExpression(c.Action.DoUpdate[i].Value, mode)
+		c.Action.DoUpdate[i].Column = nil
+		c.Action.DoUpdate[i].Value = nil
+	}
+	c.Action.DoUpdate = nil
+	releaseExpression(c.Action.Where, mode)
+	c.Action.Where = nil
+	releaseExpression(c.TargetWhere, mode)
+	c.TargetWhere = nil
 }

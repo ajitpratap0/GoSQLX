@@ -374,6 +374,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				if e.Extras.Limit != nil {
 					workQueue = append(workQueue, e.Extras.Limit)
 				}
+				if e.Extras.Offset != nil {
+					workQueue = append(workQueue, e.Extras.Offset)
+				}
 			}
 			if mode == releaseAll {
 				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and

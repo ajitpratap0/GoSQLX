@@ -69,7 +69,7 @@ func predicateCheckNeeded(sql string, from, to keywords.SQLDialect) bool {
 
 // predicateWords are the words of the constructs enginePredicateError refuses.
 var predicateWords = [...]string{
-	"SYMMETRIC", "ASYMMETRIC", "NAN", "INFINITE", "JSON", "CURRENT", "MEMBER",
+	"NORMALIZED", "SYMMETRIC", "ASYMMETRIC", "NAN", "INFINITE", "JSON", "CURRENT", "MEMBER",
 	"OVERLAPS", "OPERATOR", "ANY", "SOME", "ALL", "GLOBAL",
 }
 
@@ -128,6 +128,8 @@ func enginePredicateError(n ast.Node, from, to keywords.SQLDialect) error {
 
 func isPredicateError(e *ast.IsPredicateExpression, to keywords.SQLDialect) error {
 	switch {
+	case strings.HasSuffix(e.Predicate, "NORMALIZED") && to != dPostgres:
+		return unsupportedPredicate("IS "+e.Predicate, to)
 	case e.Predicate == "NAN" || e.Predicate == "INFINITE":
 		if to != keywords.DialectOracle {
 			return unsupportedPredicate("IS "+e.Predicate, to)

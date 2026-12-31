@@ -16,6 +16,7 @@ package transpiler
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -74,9 +75,22 @@ const (
 	enginePipeQuery
 	engineColumnMatch
 	engineMatchRecognize
+	engineColumnConstraint
+	engineTableConstraint
+	enginePartitionDefinition
+	engineInsert
+	engineKeywordArgument
+	engineDMLTarget
 )
 
 var engineNodes = map[reflect.Type]engineNode{
+	reflect.TypeFor[ast.ColumnConstraint]():    engineColumnConstraint,
+	reflect.TypeFor[ast.TableConstraint]():     engineTableConstraint,
+	reflect.TypeFor[ast.PartitionDefinition](): enginePartitionDefinition,
+	reflect.TypeFor[ast.InsertStatement]():     engineInsert,
+	reflect.TypeFor[ast.KeywordArgument]():     engineKeywordArgument,
+	reflect.TypeFor[ast.DMLTargetFields]():     engineDMLTarget,
+
 	reflect.TypeFor[ast.MergeStatement]():                   engineMerge,
 	reflect.TypeFor[ast.MatchAgainstExpression]():           engineMatchAgainst,
 	reflect.TypeFor[ast.AnyExpression]():                    engineQuantified,
@@ -151,6 +165,175 @@ var (
 		hint: "write the steps as a SELECT with subqueries or common table expressions"}
 	hzSearchCycle = &hazard{name: "recursive CTE SEARCH / CYCLE clause", accepts: []keywords.SQLDialect{dPostgres, dOracle}}
 )
+
+// checkVendorSyntax covers forms with no cross-engine rewrite, including
+// targets that have no general support table. Keep this in the existing walk
+// so ordinary queries need no additional traversal.
+func (w *hazardWalk) checkVendorSyntax(n engineNode, v reflect.Value, pos models.Location) {
+	refuse := func(name string) {
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
+	}
+	checkKey := func(kind, keyword string, r *ast.ReferenceDefinition, tail *ast.ConstraintTail) {
+		if w.to == dPostgres {
+			return
+		}
+		if keyword == "NULLS NOT DISTINCT" || keyword == "NULLS DISTINCT" {
+			refuse("UNIQUE " + keyword)
+		}
+		if r != nil && len(r.DeleteColumns) > 0 {
+			refuse("ON DELETE " + r.OnDelete + " (columns)")
+		}
+		if kind == "CHECK" && tail != nil && tail.NotValid {
+			refuse("constraint NOT VALID")
+		}
+	}
+	switch n {
+	case engineColumnConstraint:
+		if c := addr[ast.ColumnConstraint](v); c != nil {
+			checkKey(c.Type, c.Keyword, c.References, c.Tail)
+			switch {
+			case c.Type == "COMPRESSION" && w.to != dPostgres:
+				refuse("column COMPRESSION")
+			case c.Type == "COMPRESSED" && w.to != dMariaDB:
+				refuse("COMPRESSED column")
+			case c.Keyword == "VIRTUAL" && c.Expr != nil && w.from == dPostgres && !mysqlFamily(w.to) && w.to != dSQLite && w.to != dOracle:
+				refuse("VIRTUAL generated column")
+			}
+		}
+	case engineTableConstraint:
+		if c := addr[ast.TableConstraint](v); c != nil {
+			checkKey(c.Type, c.Keyword, c.References, c.Tail)
+			if c.Exclude != nil && w.to != dPostgres {
+				refuse("EXCLUDE constraint")
+			}
+			if c.Type == "VECTOR" && w.to != dMariaDB {
+				refuse("VECTOR INDEX")
+			}
+			// MariaDB names an application-time period. PostgreSQL names a range.
+			if w.from != w.to && slices.Contains(c.ColumnSuffix, "WITHOUT OVERLAPS") {
+				refuse("WITHOUT OVERLAPS")
+			}
+		}
+	case engineAlterTableOp:
+		// gapAlter already names NOT VALID on targets with a support table,
+		// except SQLite, where it stops at the unsupported ADD action.
+		if op := addr[ast.AlterTableOperation](v); (!w.checksTarget() || w.to == dSQLite) && op != nil && op.Constraint != nil &&
+			op.Constraint.Type == "CHECK" && strings.Contains(strings.ToUpper(op.ConstraintSuffix), "NOT VALID") {
+			refuse("constraint NOT VALID")
+		}
+	case engineCreateTable:
+		if c := addr[ast.CreateTableStatement](v); c != nil {
+			if c.OfType != "" && w.to != dPostgres {
+				refuse("CREATE TABLE OF")
+			}
+			if c.AsConflict != "" && !mysqlFamily(w.to) {
+				refuse("CREATE TABLE " + c.AsConflict + " AS SELECT")
+			}
+		}
+	case engineCreateView:
+		if c := addr[ast.CreateViewStatement](v); c != nil && w.from == dPostgres && len(c.Options) > 0 {
+			refuse("CREATE VIEW WITH (options)")
+		}
+	case enginePartitionDefinition:
+		if d := addr[ast.PartitionDefinition](v); d != nil && d.Engine != ast.PartitionEngineDefault && !mysqlFamily(w.to) {
+			refuse("PARTITION ENGINE")
+		}
+	case engineCast:
+		if c := addr[ast.CastExpression](v); c != nil && c.Array && w.to != dMySQL {
+			refuse("CAST AS ... ARRAY")
+		}
+	case engineTableModifiers:
+		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !mysqlFamily(w.to) {
+			refuse("{ OJ ... } outer join")
+		}
+	case engineTableRef:
+		if r := addr[ast.TableReference](v); r != nil && r.ColumnAliases != nil && r.ColumnAliases.UsingAlias != "" && w.to != dPostgres {
+			refuse("JOIN USING (...) AS")
+		}
+	case engineKeywordArgument:
+		if k := addr[ast.KeywordArgument](v); k != nil && k.Keyword == "VARIADIC" && w.to != dPostgres {
+			refuse("VARIADIC argument")
+		}
+	case engineFunctionCall:
+		if f := addr[ast.FunctionCall](v); f != nil {
+			if w.from == dMariaDB && f.Extras != nil && f.Extras.Limit != nil {
+				refuse(f.Name + " LIMIT")
+			}
+			if w.from == dPostgres && f.Extras != nil && len(f.Extras.Tail) > 0 && (strings.EqualFold(f.Name, "JSON_OBJECT") || strings.EqualFold(f.Name, "JSON_ARRAY") || strings.EqualFold(f.Name, "JSON")) {
+				refuse(f.Name + " constructor options")
+			} else if w.from == dPostgres && f.NameQuote == 0 && strings.EqualFold(f.Name, "JSON") && w.to != dSQLite && w.to != dOracle {
+				refuse("JSON() constructor")
+			}
+		}
+	case engineInterval:
+		if iv := addr[ast.IntervalExpression](v); iv != nil && iv.Precision != "" && w.to != dPostgres {
+			refuse("INTERVAL(precision)")
+		}
+	case engineBinary:
+		if b := addr[ast.BinaryExpression](v); b != nil && b.Extras != nil && b.Extras.SpacedNotNull && w.to != dSQLite {
+			refuse("postfix NOT NULL")
+		}
+	case engineInsertDialect:
+		if x := addr[ast.InsertDialectFields](v); x != nil {
+			if len(x.MoreConflicts) > 0 && w.to != dSQLite {
+				refuse("multiple ON CONFLICT clauses")
+			}
+			if len(x.ReturningAliases) > 0 && w.to != dPostgres {
+				refuse("RETURNING WITH")
+			}
+		}
+	case engineDMLTarget:
+		if x := addr[ast.DMLTargetFields](v); x != nil {
+			if len(x.ReturningAliases) > 0 && w.to != dPostgres {
+				refuse("RETURNING WITH")
+			}
+			if x.IndexedBy != "" && w.to != dSQLite {
+				refuse("DELETE INDEXED BY")
+			}
+		}
+	case engineMerge:
+		if m := addr[ast.MergeStatement](v); m != nil && len(m.ReturningAliases) > 0 && w.to != dPostgres {
+			refuse("RETURNING WITH")
+		}
+	case engineInsert:
+		if i := addr[ast.InsertStatement](v); i != nil && w.from == dPostgres {
+			for _, col := range i.Columns {
+				if name := postgresAssignmentForm(col); name != "" {
+					refuse(name)
+				}
+			}
+		}
+	}
+}
+
+// PostgreSQL dotted assignment targets are fields even when a column
+// name matches the table name. Inspect tuple elements without recursing
+// into arbitrary (possibly cyclic) expression trees.
+func postgresAssignmentForm(e ast.Expression) string {
+	if tuple, ok := e.(*ast.TupleExpression); ok && tuple != nil {
+		for _, item := range tuple.Expressions {
+			if name := postgresTargetPart(item); name != "" {
+				return name
+			}
+		}
+		return ""
+	}
+	return postgresTargetPart(e)
+}
+
+func postgresTargetPart(e ast.Expression) string {
+	switch x := e.(type) {
+	case *ast.Identifier:
+		if x != nil && x.Table != "" {
+			return "composite field assignment target"
+		}
+	case *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:
+		return "array subscript assignment target"
+	case *ast.FieldAccessExpression:
+		return "composite field assignment target"
+	}
+	return ""
+}
 
 // checkEngineSyntax checks one node of the target-side walk.
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
@@ -484,9 +667,10 @@ func (w *hazardWalk) checkCreateTableSyntax(s *ast.CreateTableStatement, pos mod
 		for j := range c.Constraints {
 			k := &c.Constraints[j]
 			switch {
-			case strings.EqualFold(k.Keyword, "VIRTUAL") && k.Expr != nil && w.to == dPostgres:
-				// PostgreSQL 18 has VIRTUAL; 17 and older read STORED only.
-				w.syntaxError("VIRTUAL generated column", "use STORED, which PostgreSQL computes when the row is written", pos)
+			case w.to == dPostgres && k.Keyword == "VIRTUAL" && k.Expr != nil && (k.Type != "GENERATED ALWAYS AS" || c.Type == ""):
+				// PostgreSQL 18 accepts VIRTUAL on a typed GENERATED ALWAYS AS
+				// column, but does not accept MySQL's AS-only shorthand.
+				w.syntaxError("VIRTUAL generated column", "use a data type and GENERATED ALWAYS AS before the expression", pos)
 			case isIdentityGeneration(k.Type) && w.to == dSQLite:
 				w.syntaxError("GENERATED ... AS IDENTITY column", "use INTEGER PRIMARY KEY AUTOINCREMENT", pos)
 			}

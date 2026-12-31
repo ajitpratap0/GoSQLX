@@ -173,7 +173,8 @@ func (p *Parser) Reset() {
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.lent = false
-	p.names, p.target = namesEngine, 0
+	p.names, p.target, p.inIndexKey = namesEngine, 0, false
+	p.sqliteDefaultDepth = 0
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
@@ -500,7 +501,9 @@ type Parser struct {
 	lent bool
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
-	target namequote.Engine
+	target             namequote.Engine
+	inIndexKey         bool  // MySQL ARRAY cast, only in functional index key parts
+	sqliteDefaultDepth uint8 // leave NOT NULL to the column at this expression depth
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See limitTokenView.
@@ -1309,6 +1312,11 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			case "COPY", "PUT", "GET", "LIST", "REMOVE", "LS":
 				return p.parseSnowflakeStageStatement(upper)
 			}
+		}
+	}
+	if p.isMySQLFamily() {
+		if stmt, err := p.mysqlStandalone(); stmt != nil || err != nil {
+			return stmt, err
 		}
 	}
 	// Utility statements (BEGIN, COMMIT, SET, USE, CALL, GRANT, ...) are

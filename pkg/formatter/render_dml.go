@@ -138,13 +138,28 @@ func writeDMLOrderLimit(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetF
 }
 
 // writeReturning writes RETURNING items [INTO targets].
-func writeReturning(sb *strings.Builder, f *nodeFormatter, returning, into []ast.Expression) {
+func writeReturning(sb *strings.Builder, f *nodeFormatter, returning, into []ast.Expression, aliases []ast.ReturningAlias) {
 	if len(returning) == 0 {
 		return
 	}
 	sb.WriteString(f.clauseSep())
 	sb.WriteString(f.kw("RETURNING"))
 	sb.WriteString(" ")
+	if len(aliases) > 0 {
+		sb.WriteString(f.kw("WITH ("))
+		for i, a := range aliases {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if a.Old {
+				sb.WriteString(f.kw("OLD AS "))
+			} else {
+				sb.WriteString(f.kw("NEW AS "))
+			}
+			sb.WriteString(ast.QuoteTableAliasWith(a.Name, f.nq(a.Quote)))
+		}
+		sb.WriteString(") ")
+	}
 	sb.WriteString(f.exprListSQL(returning))
 	if len(into) > 0 {
 		sb.WriteString(" ")
@@ -233,7 +248,7 @@ func writeInsertAfterSource(sb *strings.Builder, f *nodeFormatter, i *ast.Insert
 
 // writeInsertTail writes RETURNING [INTO] and the ClickHouse FORMAT name.
 func writeInsertTail(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	writeReturning(sb, f, i.Returning, insertExtras(i).ReturningInto)
+	writeReturning(sb, f, i.Returning, insertExtras(i).ReturningInto, insertExtras(i).ReturningAliases)
 	if l := insertExtras(i).LogErrors; l != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("LOG ERRORS"))
@@ -279,7 +294,7 @@ func formatNameSQL(name string) string {
 // writeMergeTail writes the MERGE OUTPUT and RETURNING clauses.
 func writeMergeTail(sb *strings.Builder, f *nodeFormatter, m *ast.MergeStatement) {
 	writeDMLOutput(sb, f, m.Output, m.OutputInto)
-	writeReturning(sb, f, m.Returning, nil)
+	writeReturning(sb, f, m.Returning, nil, m.ReturningAliases)
 }
 
 // writeMergeActionWhere writes the Oracle WHERE / DELETE WHERE predicates of

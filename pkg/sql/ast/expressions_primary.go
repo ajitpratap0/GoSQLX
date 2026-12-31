@@ -73,6 +73,7 @@ func (k KeywordArgument) Children() []Node {
 
 // keywordArgumentKeywords lists the keywords a KeywordArgument may carry.
 var keywordArgumentKeywords = []string{
+	"VARIADIC", "ABSENT ON NULL", "WITH UNIQUE", "WITHOUT UNIQUE",
 	"FROM", "FOR", "IN", "PLACING", "USING", "AS",
 	"AS REF",
 	"BOTH", "LEADING", "TRAILING",
@@ -545,6 +546,9 @@ func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
 		}
 		if f.Extras.Limit != nil {
 			children = append(children, f.Extras.Limit)
+		}
+		if f.Extras.Offset != nil {
+			children = append(children, f.Extras.Offset)
 		}
 	}
 	return children

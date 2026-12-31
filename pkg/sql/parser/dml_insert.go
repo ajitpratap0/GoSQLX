@@ -292,6 +292,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			if err != nil {
 				return nil, err
 			}
+			if p.IsSQLite() {
+				if err := p.sqliteConflicts(stmt); err != nil {
+					return nil, err
+				}
+			}
 		} else if equalsUpper(next, "DUPLICATE") {
 			p.advance() // Consume ON
 			p.advance() // Consume DUPLICATE
@@ -317,7 +322,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	if p.isReturningKeyword() {
 		var err error
 		var into []ast.Expression
-		stmt.Returning, into, err = p.parseReturningClause()
+		var aliases []ast.ReturningAlias
+		stmt.Returning, into, err = p.parseReturningClause(&aliases)
+		if aliases != nil {
+			stmt.EnsureExtras().ReturningAliases = aliases
+		}
 		if len(into) > 0 {
 			stmt.EnsureExtras().ReturningInto = into
 		}
@@ -618,8 +627,16 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		columns = append(columns, p.currentColumnIdent())
-		p.advance()
+		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+			col, err := p.parseAssignmentColumn()
+			if err != nil {
+				return nil, err
+			}
+			columns = append(columns, col)
+		} else {
+			columns = append(columns, p.currentColumnIdent())
+			p.advance()
+		}
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}

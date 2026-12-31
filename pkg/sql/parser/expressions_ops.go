@@ -501,12 +501,12 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 	}
 }
 
-// isAtLocal reports whether the current tokens spell Oracle's AT LOCAL.
+// isAtLocal reports whether the current tokens spell Oracle or PostgreSQL AT LOCAL.
 func (p *Parser) isAtLocal() bool {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
 		return false
 	}
-	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
+	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -702,6 +702,8 @@ func (p *Parser) parseIsKeywordPredicate() string {
 	case (oracleLike || p.IsPostgreSQL()) && p.isUnquotedWord("JSON"):
 		p.advance() // Consume JSON
 		return p.parseIsJSONOptions(oracleLike)
+	case p.IsPostgreSQL():
+		return p.postgresNormalized()
 	}
 	return ""
 }

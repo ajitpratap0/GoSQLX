@@ -200,8 +200,8 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	ruleList := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
-	// BigQuery and Redshift have no hazard table, only grouping rows
-	// (grouping.go), which act on GROUP BY alone.
+	// BigQuery and Redshift need the grouping and engine syntax checks
+	// even though they have no general hazard table.
 	checkTargets := !prefilter || targetCheckNeeded(sql, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
@@ -660,14 +660,22 @@ func containsILike(sql string) bool {
 
 // targetCheckNeeded reports whether checkTarget must walk a statement of
 // sql for target to: always for a target with a support table, and for
-// BigQuery and Redshift, which have only grouping rows, when sql may hold a
-// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// BigQuery and Redshift when sql may hold a grouping or vendor-specific
+// form (checkVendorSyntax), in any letter case. Other SQL keeps
 // the fast path.
 func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
 	if hazardKnown(to) {
 		return true
 	}
-	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
+	if !groupingKnown(to) {
+		return false
+	}
+	for _, word := range [...]string{"group", "totals", "create", "alter", "using", "variadic", "json", "interval", "not", "insert", "update", "delete", "merge", "{"} {
+		if containsFold(sql, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries

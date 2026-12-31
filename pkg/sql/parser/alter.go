@@ -24,6 +24,9 @@ import (
 // (INDEX, SESSION, SYSTEM, USER, DATABASE, WAREHOUSE, ...) are kept as
 // written in an *ast.UtilityStatement.
 func (p *Parser) parseAlterStatement() (ast.Statement, error) {
+	if p.IsMySQL() && p.isWord("INSTANCE") {
+		return p.mysqlAlterInstance()
+	}
 	var parse func(*ast.AlterStatement) (*ast.AlterStatement, error)
 	var typ ast.AlterType
 	// MariaDB ALTER [ONLINE] [IGNORE] TABLE.

@@ -1101,6 +1101,9 @@ func (p *Parser) isQueryStart() bool {
 // PARTITION OF parent, and ClickHouse AS other_table. It reports whether one
 // was parsed.
 func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, error) {
+	if p.IsPostgreSQL() && p.isWord("OF") {
+		return true, p.postgresTypedTable(stmt)
+	}
 	switch {
 	case p.isType(models.TokenTypeLike):
 		p.advance() // LIKE
@@ -1635,8 +1638,14 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 			}
 			p.parseWithData(stmt)
 			return nil
-		case p.isType(models.TokenTypeAs) && stmt.AsQuery == nil:
-			p.advance() // AS
+		case stmt.AsConflict == "" && stmt.AsQuery == nil && p.mysqlCTASConflict():
+			stmt.AsConflict = p.wordAt(0)
+			p.advance()
+		case stmt.AsQuery == nil && (p.isType(models.TokenTypeAs) || p.mysqlBareQuery()):
+			stmt.OmitQueryAS = !p.isType(models.TokenTypeAs)
+			if !stmt.OmitQueryAS {
+				p.advance()
+			}
 			q, err := p.parseQueryExpression("SELECT after AS")
 			if err != nil {
 				return err

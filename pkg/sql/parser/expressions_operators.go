@@ -96,6 +96,9 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		return p.parseComparisonOperatorSuffix(left, afterComparison)
 	}
 
+	if p.isType(models.TokenTypeNot) && p.IsSQLite() && p.peekTypeAt(1) == models.TokenTypeNull && p.depth != int(p.sqliteDefaultDepth) {
+		return p.sqliteNotNull(left), suffixPredicate, nil
+	}
 	// Check for NOT prefix for BETWEEN, LIKE, IN operators
 	notPrefix := false
 	if p.isType(models.TokenTypeNot) && p.notOperatorFollows() {

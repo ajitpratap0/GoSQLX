@@ -181,6 +181,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 // joined table. Joins found inside the parentheses are returned in source
 // order so the caller can continue the join chain after them.
 func (p *Parser) parseFromItem() (ast.TableReference, []ast.JoinClause, error) {
+	if p.isType(models.TokenTypeLBrace) && p.isMySQLFamily() && p.peekValueIs(1, "OJ") {
+		return p.mysqlOJ()
+	}
 	if p.isParenthesizedJoinStart() {
 		return p.parseParenthesizedJoin()
 	}
@@ -455,6 +458,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 		jc.Right = joinedTableRef
 		jc.Condition = joinCondition
 		jc.Using = joinUsing
+		if len(joinUsing) > 0 && p.IsPostgreSQL() && p.isType(models.TokenTypeAs) {
+			if err := p.postgresUsingAlias(&jc); err != nil {
+				return nil, err
+			}
+		}
 		jc.Pos = joinPos
 		joins = append(joins, jc)
 	}

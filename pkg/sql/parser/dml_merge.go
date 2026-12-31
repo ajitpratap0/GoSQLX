@@ -149,7 +149,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 
 	// PostgreSQL 17: RETURNING
 	if p.isReturningKeyword() {
-		returning, into, err := p.parseReturningClause()
+		returning, into, err := p.parseReturningClause(&stmt.ReturningAliases)
 		if err != nil {
 			return nil, err
 		}

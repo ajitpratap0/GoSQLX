@@ -109,6 +109,7 @@ type FunctionExtras struct {
 	All bool
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
 	Approximate bool
+	LimitComma  bool // MariaDB aggregate LIMIT offset, count
 	// Tail holds the clauses written after the arguments (and any ORDER BY)
 	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
 	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
@@ -131,9 +132,10 @@ type FunctionExtras struct {
 	// ANY_VALUE(x HAVING MAX y) clause; Having is nil when absent.
 	HavingKind string
 	Having     Expression
-	// Limit is the BigQuery LIMIT n after an aggregate's ORDER BY:
+	// Limit is the BigQuery or MariaDB LIMIT n after an aggregate's ORDER BY:
 	// ARRAY_AGG(x ORDER BY y LIMIT 10). nil when absent.
-	Limit Expression
+	Limit  Expression
+	Offset Expression // MariaDB aggregate LIMIT n OFFSET m
 	// DBLink is the Oracle database link of a call in an expression,
 	// pkg.f@remote_db(1), without the "@". Empty when absent. The link of a
 	// table function in FROM is TableModifiers.DBLink.
@@ -142,6 +144,7 @@ type FunctionExtras struct {
 
 // BinaryExtras holds dialect pattern-matching metadata.
 type BinaryExtras struct {
+	SpacedNotNull bool // SQLite postfix NOT NULL
 	// Escape is the ESCAPE character expression of a LIKE / ILIKE /
 	// SIMILAR TO pattern match (a LIKE 'x!%' ESCAPE '!'); nil when absent.
 	Escape Expression

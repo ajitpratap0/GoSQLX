@@ -76,8 +76,11 @@ const (
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
 // It is embedded in CreateTableStatement.
 type CreateTableExtras struct {
+	OfType     string // PostgreSQL CREATE TABLE name OF type, delimited like the other sources
+	AsConflict string // MySQL/MariaDB IGNORE or REPLACE before AS SELECT
 	// OrReplace is CREATE OR REPLACE TABLE (Snowflake, MariaDB, ClickHouse).
-	OrReplace bool
+	OrReplace   bool
+	OmitQueryAS bool // MySQL and MariaDB allow SELECT without AS.
 	// Kind is the table-kind modifier as written, upper-cased: TEMP,
 	// TEMPORARY, GLOBAL TEMPORARY, LOCAL TEMPORARY, UNLOGGED, TRANSIENT or
 	// VOLATILE. When empty, Temporary renders as TEMPORARY.
@@ -354,13 +357,13 @@ func isKeywordWords(s string) bool {
 
 // HasColumnList reports whether the statement is written with a
 // parenthesized column list: always, unless it is one of the forms that
-// take their columns from elsewhere (LIKE, CLONE, PARTITION OF, AS table,
+// take their columns from elsewhere (OF, LIKE, CLONE, PARTITION OF, AS table,
 // AS query) and declares none.
 func (c *CreateTableStatement) HasColumnList() bool {
 	if len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
 		return true
 	}
-	return c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil
+	return c.OfType == "" && c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil
 }
 
 // resetTableOptions releases the expressions held by opts and clears every

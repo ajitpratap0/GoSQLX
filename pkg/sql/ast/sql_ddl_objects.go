@@ -143,6 +143,10 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	}
 	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
+	if c.OfType != "" {
+		st.writeKw(buf, " OF ")
+		writeQualifiedNameDots(buf, c.OfType, st.nq(c.SourceQuote), c.SourceDots())
+	}
 	if len(c.AsColumns) > 0 && (c.AsQuery != nil || c.AsTableKeyword) {
 		buf.WriteString(" (")
 		writeColumnNameListQ(buf, c.AsColumns, st.nqList(c.AsColumnQuotes, len(c.AsColumns)))
@@ -289,8 +293,14 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		writeWithData(buf, c.WithData, st)
 	}
 	if c.AsQuery != nil {
-		buf.WriteByte(' ')
-		st.writeKw(buf, "AS")
+		if c.AsConflict == "IGNORE" || c.AsConflict == "REPLACE" {
+			buf.WriteByte(' ')
+			st.writeKw(buf, c.AsConflict)
+		}
+		if !c.OmitQueryAS {
+			buf.WriteByte(' ')
+			st.writeKw(buf, "AS")
+		}
 		buf.WriteString(st.sep())
 		st.writeStmt(buf, c.AsQuery)
 		writeWithData(buf, c.WithData, st)
@@ -636,6 +646,13 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 	default:
 		buf.WriteByte(' ')
 		st.writeKw(buf, typ)
+	}
+	if engine := d.Engine.String(); engine != "" {
+		if d.Storage {
+			st.writeKw(buf, " STORAGE")
+		}
+		st.writeKw(buf, " ENGINE = ")
+		buf.WriteString(engine)
 	}
 	if d.Tablespace != "" {
 		buf.WriteByte(' ')

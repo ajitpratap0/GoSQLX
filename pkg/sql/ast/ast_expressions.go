@@ -752,9 +752,10 @@ func (n NamedArgument) Children() []Node {
 // Server / BigQuery), which returns NULL on conversion failure instead of
 // raising an error.
 type CastExpression struct {
-	Expr Expression
-	Type string
-	Try  bool
+	Array bool // MySQL multi-valued index CAST(... AS type ARRAY)
+	Expr  Expression
+	Type  string
+	Try   bool
 	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
 	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
 	// Safe is set.
@@ -875,7 +876,8 @@ func (s SubstringExpression) Children() []Node {
 // Examples: INTERVAL '1 day', INTERVAL '2 hours', INTERVAL '1 year 2 months',
 // and the ANSI qualified forms INTERVAL '1' DAY, INTERVAL '1-2' YEAR TO MONTH.
 type IntervalExpression struct {
-	Value string // The interval specification string (e.g., '1 day', '2 hours')
+	Precision string // PostgreSQL INTERVAL(p), empty when omitted (zero is explicit)
+	Value     string // The interval specification string (e.g., '1 day', '2 hours')
 	// Qualifier is the ANSI interval qualifier written after the quoted value,
 	// upper-cased, e.g. "DAY", "YEAR TO MONTH", or a MySQL unit such as
 	// "YEAR_MONTH". Empty for INTERVAL '1 day' and for the MySQL numeric form

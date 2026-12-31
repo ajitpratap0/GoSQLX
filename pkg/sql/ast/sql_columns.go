@@ -32,6 +32,9 @@ func columnDefSQL(c *ColumnDef) string {
 	sb := getBuf()
 	defer putBuf(sb)
 	writeTableAliasQ(sb, c.Name, c.NameQuote)
+	if c.WithOptions {
+		sb.WriteString(" WITH OPTIONS")
+	}
 	if c.Type != "" {
 		// A SQLite or ClickHouse column may have no type.
 		sb.WriteString(" ")
@@ -105,6 +108,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	switch c.Type {
 	case "NOT NULL", "UNIQUE", "PRIMARY KEY":
 		buf.WriteString(c.Type)
+		if c.Keyword == "NULLS NOT DISTINCT" || c.Keyword == "NULLS DISTINCT" {
+			buf.WriteString(" " + c.Keyword)
+		}
 		if kw := keywordOneOf(c.Keyword, clusterKeywords); kw != "" && c.Type != "NOT NULL" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
@@ -128,6 +134,10 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		buf.WriteString(c.Type)
 		if strings.EqualFold(c.Keyword, "HIDDEN") {
 			buf.WriteString(" HIDDEN")
+		}
+	case "COMPRESSION":
+		if isShowWord(c.Value) {
+			buf.WriteString("COMPRESSION " + c.Value)
 		}
 	case "COMPRESSED":
 		buf.WriteString(c.Type)
@@ -350,6 +360,9 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		writeDeferrable(buf, tc)
 	case "UNIQUE":
 		buf.WriteString("UNIQUE")
+		if tc.Keyword == "NULLS NOT DISTINCT" || tc.Keyword == "NULLS DISTINCT" {
+			buf.WriteString(" " + tc.Keyword)
+		}
 		writeIndexHead(buf, tc)
 		if kw := keywordOneOf(tc.Cluster, clusterKeywords); kw != "" {
 			buf.WriteString(" ")
@@ -421,7 +434,7 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		buf.WriteString(" ")
 		writeKeyParts(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
-	case "FULLTEXT", "SPATIAL":
+	case "FULLTEXT", "SPATIAL", "VECTOR":
 		buf.WriteString(tc.Type)
 		writeIndexHead(buf, tc)
 		buf.WriteString(" ")

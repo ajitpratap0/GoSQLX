@@ -26,6 +26,13 @@ func typedUtilityRefusal(stmt ast.Statement, from, to keywords.SQLDialect) error
 	var construct, hint string
 	var pos models.Location
 	switch s := stmt.(type) {
+	case *ast.SignalStatement, *ast.GetDiagnosticsStatement:
+		if mysqlFamily(to) {
+			return nil
+		}
+		construct = stmt.TokenLiteral()
+	case *ast.ImportTableStatement, *ast.AlterInstanceStatement, *ast.CloneStatement:
+		construct = stmt.TokenLiteral()
 	case *ast.CopyIntoStatement:
 		construct, hint, pos = "Snowflake COPY INTO", "load or unload files with the target's own bulk-load command", s.Pos
 	case *ast.CreateTaskStatement:

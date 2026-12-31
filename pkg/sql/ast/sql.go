@@ -493,6 +493,10 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	if strings.EqualFold(op, "IS NULL") {
 		writeBinaryOperand(buf, b, b.Left, false)
 		if b.PostfixNull {
+			if b.Extras != nil && b.Extras.SpacedNotNull {
+				buf.WriteString(" NOT NULL")
+				return
+			}
 			if b.Not {
 				buf.WriteString(" NOTNULL")
 			} else {
@@ -720,6 +724,9 @@ func (c *CastExpression) writeSQL(buf *bytes.Buffer) {
 	} else {
 		buf.WriteString(" AS ")
 		writeDataType(buf, c.Type)
+		if c.Array {
+			buf.WriteString(" ARRAY")
+		}
 		if c.Format != nil {
 			buf.WriteString(" FORMAT ")
 			writeExpr(buf, c.Format)
@@ -1045,10 +1052,7 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteString(" ORDER BY ")
 		writeOrderBy(buf, f.OrderBy)
 	}
-	if f.Extras != nil && f.Extras.Limit != nil {
-		buf.WriteString(" LIMIT ")
-		writeExpr(buf, f.Extras.Limit)
-	}
+
 	if f.Extras != nil {
 		for _, t := range f.Extras.Tail {
 			buf.WriteByte(' ')
@@ -1058,6 +1062,18 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	if f.extrasRO().Separator != nil {
 		buf.WriteString(" SEPARATOR ")
 		f.extrasRO().Separator.writeSQL(buf)
+	}
+	if f.Extras != nil && f.Extras.Limit != nil {
+		buf.WriteString(" LIMIT ")
+		if f.Extras.Offset != nil && f.Extras.LimitComma {
+			writeExpr(buf, f.Extras.Offset)
+			buf.WriteString(", ")
+		}
+		writeExpr(buf, f.Extras.Limit)
+		if f.Extras.Offset != nil && !f.Extras.LimitComma {
+			buf.WriteString(" OFFSET ")
+			writeExpr(buf, f.Extras.Offset)
+		}
 	}
 	buf.WriteByte(')')
 	f.extrasRO().Keep.writeSQL(buf)
@@ -1207,7 +1223,7 @@ func (i *IntervalExpression) SQL() string {
 	if i == nil {
 		return ""
 	}
-	if i.ValueExpr == nil && !stringLiteralNeedsEscape(i.Value) && (i.Qualifier == "" || IntervalQualifierText(i.Qualifier) != "") {
+	if i.Precision == "" && i.ValueExpr == nil && !stringLiteralNeedsEscape(i.Value) && (i.Qualifier == "" || IntervalQualifierText(i.Qualifier) != "") {
 		if i.Qualifier != "" {
 			return "INTERVAL '" + i.Value + "' " + i.Qualifier
 		}
@@ -1223,7 +1239,11 @@ func (i *IntervalExpression) writeSQL(buf *bytes.Buffer) {
 	if i == nil {
 		return
 	}
-	buf.WriteString("INTERVAL ")
+	buf.WriteString("INTERVAL")
+	if isDigits(i.Precision) {
+		buf.WriteString("(" + i.Precision + ")")
+	}
+	buf.WriteByte(' ')
 	if i.ValueExpr != nil {
 		writeExpr(buf, i.ValueExpr)
 		writeIntervalUnit(buf, i.Unit)
@@ -1723,6 +1743,9 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 
 	if i.OnConflict != nil {
 		writeOnConflict(buf, i.OnConflict)
+		for _, oc := range i.extrasRO().MoreConflicts {
+			writeOnConflict(buf, oc)
+		}
 	}
 
 	if i.OnDuplicateKey != nil && len(i.OnDuplicateKey.Updates) > 0 {
@@ -1730,7 +1753,7 @@ func (i *InsertStatement) writeSQL(buf *bytes.Buffer) {
 		writeAssignments(buf, i.OnDuplicateKey.Updates)
 	}
 
-	writeReturning(buf, i.Returning, i.extrasRO().ReturningInto)
+	writeReturning(buf, i.Returning, i.extrasRO().ReturningInto, i.extrasRO().ReturningAliases)
 	writeLogErrors(buf, i.extrasRO().LogErrors)
 	i.writeInsertFormat(buf)
 }
@@ -1782,7 +1805,7 @@ func (u *UpdateStatement) writeSQL(buf *bytes.Buffer) {
 		writeExpr(buf, u.Where)
 	}
 	x.writeDMLOrderLimit(buf)
-	writeReturning(buf, u.Returning, x.ReturningInto)
+	writeReturning(buf, u.Returning, x.ReturningInto, x.ReturningAliases)
 }
 
 // SQL returns the full SQL string for this DELETE statement, including the
@@ -1815,6 +1838,10 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("FROM ")
 	}
 	x.writeDMLTargets(buf, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
+	if x.IndexedBy != "" {
+		buf.WriteString(" INDEXED BY ")
+		writeTableAliasQ(buf, x.IndexedBy, x.IndexQuote)
+	}
 	var history DeleteHistoryOptions
 	if x.History != nil {
 		history = *x.History
@@ -1854,7 +1881,7 @@ func (d *DeleteStatement) writeSQL(buf *bytes.Buffer) {
 		writeExpr(buf, d.Where)
 	}
 	x.writeDMLOrderLimit(buf)
-	writeReturning(buf, d.Returning, x.ReturningInto)
+	writeReturning(buf, d.Returning, x.ReturningInto, x.ReturningAliases)
 }
 
 // SQL returns the full SQL string for this CREATE TABLE statement including
@@ -2618,6 +2645,10 @@ func writeJoin(buf *bytes.Buffer, j *JoinClause) {
 			writeExpr(buf, u)
 		}
 		buf.WriteByte(')')
+		if m := j.Right.ColumnAliases; m != nil && m.UsingAlias != "" {
+			buf.WriteString(" AS ")
+			writeTableAliasQ(buf, m.UsingAlias, m.UsingAliasQuote)
+		}
 	} else if j.Condition != nil {
 		buf.WriteString(" ON ")
 		writeExpr(buf, j.Condition)
@@ -2857,6 +2888,11 @@ func referenceSQL(r *ReferenceDefinition) string {
 	if a := ReferentialActionText(r.OnDelete); a != "" {
 		sb.WriteString(" ON DELETE ")
 		sb.WriteString(a)
+		if len(r.DeleteColumns) > 0 {
+			sb.WriteString(" (")
+			writeColumnNameListQ(sb, r.DeleteColumns, r.DeleteColumnQuotes)
+			sb.WriteByte(')')
+		}
 	}
 	if !r.UpdateFirst {
 		update()

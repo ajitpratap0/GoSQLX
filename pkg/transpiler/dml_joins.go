@@ -101,6 +101,9 @@ func translateWrite(stmt ast.Statement, from, to keywords.SQLDialect, index int,
 	d := change{from: from, to: to}
 	switch s := stmt.(type) {
 	case *ast.InsertStatement:
+		if mysqlFamily(from) && s.EmptyColumnList {
+			translateEmptyInsert(s, to, index, refused)
+		}
 		if len(s.Output) == 0 && len(s.Returning) == 0 {
 			return stmt
 		}

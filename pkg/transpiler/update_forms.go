@@ -186,3 +186,22 @@ func (d *change) unaliasAntiJoin(j *ast.JoinClause) bool {
 	d.target = table
 	return true
 }
+
+// One empty row requests the defaults for every column. DEFAULT VALUES
+// inserts exactly one row, so several empty rows cannot share this form.
+// https://dev.mysql.com/doc/refman/8.4/en/insert.html
+// https://mariadb.com/kb/en/insert/
+// https://www.postgresql.org/docs/current/sql-insert.html
+// https://www.sqlite.org/lang_insert.html
+// https://learn.microsoft.com/en-us/sql/t-sql/statements/insert-transact-sql
+// https://docs.aws.amazon.com/redshift/latest/dg/r_INSERT_30.html
+func translateEmptyInsert(s *ast.InsertStatement, to keywords.SQLDialect, index int, refused *refusals) {
+	switch to {
+	case dPostgres, dSQLite, dSQLServer, dRedshift:
+		if len(s.Values) == 1 && len(s.Values[0]) == 0 {
+			s.EmptyColumnList, s.Values, s.DefaultValues = false, nil, true
+			return
+		}
+	}
+	refused.add(index, &UnsupportedConstructError{Construct: "INSERT INTO t () VALUES ()", Pos: s.Pos, Target: to, Hint: "list the columns and their default values explicitly"})
+}

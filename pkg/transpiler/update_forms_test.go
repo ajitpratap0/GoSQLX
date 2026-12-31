@@ -53,3 +53,16 @@ func TestUpdateFormsAntiJoin(t *testing.T) {
 	}
 	wantRefusal(t, "DELETE a FROM t a LEFT JOIN u t ON a.i = t.i WHERE t.i IS NULL", dMySQL, dClickHouse, "LEFT JOIN")
 }
+
+func TestUpdateFormsEmptyInsert(t *testing.T) {
+	const sql = "INSERT INTO t () VALUES ()"
+	for _, from := range []keywords.SQLDialect{dMySQL, dMariaDB} {
+		for _, to := range []keywords.SQLDialect{dPostgres, dSQLite, dSQLServer, dRedshift} {
+			wantTranspiled(t, sql, from, to, "INSERT INTO t DEFAULT VALUES")
+			wantRefusal(t, sql+", ()", from, to, "() VALUES ()")
+		}
+		for _, to := range []keywords.SQLDialect{dBigQuery, dSnowflake, dOracle, dClickHouse} {
+			wantRefusal(t, sql, from, to, "() VALUES ()")
+		}
+	}
+}

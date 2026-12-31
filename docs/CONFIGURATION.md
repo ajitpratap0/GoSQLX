@@ -186,7 +186,7 @@ validate:
 
 #### `validate.strict_mode`
 
-Fail (exit 1) when procedural code was accepted but not fully checked, the same as `validate --strict`. It does not reject non-standard SQL.
+Fail (exit 1) when a statement was accepted but not fully checked, the same as `validate --strict`. It does not reject non-standard SQL.
 
 ```yaml
 validate:

@@ -43,8 +43,9 @@ type JSONValidationOutput struct {
 	Status  string                `json:"status"`
 	Results JSONValidationResults `json:"results"`
 	Errors  []JSONValidationError `json:"errors,omitempty"`
-	// UncheckedStatements reports procedural code that was accepted but kept
-	// as verbatim text, so its syntax was not fully checked.
+	// UncheckedStatements reports statements that were accepted but kept as
+	// verbatim text, so their syntax was not fully checked: procedural code,
+	// and statements in no form GoSQLX knows.
 	UncheckedStatements JSONUncheckedStatements `json:"unchecked_statements"`
 	Stats               *JSONValidationStats    `json:"stats,omitempty"`
 }

@@ -36,6 +36,8 @@
   - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **`validate --strict`** (and `validate.strict_mode`) now also fails on statements GoSQLX keeps as written in a form it does not know, such as `LOAD DATA nonsense`. Until now only procedural code was reported. A correct but rare option can be reported too; without `--strict` it is only a note. The same statements appear in `AST.UncheckedStatements()`, JSON `unchecked_statements` and SARIF (rule `sql-unchecked-statement`); the new `UncheckedStatement.Procedural` field tells the two apart.
+- [ ] **`SHOW`** in a form the dialect does not have, such as `SHOW TABLES nonsense`, parses to `*ast.UtilityStatement` instead of `*ast.ShowStatement`.
 - [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
 
 ### Optional new features

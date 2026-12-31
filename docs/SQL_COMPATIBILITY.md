@@ -647,6 +647,9 @@ What this means in practice:
   layout: typed statements get the canonical layout, opaque text is never re-flowed.
 - `gosqlx validate` exits 0 and reports how many statements were accepted but not
   fully checked, with their line numbers, instead of a plain "Valid SQL".
+  Of the statements that are not procedural code (`HANDLER`, `XA`, `ATTACH`, `SET`,
+  `SHOW`, `LOAD DATA`, `CREATE ROLE`, ...) only those that match none of the forms
+  GoSQLX knows for the dialect are reported.
   `validate --strict` exits 1 for such input. JSON output adds
   `unchecked_statements`, SARIF adds a note-level result, and the MCP
   `validate_sql` tool and the WASM `validate` function report the same count.

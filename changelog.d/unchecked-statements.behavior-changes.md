@@ -1,0 +1,2 @@
+- `gosqlx validate --strict` and `validate.strict_mode` also fail on a statement kept as written in a form GoSQLX does not know, not only on procedural code.
+- `SHOW` in a form the dialect does not have parses to `*ast.UtilityStatement` instead of `*ast.ShowStatement`.

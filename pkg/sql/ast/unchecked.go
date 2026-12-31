@@ -36,13 +36,17 @@ type UncheckedStatement struct {
 	Kind string
 	// Pos is where the verbatim text starts.
 	Pos models.Location
+	// Procedural is true for procedural code: a block, a routine, trigger or
+	// package body, or a statement inside one. It is false for a single
+	// statement, such as LOAD DATA or SET, that is not in a form the parser
+	// knows.
+	Procedural bool
 }
 
 // uncheckedProceduralKinds lists the kinds of top-level verbatim statements
 // that are procedural code: their bodies hold statements the parser does not
-// look into. Other top-level verbatim statements (GRANT, SHOW, COMMENT, ...)
-// are complete statements whose grammar is simply not modelled, so they are
-// not reported.
+// look into, so they are always reported. Any other verbatim statement is
+// reported when the parser marked it Unchecked.
 var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
 	// MariaDB and BigQuery compound statements outside a block.
@@ -106,6 +110,10 @@ func stableUncheckedKind(kind string) string {
 //     position; a trigger or task whose body is fully typed, such as a
 //     PostgreSQL EXECUTE FUNCTION trigger or a task running a query, is not
 //     reported), and
+//   - statements and ALTER TABLE actions the parser keeps as written and
+//     whose text is in none of the forms it knows (the Unchecked field of
+//     UtilityStatement, SetStatement, UseStatement and
+//     AlterTableOperation): LOAD DATA nonsense, SET a b c, and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
 //     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / TASK / PACKAGE [BODY],
 //     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks), and
@@ -113,8 +121,8 @@ func stableUncheckedKind(kind string) string {
 //     reported once per WITH clause, at its WITH keyword, with kind
 //     "WITH FUNCTION" or "WITH PROCEDURE" after its first declaration.
 //
-// Other top-level verbatim statements are not reported. The traversal is
-// iterative; shared or cyclic pointer nodes are visited once per context.
+// A statement kept as written in a known form, such as GRANT or LOAD DATA
+// INFILE 'f' INTO TABLE t, is not reported. The traversal is iterative; shared or cyclic pointer nodes are visited once per context.
 // A nil AST returns nil.
 func (a *AST) UncheckedStatements() []UncheckedStatement {
 	if a == nil {
@@ -150,17 +158,39 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		}
 		if u, ok := current.node.(*UtilityStatement); ok {
 			topLevel := a.Statements[current.index] == Statement(u)
-			if (current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])) && !reported[u] {
+			procedural := current.typed || topLevel && uncheckedProceduralKinds[u.Kind]
+			if (procedural || u.Unchecked) && !reported[u] {
 				if reported == nil {
 					reported = make(map[*UtilityStatement]bool)
 				}
 				reported[u] = true
-				out = append(out, UncheckedStatement{Index: current.index, Kind: stableUncheckedKind(u.Kind), Pos: u.Pos})
+				kind := u.Kind // one of the parser's kinds, unless inside a T-SQL block
+				if current.typed {
+					kind = stableUncheckedKind(kind)
+				}
+				out = append(out, UncheckedStatement{
+					Index: current.index, Kind: kind, Pos: u.Pos,
+					Procedural: procedural || isProceduralDo(u),
+				})
 			}
 			continue
 		}
+		switch n := current.node.(type) {
+		case *SetStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "SET", Pos: n.Pos})
+			}
+		case *UseStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "USE", Pos: n.Pos})
+			}
+		case *AlterTableOperation:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "ALTER TABLE", Pos: n.Pos})
+			}
+		}
 		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
-			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos})
+			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
 		switch current.node.(type) {
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
@@ -187,6 +217,12 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		return out[i].Pos.Column < out[j].Pos.Column
 	})
 	return out
+}
+
+// isProceduralDo reports whether u is a PostgreSQL DO statement with a
+// dollar-quoted block of code.
+func isProceduralDo(u *UtilityStatement) bool {
+	return u.Kind == "DO" && strings.Contains(u.Text, "$")
 }
 
 // withDeclarationsKind is the unchecked kind of an Oracle WITH clause's

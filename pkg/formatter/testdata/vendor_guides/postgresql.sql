@@ -202,3 +202,4 @@ SELECT * FROM a JOIN b JOIN c ON b.x = c.x JOIN d ON c.x = d.x ON a.y = b.y
 SELECT * FROM (a JOIN b USING (id)) j WHERE EXISTS ((SELECT 1))
 SELECT EXISTS ((SELECT 1) UNION ALL (SELECT 2))
 SELECT s.a[0].b FROM t
+SELECT a[1].foo[1].bar, b[2:3].x, c[1].* FROM t

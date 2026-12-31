@@ -256,3 +256,7 @@ SELECT offset, values, a[OFFSET(0)] FROM t LIMIT 1 OFFSET 2
 SELECT * FROM UNNEST([1, 2]) WITH OFFSET AS offset ORDER BY offset
 SELECT x.offset, x.values, x.25foo FROM p.123table x
 SELECT * FROM a JOIN b JOIN c ON b.id = c.id ON a.id = b.id
+SELECT offset AS offset, values AS values FROM t
+SELECT ARRAY(((SELECT 1 UNION ALL SELECT 2) ORDER BY 1 LIMIT 1))
+SELECT offset FROM UNNEST([1]) AS x WITH OFFSET AS offset ORDER BY offset
+SELECT offset FROM a CROSS JOIN UNNEST(a.items) AS item WITH OFFSET offset

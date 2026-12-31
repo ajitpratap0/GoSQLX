@@ -72,3 +72,4 @@ SELECT * FROM (a JOIN b ON a.id = b.id) AS j
 SELECT LIKE('a%', b), GLOB('a*', b) FROM t
 SELECT some, over FROM t
 SELECT some, over, x LIKE 'a%', COUNT(*) OVER () FROM t
+SELECT a FROM t WHERE a LIKE '%a' AND LIKE('x', a)

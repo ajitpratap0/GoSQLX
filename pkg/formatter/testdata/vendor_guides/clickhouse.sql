@@ -169,3 +169,6 @@ CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory
 SELECT all FROM t
 SELECT interval + 1, key, ties, values FROM t
 SELECT array(), ARRAY[1,2], ARRAY(SELECT 1), LEFT('str',1)
+SELECT OFFSET AS offset, ALL AS all, TIES AS ties, values AS values FROM t
+SELECT x, interval * 2, interval > 3 FROM t
+SELECT a FROM t WHERE key = 1 AND not(x) AND interval > 0

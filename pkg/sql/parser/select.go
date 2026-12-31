@@ -830,7 +830,7 @@ func (p *Parser) pushSelectColumns() error {
 					// literal is kept so formatting writes it as written.
 					alias, aliasQuote, aliasLiteral = p.parseStringAlias()
 				} else {
-					if !p.isAliasAfterAS() {
+					if !p.isAliasAfterAS() && !p.sharedColumnWord() {
 						return p.expectedError("alias name after AS")
 					}
 					alias = p.currentToken.Token.Value

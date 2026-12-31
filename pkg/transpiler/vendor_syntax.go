@@ -555,7 +555,9 @@ func sharedSyntaxNeeded(sql string, from, to dialect.Dialect) bool {
 	case dialect.Oracle:
 		return containsFold(sql, "top") || containsFold(sql, "over") || strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "pivot")
 	case dialect.Redshift:
-		return strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array")
+		if strings.IndexByte(sql, '(') >= 0 && containsFold(sql, "array") {
+			return true
+		}
 	case dialect.Snowflake:
 		if containsFold(sql, "exclude") || containsFold(sql, "rename") {
 			return true

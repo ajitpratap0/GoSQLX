@@ -15,7 +15,16 @@ func (p *Parser) sharedNamePosition() bool {
 	switch p.peekTypeAt(1) {
 	case models.TokenTypeComma, models.TokenTypeFrom, models.TokenTypeAs, models.TokenTypeEOF, models.TokenTypeRParen,
 		models.TokenTypeSemicolon, models.TokenTypePeriod, models.TokenTypeWhere, models.TokenTypeOrder, models.TokenTypeGroup,
-		models.TokenTypeLimit, models.TokenTypeEq, models.TokenTypeIs:
+		models.TokenTypeLimit, models.TokenTypeEq, models.TokenTypeNeq, models.TokenTypeLt, models.TokenTypeGt, models.TokenTypeLtEq, models.TokenTypeGtEq,
+		models.TokenTypeIs, models.TokenTypeIn, models.TokenTypeBetween, models.TokenTypeLike, models.TokenTypeAnd, models.TokenTypeOr,
+		models.TokenTypeDiv, models.TokenTypeMod:
+		return true
+	case models.TokenTypeAsterisk, models.TokenTypeMul:
+		return !p.isType(models.TokenTypeAll) // SELECT ALL *
+	case models.TokenTypePlus, models.TokenTypeMinus:
+		// In Oracle TOP is an ordinary column, not a row count.
+		return p.dialectTyped == dialect.Oracle
+	case models.TokenTypeHaving, models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect:
 		return true
 	}
 	return false
@@ -99,4 +108,23 @@ func (p *Parser) parseSharedName() (ast.Expression, error) {
 		return p.parseArrayAccessExpression(call)
 	}
 	return call, err
+}
+
+// keepSharedTableAS preserves AS before a digit-leading table alias or
+// a table alias paired with a keyword as its WITH OFFSET column.
+func (p *Parser) keepSharedTableAS() bool {
+	switch p.dialectTyped {
+	case dialect.ClickHouse:
+		name := p.currentToken.Token.Value
+		return len(name) > 0 && name[0] >= '0' && name[0] <= '9'
+	case dialect.BigQuery:
+		if p.peekTypeAt(1) == models.TokenTypeWith && p.peekTypeAt(2) == models.TokenTypeOffset {
+			t := p.peekTypeAt(3)
+			if t == models.TokenTypeAs {
+				t = p.peekTypeAt(4)
+			}
+			return t == models.TokenTypeOffset || t == models.TokenTypeValues
+		}
+	}
+	return false
 }

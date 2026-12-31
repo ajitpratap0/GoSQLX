@@ -152,7 +152,7 @@ func TestSharedQueryWords(t *testing.T) {
 		}
 	}
 	s = sharedSelect(t, "bigquery", "SELECT offset FROM UNNEST([1]) AS x WITH OFFSET AS offset ORDER BY offset")
-	if s.From[0].Modifiers.WithOffset.Alias != "offset" || s.Columns[0].(*ast.Identifier).Name != "offset" {
+	if !s.From[0].AliasAS || s.From[0].Modifiers.WithOffset.Alias != "offset" || s.Columns[0].(*ast.Identifier).Name != "offset" {
 		t.Fatal("missing OFFSET alias")
 	}
 	s = sharedSelect(t, "redshift", "SELECT ARRAY(1, 2), ARRAY[1, 2]")

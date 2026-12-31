@@ -152,3 +152,5 @@ SELECT top AS t1, over AS t2, SUM(a) OVER (ORDER BY top) FROM t
 SELECT * FROM (a JOIN b ON a.i=b.i) PIVOT (SUM(a) FOR b IN (1))
 SELECT * FROM a JOIN b ON a.i=b.i UNPIVOT (v FOR c IN (x, y))
 SELECT * FROM a PIVOT (SUM(a) FOR (b,c) IN (('x',1) AS "Mix"))
+SELECT top + 1, over + 1 FROM t
+SELECT * FROM a PIVOT (SUM(a) AS x, COUNT(*) AS y FOR (b,c) IN (('x',1) AS "Mix"))

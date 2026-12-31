@@ -222,3 +222,5 @@ SELECT exclude, rename, a AS group_ FROM t
 SELECT exclude, rename, a LIKE 'x%', b ILIKE 'y%' FROM t
 SELECT x:a[0].from[1].select, $1:from, $2[1].col FROM @s t
 SELECT array_col[0]."a b", array_col[0].a.b FROM t
+SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY t.b) DEFAULT ON NULL (0))
+SELECT LIKE(a, 'x%') AND b LIKE 'y%', ILIKE(a, 'x%', '!') FROM t

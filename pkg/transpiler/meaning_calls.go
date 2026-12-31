@@ -67,11 +67,22 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		if from == dSQLite && to != dGeneric && !plainTable && bareDateWord(e, "CURRENT_TIMESTAMP") {
 			return utcTimestamp(to), nil
 		}
+		if id, ok := e.(*ast.Identifier); ok && from == dOracle && to != dGeneric && (bareDateWord(id, "SESSIONTIMEZONE") || bareDateWord(id, "DBTIMEZONE")) {
+			return nil, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: to, Hint: "read the time zone setting of the target"}
+		}
 		if from == dOracle && to != dBigQuery && bareDateWord(e, "SYSTIMESTAMP") {
 			return currentTimestamp(to), nil
 		}
 		if q, ok := e.(*ast.SubqueryExpression); ok && to == dClickHouse {
 			return translateEmptyCount(q)
+		}
+		if mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric {
+			if name := bareUTCWord(e); name != "" {
+				if out := mysqlUTC(name, to); out != nil {
+					return out, nil
+				}
+				return nil, noTimeOfDay(name, to, e)
+			}
 		}
 		f, ok := e.(*ast.FunctionCall)
 		if !ok || f == nil || f.NameQuote != 0 {
@@ -122,6 +133,9 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		case "DATE", "TIME", "DATETIME", "CURRENT_TIMESTAMP", "UNIXEPOCH", "JULIANDAY", "STRFTIME":
 			if from == dSQLite && to != dGeneric {
 				return pending.translate(f, name, to)
+			}
+			if name == "CURRENT_TIMESTAMP" && mysqlFamily(from) && to == dClickHouse && len(f.Arguments) == 1 {
+				return translateNow(f, to)
 			}
 		case "TRUNC", "DATE_TRUNC", "TO_CHAR", "DATE_FORMAT":
 			return translateDateFormat(f, name, from, to)

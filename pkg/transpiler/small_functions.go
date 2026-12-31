@@ -14,7 +14,8 @@ import (
 
 func smallCallsNeeded(words wordSet, sql string, from keywords.SQLDialect) bool {
 	if strings.IndexByte(sql, '(') < 0 {
-		return false
+		// UTC_TIMESTAMP and SESSIONTIMEZONE need no parentheses.
+		return (mysqlFamily(from) || from == dOracle) && words.has(wordDecode)
 	}
 	switch from {
 	case dSQLite:
@@ -39,8 +40,10 @@ func smallFunction(name string, from keywords.SQLDialect) bool {
 		return from == dSQLite
 	case "NEWID", "CHARINDEX", "CONVERT", "TRY_CONVERT", "DB_NAME":
 		return from == dSQLServer
-	case "DATABASE", "SCHEMA":
+	case "DATABASE", "SCHEMA", "UTC_TIMESTAMP", "UTC_DATE", "UTC_TIME", "CONVERT_TZ":
 		return mysqlFamily(from)
+	case "SYS_EXTRACT_UTC", "FROM_TZ", "NEW_TIME", "TZ_OFFSET":
+		return from == dOracle
 	}
 	return false
 }
@@ -120,6 +123,8 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 		return charIndex(f, to)
 	case "CONVERT", "TRY_CONVERT":
 		return serverConvert(f, name == "TRY_CONVERT", to)
+	case "UTC_TIMESTAMP", "UTC_DATE", "UTC_TIME", "CONVERT_TZ", "SYS_EXTRACT_UTC", "FROM_TZ", "NEW_TIME", "TZ_OFFSET":
+		return translateZone(f, name, from, to)
 	case "DB_NAME", "DATABASE", "SCHEMA":
 		if len(a) == 0 {
 			return databaseName(f, from, to)

@@ -121,7 +121,7 @@ func (w *hazardWalk) checkMoreGaps(t reflect.Type, v reflect.Value, pos models.L
 // gapBareName refuses the words that are a value in the source and an unknown
 // column, or a syntax error, in the target.
 func (w *hazardWalk) gapBareName(id *ast.Identifier, pos models.Location) {
-	if w.to != dSQLServer && w.to != dOracle && w.from != dOracle || w.to == dSnowflake || w.from == w.to {
+	if w.to != dSQLServer && w.to != dOracle && w.to != dSQLite && w.from != dOracle || w.to == dSnowflake || w.from == w.to {
 		return
 	}
 	if id.Pos.Line > 0 {
@@ -135,6 +135,13 @@ func (w *hazardWalk) gapBareName(id *ast.Identifier, pos models.Location) {
 	}
 	switch strings.ToUpper(id.Name) {
 	case "CURRENT_TIME", "LOCALTIME":
+		if w.to == dSQLite && strings.EqualFold(id.Name, "LOCALTIME") {
+			instead := "CURRENT_TIME"
+			if mysqlFamily(w.from) {
+				instead = "CURRENT_TIMESTAMP"
+			}
+			w.refuseSQLiteLocal("LOCALTIME", instead, pos)
+		}
 		if w.to == dSQLServer || w.to == dOracle {
 			w.refuseGap(strings.ToUpper(id.Name), "cast the target's current date and time to the type you need", pos)
 		}
@@ -146,6 +153,17 @@ func (w *hazardWalk) gapBareName(id *ast.Identifier, pos models.Location) {
 		if w.to == dSQLServer {
 			w.refuseGap("LOCALTIMESTAMP", "use SYSDATETIME()", pos)
 		}
+		if w.to == dSQLite {
+			w.refuseSQLiteLocal("LOCALTIMESTAMP", "CURRENT_TIMESTAMP", pos)
+		}
+	}
+}
+
+// refuseSQLiteLocal refuses a word SQLite reads as a column. ClickHouse may
+// have a column of that name.
+func (w *hazardWalk) refuseSQLiteLocal(name, instead string, pos models.Location) {
+	if w.from != dClickHouse {
+		w.refuseGap(name, "use "+instead+", which is UTC in SQLite", pos)
 	}
 }
 

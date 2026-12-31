@@ -93,7 +93,7 @@ const (
 // runs for the others, which only costs time.
 var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "intersect", "minus", "all",
 	"greatest", "least", "regexp|xor", "update", "delete", "left", "substr", "trim", "if", "filter", "distinct",
-	"decode|nvl2|div0|database|schema|newid|charindex|convert|try_cast|db_name", "equal", "window", "materialized",
+	"decode|nvl2|div0|database|schema|newid|charindex|convert|try_cast|db_name|utc_|sys_extract_utc|from_tz|new_time|tz_offset|sessiontimezone|dbtimezone", "equal", "window", "materialized",
 	"bool", "every", "role", "tval|next|previous", "currval", "duplicate", "offset", "join", "public", "big",
 	"stddev", "variance", "log", "concat", "trunc", "md5", "sha", "instr", "string_agg", "group_concat", "groupconcat|any|tod|tos|toy|tom|toh|add|subtract|yesterday|final|sample|fill|global|setting", "listagg", "date", "time", "interval|extract|months", "to_char", "now", "qualify|ties|percent|prewhere|rownum|numbers|generat|seq4|seq8", "locate", "signed", "mid(",
 	"apply|lateral", "index|key", "priority|quick|delayed|straight|ignore|hash|merge|loop|remote|nowait|noexpand", "with|option|lock|read|snapshot|serializable|force|limit",
@@ -101,7 +101,7 @@ var sourceWords = [...]string{"grouping", "order", "null", "union", "except", "i
 	"left(", "left (", "right(", "right ("}
 
 // maxSourceWords bounds the words above, counting each one between bars.
-const maxSourceWords = 128
+const maxSourceWords = 136
 
 // wordTable holds the words grouped by their first two letters. first is the
 // position after the group's first word in words, and 0 without a word.

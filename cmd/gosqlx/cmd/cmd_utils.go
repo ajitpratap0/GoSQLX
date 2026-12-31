@@ -76,6 +76,18 @@ func dialectFlagUsage(suffix string) string {
 	return fmt.Sprintf("SQL dialect: %s (%s); case-insensitive, aliases: %s", validDialectsText(), suffix, dialectAliasText())
 }
 
+func addJinjaFlag(cmd *cobra.Command) {
+	cmd.Flags().Bool("jinja", false, "read Jinja and dbt templates (config: validate.jinja)")
+}
+
+func jinjaEnabled(cmd *cobra.Command, cfg *config.Config) bool {
+	if flagSet(cmd, "jinja") {
+		enabled, _ := cmd.Flags().GetBool("jinja")
+		return enabled
+	}
+	return cfg.Validation.Jinja
+}
+
 // addHostSyntaxFlags adds the flags that hostSyntax reads.
 func addHostSyntaxFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("params", false, "read application parameters in every dialect: ?, :name, %s, %(name)s (config: validate.params)")

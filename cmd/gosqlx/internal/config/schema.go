@@ -84,6 +84,10 @@ type ValidationSchema struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
 	} `yaml:"strict_mode"`
+	Jinja struct {
+		Default bool   `yaml:"default"`
+		Desc    string `yaml:"description"`
+	} `yaml:"jinja"`
 	Params struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
@@ -189,6 +193,10 @@ func GetSchema() *ConfigSchema {
 				Default: false,
 				Desc:    "Enable strict validation mode",
 			},
+			Jinja: struct {
+				Default bool   `yaml:"default"`
+				Desc    string `yaml:"description"`
+			}{Desc: "Read Jinja and dbt templates"},
 			Params: struct {
 				Default bool   `yaml:"default"`
 				Desc    string `yaml:"description"`

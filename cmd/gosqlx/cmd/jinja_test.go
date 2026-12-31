@@ -1,0 +1,119 @@
+// Copyright 2026 GoSQLX Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package cmd
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+const jinjaModel = "{{ config() }}\nselect id from {{ ref('x') }} where id = :id;  \n"
+
+func TestJinjaCommands(t *testing.T) {
+	chdirWithConfig(t, "")
+	if err := os.WriteFile("model.sql", []byte(jinjaModel), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"validate", "format", "lint"} {
+		if res := runCLI(t, nil, cmd, "--params", "model.sql"); res.err == nil {
+			t.Errorf("%s accepted template by default", cmd)
+		}
+		for _, d := range []string{"postgresql", "snowflake", "redshift", "bigquery"} {
+			for _, in := range []struct {
+				arg   string
+				stdin *string
+			}{{"model.sql", nil}, {jinjaModel, nil}, {"-", new(jinjaModel)}} {
+				res := runCLI(t, in.stdin, cmd, "--jinja", "--params", "--dialect", d, in.arg)
+				if res.err != nil {
+					t.Errorf("%s %s: %v %s", cmd, d, res.err, res.stderr)
+				}
+				if cmd == "format" && (!strings.Contains(res.stdout, "{{ ref('x') }}") || !strings.Contains(res.stdout, "= :id")) {
+					t.Errorf("formatted %q", res.stdout)
+				}
+			}
+		}
+	}
+}
+
+func TestJinjaConfig(t *testing.T) {
+	chdirWithConfig(t, "validate:\n  params: true\n  jinja: true\n  dialect: postgresql\n")
+	for _, cmd := range []string{"validate", "format", "lint"} {
+		if res := runCLI(t, nil, cmd, jinjaModel); res.err != nil {
+			t.Errorf("%s: %v", cmd, res.err)
+		}
+		if res := runCLI(t, nil, cmd, "--jinja=false", jinjaModel); res.err == nil {
+			t.Errorf("%s ignored override", cmd)
+		}
+	}
+	defer resetCLIFlags()
+	for _, enabled := range []bool{true, false} {
+		resetCLIFlags()
+		if !enabled {
+			if err := watchCmd.Flags().Set("jinja", "false"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fw, err := newWatcherFromCommand(watchCmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fw.opts.ValidatorOpts.Jinja != enabled || fw.opts.FormatterOpts.Jinja != enabled {
+			t.Errorf("watch ignored jinja=%t", enabled)
+		}
+	}
+}
+
+func TestJinjaFileEdits(t *testing.T) {
+	chdirWithConfig(t, "")
+	for _, cmd := range [][]string{{"format", "-i"}, {"lint", "--auto-fix"}} {
+		for _, src := range []string{jinjaModel, "select id from {{ broken  \n"} {
+			if err := os.WriteFile("model.sql", []byte(src), 0600); err != nil {
+				t.Fatal(err)
+			}
+			res := runCLI(t, nil, cmd[0], cmd[1], "--jinja", "--params", "model.sql")
+			got, err := os.ReadFile("model.sql")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if src != jinjaModel {
+				if res.err == nil || string(got) != src {
+					t.Errorf("%s bad template: %q, %v", cmd[0], got, res.err)
+				}
+				continue
+			}
+			want := "{{ config() }} SELECT id FROM {{ ref('x') }} WHERE id = :id"
+			if cmd[0] == "lint" {
+				want += ";"
+			}
+			if res.err != nil || strings.Join(strings.Fields(string(got)), " ") != want {
+				t.Errorf("%s: %q, %v %s", cmd[0], got, res.err, res.stderr)
+			}
+		}
+	}
+}
+
+func TestJinjaMacroFile(t *testing.T) {
+	chdirWithConfig(t, "")
+	const sql = "{%- macro x() -%}\r\n  {{ return(1) }}\r\n{%- endmacro -%}"
+	if err := os.WriteFile("macro.sql", []byte(sql), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if res := runCLI(t, nil, "format", "--jinja", "-i", "macro.sql"); res.err != nil {
+		t.Fatal(res.err)
+	}
+	if got, err := os.ReadFile("macro.sql"); err != nil || string(got) != sql {
+		t.Fatalf("got %q, %v", got, err)
+	}
+}
+
+func TestJinjaTextFixes(t *testing.T) {
+	chdirWithConfig(t, "")
+	for _, input := range []string{"-", jinjaModel} {
+		res := runCLI(t, new(jinjaModel), "lint", "--auto-fix", "--params", "--jinja", input)
+		if res.err != nil || !strings.Contains(res.stdout, "SELECT id FROM {{ ref('x') }} WHERE id = :id;\n") {
+			t.Errorf("%q: %s %v", input, res.stdout, res.err)
+		}
+	}
+}

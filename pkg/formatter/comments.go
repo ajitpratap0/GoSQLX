@@ -1344,14 +1344,20 @@ func tokenKey(tok models.Token) string {
 }
 
 // pairKeys returns, for every token of toks, its key joined with the key of
-// the token after it. The pair identifies the token by its surroundings:
-// "WHERE b", "FROM t".
+// the token after it, skipping AS (see pairNext). The pair identifies the token
+// by its surroundings: "WHERE b", "FROM t".
 func pairKeys[T any](toks []T, key func(T) string) []string {
 	out := make([]string, len(toks))
 	for i := range toks {
 		next := ""
 		if i+1 < len(toks) {
 			next = key(toks[i+1])
+		}
+		if next == keyAs { // see pairNext
+			next = ""
+			if i+2 < len(toks) {
+				next = key(toks[i+2])
+			}
 		}
 		out[i] = key(toks[i]) + "\x01" + next
 	}
@@ -1418,7 +1424,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		if !trails && prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line {
 			// A block comment between two tokens of a line stays after the
 			// first when the renderer starts a new line at the second.
-			if r, ok := m.find(next); ok {
+			if r, ok := m.findNext(next); ok {
 				ls := rt[r].start
 				for ls > 0 && isSpace(stmt[ls-1]) {
 					ls--
@@ -1447,7 +1453,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 			}
 		}
 		if !placed && next < len(src) {
-			if r, ok := m.find(next); ok {
+			if r, ok := m.findNext(next); ok {
 				at := rt[r].start
 				ls := at
 				for ls > 0 && isSpace(stmt[ls-1]) {
@@ -1627,6 +1633,7 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 	m.rtPair = slices.Grow(scratch.rt[:0], len(rt))[:len(rt)]
 	scratch.src, scratch.rt = m.srcPair, m.rtPair
 	sep := false
+	as, _ := tokenKeyHash(models.TokenTypeKeyword, keyAs)
 	// Hash every token into the pair slice first, then mix each with the
 	// next one in place.
 	for i := range src {
@@ -1649,8 +1656,8 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 			m.rtPair[i] = stringHash(k)
 		}
 	} else {
-		mixPairs(m.srcPair)
-		mixPairs(m.rtPair)
+		mixPairs(m.srcPair, as)
+		mixPairs(m.rtPair, as)
 	}
 	if group {
 		m.groups = make(map[uint64][]int32, len(src))
@@ -1665,12 +1672,16 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 
 // mixPairs turns the token hashes h into pair hashes: h[i] mixed with
 // h[i+1], and with the hash of the empty key for the last token (whose next
-// key pairKeys leaves empty).
-func mixPairs(h []uint64) {
+// key pairKeys leaves empty). as is the hash of the AS keyword, which the
+// next token skips as pairNext does.
+func mixPairs(h []uint64, as uint64) {
 	for i := range h {
 		next := uint64(keyHashOffset)
-		if i+1 < len(h) {
+		switch {
+		case i+1 < len(h) && h[i+1] != as:
 			next = h[i+1]
+		case i+2 < len(h):
+			next = h[i+2]
 		}
 		h[i] = pairHash(h[i], next)
 	}
@@ -1694,6 +1705,16 @@ func (m *innerMatcher) find(i int) (int, bool) {
 	r, ok := m.match(i)
 	m.memo[m.found%innerMemo] = innerFound{src: int32(i), rt: int32(r), ok: ok}
 	m.found++
+	return r, ok
+}
+
+// findNext is find for the token after a comment. The renderer drops the AS of
+// a table alias; the alias then stands where AS was.
+func (m *innerMatcher) findNext(i int) (int, bool) {
+	r, ok := m.find(i)
+	if !ok && i+1 < len(m.src) && isAs(m.srcAt(i)) {
+		return m.find(i + 1)
+	}
 	return r, ok
 }
 
@@ -1795,8 +1816,8 @@ func (m *innerMatcher) srcPairEqual(a, b int) bool {
 	if !tokenKeyEqual(ta, va, tb, vb) {
 		return false
 	}
-	ta, va = m.srcAt(a + 1)
-	tb, vb = m.srcAt(b + 1)
+	ta, va = m.srcAt(pairNext(a, m.srcAt))
+	tb, vb = m.srcAt(pairNext(b, m.srcAt))
 	return tokenKeyEqual(ta, va, tb, vb)
 }
 
@@ -1811,8 +1832,8 @@ func (m *innerMatcher) crossPairEqual(i, j int) bool {
 	if !tokenKeyEqual(ta, va, tb, vb) {
 		return false
 	}
-	ta, va = m.srcAt(i + 1)
-	tb, vb = m.rtAt(j + 1)
+	ta, va = m.srcAt(pairNext(i, m.srcAt))
+	tb, vb = m.rtAt(pairNext(j, m.rtAt))
 	return tokenKeyEqual(ta, va, tb, vb)
 }
 
@@ -1831,6 +1852,26 @@ func (m *innerMatcher) rtAt(j int) (models.TokenType, string) {
 		return models.TokenTypeEOF, ""
 	}
 	return m.rt[j].typ, m.rt[j].value
+}
+
+// keyAs is the token key of the AS keyword.
+const keyAs = "AS"
+
+// isAs reports whether a token is the AS keyword.
+func isAs(typ models.TokenType, v string) bool {
+	c, k := tokenKeyClass(typ, v)
+	return c == keyValue && upperEqual(k, keyAs)
+}
+
+// pairNext returns the index of the second token of the pair that starts at
+// i: the token after it, or the one after that when it is AS. AS is optional
+// before an alias, and the renderer writes it before a column alias and leaves
+// it out before a table alias whatever the source had.
+func pairNext(i int, at func(int) (models.TokenType, string)) int {
+	if isAs(at(i + 1)) {
+		return i + 2
+	}
+	return i + 1
 }
 
 // keyClass is the kind of a tokenKey: an upper-cased value, or the key all

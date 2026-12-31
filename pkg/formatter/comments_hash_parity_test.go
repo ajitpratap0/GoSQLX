@@ -39,6 +39,12 @@ func refPairKeys[T any](toks []T, key func(T) string) []string {
 		if i+1 < len(toks) {
 			next = key(toks[i+1])
 		}
+		if next == "AS" {
+			next = ""
+			if i+2 < len(toks) {
+				next = key(toks[i+2])
+			}
+		}
 		out[i] = key(toks[i]) + "\x01" + next
 	}
 	return out
@@ -295,6 +301,27 @@ func TestPlaceInnerManyComments(t *testing.T) {
 	}
 	if !strings.Contains(out, "t -- last\n") {
 		t.Errorf("line comment not kept after FROM t:\n%s", out)
+	}
+}
+
+// TestCommentsNextToAlias checks comments beside an alias whose AS the renderer
+// writes or leaves out.
+func TestCommentsNextToAlias(t *testing.T) {
+	for _, tc := range []struct{ sql, want string }{
+		{"SELECT * FROM /* c */ t AS u", "SELECT * FROM /* c */ t u"},
+		{"SELECT * FROM t /* c */ AS u", "SELECT * FROM t /* c */ u"},
+		{"SELECT * FROM t AS /* c */ u", "SELECT * FROM t /* c */ u"},
+		{"SELECT * FROM t -- c\nAS u", "SELECT * FROM t -- c\nu"},
+		{"SELECT * FROM a JOIN /* c */ b /* d */ AS x ON y", "SELECT * FROM a INNER JOIN /* c */ b /* d */ x ON y"},
+		{"SELECT * FROM (SELECT 1) /* c */ AS x", "SELECT * FROM (SELECT 1) /* c */ x"},
+		{"SELECT /* c */ a b FROM t", "SELECT /* c */ a AS b FROM t"},
+		{"SELECT a /* c */ AS b FROM t", "SELECT a /* c */ AS b FROM t"},
+		{"SELECT * FROM t AS u /* c */ WHERE a", "SELECT * FROM t u /* c */ WHERE a"},
+	} {
+		out, err := New(Options{Dialect: "postgresql", Compact: true}).Format(tc.sql)
+		if err != nil || out != tc.want {
+			t.Errorf("%q:\n got %q, %v\nwant %q", tc.sql, out, err, tc.want)
+		}
 	}
 }
 

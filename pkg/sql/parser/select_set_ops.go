@@ -46,6 +46,9 @@ func (p *Parser) parseSelectWithSetOperations() (ast.Statement, error) {
 	}
 	if p.setOperatorPrecedence() == 0 {
 		// An unparenthesized SELECT has already consumed its query tail.
+		if p.isType(models.TokenTypePipeInput) {
+			return p.parsePipes(leftStmt)
+		}
 		return leftStmt, nil
 	}
 	return p.parseSetOperationChain(leftStmt, false)
@@ -65,6 +68,9 @@ func (p *Parser) parseSelectWithSetOperations() (ast.Statement, error) {
 // OFFSET / FETCH is attached by attachParenthesizedQueryTail.
 func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (ast.Statement, error) {
 	stmt, lastParen := left, leftParens
+	if leftParens && p.isAliasedPipeStart() {
+		return p.parseAliasedPipe(left)
+	}
 	if p.setOperatorPrecedence() != 0 {
 		var err error
 		stmt, lastParen, err = p.parseSetOperationsFrom(left, leftParens, 1)
@@ -80,6 +86,9 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 		if err := p.attachParenthesizedQueryTail(stmt); err != nil {
 			return nil, err
 		}
+	}
+	if p.isType(models.TokenTypePipeInput) {
+		return p.parsePipes(stmt)
 	}
 	return stmt, nil
 }
@@ -103,6 +112,8 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 		} else {
 			q.Parens += m
 		}
+	case *ast.PipeQuery:
+		q.Parens += n
 	case *ast.SelectStatement:
 		if q.HasClausesAfterWindow() || q.Extras != nil && q.Extras.OuterParens > 0 {
 			addParens(&q.EnsureExtras().OuterParens, n)
@@ -136,6 +147,14 @@ func (p *Parser) setOperatorPrecedence() int {
 	case unionExceptTypes.has(p.currentToken.Token.Type), p.isMinusSetOp():
 		return 1
 	}
+	if p.dialectTyped == dialect.BigQuery {
+		if n := p.setOperationPrefix(); n > 0 {
+			if p.peekTypeAt(n) == models.TokenTypeIntersect {
+				return 2
+			}
+			return 1
+		}
+	}
 	return 0
 }
 
@@ -151,10 +170,13 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 			return left, lastParen, nil
 		}
 		setOp := &ast.SetOperation{
-			Operator:          p.currentToken.Token.Value,
 			LeftParenthesized: leftParens,
 			Pos:               p.currentLocation(),
 		}
+		if p.dialectTyped == dialect.BigQuery {
+			p.parseSetOperationPrefix(setOp)
+		}
+		setOp.Operator = p.currentToken.Token.Value
 		if p.isMinusSetOp() {
 			setOp.Operator = "EXCEPT" // canonical name; the spelling is kept in Minus
 			setOp.Minus = true
@@ -168,6 +190,11 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 		} else if p.isType(models.TokenTypeDistinct) {
 			setOp.Distinct = true
 			p.advance()
+		}
+		if p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.Snowflake {
+			if err := p.parseSetColumnMatch(setOp); err != nil {
+				return nil, false, err
+			}
 		}
 
 		right, rightParens, err := p.parseSetOperand(setOp.Operator)
@@ -252,6 +279,9 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		if _, ok := stmt.(*ast.SetOperation); ok {
 			return stmt, nil
 		}
+		if _, ok := stmt.(*ast.PipeQuery); ok {
+			return stmt, nil
+		}
 		return nil, p.expectedError("SELECT statement in derived table")
 	case models.TokenTypeSelect:
 		p.advance() // Consume SELECT
@@ -272,6 +302,10 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 			return nil, err
 		}
 		return stmt, p.attachValuesTail(v, stmt)
+	case models.TokenTypeFrom:
+		if p.fromQueryAllowed() {
+			return p.parseFromQuery()
+		}
 	}
 	return nil, p.expectedError(ctx)
 }
@@ -280,7 +314,8 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 // "(" of a derived table) starts its query: SELECT, WITH, VALUES or a
 // nested "(".
 func (p *Parser) isDerivedTableQueryStart() bool {
-	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues)
+	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues) ||
+		p.isFromQueryStart()
 }
 
 // parseParenthesizedQuery parses "( query_expression )" with the current

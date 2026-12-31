@@ -472,7 +472,7 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 		p.advance() // Consume (
 
 		// Expect a subquery
-		if !p.isType(models.TokenTypeSelect) && !p.isType(models.TokenTypeWith) {
+		if !p.isSubqueryStart() {
 			return nil, p.expectedError("SELECT in ARRAY subquery")
 		}
 

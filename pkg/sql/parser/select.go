@@ -35,6 +35,13 @@ import (
 // parseSelectStatement parses a SELECT statement.
 // It delegates each clause to a focused helper method.
 func (p *Parser) parseSelectStatement() (ast.Statement, error) {
+	return p.parseSelectBody(nil)
+}
+
+// parseSelectBody is parseSelectStatement for a SELECT whose FROM clause may
+// have been read before it: fromFirst is that clause (ClickHouse
+// FROM t SELECT a), nil otherwise.
+func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, error) {
 	// We've already consumed the SELECT token in matchType; remember where it
 	// was so every SELECT (CTE bodies, set-operation branches, subqueries)
 	// carries its own position, not just the statement's first one.
@@ -91,11 +98,8 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 
 	// BigQuery SELECT [DISTINCT] AS STRUCT / AS VALUE.
 	var selectAs ast.SelectShape
-	if p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeAs) &&
-		(p.peekValueIs(1, "STRUCT") || p.peekValueIs(1, "VALUE")) {
-		p.advance() // AS
-		selectAs = ast.SelectShapeOf(p.currentToken.Token.Value)
-		p.advance()
+	if p.dialectTyped == dialect.BigQuery {
+		selectAs = p.parseSelectShape()
 	}
 
 	// Column list
@@ -122,9 +126,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// FROM … JOIN clauses
+	if fromFirst != nil && p.isType(models.TokenTypeFrom) {
+		return nil, p.expectedError("one FROM clause")
+	}
 	tableName, tables, joins, err := p.parseFromClause(fromBuf)
 	if err != nil {
 		return nil, err
+	}
+	if fromFirst != nil {
+		tableName, tables, joins = fromFirst.tableName, fromFirst.tables, fromFirst.joins
 	}
 
 	// Initialise the statement early so clause parsers can check dialect etc.
@@ -139,6 +149,9 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	selectStmt.TableName = tableName
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
+	}
+	if fromFirst != nil {
+		selectStmt.FromFirst = true
 	}
 	// The SAMPLE of a lone FROM table is the statement's SAMPLE clause.
 	if len(tables) == 1 && len(joins) == 0 && tables[0].Modifiers != nil && tables[0].Modifiers.Sample != nil {
@@ -495,6 +508,28 @@ func (p *Parser) atSelectEnd() bool {
 	return t == models.TokenTypeEOF || t == models.TokenTypeSemicolon || t == models.TokenTypeRParen
 }
 
+// selectListEndTypes holds the token types that may follow a comma that ends a
+// SELECT list. None of them starts an expression.
+var selectListEndTypes = newTokenTypeSet(
+	models.TokenTypeFrom, models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen,
+	models.TokenTypePipeInput, models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving,
+	models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeUnion, models.TokenTypeExcept,
+	models.TokenTypeIntersect,
+)
+
+// trailingSelectCommaAllowed reports whether a comma may end the SELECT list
+// before the current token: anywhere in BigQuery, before FROM in Snowflake and
+// ClickHouse (SELECT user_id, FROM events).
+func (p *Parser) trailingSelectCommaAllowed() bool {
+	switch p.dialectTyped {
+	case dialect.BigQuery:
+		return true
+	case dialect.ClickHouse, dialect.Snowflake:
+		return p.isType(models.TokenTypeFrom)
+	}
+	return false
+}
+
 // isOrderSiblingsBy reports whether the current tokens are Oracle
 // ORDER SIBLINGS BY.
 func (p *Parser) isOrderSiblingsBy() bool {
@@ -759,9 +794,7 @@ func (p *Parser) pushSelectColumns() error {
 			break
 		}
 		p.advance() // Consume comma
-		if p.isType(models.TokenTypeFrom) && p.dialect == string(keywords.DialectClickHouse) {
-			// ClickHouse accepts a trailing comma before FROM:
-			// SELECT user_id, FROM events.
+		if selectListEndTypes.has(p.currentToken.Token.Type) && p.trailingSelectCommaAllowed() {
 			break
 		}
 	}

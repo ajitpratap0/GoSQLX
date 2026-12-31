@@ -201,7 +201,7 @@ func TestMigration_IsMatchRecognizeKeyword(t *testing.T) {
 		{string(keywords.DialectOracle), true},
 		{string(keywords.DialectPostgreSQL), false},
 		{string(keywords.DialectMySQL), false},
-		{string(keywords.DialectBigQuery), false},
+		{string(keywords.DialectBigQuery), true},
 		{string(keywords.DialectClickHouse), false},
 		{"", false},
 	}
@@ -219,12 +219,13 @@ func TestMigration_IsMatchRecognizeKeyword(t *testing.T) {
 }
 
 // TestMigration_IsMatchRecognizeKeyword_CapabilityIsolation ensures
-// SupportsMatchRecognize is only set for Oracle and Snowflake.
+// SupportsMatchRecognize is only set for Oracle, Snowflake and BigQuery.
 func TestMigration_IsMatchRecognizeKeyword_CapabilityIsolation(t *testing.T) {
 	t.Parallel()
 	want := map[dialect.Dialect]bool{
 		dialect.Oracle:    true,
 		dialect.Snowflake: true,
+		dialect.BigQuery:  true,
 	}
 	for _, d := range []dialect.Dialect{
 		dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,

@@ -262,6 +262,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderCreateTable(v, opts)
 	case *ast.SetOperation:
 		return renderSetOperation(v, opts)
+	case *ast.PipeQuery:
+		return renderPipeQuery(v, opts)
 	case *ast.AlterTableStatement: //nolint:staticcheck // AlterTableStatement kept for backward compatibility
 		return renderAlterTable(v, opts)
 	case *ast.AlterStatement:
@@ -342,6 +344,24 @@ func formatExpression(e ast.Expression, opts ast.FormatOptions) string {
 
 // ─── statement renderers ─────────────────────────────────────────────────────
 
+// writeFromClause writes the FROM clause of s with its joins.
+func writeFromClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatter) {
+	sb.WriteString(f.kw("FROM"))
+	sb.WriteString(" ")
+	froms := make([]string, len(s.From))
+	for i := range s.From {
+		froms[i] = tableRefSQL(&s.From[i], f)
+	}
+	sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(s.Joins)))
+	sb.WriteString(strings.Join(froms, ", "))
+	for i := range s.Joins {
+		if !s.Joins[i].Comma {
+			sb.WriteString(f.clauseSep())
+		}
+		sb.WriteString(joinSQL(&s.Joins[i], f))
+	}
+}
+
 func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 	if s == nil {
 		return ""
@@ -375,6 +395,11 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(f.clauseSep())
 	}
 
+	if s.FromFirst && len(s.From) > 0 {
+		writeFromClause(sb, s, f)
+		sb.WriteString(f.clauseSep())
+	}
+
 	sb.WriteString(f.kw("SELECT"))
 	sb.WriteString(" ")
 
@@ -398,23 +423,9 @@ func renderSelect(s *ast.SelectStatement, opts ast.FormatOptions) string {
 		sb.WriteString(selectIntoSQL(into, f))
 	}
 
-	if len(s.From) > 0 {
+	if !s.FromFirst && len(s.From) > 0 {
 		sb.WriteString(f.clauseSep())
-		sb.WriteString(f.kw("FROM"))
-		sb.WriteString(" ")
-		froms := make([]string, len(s.From))
-		for i := range s.From {
-			froms[i] = tableRefSQL(&s.From[i], f)
-		}
-		sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(s.Joins)))
-		sb.WriteString(strings.Join(froms, ", "))
-	}
-
-	for _, j := range s.Joins {
-		if !j.Comma {
-			sb.WriteString(f.clauseSep())
-		}
-		sb.WriteString(joinSQL(&j, f))
+		writeFromClause(sb, s, f)
 	}
 
 	// ClickHouse writes SAMPLE with the table expression, before ARRAY JOIN.
@@ -784,6 +795,25 @@ func renderCreateTable(c *ast.CreateTableStatement, opts ast.FormatOptions) stri
 	return renderCreateTableStmt(c, opts)
 }
 
+// renderPipeQuery renders a BigQuery pipe query with one step per clause
+// separator: FROM t, then |> WHERE a > 1, then |> LIMIT 10.
+func renderPipeQuery(q *ast.PipeQuery, opts ast.FormatOptions) string {
+	if q == nil {
+		return ""
+	}
+	f := newNodeFormatter(opts)
+	f.sb.WriteString(ast.PipeQuerySQL(q, ast.PipeStyle{
+		DDLStyle: f.ddlStyle(),
+		TableRef: func(t *ast.TableReference) string { return tableRefSQL(t, f) },
+		Join:     func(j *ast.JoinClause) string { return joinSQL(j, f) },
+		With:     func(w *ast.WithClause) string { return renderWith(w, f) },
+		Columns:  func(list []ast.Expression) string { return selectColumnsForDialect(list, f) },
+		OrderBy:  f.orderBySQL,
+		Window:   f.windowSpecSQL,
+	}))
+	return f.finishDDL()
+}
+
 func renderSetOperation(s *ast.SetOperation, opts ast.FormatOptions) string {
 	if s == nil {
 		return ""
@@ -886,6 +916,7 @@ func renderSetOperationBody(s *ast.SetOperation, opts ast.FormatOptions, withTai
 			op = f.kw(op)
 		}
 		sb.WriteString(op)
+		sb.WriteString(ast.SetMatchColumnsSQL(level.ColumnMatch, f.ddlStyle()))
 		sb.WriteString(f.clauseSep())
 		if level.Right != nil {
 			if ast.SetOperandNeedsParens(level, true, opts.Dialect) {
@@ -1450,6 +1481,10 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		if !m.ValuesBare {
 			sb.WriteString(")")
 		}
+	} else if m.Pipe != nil {
+		sb.WriteString("(")
+		sb.WriteString(tableSubqueryForDialect(m.Pipe, f))
+		sb.WriteString(")")
 	} else {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))

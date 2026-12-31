@@ -71,6 +71,9 @@ const (
 	engineReplace
 	engineCreateIndex
 	engineWindowFrame
+	enginePipeQuery
+	engineColumnMatch
+	engineMatchRecognize
 )
 
 var engineNodes = map[reflect.Type]engineNode{
@@ -110,6 +113,10 @@ var engineNodes = map[reflect.Type]engineNode{
 	replaceType:                              engineReplace,
 	createIndexT:                             engineCreateIndex,
 	reflect.TypeFor[ast.WindowFrame]():       engineWindowFrame,
+	reflect.TypeFor[ast.PipeQuery]():         enginePipeQuery,
+	reflect.TypeFor[ast.SetColumnMatch]():    engineColumnMatch,
+
+	reflect.TypeFor[ast.MatchRecognizeClause](): engineMatchRecognize,
 }
 
 var (
@@ -140,12 +147,24 @@ var (
 		hint: "call the function in FROM without TABLE()"}
 	hzDMLInCTE = &hazard{name: "INSERT / UPDATE / DELETE inside WITH", accepts: []keywords.SQLDialect{dPostgres},
 		hint: "run the statements separately in one transaction"}
+	hzPipe = &hazard{name: "BigQuery pipe syntax (|>)", accepts: []keywords.SQLDialect{dBigQuery},
+		hint: "write the steps as a SELECT with subqueries or common table expressions"}
 	hzSearchCycle = &hazard{name: "recursive CTE SEARCH / CYCLE clause", accepts: []keywords.SQLDialect{dPostgres, dOracle}}
 )
 
 // checkEngineSyntax checks one node of the target-side walk.
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
 	switch n {
+	case enginePipeQuery:
+		w.require(hzPipe, pos)
+	case engineColumnMatch:
+		if w.from != w.to {
+			w.found = append(w.found, setByNameRefusal(pos, w.to))
+		}
+	case engineMatchRecognize:
+		if w.from != w.to && w.from == dBigQuery {
+			w.found = append(w.found, matchRecognizeRefusal(pos, w.to))
+		}
 	case engineMerge:
 		if m := addr[ast.MergeStatement](v); m != nil {
 			w.checkMerge(m, pos)
@@ -171,6 +190,12 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 		w.requireChecked(hzMatView, pos)
 		if s := addr[ast.CreateMaterializedViewStatement](v); s != nil && s.ViewExtras.Refresh != "" {
 			w.requireChecked(hzRefreshOptions, pos)
+		}
+		if s := addr[ast.CreateMaterializedViewStatement](v); s != nil && w.from == dRedshift && w.to != dRedshift {
+			for i := range s.Options {
+				w.found = append(w.found, &UnsupportedConstructError{Construct: "Redshift materialized view " + s.Options[i].Name, Pos: pos,
+					Target: w.to, Hint: "leave it out and use the target's own refresh and storage settings"})
+			}
 		}
 	case engineAlter:
 		if s := addr[ast.AlterStatement](v); s != nil {

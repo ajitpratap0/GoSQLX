@@ -334,7 +334,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 		// Check if this is a subquery (starts with SELECT or WITH, or a
 		// MySQL / MariaDB table value constructor)
-		if p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) || p.isScalarValuesSubquery() {
+		if p.isSubqueryStart() || p.isScalarValuesSubquery() {
 			// Parse subquery
 			subquery, err := p.parseSubquery()
 			if err != nil {
@@ -559,6 +559,10 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
+	}
+
+	if p.isFromQueryStart() {
+		return p.parseFromQuery()
 	}
 
 	// A table value constructor is a query too: EXISTS (VALUES (1)),

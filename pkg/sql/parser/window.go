@@ -35,7 +35,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	p.advance() // Consume (
 
-	if p.IsSQLServer() && equalsUpper(funcName, "CHANGETABLE") && p.isUnquotedWord("CHANGES") && (p.peekTypeAt(2) == models.TokenTypeComma || p.peekTypeAt(2) == models.TokenTypePeriod) && p.isOptionNameToken(1) {
+	if p.IsSQLServer() && p.isChangeTableCall(funcName) {
 		return p.parseChangeTable(funcName)
 	}
 	// Parse function arguments
@@ -61,7 +61,6 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 
 	// Parse arguments if not empty
-	var separator *ast.LiteralValue
 	var funcCall *ast.FunctionCall
 	if form := p.specialFormFor(funcName); form != formNone && !p.isType(models.TokenTypeRParen) {
 		// Keyword-introduced arguments: SUBSTRING(s FROM 1 FOR 2), TRIM(BOTH ' ' FROM s), ...
@@ -82,187 +81,51 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// call skips those checks.
 		quirky := hasQuirkyArgs(funcName)
 		for !p.isType(models.TokenTypeOrder) {
-			// Named argument form: `name => expr` (Snowflake FLATTEN,
-			// BigQuery, Oracle, PostgreSQL procedural calls). Detect by a
-			// bare identifier or keyword (FLATTEN's outer => / recursive =>)
-			// immediately followed by =>. PostgreSQL also accepts the older
-			// `name := expr`, read as the same NamedArgument (and written
-			// back with =>).
-			if (p.isIdentifier() || p.isWordToken()) &&
-				(p.peekToken().Token.Type == models.TokenTypeRArrow ||
-					p.peekToken().Token.Type == models.TokenTypeAssignment && p.alterDialect(txnPostgres) &&
-						(p.isIdentifier() || p.isNonReservedKeyword())) {
-				namePos := p.currentLocation()
-				argName := p.currentToken.Token.Value
-				bare := p.currentToken.Token.Quote == 0
-				p.advance() // name
-				colonEq := p.isType(models.TokenTypeAssignment)
-				p.advance() // =>
-				value, err := p.parseExpression()
-				if err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				p.exprPushOutOfLine(&ast.NamedArgument{
-					Name:        argName,
-					Value:       value,
-					Pos:         namePos,
-					Bare:        bare,
-					ColonEquals: colonEq,
-				})
-				if p.isType(models.TokenTypeComma) {
-					p.advance()
-					continue
-				}
-				if p.isType(models.TokenTypeRParen) {
-					break
-				}
-				p.exprDrop(argBase)
-				return nil, p.expectedError(", or )")
-			}
-
 			var arg ast.Expression
 			var err error
-			pushed := false
-			if len(p.currentToken.Token.Value) == len("VARIADIC") && p.IsPostgreSQL() && p.isWord("VARIADIC") && p.postgresVariadicAhead() {
-				if err := p.pushPostgresVariadic(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				break // VARIADIC must be the final argument.
+			form := argPlain
+			if quirky || p.startsSpecialArg() {
+				arg, form, err = p.parseSpecialArg(funcName, quirky, argBase)
 			}
-			if p.dialectTyped == dialect.BigQuery && p.isBigQueryRelationArg() {
-				// BigQuery ML.PREDICT(MODEL m, TABLE t): a model or table
-				// named as an argument.
-				ka := &ast.KeywordArgument{Keyword: strings.ToUpper(p.currentToken.Token.Value), Comma: true, Pos: p.currentLocation()}
-				p.advance() // MODEL / TABLE
-				if ka.Value, err = p.parseExpression(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				p.exprPushOutOfLine(ka)
-				if p.isType(models.TokenTypeComma) {
-					p.advance()
-					continue
-				}
-				if p.isType(models.TokenTypeRParen) {
-					break
-				}
-				p.exprDrop(argBase)
-				return nil, p.expectedError(", or )")
+			if form == argPlain && err == nil {
+				arg, err = p.parseExpression()
 			}
-			if quirky && p.isBareSubqueryArg(funcName) {
-				// Oracle CURSOR/MULTISET and ClickHouse view: the query is
-				// the argument, with no parentheses of its own.
-				pos := p.currentLocation()
-				sub, err := p.parseSubquery()
-				if err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				p.exprPushOutOfLine(&ast.SubqueryExpression{Subquery: sub, Pos: pos, Bare: true})
-				if p.isType(models.TokenTypeRParen) {
-					break
-				}
-				p.exprDrop(argBase)
-				return nil, p.expectedError(")")
+			if err == nil && (quirky || p.IsSnowflake()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
+				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)
 			}
-			if quirky && len(p.exprScratch) == argBase && p.isXMLElementNameArg(funcName) {
-				// XMLELEMENT(NAME foo, ...): the element name (see
-				// parseXMLElementName).
-				if arg, err = p.parseXMLElementName(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-			} else if quirky && len(p.exprScratch) > argBase && equalsUpper(funcName, "JSON_TRANSFORM") && p.jsonTailAllowed(funcName) && p.isJSONTransformOp() {
-				if arg, err = p.pushJSONTransformOp(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				pushed = true
-			} else if quirky && p.isJSONObjectFunc(funcName) {
-				if arg, err = p.parseJSONObjectArg(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-			} else if quirky && p.IsSQLServer() && equalsUpper(funcName, "VECTOR_SEARCH") && p.isVectorArgument() {
-				if arg, err = p.parseVectorArgument(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-			} else if quirky && p.isOpenRowsetBulk(funcName) {
-				// SQL Server OPENROWSET(BULK 'path', options): BULK introduces
-				// the file name.
-				ka := &ast.KeywordArgument{Keyword: "BULK", Pos: p.currentLocation()}
-				p.advance() // Consume BULK
-				if ka.Value, err = p.parseExpression(); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				arg = ka
-			} else if arg, err = p.parseExpression(); err != nil {
+			if err != nil {
 				p.exprDrop(argBase)
 				return nil, err
 			}
-			if p.IsSnowflake() && !pushed {
-				if arg, err = p.snowflakeArgTail(funcName, arg); err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
+			if form == argLast {
+				break
 			}
-			if quirky && p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
-				// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
-				// BigQuery STRUCT(1 AS a)
-				p.advance() // Consume AS
-				if !p.isAliasAfterAS() {
-					p.exprDrop(argBase)
-					return nil, p.expectedError("name after AS")
-				}
-				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()}
-				p.advance()
-			} else if quirky && p.dialectTyped == dialect.Oracle && equalsUpper(funcName, "XMLATTRIBUTES") &&
-				(p.isIdentifier() || p.isQuotedIdentifierToken() && p.isWordToken()) {
-				// Oracle XMLATTRIBUTES(col "name"): AS is optional there, and
-				// the alias keeps being written without it (AliasBare).
-				arg = &ast.AliasedExpression{Expr: arg, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote(), AliasBare: true}
-				p.advance()
-			}
-			if !pushed {
+			if form < argPushed {
 				p.exprPushOutOfLine(arg)
 			}
 
 			// Check for comma or end of arguments
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
-			} else if p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeOrder) {
+				continue
+			}
+			if p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeOrder) && form != argWhole {
 				break
-			} else if p.isWord("SEPARATOR") {
-				// MySQL GROUP_CONCAT SEPARATOR clause; parsed below.
-				break
-			} else if len(p.exprScratch) == argBase+1 && p.IsOracle() && equalsUpper(funcName, "XMLQUERY") && (p.isUnquotedWord("PASSING") || p.isUnquotedWord("RETURNING")) {
+			}
+			if form != argWhole && p.IsOracle() && len(p.exprScratch) == argBase+1 && p.isOracleXMLQueryTail(funcName) {
 				p.exprDrop(argBase)
 				return p.parseOracleXMLQuery(funcName, arg)
-			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
-				// JSON_VALUE(doc, path RETURNING type ...); parsed below.
-				break
-			} else if p.isBigQueryAggregateClause() || p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName) {
-				// BigQuery aggregate clauses or MariaDB LIMIT, parsed below.
-				break
-			} else if quirky && p.isClauseArgument(funcName) {
-				// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
-				// COLUMNS ...): the argument and its clause words are one
-				// argument.
-				last, err := p.parseClauseArgument(funcName, arg)
-				if err != nil {
-					p.exprDrop(argBase)
-					return nil, err
-				}
-				p.exprScratch[len(p.exprScratch)-1] = last
-				break
-			} else {
-				p.exprDrop(argBase)
-				return nil, p.expectedError(", or )")
 			}
+			if form == argWhole {
+				err = p.expectedError(", or )")
+			} else {
+				err = p.endArguments(funcName, quirky, arg)
+			}
+			if err != nil {
+				p.exprDrop(argBase)
+				return nil, err
+			}
+			break
 		}
 		// The arguments move into the call's own storage now, so no later
 		// return has anything to unwind on the scratch stack.
@@ -283,26 +146,10 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// BigQuery aggregate clauses before ORDER BY:
 	// ARRAY_AGG(x {IGNORE | RESPECT} NULLS HAVING {MAX | MIN} y ORDER BY ...).
 	var bq *ast.FunctionExtras
-	if p.isBigQueryAggregateClause() {
-		bq = &ast.FunctionExtras{}
-		if w := strings.ToUpper(p.currentToken.Token.Value); (w == "IGNORE" || w == "RESPECT") && p.peekTypeAt(1) == models.TokenTypeNulls {
-			bq.NullsInside = w + " NULLS"
-			p.advance() // IGNORE / RESPECT
-			p.advance() // NULLS
-		}
-		if p.isType(models.TokenTypeHaving) {
-			w := strings.ToUpper(p.peekToken().Token.Value)
-			if w != "MAX" && w != "MIN" {
-				p.advance()
-				return nil, p.expectedError("MAX or MIN after HAVING")
-			}
-			p.advance() // HAVING
-			p.advance() // MAX / MIN
-			having, err := p.parseExpression()
-			if err != nil {
-				return nil, err
-			}
-			bq.HavingKind, bq.Having = w, having
+	if p.dialectTyped == dialect.BigQuery && p.isBigQueryAggregateClause() {
+		var err error
+		if bq, err = p.parseBigQueryAggregateClause(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -310,111 +157,19 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Syntax: STRING_AGG(name, ', ' ORDER BY name ASC)
 	var orderByExprs []ast.OrderByExpression
 	if p.isType(models.TokenTypeOrder) {
-		p.advance() // Consume ORDER
-
-		// Expect BY keyword
-		if !p.isType(models.TokenTypeBy) {
-			return nil, p.expectedError("BY after ORDER")
-		}
-		p.advance() // Consume BY
-
-		// Parse order expressions
-		for {
-			expr, err := p.parseExpression()
-			if err != nil {
-				return nil, err
-			}
-
-			// Create OrderByExpression with defaults
-			orderByExpr := ast.OrderByExpression{
-				Expression: expr,
-				Ascending:  true, // Default to ASC
-				NullsFirst: nil,  // Default behavior (database-specific)
-			}
-
-			// Check for ASC/DESC after the expression
-			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
-				p.advance() // Consume ASC
-			} else if p.isType(models.TokenTypeDesc) {
-				orderByExpr.Ascending = false
-				p.advance() // Consume DESC
-			}
-
-			// Check for NULLS FIRST/LAST
-			nullsFirst, err := p.parseNullsClause()
-			if err != nil {
-				return nil, err
-			}
-			orderByExpr.NullsFirst = nullsFirst
-
-			orderByExprs = append(orderByExprs, orderByExpr)
-
-			// Check for comma (multiple order columns) or end
-			if p.isType(models.TokenTypeComma) {
-				p.advance() // Consume comma
-			} else if p.isType(models.TokenTypeRParen) {
-				break
-			} else if p.isWord("SEPARATOR") {
-				break // Let SEPARATOR be handled below
-			} else if p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
-				break // Let the JSON clauses be handled below
-			} else if p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)) {
-				break // BigQuery or MariaDB aggregate LIMIT
-			} else {
-				return nil, p.expectedError(", or )")
-			}
-		}
-	}
-
-	// BigQuery ARRAY_AGG / STRING_AGG(... LIMIT n).
-	if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
-		p.advance() // LIMIT
-		limit, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		if bq == nil {
-			bq = &ast.FunctionExtras{}
-		}
-		bq.Limit = limit
-	}
-
-	// JSON function clauses after the arguments: RETURNING type, WRAPPER,
-	// ON EMPTY / ON ERROR handlers, PRETTY. Ordinary calls end here at ')'.
-	// The clauses go straight into the call's extras, so no slice of them
-	// stays live in this frame (every nested call repeats it).
-	if !p.isType(models.TokenTypeRParen) && p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
-		if funcCall == nil {
-			funcCall = &ast.FunctionCall{Arguments: arguments}
-		}
 		var err error
-		if p.IsPostgreSQL() && postgresConstructor(funcName) {
-			err = p.postgresConstructorOptions(funcName, funcCall)
-		} else {
-			err = p.parseJSONTailInto(funcCall)
-		}
-		if err != nil {
+		if orderByExprs, err = p.parseCallOrderBy(funcName, false); err != nil {
 			return nil, err
 		}
 	}
 
-	// Handle MySQL SEPARATOR clause (GROUP_CONCAT). It is kept apart from the
-	// arguments: GROUP_CONCAT(a SEPARATOR '|') is not GROUP_CONCAT(a, '|').
-	if p.isWord("SEPARATOR") {
-		p.advance() // Consume SEPARATOR
-		sep, err := p.parseSeparatorLiteral()
-		if err != nil {
-			return nil, err
-		}
-		separator = sep
-	}
-
-	if p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName) {
+	// What may stand between the arguments and ')': LIMIT, the JSON clauses
+	// and MySQL's SEPARATOR. Ordinary calls end here.
+	if !p.isType(models.TokenTypeRParen) {
 		if funcCall == nil {
 			funcCall = &ast.FunctionCall{Arguments: arguments}
 		}
-		if err := p.parseMariaAggregateLimit(funcCall.EnsureExtras()); err != nil {
+		if err := p.parseCallTail(funcName, funcCall); err != nil {
 			return nil, err
 		}
 	}
@@ -432,15 +187,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	funcCall.Name = funcName
 	funcCall.Distinct = distinct
 	funcCall.OrderBy = orderByExprs
-	if separator != nil {
-		funcCall.EnsureExtras().Separator = separator
-	}
 	if allQuantifier {
 		funcCall.EnsureExtras().All = true
 	}
 	if bq != nil {
 		x := funcCall.EnsureExtras()
-		x.NullsInside, x.HavingKind, x.Having, x.Limit = bq.NullsInside, bq.HavingKind, bq.Having, bq.Limit
+		x.NullsInside, x.HavingKind, x.Having = bq.NullsInside, bq.HavingKind, bq.Having
 	}
 
 	// ClickHouse parametric aggregates: funcName(params)(args).
@@ -468,11 +220,10 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Oracle, BigQuery, etc. IGNORE arrives as TokenTypeKeyword; RESPECT is
 	// not in any keyword list and arrives as TokenTypeIdentifier. NULLS has
 	// its own token type.
-	if p.currentToken.Token.Type == models.TokenTypeKeyword ||
-		p.currentToken.Token.Type == models.TokenTypeIdentifier {
+	if p.peekTypeAt(1) == models.TokenTypeNulls && (p.currentToken.Token.Type == models.TokenTypeKeyword ||
+		p.currentToken.Token.Type == models.TokenTypeIdentifier) {
 		upper := strings.ToUpper(p.currentToken.Token.Value)
-		if (upper == "IGNORE" || upper == "RESPECT") &&
-			p.peekToken().Token.Type == models.TokenTypeNulls {
+		if upper == "IGNORE" || upper == "RESPECT" {
 			funcCall.NullTreatment = upper + " NULLS"
 			p.advance() // IGNORE / RESPECT
 			p.advance() // NULLS
@@ -483,112 +234,19 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Syntax: WITHIN GROUP (ORDER BY expression [ASC|DESC] [NULLS FIRST|LAST])
 	// Used with: PERCENTILE_CONT, PERCENTILE_DISC, MODE, LISTAGG, etc.
 	if p.isType(models.TokenTypeWithin) {
-		p.advance() // Consume WITHIN
-
-		// Expect GROUP keyword
-		if !p.isType(models.TokenTypeGroup) {
-			return nil, p.expectedError("GROUP after WITHIN")
+		var err error
+		if funcCall.WithinGroup, err = p.parseWithinGroup(); err != nil {
+			return nil, err
 		}
-		p.advance() // Consume GROUP
-
-		// Expect opening parenthesis
-		if !p.isType(models.TokenTypeLParen) {
-			return nil, p.expectedError("( after WITHIN GROUP")
-		}
-		p.advance() // Consume (
-
-		// Expect ORDER BY clause
-		if !p.isType(models.TokenTypeOrder) {
-			return nil, p.expectedError("ORDER BY in WITHIN GROUP")
-		}
-		p.advance() // Consume ORDER
-
-		if !p.isType(models.TokenTypeBy) {
-			return nil, p.expectedError("BY after ORDER")
-		}
-		p.advance() // Consume BY
-
-		// Parse order expressions
-		var withinGroupOrderBy []ast.OrderByExpression
-		for {
-			expr, err := p.parseExpression()
-			if err != nil {
-				return nil, err
-			}
-
-			// Create OrderByExpression with defaults
-			orderByExpr := ast.OrderByExpression{
-				Expression: expr,
-				Ascending:  true, // Default to ASC
-				NullsFirst: nil,  // Default behavior (database-specific)
-			}
-
-			// Check for ASC/DESC after the expression
-			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
-				p.advance() // Consume ASC
-			} else if p.isType(models.TokenTypeDesc) {
-				orderByExpr.Ascending = false
-				p.advance() // Consume DESC
-			}
-
-			// Check for NULLS FIRST/LAST
-			nullsFirst, err := p.parseNullsClause()
-			if err != nil {
-				return nil, err
-			}
-			orderByExpr.NullsFirst = nullsFirst
-
-			withinGroupOrderBy = append(withinGroupOrderBy, orderByExpr)
-
-			// Check for comma (multiple order columns) or end
-			if p.isType(models.TokenTypeComma) {
-				p.advance() // Consume comma
-			} else if p.isType(models.TokenTypeRParen) {
-				break
-			} else {
-				return nil, p.expectedError(", or )")
-			}
-		}
-
-		// Expect closing parenthesis
-		if !p.isType(models.TokenTypeRParen) {
-			return nil, p.expectedError(") after WITHIN GROUP ORDER BY")
-		}
-		p.advance() // Consume )
-
-		funcCall.WithinGroup = withinGroupOrderBy
 	}
 
 	// Check for FILTER clause (SQL:2003 T612)
 	// Syntax: FILTER (WHERE condition)
 	if p.isType(models.TokenTypeFilter) {
-		p.advance() // Consume FILTER
-
-		// Expect opening parenthesis
-		if !p.isType(models.TokenTypeLParen) {
-			return nil, p.expectedError("( after FILTER")
-		}
-		p.advance() // Consume (
-
-		// Expect WHERE keyword
-		if !p.isType(models.TokenTypeWhere) {
-			return nil, p.expectedError("WHERE after FILTER (")
-		}
-		p.advance() // Consume WHERE
-
-		// Parse filter condition expression
-		filterExpr, err := p.parseExpression()
-		if err != nil {
+		var err error
+		if funcCall.Filter, err = p.parseFilterClause(); err != nil {
 			return nil, err
 		}
-		funcCall.Filter = filterExpr
-
-		// Expect closing parenthesis
-		if !p.isType(models.TokenTypeRParen) {
-			return nil, p.expectedError(") after FILTER condition")
-		}
-		p.advance() // Consume )
 	}
 
 	// Check for OVER clause (window function)
@@ -602,12 +260,8 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		funcCall.Over = windowSpec
 	}
 
-	if p.IsSnowflake() && equalsUpper(funcName, "FILTER") && len(funcCall.Arguments) > 1 {
-		if lambda, ok := funcCall.Arguments[1].(*ast.BinaryExpression); ok && lambda.Lambda {
-			if _, typed := lambda.Left.(*ast.LambdaParameter); typed {
-				funcCall.EnsureExtras().BareName = true
-			}
-		}
+	if p.IsSnowflake() && len(funcName) == len("FILTER") {
+		markSnowflakeFilter(funcName, funcCall)
 	}
 	return funcCall, nil
 }

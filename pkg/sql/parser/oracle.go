@@ -313,3 +313,19 @@ func (p *Parser) oracleCollectionTest() bool {
 	}
 	return false
 }
+
+// isOracleJSONObject reports whether the current tokens open Oracle's
+// JSON {...} constructor. It is kept out of parseIdentifierPrimary's code.
+//
+//go:noinline
+func (p *Parser) isOracleJSONObject() bool {
+	return p.peekTypeAt(1) == models.TokenTypeLBrace && p.isUnquotedWord("JSON")
+}
+
+// isOracleXMLQueryTail reports whether the current token starts the clauses
+// of Oracle's XMLQUERY(xquery PASSING ... RETURNING CONTENT).
+//
+//go:noinline
+func (p *Parser) isOracleXMLQueryTail(funcName string) bool {
+	return equalsUpper(funcName, "XMLQUERY") && (p.isUnquotedWord("PASSING") || p.isUnquotedWord("RETURNING"))
+}

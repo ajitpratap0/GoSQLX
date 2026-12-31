@@ -23,7 +23,7 @@ import (
 
 // A bare column named variadic can still be an ordinary argument.
 func (p *Parser) postgresVariadicAhead() bool {
-	return p.peekTypeAt(1) != models.TokenTypeRParen && p.peekTypeAt(1) != models.TokenTypeComma
+	return p.isWord("VARIADIC") && p.peekTypeAt(1) != models.TokenTypeRParen && p.peekTypeAt(1) != models.TokenTypeComma
 }
 
 func (p *Parser) pushPostgresVariadic() error {

@@ -518,3 +518,18 @@ func (p *Parser) snowflakeHandlerOptions(s *ast.AnonymousProcedureStatement) err
 		}
 	}
 }
+
+// markSnowflakeFilter keeps the name of FILTER(array, x INT -> ...) bare: a
+// typed lambda parameter parses only there.
+//
+//go:noinline
+func markSnowflakeFilter(funcName string, call *ast.FunctionCall) {
+	if !equalsUpper(funcName, "FILTER") || len(call.Arguments) < 2 {
+		return
+	}
+	if lambda, ok := call.Arguments[1].(*ast.BinaryExpression); ok && lambda.Lambda {
+		if _, typed := lambda.Left.(*ast.LambdaParameter); typed {
+			call.EnsureExtras().BareName = true
+		}
+	}
+}

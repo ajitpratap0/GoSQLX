@@ -510,6 +510,14 @@ func hasJSONTail(funcName string) bool {
 // Server, SQLite and ClickHouse reject them, and Snowflake, BigQuery and
 // Redshift have no such clauses. JSON_TRANSFORM is Oracle's alone.
 func (p *Parser) jsonTailAllowed(funcName string) bool {
+	// Every one of these functions starts with J.
+	if funcName == "" || funcName[0]|0x20 != 'j' {
+		return false
+	}
+	return p.jsonFunctionTailAllowed(funcName)
+}
+
+func (p *Parser) jsonFunctionTailAllowed(funcName string) bool {
 	if p.IsPostgreSQL() && postgresConstructor(funcName) {
 		return true
 	}

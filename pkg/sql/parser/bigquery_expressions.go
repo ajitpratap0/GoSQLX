@@ -89,7 +89,12 @@ func (p *Parser) parseBigQueryWith() (ast.Expression, error) {
 	return e, nil
 }
 
-func (p *Parser) parseBigQueryPrivacy() (ast.PrivacyMode, []ast.QuerySetting, error) {
+type bigQueryPrivacy struct {
+	mode    ast.PrivacyMode
+	options []ast.QuerySetting
+}
+
+func (p *Parser) parseBigQueryPrivacy() (*bigQueryPrivacy, error) {
 	p.advance() // WITH
 	var mode ast.PrivacyMode
 	switch p.wordAt(0) {
@@ -98,22 +103,22 @@ func (p *Parser) parseBigQueryPrivacy() (ast.PrivacyMode, []ast.QuerySetting, er
 	case "AGGREGATION_THRESHOLD":
 		mode = ast.AggregationThreshold
 	default:
-		return 0, nil, p.expectedError("DIFFERENTIAL_PRIVACY or AGGREGATION_THRESHOLD")
+		return nil, p.expectedError("DIFFERENTIAL_PRIVACY or AGGREGATION_THRESHOLD")
 	}
 	p.advance()
 	if !p.isUnquotedWord("OPTIONS") {
-		return mode, nil, nil
+		return &bigQueryPrivacy{mode: mode}, nil
 	}
 	p.advance()
 	if !p.matchType(models.TokenTypeLParen) {
-		return 0, nil, p.expectedError("( after OPTIONS")
+		return nil, p.expectedError("( after OPTIONS")
 	}
 	pairs, err := p.parseSettingPairs()
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	if !p.matchType(models.TokenTypeRParen) {
-		return 0, nil, p.expectedError(") after privacy options")
+		return nil, p.expectedError(") after privacy options")
 	}
-	return mode, pairs, nil
+	return &bigQueryPrivacy{mode, pairs}, nil
 }

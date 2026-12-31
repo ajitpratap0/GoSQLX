@@ -50,11 +50,11 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 		selectPos = p.tokens[p.currentPos-1].Start
 	}
 
-	var privacy ast.PrivacyMode
-	var settings []ast.QuerySetting
+	// BigQuery: SELECT WITH DIFFERENTIAL_PRIVACY OPTIONS (...).
+	var privacy *bigQueryPrivacy
 	if p.IsBigQuery() && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) != models.TokenTypeLParen {
 		var err error
-		if privacy, settings, err = p.parseBigQueryPrivacy(); err != nil {
+		if privacy, err = p.parseBigQueryPrivacy(); err != nil {
 			return nil, err
 		}
 	}
@@ -155,7 +155,9 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	selectStmt.From = tables
 	selectStmt.Joins = joins
 	selectStmt.TableName = tableName
-	selectStmt.Privacy, selectStmt.Settings = privacy, settings
+	if privacy != nil {
+		selectStmt.Privacy, selectStmt.Settings = privacy.mode, privacy.options
+	}
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}

@@ -525,10 +525,8 @@ func lastSetOperation(s *ast.SetOperation) *ast.SetOperation {
 // as an identifier; gate by dialect so that MINUS as a legitimate column
 // alias in other dialects is not hijacked.
 func (p *Parser) isMinusSetOp() bool {
-	// MINUS is a set operator only in Snowflake, Redshift and Oracle; the inline
-	// length and dialect tests spare every other word and dialect the call.
-	return len(p.currentToken.Token.Value) == len("MINUS") && (p.dialectTyped == dialect.Snowflake || p.dialectTyped == dialect.Oracle || p.IsRedshift()) &&
-		p.isMinusSetOpToken(p.currentToken.Token)
+	// The inline length test spares every other word the call.
+	return len(p.currentToken.Token.Value) == len("MINUS") && p.isMinusSetOpToken(p.currentToken.Token)
 }
 
 // isMinusSetOpToken is isMinusSetOp for an arbitrary token, used by

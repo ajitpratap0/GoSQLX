@@ -49,10 +49,11 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		}
 	}
 
-	withClause := &ast.WithClause{Recursive: recursive, Declarations: declarations, Pos: withPos}
+	var prefix *ast.WithPrefix
 	prefixOnly := false
-	if p.IsSQLServer() && !recursive && p.peekTypeAt(1) == models.TokenTypeLParen && p.isSQLServerWithPrefix() {
-		if err := p.parseSQLServerWith(withClause); err != nil {
+	if p.IsSQLServer() && !recursive && p.isSQLServerWithPrefix() {
+		var err error
+		if prefix, err = p.parseSQLServerWith(); err != nil {
 			return nil, err
 		}
 		prefixOnly = !p.matchType(models.TokenTypeComma)
@@ -79,7 +80,14 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		break
 	}
 
-	withClause.CTEs = ctes
+	// Create WITH clause
+	withClause := &ast.WithClause{
+		Recursive:    recursive,
+		CTEs:         ctes,
+		Prefix:       prefix,
+		Declarations: declarations,
+		Pos:          withPos,
+	}
 
 	// A parenthesized query after the WITH clause: WITH c AS (...) (A UNION B)
 	// INTERSECT C. The clause scopes over the whole query expression.

@@ -413,6 +413,9 @@ func (p *Parser) redshiftEncoding(op *ast.AlterTableOperation) (bool, error) {
 }
 
 func (p *Parser) redshiftAtAlias(ref *ast.TableReference, as bool) error {
+	if !p.isUnquotedWord("AT") {
+		return nil
+	}
 	p.advance()
 	id, ok := p.decodeIdentifier()
 	if !ok {
@@ -420,5 +423,32 @@ func (p *Parser) redshiftAtAlias(ref *ast.TableReference, as bool) error {
 	}
 	ref.EnsureModifiers().WithOffset = &ast.WithOffsetClause{At: true, Alias: id.Name, AliasQuote: id.Quotes}
 	ref.AliasAS = as
+	return nil
+}
+
+// isWarehouseTable reports whether a FROM item is Redshift's object UNPIVOT
+// (UNPIVOT t.obj AS v AT k) or, in a Snowflake flow step, an earlier result.
+func (p *Parser) isWarehouseTable() bool {
+	if p.scope == scopeFlowStep {
+		return p.isFlowReference()
+	}
+	return p.isUnquotedWord("UNPIVOT") && p.peekTypeAt(2) == models.TokenTypePeriod
+}
+
+// parseWarehouseTable parses the FROM item isWarehouseTable found into ref.
+func (p *Parser) parseWarehouseTable(ref *ast.TableReference) error {
+	if p.scope == scopeFlowStep {
+		ref.EnsureModifiers().FlowResult = true
+		ref.Name = p.currentToken.Token.Value
+		p.advance()
+		return nil
+	}
+	p.advance() // UNPIVOT
+	object, err := p.parseTableReference()
+	if err != nil {
+		return err
+	}
+	*ref = *object
+	ref.EnsureModifiers().UnpivotObject = true
 	return nil
 }

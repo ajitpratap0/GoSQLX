@@ -15,6 +15,8 @@
 package rules
 
 import (
+	"errors"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -64,6 +66,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 	// rewrites below rename them (meaning_types.go).
 	if s, ok := meaningTypeStep(from, to); ok {
 		entries = append(entries, gated(s))
+	}
+	if to == keywords.DialectBigQuery && from != to {
+		entries = append(entries, gated(bigQueryCastStep()))
 	}
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))
@@ -221,12 +226,14 @@ func (s *Scanner) Observe(n ast.Node) {
 }
 
 // Apply runs the plan on stmt: the rewrites whose construct was observed, and
-// the ones that look at the statement type alone, in plan order.
+// the ones that look at the statement type alone, in plan order. A refused type
+// does not stop it: the error is then a TypeErrors.
 func (s *Scanner) Apply(stmt ast.Statement) error {
 	if stmt == nil {
 		return nil
 	}
 	gi := 0
+	var refused TypeErrors
 	for _, e := range s.plan.entries {
 		if e.gated != nil {
 			present := *s.slot(gi)
@@ -234,16 +241,23 @@ func (s *Scanner) Apply(stmt ast.Statement) error {
 			if !present {
 				continue
 			}
-			if err := e.gated.apply(stmt); err != nil {
+			if err := e.gated.apply(stmt); err != nil && !refused.take(err) {
 				return err
 			}
 			continue
 		}
-		if err := e.plain(stmt); err != nil {
+		if err := e.plain(stmt); err != nil && !refused.take(err) {
 			return err
 		}
 	}
-	return nil
+	return refused.orNil()
+}
+
+// take adds the types err refuses, and reports whether it refuses any.
+func (e *TypeErrors) take(err error) bool {
+	more, ok := errors.AsType[TypeErrors](err)
+	*e = append(*e, more...)
+	return ok
 }
 
 // Run observes every node of stmt in a traversal of its own and applies the

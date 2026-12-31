@@ -128,7 +128,7 @@ func TestTranspileBareNumeric(t *testing.T) {
 	})
 	checkTypeTargets(t, dPostgres, "SELECT CAST(1 AS numeric)", map[keywords.SQLDialect]string{
 		dSQLServer: "SELECT CAST(1 AS numeric(38,0))", dMySQL: "SELECT CAST(1 AS DECIMAL(38,0))",
-		dBigQuery: "SELECT CAST(1 AS BIGNUMERIC(38,0))",
+		dBigQuery: "SELECT ROUND(CAST(1 AS BIGNUMERIC), 0)",
 	})
 	checkTypeTargets(t, dOracle, "CREATE TABLE t (p NUMBER)", map[keywords.SQLDialect]string{
 		dPostgres: "CREATE TABLE t (p NUMERIC)", dMySQL: "!keeps every digit", dSQLServer: "!keeps every digit",

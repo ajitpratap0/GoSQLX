@@ -29,7 +29,7 @@ import (
 // here is one the source wrote.
 
 const wordsOfMeaning = wordGreatest | wordLeast | wordRegexp | wordStddev | wordVariance | wordLog | wordConcat |
-	wordSubstr | wordTrunc | wordMD5 | wordSHA | wordInstr
+	wordSubstr | wordTrunc | wordMD5 | wordSHA | wordInstr | wordMid
 
 // translateSample names the sample standard deviation and variance for a
 // target where the short names are the population values, or absent. MySQL and
@@ -272,8 +272,9 @@ func startOf(d keywords.SQLDialect) startForm {
 	return startOther
 }
 
-// translateSubstring translates a literal start below 1. The call is SUBSTR
-// or SUBSTRING, with commas or with FROM and FOR.
+// translateSubstring translates a start below 1. The call is SUBSTR or
+// SUBSTRING, with commas or with FROM and FOR. See meaning_substring.go for a
+// start that is not a literal.
 func translateSubstring(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.Expression, error) {
 	src, dst := startOf(from), startOf(to)
 	if src == startOther || dst == startOther || src == dst && src != startEmpty || len(f.Arguments) < 2 || len(f.Arguments) > 3 {
@@ -290,7 +291,10 @@ func translateSubstring(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.
 		args[i] = a
 	}
 	start, ok := intValue(args[1])
-	if !ok || start > 0 {
+	if !ok {
+		return translateComputedStart(f, args, from, to)
+	}
+	if start > 0 {
 		return f, nil
 	}
 	refuse := func(hint string) (ast.Expression, error) {
@@ -318,12 +322,15 @@ func translateSubstring(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.
 		args[1] = number(1)
 		return call(f.Name, args...), nil
 	case start == 0:
-		if dst == startEmpty {
+		if dst == startEmpty && to != dClickHouse {
 			return f, nil
 		}
 		return refuse("the source returns an empty string for start 0; positions start at 1")
 	case dst != startWindow:
-		return f, nil
+		if start == -1 || shortStart(from) == shortStart(to) {
+			return f, nil
+		}
+		return translateComputedStart(f, args, from, to)
 	case to == dSQLServer:
 		return refuse("use RIGHT() or compute the start from LEN(); the source counts a negative start from the end")
 	}

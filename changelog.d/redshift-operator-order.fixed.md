@@ -1,0 +1,1 @@
+- Redshift: `||` and the bitwise operators `#`, `&`, `|`, `<<` and `>>` are read from left to right with one precedence, as in PostgreSQL. `transpile` wrote `5 # 3 << 1` as `5 ^ (3 << 1)` for MySQL, which is another number; it is `(5 ^ 3) << 1` now.

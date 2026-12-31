@@ -24,6 +24,7 @@ func TestDateFieldFunctions(t *testing.T) {
 		{dMySQL, dSnowflake, "DAYOFWEEK(d)", "(MOD(DAYOFWEEKISO(d), 7) + 1)"},
 		{dMySQL, dClickHouse, "DAYOFWEEK(d)", "((toDayOfWeek(d) % 7) + 1)"},
 		{dMySQL, dPostgres, "WEEK(d, 3)", "EXTRACT(WEEK FROM d)"},
+		{dMySQL, dClickHouse, "YEARWEEK(d, 3)", "YEARWEEK(d, 3)"},
 		{dMySQL, dPostgres, "WEEKOFYEAR(d)", "EXTRACT(WEEK FROM d)"},
 		{dMySQL, dSQLServer, "DAYOFYEAR(d)", "DATEPART(dayofyear, d)"},
 		{dMySQL, dSQLite, "QUARTER(d)", "(((CAST(strftime('%m', d) AS INTEGER) + 2) * 11) >> 5)"},
@@ -53,6 +54,8 @@ func TestDateFieldRefusals(t *testing.T) {
 		in, name string
 	}{
 		{dMySQL, dPostgres, "WEEK(d)", "WEEK()"},
+		{dMySQL, dPostgres, "YEARWEEK(d)", "YEARWEEK()"},
+		{dMariaDB, dSQLite, "YEARWEEK(d, 3)", "YEARWEEK()"},
 		{dMySQL, dPostgres, "EXTRACT(WEEK FROM d)", "EXTRACT(WEEK FROM ...)"},
 		{dSnowflake, dPostgres, "WEEKOFYEAR(d)", "WEEKOFYEAR()"},
 		{dPostgres, dSQLite, "EXTRACT(ISOYEAR FROM d)", "EXTRACT(ISOYEAR FROM ...)"},

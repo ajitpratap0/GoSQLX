@@ -94,7 +94,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		// Optional FROM database
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			show.From = p.currentToken.Token.Value
+			show.From, show.FromQuote = p.currentToken.Token.Value, p.currentNameQuote()
 			p.advance()
 		}
 	case "DATABASES":
@@ -105,7 +105,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		if p.isType(models.TokenTypeTable) {
 			show.ShowType = "CREATE TABLE"
 			p.advance() // Consume TABLE
-			name, err := p.parseQualifiedName()
+			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -113,7 +113,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		} else {
 			show.ShowType = "CREATE " + strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "object name")
 			}
@@ -124,7 +124,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -135,7 +135,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseUtilityName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -188,13 +188,15 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 		return p.parseClickHouseDescribe(keyword, kind)
 	}
 
-	name, err := p.parseQualifiedName()
+	var quote ast.NameQuote
+	var dots ast.NameDots
+	name, err := p.parseUtilityName(&quote, &dots)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	desc := ast.GetDescribeStatement()
 	p.notePooledDraw()
-	desc.TableName = name
+	desc.TableName, desc.TableQuote, desc.TableDots = name, quote, dots
 	desc.Keyword = keyword
 	desc.ObjectKind = kind
 	if kind == "" && p.alterMask()&dialectMySQLFamily != 0 {

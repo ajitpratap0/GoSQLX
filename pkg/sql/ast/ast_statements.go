@@ -1155,9 +1155,11 @@ func (p PragmaStatement) Children() []Node     { return nil }
 
 // ShowStatement represents MySQL SHOW commands (SHOW TABLES, SHOW DATABASES, SHOW CREATE TABLE x, etc.)
 type ShowStatement struct {
-	ShowType   string // TABLES, DATABASES, CREATE TABLE, COLUMNS, INDEX, etc.
-	ObjectName string // For SHOW CREATE TABLE x, SHOW COLUMNS FROM x, etc.
-	From       string // For SHOW ... FROM database
+	ShowType               string // TABLES, DATABASES, CREATE TABLE, COLUMNS, INDEX, etc.
+	ObjectName             string // For SHOW CREATE TABLE x, SHOW COLUMNS FROM x, etc.
+	From                   string // For SHOW ... FROM database
+	ObjectQuote, FromQuote NameQuote
+	ObjectDots             NameDots
 }
 
 func (s *ShowStatement) statementNode()      {}
@@ -1169,8 +1171,10 @@ type DescribeStatement struct {
 	// Source is what DESCRIBE reads when that is not a named object: a
 	// ClickHouse subquery or table function, or the query id of Snowflake
 	// DESC RESULT (ObjectKind is RESULT).
-	Source    Expression
-	TableName string
+	Source     Expression
+	TableName  string
+	TableQuote NameQuote
+	TableDots  NameDots
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
 	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased

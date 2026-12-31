@@ -1140,9 +1140,9 @@ func (p *Parser) mutationClauseStart() int {
 // parseMutationAssignments parses col = expr [, col = expr ...].
 func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 	for {
-		col := p.parseColumnName()
-		if col == nil {
-			return p.expectedError("column name")
+		col, err := p.parseAssignmentColumn()
+		if err != nil {
+			return err
 		}
 		if !p.matchType(models.TokenTypeEq) {
 			return p.expectedError("=")
@@ -1152,7 +1152,7 @@ func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 			return err
 		}
 		op.Assignments = append(op.Assignments, ast.UpdateExpression{
-			Column: &ast.Identifier{Name: col.Name, Pos: col.Pos},
+			Column: col,
 			Value:  val,
 		})
 		if !p.isType(models.TokenTypeComma) {

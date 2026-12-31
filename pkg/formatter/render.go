@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -1670,7 +1671,8 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		switch {
 		case f.oracleTarget():
 			sb.WriteString(f.oracleTableAlias(t))
-		case !t.AliasAS && !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)):
+		case !t.AliasAS && !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)) &&
+			(t.AliasQuote.HasParts() || !namequote.TableAliasNeedsAS(t.Alias, keywords.SQLDialect(f.opts.Dialect))):
 			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
 		default:
 			sb.WriteString(f.kw("AS"))

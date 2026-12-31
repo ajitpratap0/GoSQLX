@@ -38,3 +38,34 @@ func TestFaithfulOperators(t *testing.T) {
 		t.Error(tree.SQL())
 	}
 }
+
+func TestFaithfulNames(t *testing.T) {
+	for _, tc := range []struct {
+		dialect keywords.SQLDialect
+		sql     string
+	}{
+		{"postgresql", `SELECT "normalize"(a), "left"(a, 1), "greatest"(a, b) FROM t`},
+		{"clickhouse", "SELECT \"аб\", `字段` FROM t"},
+		{"clickhouse", "SHOW COLUMNS FROM `tab.with.dots`"},
+		{"mysql", "SHOW INDEX FROM db.`tab.with.dots`"},
+		{"clickhouse", "ALTER TABLE t UPDATE `info.id` = 1 WHERE 1"},
+		{"clickhouse", "SELECT * FROM t AS global CROSS JOIN u AS paste"},
+		{"sqlserver", "SELECT * FROM t AS start WITH (NOLOCK)"},
+		{"sqlserver", "SELECT * FROM srv...t"},
+	} {
+		tree := parseWith(t, tc.sql, tc.dialect)
+		for _, s := range formatterOutputs(tree) {
+			if !strings.EqualFold(strings.TrimSuffix(strings.Join(strings.Fields(s), " "), ";"), tc.sql) {
+				t.Errorf("%s -> %s", tc.sql, s)
+			}
+		}
+	}
+	tree := parseWith(t, "ALTER TABLE t UPDATE `info.id` = 1, info.id = 2 WHERE 1", "clickhouse")
+	a := tree.Statements[0].(*ast.AlterStatement).Operation.(*ast.AlterTableOperation).Assignments
+	one, two := a[0].Column.(*ast.Identifier), a[1].Column.(*ast.Identifier)
+	if one.Name != "info.id" || !one.Quotes.Part(0) || two.Table != "info" || two.Name != "id" {
+		t.Fatalf("%#v, %#v", one, two)
+	}
+	rejectFaithful(t, "SELECT * FROM srv...t", "postgresql", "mysql", "clickhouse")
+	rejectFaithful(t, "ALTER TABLE t UPDATE `info.id` = 1 WHERE 1", "mysql", "sqlserver")
+}

@@ -151,3 +151,13 @@ SELECT * FROM a PASTE JOIN b
 SELECT * FROM a PASTE JOIN b JOIN c ON b.id=c.id
 INSERT INTO t FROM INFILE 'f.csv.gz' COMPRESSION 'gzip' FORMAT CSV
 INSERT INTO t (*) VALUES (1)
+SELECT "аб", `字段` FROM t
+CREATE TABLE t (`projection` UInt8) ENGINE = Memory
+SELECT * FROM (SELECT 1 AS a) AS global CROSS JOIN (SELECT 2 AS b) AS paste
+SELECT * FROM t AS semi CROSS JOIN u AS anti
+SELECT `名`.`字段` AS "данные" FROM `表` AS `名`
+SHOW COLUMNS FROM `tab.with.dots`
+ALTER TABLE t UPDATE `info.id` = 1 WHERE 1
+SHOW CREATE TABLE db.`tab.with.dots`
+DESCRIBE TABLE `db.name`.`a.b`
+ALTER TABLE t UPDATE info.id = 1, `name.part` = 2 WHERE 1

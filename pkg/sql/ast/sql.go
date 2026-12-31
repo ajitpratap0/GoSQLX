@@ -3225,11 +3225,11 @@ func (s *ShowStatement) SQL() string {
 		if ShowTakesFrom(s.ShowType) {
 			sb.WriteString("FROM ")
 		}
-		writeQualifiedName(sb, s.ObjectName)
+		writeQualifiedNameDots(sb, s.ObjectName, s.ObjectQuote, s.ObjectDots)
 	}
 	if s.From != "" {
 		sb.WriteString(" FROM ")
-		writeQualifiedName(sb, s.From)
+		writeNameQ(sb, s.From, s.FromQuote)
 	}
 	return sb.String()
 }
@@ -3242,7 +3242,7 @@ func (d *DescribeStatement) SQL() string {
 	if d.Source != nil {
 		return d.Prefix() + " " + exprSQL(d.Source)
 	}
-	out := d.Prefix() + " " + QuoteQualifiedName(d.TableName)
+	out := d.Prefix() + " " + QuoteQualifiedNameDots(d.TableName, d.TableQuote, d.TableDots)
 	if d.Filter != "" {
 		out += " " + d.Filter
 	}

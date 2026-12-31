@@ -110,8 +110,10 @@ SOME SUMMARIZE SYMMETRIC TABLE TABLESAMPLE THEN TO TRAILING TRUE UNION UNIQUE UN
 WHERE WINDOW WITH`
 
 // clickHouseReservedWords are not reserved words: ClickHouse takes any word as a
-// column. As the alias of a table without AS it reads these as clauses.
-const clickHouseReservedWords = `SETTINGS SHUFFLE STREAM WINDOW`
+// column. At the start of a table element or as an implicit alias these
+// words can instead introduce an index, projection, modifier or join.
+const clickHouseReservedWords = `INDEX PROJECTION CONSTRAINT SETTINGS SHUFFLE STREAM WINDOW
+GLOBAL LOCAL ANY ALL ASOF SEMI ANTI PASTE FINAL SAMPLE FORMAT ARRAY PREWHERE QUALIFY`
 
 // maxEngineReservedLen is the length of the longest word in the lists above
 // (SEMANTICSIMILARITYDETAILSTABLE); longer names are never reserved.

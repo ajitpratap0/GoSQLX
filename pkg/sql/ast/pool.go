@@ -1008,10 +1008,7 @@ func PutShowStatement(stmt *ShowStatement) {
 		return
 	}
 
-	stmt.ShowType = ""
-	stmt.ObjectName = ""
-	stmt.From = ""
-
+	*stmt = ShowStatement{}
 	showStmtPool.Put(stmt)
 }
 
@@ -1026,12 +1023,8 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 		return
 	}
 
-	stmt.TableName = ""
-	stmt.Keyword = ""
-	stmt.ObjectKind = ""
-	stmt.Filter = ""
 	releaseExpression(stmt.Source, releaseAll)
-	stmt.Source = nil
+	*stmt = DescribeStatement{}
 	describeStmtPool.Put(stmt)
 }
 

@@ -64,13 +64,13 @@ func renderShow(s *ast.ShowStatement, opts ast.FormatOptions) string {
 			sb.WriteString(f.kw("FROM"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedName(s.ObjectName))
+		sb.WriteString(ast.QuoteQualifiedNameDots(s.ObjectName, f.nq(s.ObjectQuote), s.ObjectDots))
 	}
 	if s.From != "" {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("FROM"))
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteQualifiedName(s.From))
+		sb.WriteString(ast.QuoteNameWith(s.From, f.nq(s.FromQuote)))
 	}
 	return sb.String()
 }
@@ -87,7 +87,7 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 	}
 	if s.TableName != "" {
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteQualifiedName(s.TableName))
+		sb.WriteString(ast.QuoteQualifiedNameDots(s.TableName, f.nq(s.TableQuote), s.TableDots))
 	}
 	if s.Filter != "" {
 		sb.WriteString(" ")

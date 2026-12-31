@@ -9,13 +9,15 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
-// Only the start of a SELECT item can introduce a T-SQL prefix alias
-// or variable assignment. In particular, leave OUTPUT and predicates alone.
-func (p *Parser) startsSelectEquals() bool {
-	return p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeEq && p.selectEqualsTarget()
-}
-
-func (p *Parser) selectEqualsTarget() bool {
+// pushSelectColumns enables prefixes only in a T-SQL projection or
+// an Oracle RETURNING list. OUTPUT and nested predicates are unaffected.
+func (p *Parser) startsPrefixItem() bool {
+	if p.dialectTyped == dialect.Oracle {
+		return p.startsReturningImage()
+	}
+	if p.peekTypeAt(1) != models.TokenTypeEq {
+		return false
+	}
 	if p.isType(models.TokenTypePlaceholder) {
 		v := p.currentToken.Token.Value
 		return len(v) > 1 && v[0] == '@' && v[1] != '@'
@@ -23,7 +25,10 @@ func (p *Parser) selectEqualsTarget() bool {
 	return p.isIdentifier() || p.isNonReservedKeyword()
 }
 
-func (p *Parser) parseSelectEquals() (ast.Expression, error) {
+func (p *Parser) parsePrefixItem() (ast.Expression, error) {
+	if p.dialectTyped == dialect.Oracle {
+		return p.parseReturningImage()
+	}
 	name, quote, pos := p.currentToken.Token.Value, p.aliasNameQuote(), p.currentLocation()
 	variable := p.isType(models.TokenTypePlaceholder)
 	p.advance()

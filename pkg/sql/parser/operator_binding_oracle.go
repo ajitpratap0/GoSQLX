@@ -31,7 +31,7 @@ func (p *Parser) parseAlterDefinition(action ast.AlterTableOpType) (*ast.ColumnD
 // OLD and NEW still name ordinary columns when alone, delimited or
 // qualified (e.g. OLD, OLD.c). Only a following operand starts an image.
 func (p *Parser) startsReturningImage() bool {
-	if p.dialectTyped != dialect.Oracle || !(p.isUnquotedWord("OLD") || p.isUnquotedWord("NEW")) {
+	if !(p.isUnquotedWord("OLD") || p.isUnquotedWord("NEW")) {
 		return false
 	}
 	switch p.peekTypeAt(1) {
@@ -52,7 +52,7 @@ func (p *Parser) parseReturningImage() (ast.Expression, error) {
 }
 
 func (p *Parser) startsSubpartition() bool {
-	return p.dialectTyped == dialect.Oracle && p.isUnquotedWord("SUBPARTITION") && p.peekTypeAt(1) == models.TokenTypeLParen
+	return p.isUnquotedWord("SUBPARTITION") && p.peekTypeAt(1) == models.TokenTypeLParen
 }
 
 func (p *Parser) parseSubpartition(ref *ast.TableReference) error {

@@ -380,7 +380,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 		}
 		tableModifiers(ref).WithSchema = cols
 	}
-	if p.startsSubpartition() {
+	if p.dialectTyped == dialect.Oracle && p.startsSubpartition() {
 		if err := p.parseSubpartition(ref); err != nil {
 			return err
 		}

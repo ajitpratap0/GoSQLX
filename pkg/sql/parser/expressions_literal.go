@@ -326,6 +326,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			return &ast.LiteralValue{Value: value, Type: "money"}, nil
 		}
 		ph := ast.NewPlaceholder(value, pos)
+		if p.isType(models.TokenTypeLBracket) && p.sharedFieldBase(ph) {
+			return p.parseArrayAccessExpression(ph)
+		}
 		// MySQL user-variable assignment: @rownum := @rownum + 1
 		if p.isVariableAssignment() && isUserVariable(ph) {
 			return p.parseVariableAssignment(ph)

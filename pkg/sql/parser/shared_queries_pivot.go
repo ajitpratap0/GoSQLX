@@ -119,3 +119,10 @@ func (p *Parser) pivotJoinedTable(tables []ast.TableReference, joins []ast.JoinC
 	}
 	return p.parseTableListAndJoins(&ref, nil, nil)
 }
+
+func (p *Parser) pivotParenthesizedJoin(first ast.TableReference, joins []ast.JoinClause) (ast.TableReference, []ast.JoinClause, error) {
+	g := &ast.JoinGroup{Tables: []ast.TableReference{first}, Joins: joins}
+	ref := ast.TableReference{Modifiers: &ast.TableModifiers{Group: g}}
+	err := p.parsePivotSuffix(&ref)
+	return ref, nil, err
+}

@@ -255,3 +255,4 @@ SELECT offset, values FROM t
 SELECT offset, values, a[OFFSET(0)] FROM t LIMIT 1 OFFSET 2
 SELECT * FROM UNNEST([1, 2]) WITH OFFSET AS offset ORDER BY offset
 SELECT x.offset, x.values, x.25foo FROM p.123table x
+SELECT * FROM a JOIN b JOIN c ON b.id = c.id ON a.id = b.id

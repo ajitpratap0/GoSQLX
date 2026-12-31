@@ -145,7 +145,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		if p.duckDB() && p.atDuckDBSelectListEnd() {
 			return tables, nil, nil // FROM a, b, WHERE ...
 		}
-		ref, e2 := p.parseFromTableReference()
+		ref, e2 := p.commaTable()
 		if e2 != nil {
 			return nil, nil, e2
 		}
@@ -166,7 +166,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		if p.duckDB() && p.atDuckDBSelectListEnd() {
 			break // FROM a JOIN b ON ..., WHERE ...
 		}
-		ref, e2 := p.parseFromTableReference()
+		ref, e2 := p.commaTable()
 		if e2 != nil {
 			return nil, nil, e2
 		}
@@ -355,6 +355,9 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	if len(joins) > 0 && p.dialectTyped == dialect.Oracle && (p.isPivotKeyword() || p.isUnpivotKeyword()) {
+		return p.pivotParenthesizedJoin(first, joins)
+	}
 	if p.dialectTyped.JoinAlias() && (p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword()) {
 		ref, err := p.aliasedJoin([]ast.TableReference{first}, joins)
 		return ref, nil, err

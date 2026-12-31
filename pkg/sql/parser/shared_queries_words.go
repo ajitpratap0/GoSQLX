@@ -28,7 +28,15 @@ func (p *Parser) sharedOperandName() bool {
 	d := p.dialectTyped
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeInterval:
-		return d == dialect.ClickHouse && p.sharedNamePosition()
+		if d != dialect.ClickHouse {
+			return false
+		}
+		switch p.peekTypeAt(1) {
+		case models.TokenTypePlus, models.TokenTypeMinus:
+			// INTERVAL -1 DAY vs. interval - 1 in a select list.
+			return p.peekTypeAt(3) == models.TokenTypeFrom || p.peekTypeAt(3) == models.TokenTypeComma || p.peekTypeAt(3) == models.TokenTypeEOF
+		}
+		return p.sharedNamePosition()
 	case models.TokenTypeArray:
 		return (d == dialect.ClickHouse || d == dialect.Redshift) && p.nextIsLParen() && !p.isSubqueryStartType(p.peekTypeAt(2))
 	case models.TokenTypeAnd, models.TokenTypeOr:

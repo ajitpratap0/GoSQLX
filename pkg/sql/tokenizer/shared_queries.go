@@ -4,8 +4,9 @@
 package tokenizer
 
 import (
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // Only a failed number can become a name. In particular, preserve valid

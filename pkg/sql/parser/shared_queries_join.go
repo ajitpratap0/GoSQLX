@@ -54,3 +54,23 @@ func (p *Parser) nestedJoin(right *ast.TableReference) error {
 	*right = ast.TableReference{Modifiers: &ast.TableModifiers{Group: group}}
 	return nil
 }
+
+// A list element after a comma has no join slice of its own. Use the
+// same grouped representation as a joined table on the right of JOIN.
+func (p *Parser) commaTable() (ast.TableReference, error) {
+	if p.dialectTyped.JoinAlias() && p.isParenthesizedJoinStart() {
+		return p.parseJoinGroup()
+	}
+	return p.parseFromTableReference()
+}
+
+// ODBC permits the inner operand of an outer join to be another escape.
+func (p *Parser) nestedOuterJoin() (ast.TableReference, error) {
+	err := p.enterRecursion()
+	defer p.leaveRecursion()
+	if err != nil {
+		return ast.TableReference{}, err
+	}
+	ref, _, err := p.mysqlOJ()
+	return ref, err
+}

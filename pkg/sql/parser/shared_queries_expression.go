@@ -4,9 +4,10 @@
 package parser
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
-	"strings"
 )
 
 // sharedFieldBase is called only at a dot not consumed as part of a

@@ -1,3 +1,4 @@
 SELECT * FROM (a JOIN b USING (id)) j
 SELECT x IS NULL::BOOLEAN FROM t
 SELECT x IS NOT NULL::BOOLEAN FROM t
+SELECT * FROM a JOIN b JOIN c ON b.id = c.id ON a.id = b.id

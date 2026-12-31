@@ -166,3 +166,6 @@ SELECT array(1, 2)[1], and(a > 0, not(b)), x OR y FROM t
 SELECT INTERVAL 1 DAY, count(ALL a) FROM t
 SELECT 2abc AS 3def FROM 4table AS 5x
 CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory
+SELECT all FROM t
+SELECT interval + 1, key, ties, values FROM t
+SELECT array(), ARRAY[1,2], ARRAY(SELECT 1), LEFT('str',1)

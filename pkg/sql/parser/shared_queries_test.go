@@ -4,9 +4,10 @@
 package parser
 
 import (
+	"testing"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"testing"
 )
 
 func sharedSelect(t *testing.T, d keywords.SQLDialect, q string) *ast.SelectStatement {
@@ -78,6 +79,7 @@ func TestSharedQueryRejections(t *testing.T) {
 		}
 	}
 }
+
 func TestSharedQueryPivot(t *testing.T) {
 	s := sharedSelect(t, "oracle", "SELECT * FROM t JOIN u ON t.id=u.id PIVOT (SUM(a) FOR (b,c) IN (('x', 1) AS x1))")
 	ref := &s.From[0]
@@ -117,6 +119,7 @@ func TestSharedQueryExpressions(t *testing.T) {
 		t.Fatal("cast does not cover IS NULL")
 	}
 }
+
 func TestSharedQueryDigitNames(t *testing.T) {
 	s := sharedSelect(t, "clickhouse", "SELECT 1x, 1_000, 0xFF, 1e3 FROM db.01_t")
 	if s.Columns[0].(*ast.Identifier).Name != "1x" || s.From[0].Name != "db.01_t" {
@@ -168,5 +171,17 @@ func TestSharedQueryKeywords(t *testing.T) {
 	s = sharedSelect(t, "snowflake", "SELECT a LIKE b, a ILIKE b FROM t")
 	if s.Columns[0].(*ast.BinaryExpression).Operator != "LIKE" || s.Columns[1].(*ast.BinaryExpression).Operator != "ILIKE" {
 		t.Fatal("lost LIKE operator")
+	}
+}
+
+func TestSharedQueryJoinVariants(t *testing.T) {
+	s := sharedSelect(t, "postgresql", "SELECT * FROM z, (a JOIN b USING (id)) j")
+	if len(s.From) != 2 || s.From[1].Alias != "j" || ast.TableRefJoinGroup(&s.From[1]) == nil {
+		t.Fatal("lost second table")
+	}
+	s = sharedSelect(t, "sqlserver", "SELECT * FROM {oj a LEFT OUTER JOIN {oj b RIGHT OUTER JOIN c ON b.id=c.id} ON a.id=b.id}")
+	g := ast.TableRefJoinGroup(&s.From[0])
+	if !ast.TableRefJoinGroup(&g.Joins[0].Right).ODBC {
+		t.Fatal("lost nested ODBC join")
 	}
 }

@@ -194,3 +194,10 @@ SELECT (c).f, (arr[1]).f, c2[2].f2 FROM t
 SELECT a[1].b[2].c, x[1:3].f FROM t
 SELECT EXISTS(((SELECT 1))), ARRAY((SELECT 1 UNION SELECT 2))
 INSERT INTO excluded AS target VALUES (1, '2') ON CONFLICT (key) DO UPDATE SET data = target.data
+SELECT * FROM (a JOIN b USING (id)) AS "Mixed"(id, x) JOIN c ON c.id = "Mixed".id
+SELECT * FROM z, (a JOIN b USING (id)) j
+SELECT * FROM ((a JOIN b ON TRUE) JOIN c ON TRUE) AS j
+SELECT * FROM (a JOIN b ON TRUE) j JOIN (c JOIN d ON TRUE) k ON TRUE
+SELECT * FROM a JOIN b JOIN c ON b.x = c.x JOIN d ON c.x = d.x ON a.y = b.y
+SELECT * FROM (a JOIN b USING (id)) j WHERE EXISTS ((SELECT 1))
+SELECT EXISTS ((SELECT 1) UNION ALL (SELECT 2))

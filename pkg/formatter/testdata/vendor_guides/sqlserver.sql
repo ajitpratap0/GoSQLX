@@ -170,3 +170,6 @@ SELECT * FROM {oj a LEFT OUTER JOIN b ON a.id = b.id}
 SELECT * FROM a LEFT JOIN b JOIN c ON b.x = c.x ON a.y = b.y
 SELECT {fn UCASE(name)}, {d '2025-01-01'} FROM t
 SELECT * FROM {oj a FULL OUTER JOIN b ON a.id = b.id}
+SELECT {fn CONVERT(a, SQL_VARCHAR)} FROM {oj a RIGHT OUTER JOIN b ON a.i=b.i}
+SELECT * FROM {oj a LEFT OUTER JOIN {oj b RIGHT OUTER JOIN c ON b.id=c.id} ON a.id=b.id}
+SELECT {fn CONCAT({fn UCASE(name)}, 'x')} FROM t

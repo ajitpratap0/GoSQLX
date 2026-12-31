@@ -4,9 +4,10 @@
 package transpiler
 
 import (
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"strings"
 	"testing"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 func TestSharedQueryRefusals(t *testing.T) {
@@ -34,6 +35,7 @@ func TestSharedQueryRefusals(t *testing.T) {
 		}
 	}
 }
+
 func TestSharedQueryAliasTranslation(t *testing.T) {
 	for _, pair := range [][2]keywords.SQLDialect{{dPostgres, dSQLite}, {dSQLite, dPostgres}} {
 		out, err := Transpile("SELECT j.id FROM (a JOIN b USING (id)) AS j", pair[0], pair[1])

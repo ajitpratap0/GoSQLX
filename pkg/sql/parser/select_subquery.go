@@ -324,6 +324,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		p.advance()
 	}
 
+	if p.isType(models.TokenTypeLBrace) && p.dialectTyped == dialect.SQLServer && p.peekValueIs(1, "OJ") && !isLateral {
+		return p.nestedOuterJoin()
+	}
 	if !isLateral && p.isParenthesizedJoinStart() {
 		// Parenthesized joined table as a join operand: a JOIN (b JOIN c ON
 		// ...) ON ..., t1 LEFT JOIN (t2, t3) ON ...

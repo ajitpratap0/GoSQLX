@@ -2713,6 +2713,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
+			if m.OnlyParenthesized {
+				buf.WriteByte('(')
+			}
 		}
 		if m.UnpivotObject {
 			buf.WriteString("UNPIVOT ")
@@ -2721,6 +2724,9 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 			buf.WriteString(t.Name)
 		} else {
 			writeQualifiedNameDots(buf, t.Name, t.NameQuote, t.NameDots())
+		}
+		if t.Only && m.OnlyParenthesized {
+			buf.WriteByte(')')
 		}
 		writeTableRefNameSuffix(buf, t)
 	}
@@ -3114,6 +3120,9 @@ func mergeActionSQL(a *MergeAction) string {
 					sb.WriteString(QuoteColumnNameWith(c, nameQuoteAt(a.ColumnQuotes, i)))
 				}
 				sb.WriteString(")")
+			}
+			if mode := a.Overriding.String(); mode != "" {
+				sb.WriteString(" OVERRIDING " + mode + " VALUE")
 			}
 			if len(a.Values) > 0 {
 				sb.WriteString(" VALUES (")

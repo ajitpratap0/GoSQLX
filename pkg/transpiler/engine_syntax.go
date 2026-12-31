@@ -1105,6 +1105,31 @@ func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
 		if s.OperatorClass != nil {
 			return "operator class " + s.OperatorClass.Name
 		}
+	case *ast.MergeStatement:
+		if s.TargetTable.Only {
+			return "MERGE INTO ONLY"
+		}
+		if s.TargetTable.Modifiers != nil && s.TargetTable.Modifiers.InheritStar {
+			return "MERGE target inheritance marker *"
+		}
+		if ast.TableRefJoinGroup(&s.SourceTable) != nil {
+			return "MERGE USING joined table"
+		}
+	case *ast.MergeAction:
+		if mode := s.Overriding.String(); mode != "" {
+			return "MERGE INSERT OVERRIDING " + mode + " VALUE"
+		}
+	case *ast.AlterStatement:
+		if s.Type == ast.AlterTypeTable && s.InheritStar {
+			return "ALTER TABLE inheritance marker *"
+		}
+	case *ast.AlterTableOperation:
+		switch s.Type {
+		case ast.AlterTableOf:
+			return "ALTER TABLE OF"
+		case ast.AlterTableNotOf:
+			return "ALTER TABLE NOT OF"
+		}
 	case *ast.ExplainStatement:
 		if s.StructuredOptions != nil {
 			switch s.Statement.(type) {

@@ -84,3 +84,19 @@ func TestCoveragePostgreSQLDDLQueryAndIndexRefusal(t *testing.T) {
 		}
 	}
 }
+
+func TestCoveragePostgreSQLMergeAndAlterRefusal(t *testing.T) {
+	for sql, want := range map[string]string{
+		"MERGE INTO ONLY t USING u ON t.a = u.a WHEN MATCHED THEN DELETE":                                     "MERGE INTO ONLY",
+		"MERGE INTO t USING a JOIN b ON a.x = b.x ON t.a = a.a WHEN MATCHED THEN DO NOTHING":                  "MERGE USING joined table",
+		"MERGE INTO t USING u ON t.a = u.a WHEN NOT MATCHED THEN INSERT (a) OVERRIDING USER VALUE VALUES (1)": "MERGE INSERT OVERRIDING USER VALUE",
+		"ALTER TABLE t OF ty":              "ALTER TABLE OF",
+		"ALTER TABLE t NOT OF":             "ALTER TABLE NOT OF",
+		"ALTER TABLE t* ADD COLUMN e int4": "ALTER TABLE inheritance marker *",
+	} {
+		_, err := Transpile(sql, dPostgres, dMySQL)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: got %v, want refusal naming %s", sql, err, want)
+		}
+	}
+}

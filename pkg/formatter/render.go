@@ -1310,6 +1310,10 @@ func renderMerge(m *ast.MergeStatement, opts ast.FormatOptions) string {
 						sb.WriteString(f.quoteColumnNamesWith(when.Action.Columns, when.Action.ColumnQuotes))
 						sb.WriteString(")")
 					}
+					if mode := when.Action.Overriding.String(); mode != "" {
+						sb.WriteByte(' ')
+						sb.WriteString(f.kw("OVERRIDING " + mode + " VALUE"))
+					}
 					if len(when.Action.Values) > 0 {
 						sb.WriteString(" ")
 						sb.WriteString(f.kw("VALUES"))
@@ -1602,7 +1606,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	if g := ast.TableRefJoinGroup(t); g != nil {
 		if g.ODBC {
 			sb.WriteString(f.kw("{ OJ "))
-		} else {
+		} else if !g.Unparenthesized {
 			sb.WriteString("(")
 		}
 		sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(g.Joins)))
@@ -1620,7 +1624,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		}
 		if g.ODBC {
 			sb.WriteString(" }")
-		} else {
+		} else if !g.Unparenthesized {
 			sb.WriteString(")")
 		}
 		if t.Alias != "" {
@@ -1671,6 +1675,9 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		if t.Only {
 			sb.WriteString(f.kw("ONLY"))
 			sb.WriteString(" ")
+			if m.OnlyParenthesized {
+				sb.WriteByte('(')
+			}
 		}
 		if m.UnpivotObject {
 			sb.WriteString(f.kw("UNPIVOT "))
@@ -1679,6 +1686,9 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 			sb.WriteString(t.Name)
 		} else {
 			sb.WriteString(ast.QuoteQualifiedNameDots(t.Name, f.nq(t.NameQuote), t.NameDots()))
+		}
+		if t.Only && m.OnlyParenthesized {
+			sb.WriteByte(')')
 		}
 		sb.WriteString(ast.TableRefNameSuffixSQL(t))
 	}

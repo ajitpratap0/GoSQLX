@@ -98,6 +98,9 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 	}
 	w.str(" ")
 	w.str(QuoteQualifiedNameDots(a.Name, w.st.nq(a.NameQuote), a.NameDots()))
+	if a.InheritStar {
+		w.str("*")
+	}
 	if cluster := alterClusterText(a.OnCluster); cluster != "" {
 		w.str(" ")
 		w.kwStr("ON CLUSTER")
@@ -476,6 +479,14 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.kwStr("SET DEFAULT COLLATE")
 		w.str(" ")
 		w.expr(op.DefaultValue)
+	case AlterTableOf:
+		w.kwStr("OF")
+		if op.OfType != nil {
+			w.str(" ")
+			w.str(QuoteQualifiedNameDots(op.OfType.Name, w.st.nq(op.OfType.Quote), op.OfType.NameDots()))
+		}
+	case AlterTableNotOf:
+		w.kwStr("NOT OF")
 	case AlterTableOther:
 		w.writeKeywordText(op.Keyword, op.Text)
 		if op.Conjunction == "AND" || op.Conjunction == "OR" {

@@ -871,6 +871,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
 			stmt.WhenClauses[i].Action.InsertRow = false
+			stmt.WhenClauses[i].Action.Overriding = OverrideDefault
 			if d := stmt.WhenClauses[i].Action.DuckDB; d != nil {
 				releaseExpression(d.ErrorMessage, mode)
 				stmt.WhenClauses[i].Action.DuckDB = nil

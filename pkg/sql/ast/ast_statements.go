@@ -866,8 +866,9 @@ type MergeAction struct {
 	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
 	// the source row (no Columns or Values).
 	InsertRow  bool
-	AllColumns bool   // Snowflake UPDATE or INSERT ALL
-	By         string // NAME for ALL BY NAME
+	AllColumns bool           // Snowflake UPDATE or INSERT ALL
+	Overriding OverridingMode // PostgreSQL INSERT OVERRIDING ... VALUE
+	By         string         // NAME for ALL BY NAME
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression

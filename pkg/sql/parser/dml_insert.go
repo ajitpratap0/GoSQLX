@@ -204,20 +204,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	// fold to those of OVERRIDING, so the length test skips the EqualFold
 	// call for every other word.
 	if v := p.currentToken.Token.Value; len(v) == len("OVERRIDING") && p.isTokenMatch("OVERRIDING") {
-		p.advance() // Consume OVERRIDING
-		switch {
-		case p.isTokenMatch("SYSTEM"):
-			stmt.EnsureExtras().Overriding = "SYSTEM"
-		case p.isTokenMatch("USER"):
-			stmt.EnsureExtras().Overriding = "USER"
-		default:
-			return nil, p.expectedError("SYSTEM or USER")
+		mode, err := p.parseOverridingValue()
+		if err != nil {
+			return nil, err
 		}
-		p.advance()
-		if !p.isTokenMatch("VALUE") {
-			return nil, p.expectedError("VALUE")
-		}
-		p.advance() // Consume VALUE
+		stmt.EnsureExtras().Overriding = mode.String()
 	}
 
 	switch {

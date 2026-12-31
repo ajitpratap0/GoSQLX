@@ -188,6 +188,8 @@ type TableModifiers struct {
 	// InheritStar is the PostgreSQL descendant marker after a table name
 	// (FROM parent *): the table and all its inheritance children.
 	InheritStar bool `astjson:"after=WithSchema"`
+	// OnlyParenthesized preserves PostgreSQL ONLY (name) on a MERGE target.
+	OnlyParenthesized bool
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
@@ -247,6 +249,8 @@ func (c PartitionForClause) Children() []Node {
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
 	ODBC bool // MySQL and MariaDB { OJ ... } escape
+	// Unparenthesized is set for a bare joined table in PostgreSQL MERGE USING.
+	Unparenthesized bool
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -308,7 +312,7 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	if g.ODBC {
 		buf.WriteString("{ OJ ")
-	} else {
+	} else if !g.Unparenthesized {
 		buf.WriteByte('(')
 	}
 	writeOpenParens(buf, g.Joins)
@@ -321,7 +325,7 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	}
 	if g.ODBC {
 		buf.WriteString(" }")
-	} else {
+	} else if !g.Unparenthesized {
 		buf.WriteByte(')')
 	}
 }

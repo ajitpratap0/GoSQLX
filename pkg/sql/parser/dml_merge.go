@@ -49,7 +49,13 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	}
 
 	// Parse target table
-	tableRef, err := p.parseTableReference()
+	var tableRef *ast.TableReference
+	var err error
+	if p.IsPostgreSQL() {
+		tableRef, err = p.postgresMergeTarget()
+	} else {
+		tableRef, err = p.parseTableReference()
+	}
 	if err != nil {
 		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE target table", locationOf(err, p.currentLocation()), "", err)
 	}
@@ -87,8 +93,14 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	p.advance() // Consume USING
 
 	// Parse source: a table, or a derived table (SELECT ...) [AS] alias.
-	if p.isType(models.TokenTypeLParen) || p.duckDB() {
-		sourceRef, err := p.parseFromTableReference()
+	if p.isType(models.TokenTypeLParen) || p.pgOperators() {
+		var sourceRef ast.TableReference
+		var err error
+		if p.IsPostgreSQL() {
+			sourceRef, err = p.postgresMergeSource()
+		} else {
+			sourceRef, err = p.parseFromTableReference()
+		}
 		if err != nil {
 			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", locationOf(err, p.currentLocation()), "", err)
 		}
@@ -336,6 +348,13 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 				return nil, p.expectedError(")")
 			}
 			p.advance() // Consume )
+		}
+
+		if v := p.currentToken.Token.Value; len(v) == len("OVERRIDING") && p.IsPostgreSQL() && p.isTokenMatch("OVERRIDING") {
+			var err error
+			if action.Overriding, err = p.parseOverridingValue(); err != nil {
+				return nil, err
+			}
 		}
 
 		// Parse VALUES or DEFAULT VALUES

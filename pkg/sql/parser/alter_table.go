@@ -53,6 +53,10 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
 	}
+	if p.isType(models.TokenTypeMul) && p.IsPostgreSQL() && !stmt.Only {
+		stmt.InheritStar = true
+		p.advance()
+	}
 	if p.alterDialect(dialectClickHouse) && p.isType(models.TokenTypeOn) && p.utilityWord(p.currentPos+1) == "CLUSTER" {
 		p.advance() // ON
 		p.advance() // CLUSTER
@@ -111,6 +115,9 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if (word == "OF" || word == "NOT" && p.peekValueIs(1, "OF")) && p.IsPostgreSQL() {
+		return p.postgresAlterOf(op, word == "NOT")
+	}
 	if p.redshiftActionStart(word) {
 		if !p.IsRedshift() {
 			return nil, p.expectedError("Redshift table action")

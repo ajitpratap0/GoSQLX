@@ -105,6 +105,8 @@ type AlterStatement struct {
 	IfExists bool
 	// Only is true for ALTER TABLE ONLY name (PostgreSQL).
 	Only bool
+	// InheritStar records the explicit descendant marker after the name.
+	InheritStar bool
 	// Modifiers are the words written between ALTER and TABLE, upper-cased
 	// (MariaDB ONLINE / IGNORE).
 	Modifiers []string
@@ -163,9 +165,11 @@ type AlterOperation interface {
 
 // AlterTableOperation represents operations that can be performed on a table
 type AlterTableOperation struct {
-	MorePartitions   []ExternalPartition
-	Conjunction      string // Redshift RLS conjunction type (AND or OR)
-	ForDatashares    bool
+	MorePartitions []ExternalPartition
+	Conjunction    string // Redshift RLS conjunction type (AND or OR)
+	ForDatashares  bool
+	// OfType is the composite type in the PostgreSQL OF action.
+	OfType           *ObjectName
 	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
 	PartitionValues  []Expression // Redshift external table partition assignments
 	Location         string       // LOCATION of an external partition
@@ -316,6 +320,9 @@ func (a AlterTableOperation) Children() []Node {
 	if a.AlterColumnOp != nil {
 		children = append(children, a.AlterColumnOp)
 	}
+	if a.OfType != nil {
+		children = append(children, a.OfType)
+	}
 	children = append(children, a.extChildren()...)
 	return children
 }
@@ -358,6 +365,8 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	AlterTableOf      // PostgreSQL OF composite_type
+	AlterTableNotOf   // PostgreSQL NOT OF
 )
 
 // RoleOption represents an option in ROLE statement

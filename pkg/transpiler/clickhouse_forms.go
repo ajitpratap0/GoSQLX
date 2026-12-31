@@ -57,8 +57,17 @@ func (r *aliasResolver) afterAliases(s *ast.SelectStatement) error {
 	if s.With != nil {
 		for _, cte := range s.With.CTEs {
 			if cte.ScalarExpr != nil {
-				return r.scalarWith(s)
+				if err := r.scalarWith(s); err != nil {
+					return err
+				}
+				break
 			}
+		}
+	}
+	for i := range s.Joins {
+		if j := &s.Joins[i]; j.Global || j.Strictness != "" {
+			r.clickHouseJoins(s)
+			break
 		}
 	}
 	return nil
@@ -271,6 +280,111 @@ func scalarValue(e ast.Expression) bool {
 			if qualified || !strings.EqualFold(f.Name, "count") && (len(s.From) != 0 || s.Where != nil) {
 				valid = false
 			}
+		}
+		return valid
+	})
+	return valid
+}
+
+// A left semi join keeps a left row once if a match exists. A left anti
+// join keeps it once if none exists. Neither projects the matching rows.
+// https://clickhouse.com/docs/sql-reference/statements/select/join
+// https://www.postgresql.org/docs/current/functions-subquery.html#FUNCTIONS-SUBQUERY-EXISTS
+func (r *aliasResolver) clickHouseJoins(s *ast.SelectStatement) {
+	// Check all qualifications in the original scope. An EXISTS made for
+	// another join would already have hidden its right table.
+	var move []int
+	for i := range s.Joins {
+		j := &s.Joins[i]
+		if j.Global {
+			r.refuseForm("GLOBAL JOIN", j.Pos, "choose where to distribute the joined table")
+		}
+		switch j.Strictness {
+		case "ANY", "ASOF":
+			r.refuseForm(j.Strictness+" JOIN", j.Pos, "specify how to choose the matching row")
+		case "SEMI", "ANTI":
+			if j.Global {
+				continue
+			}
+			if j.Type != "LEFT" || j.Condition == nil || !canMoveJoin(s, i) {
+				r.refuseForm(j.Type+" "+j.Strictness+" JOIN", j.Pos, "use LEFT JOIN with ON, qualify every column and read the right table only in ON")
+				continue
+			}
+			move = append(move, i)
+		}
+	}
+	for _, i := range move {
+		j := &s.Joins[i]
+		sub := &ast.SelectStatement{Columns: []ast.Expression{intLiteral("1")}, From: []ast.TableReference{j.Right}, Where: j.Condition, Pos: j.Pos}
+		var filter ast.Expression = &ast.ExistsExpression{Subquery: sub, Pos: j.Pos}
+		if j.Strictness == "ANTI" {
+			filter = &ast.UnaryExpression{Operator: ast.Not, Expr: filter}
+		}
+		if s.Where != nil {
+			filter = joinAnd([]ast.Expression{andOperand(s.Where), filter})
+		}
+		s.Where = filter
+	}
+	for i := len(move) - 1; i >= 0; i-- {
+		k := move[i]
+		s.Joins = slices.Delete(s.Joins, k, k+1)
+	}
+}
+
+// Moving ON to WHERE must neither capture an outer name nor filter rows
+// introduced by a later right or full join.
+func canMoveJoin(s *ast.SelectStatement, i int) bool {
+	j := &s.Joins[i]
+	if j.CloseParens != 0 || j.Right.Lateral || j.Right.TableFunc != nil {
+		return false
+	}
+	for k := i + 1; k < len(s.Joins); k++ {
+		if s.Joins[k].Type == "RIGHT" || s.Joins[k].Type == "FULL" || s.Joins[k].CloseParens != 0 {
+			return false
+		}
+	}
+	right, _ := dmlName(&j.Right)
+	if right == "" {
+		return false
+	}
+	for k := range s.From {
+		if matchesDMLTable(&s.From[k], right) {
+			return false
+		}
+	}
+	for k := range s.Joins {
+		if k != i && matchesDMLTable(&s.Joins[k].Right, right) {
+			return false
+		}
+	}
+	valid := true
+	ast.Inspect(s, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.JoinClause:
+			if x == j {
+				return false
+			}
+		case *ast.FunctionCall:
+			if strings.EqualFold(x.Name, "count") && len(x.Arguments) == 1 && x.Over == nil && x.Filter == nil {
+				if id, ok := x.Arguments[0].(*ast.Identifier); ok && id.Table == "" && id.Name == "*" {
+					return false
+				}
+			}
+		case *ast.Identifier:
+			if x.Table == "" || matchesDMLTable(&j.Right, x.Table) || !localQualifier(s, x.Table) {
+				valid = false
+			}
+		}
+		return valid
+	})
+	ast.Inspect(j.Condition, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.Identifier:
+			if x.Table == "" || !localQualifier(s, x.Table) {
+				valid = false
+			}
+		case *ast.SubqueryExpression, *ast.ExistsExpression:
+			valid = false
 		}
 		return valid
 	})

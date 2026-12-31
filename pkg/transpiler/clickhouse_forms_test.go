@@ -76,3 +76,31 @@ func TestClickHouseScalarWith(t *testing.T) {
 		wantRefusal(t, sql, dClickHouse, dPostgres, "ClickHouse WITH")
 	}
 }
+
+func TestClickHouseJoinForms(t *testing.T) {
+	for _, to := range chFormTargets {
+		for _, tc := range []struct{ kind, op string }{{"SEMI", "EXISTS"}, {"ANTI", "NOT EXISTS"}} {
+			wantTranspiled(t, "SELECT a.x FROM a LEFT "+tc.kind+" JOIN b ON a.id=b.id", dClickHouse, to, "SELECT a.x FROM a WHERE "+tc.op+" (SELECT 1 FROM b WHERE a.id = b.id)")
+		}
+		for _, kind := range []string{"ANY", "ASOF", "GLOBAL"} {
+			wantRefusal(t, "SELECT a.x FROM a "+kind+" JOIN b ON a.id=b.id", dClickHouse, to, kind+" JOIN")
+		}
+	}
+	wantTranspiled(t, "SELECT a.x FROM a LEFT SEMI JOIN b ON a.id=b.id LEFT ANTI JOIN c ON a.id=c.id", dClickHouse, dPostgres, "SELECT a.x FROM a WHERE EXISTS (SELECT 1 FROM b WHERE a.id = b.id) AND NOT EXISTS (SELECT 1 FROM c WHERE a.id = c.id)")
+	wantTranspiled(t, "SELECT a.x FROM a LEFT ANTI JOIN b z ON a.id=z.id WHERE a.x=1 OR a.x=2", dClickHouse, dPostgres, "SELECT a.x FROM a WHERE (a.x = 1 OR a.x = 2) AND NOT EXISTS (SELECT 1 FROM b z WHERE a.id = z.id)")
+	for _, sql := range []string{
+		"SELECT * FROM a LEFT SEMI JOIN b ON a.id=b.id",
+		"SELECT x FROM a LEFT SEMI JOIN b ON a.id=b.id",
+		"SELECT b.x FROM a LEFT SEMI JOIN b ON a.id=b.id",
+		"SELECT b.x FROM a LEFT SEMI JOIN b z ON a.id=z.id",
+		"SELECT z.x FROM a LEFT SEMI JOIN b z ON a.id=z.id",
+		"SELECT a.x FROM a LEFT SEMI JOIN b ON a.id=b.id RIGHT JOIN c ON a.id=c.id",
+		"SELECT a.x FROM a LEFT SEMI JOIN b ON id=b.id",
+		"SELECT a.x FROM a LEFT SEMI JOIN b ON a.id=b.id WHERE b.x>0",
+		"SELECT a.x FROM a LEFT SEMI JOIN b ON a.id=b.id ORDER BY b.x",
+		"SELECT a.x FROM a LEFT SEMI JOIN b USING (id)",
+		"SELECT a.x FROM a RIGHT SEMI JOIN b ON a.id=b.id",
+	} {
+		wantRefusal(t, sql, dClickHouse, dPostgres, "SEMI JOIN")
+	}
+}

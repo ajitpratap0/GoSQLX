@@ -144,6 +144,10 @@ type ReturnStatement struct {
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text  string
 	Value Expression
+	// Query is the query of an inline table-valued function written without
+	// parentheses (RETURN SELECT ..., RETURN WITH c AS (...) SELECT ...). It
+	// excludes Value, which holds the parenthesized form.
+	Query Statement
 }
 
 // ThrowStatement represents THROW; all expressions are nil for a rethrow.
@@ -214,10 +218,18 @@ type CursorOpStatement struct {
 }
 
 // BreakStatement exits a loop.
-type BreakStatement struct{ StmtSpan }
+type BreakStatement struct {
+	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text string
+}
 
 // ContinueStatement starts the next loop iteration.
-type ContinueStatement struct{ StmtSpan }
+type ContinueStatement struct {
+	StmtSpan
+	// Text is the verbatim source for analysis, as in BlockStatement.
+	Text string
+}
 
 // GotoStatement transfers control to Label.
 type GotoStatement struct {
@@ -232,25 +244,52 @@ type LabelStatement struct {
 }
 
 // CreateRoutineStatement represents CREATE, CREATE OR ALTER, or ALTER of a
-// procedure, function, or trigger. Header preserves unmodelled header clauses.
+// SQL Server procedure or function. The parser reads CREATE TRIGGER as a
+// CreateTriggerStatement instead.
 type CreateRoutineStatement struct {
 	StmtSpan
-	Kind     string
-	Keyword  string
-	Alter    bool
-	OrAlter  bool
-	Name     ObjectName
-	Params   []*RoutineParam
-	Header   string
-	Body     []Statement
+	// Text is the statement's source text; see BlockStatement.Text.
+	Text string
+	// Kind is PROCEDURE or FUNCTION, and Keyword the word written for it:
+	// PROC, PROCEDURE or FUNCTION.
+	Kind    string
+	Keyword string
+	Alter   bool
+	OrAlter bool
+	Name    ObjectName
+	Params  []*RoutineParam
+	// ParamsParens reports that a procedure's parameter list is written in
+	// parentheses. A function's always is.
+	ParamsParens bool
+	// Header is the text between the parameter list and AS as written: the
+	// RETURNS clause of a function, WITH options and FOR REPLICATION.
+	Header string
+	// OmitAs reports a function written without the optional AS before its
+	// body.
+	OmitAs bool
+	// Body holds the statements of the body: a single BlockStatement for the
+	// usual BEGIN ... END, a ReturnStatement for an inline table-valued
+	// function, or the statements of a procedure written without BEGIN.
+	Body []Statement
+	// BodyUnterminated marks the Body statements whose ";" SQL() leaves out,
+	// as BlockStatement.Unterminated does. The parser always marks the last
+	// one, which the statement's own terminator ends.
+	BodyUnterminated StatementMarks
+	// External is the assembly.class.method of AS EXTERNAL NAME, which
+	// replaces Body.
 	External string
 }
 
-// RoutineParam declares a routine parameter and its modifiers.
+// RoutineParam declares a routine parameter and its modifiers. DataType
+// preserves its source spelling, including an AS written before the type.
 type RoutineParam struct {
 	Name                            string
 	DataType                        string
 	Default                         Expression
 	Output, ReadOnly, Varying, Null bool
-	Pos                             models.Location
+	// NotNull is the NOT NULL of a natively compiled module's parameter.
+	NotNull bool
+	// Out reports that an Output parameter is written OUT, not OUTPUT.
+	Out bool
+	Pos models.Location
 }

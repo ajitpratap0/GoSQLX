@@ -357,6 +357,9 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 		switch t.Token.Type {
 		case models.TokenTypeShiftLeft, models.TokenTypeDoubleQuotedString:
 			return true
+		case models.TokenTypeSemicolon:
+			// BEGIN; opens a block in T-SQL, whose transactions need TRAN.
+			return p.IsSQLServer()
 		case models.TokenTypePlaceholder:
 			return len(t.Token.Value) > 0 && t.Token.Value[0] == ':'
 		}

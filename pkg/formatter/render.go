@@ -926,7 +926,7 @@ func renderCreateTable(c *ast.CreateTableStatement, opts ast.FormatOptions) stri
 	return renderCreateTableStmt(c, opts)
 }
 
-// renderPipeQuery renders a BigQuery pipe query with one step per clause
+// renderPipeQuery renders a pipe query with one step per clause
 // separator: FROM t, then |> WHERE a > 1, then |> LIMIT 10.
 func renderPipeQuery(q *ast.PipeQuery, opts ast.FormatOptions) string {
 	if q == nil {
@@ -934,13 +934,15 @@ func renderPipeQuery(q *ast.PipeQuery, opts ast.FormatOptions) string {
 	}
 	f := newNodeFormatter(opts)
 	f.sb.WriteString(ast.PipeQuerySQL(q, ast.PipeStyle{
-		DDLStyle: f.ddlStyle(),
-		TableRef: func(t *ast.TableReference) string { return tableRefSQL(t, f) },
-		Join:     func(j *ast.JoinClause) string { return joinSQL(j, f) },
-		With:     func(w *ast.WithClause) string { return renderWith(w, f) },
-		Columns:  func(list []ast.Expression) string { return selectColumnsForDialect(list, f) },
-		OrderBy:  f.orderBySQL,
-		Window:   f.windowSpecSQL,
+		DDLStyle:    f.ddlStyle(),
+		TableRef:    func(t *ast.TableReference) string { return tableRefSQL(t, f) },
+		Join:        func(j *ast.JoinClause) string { return joinSQL(j, f) },
+		With:        func(w *ast.WithClause) string { return renderWith(w, f) },
+		Columns:     func(list []ast.Expression) string { return selectColumnsForDialect(list, f) },
+		OrderBy:     f.orderBySQL,
+		Window:      f.windowSpecSQL,
+		ArrayJoin:   func(a *ast.ArrayJoinClause) string { return arrayJoinSQL(a, f) },
+		Interpolate: func(c *ast.InterpolateClause) string { return interpolateSQL(c, f) },
 	}))
 	return f.finishDDL()
 }

@@ -14,7 +14,12 @@
 
 package transpiler
 
-import "github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+import (
+	"strings"
+
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+)
 
 // Existing top-level query settings retain their translation rules. Settings
 // at a newly supported query boundary have no corresponding target clause.
@@ -90,4 +95,78 @@ func clickHouseAliasInList(prefix string) bool {
 		}
 	}
 	return false
+}
+
+func clickHousePipeSourceSyntax(q *ast.PipeQuery, to keywords.SQLDialect) string {
+	if to != dBigQuery {
+		if len(q.Operators) == 0 {
+			return "ClickHouse bare FROM query"
+		}
+		return "ClickHouse pipe syntax (|>)"
+	}
+	if len(q.Settings) > 0 || q.OutputFormat != "" {
+		return "ClickHouse pipe query SETTINGS or FORMAT"
+	}
+	for i := range q.Operators {
+		step := &q.Operators[i]
+		switch {
+		case step.ArrayJoin != nil:
+			return "ClickHouse pipe ARRAY JOIN"
+		case step.Interpolate != nil:
+			return "ClickHouse pipe INTERPOLATE"
+		case step.Kind == ast.PipeOffset:
+			return "ClickHouse pipe OFFSET"
+		case step.All:
+			return "ClickHouse pipe SELECT ALL"
+		case step.GroupByAll:
+			return "ClickHouse pipe AGGREGATE GROUP BY ALL"
+		case len(step.MoreJoins) > 0:
+			return "multiple JOINs in one ClickHouse pipe step"
+		case step.SetOperation != nil && (step.SetOperation.BareQuery || !step.SetOperation.All && !step.SetOperation.Distinct):
+			return "ClickHouse pipe set operator spelling"
+		}
+	}
+	return ""
+}
+
+func clickHousePipeTargetSyntax(q *ast.PipeQuery) string {
+	if q.FromOmitted {
+		return "BigQuery aliased query before |>"
+	}
+	for i := range q.Operators {
+		step := &q.Operators[i]
+		switch step.Kind {
+		case ast.PipeSelect:
+			if step.SelectAs != ast.SelectAsNone || len(step.Windows) > 0 {
+				return "BigQuery pipe SELECT shape or WINDOW"
+			}
+		case ast.PipeAggregate:
+			if step.GroupAndOrder || len(step.Aggregates) == 0 {
+				return "BigQuery pipe AGGREGATE grouping form"
+			}
+		case ast.PipeSetOperation:
+			if step.SetOperation != nil && step.SetOperation.ColumnMatch != nil {
+				return "BigQuery pipe set operation column matching"
+			}
+		case ast.PipeWhere, ast.PipeLimit, ast.PipeOrderBy, ast.PipeAs, ast.PipeSet,
+			ast.PipeDrop, ast.PipeExtend, ast.PipeJoin, ast.PipeDistinct:
+		default:
+			return "BigQuery pipe " + step.Kind.String()
+		}
+	}
+	return ""
+}
+
+// A FROM that opens a statement or a parenthesized query can stand alone in
+// ClickHouse. WITH and |> are detected independently in the word scan.
+func clickHouseFromStartsQuery(prefix string) bool {
+	prefix = strings.TrimRight(prefix, " \t\n\r\f\v")
+	if prefix == "" {
+		return true
+	}
+	switch prefix[len(prefix)-1] {
+	case '(', ';', '/':
+		return true
+	}
+	return strings.Contains(prefix, "--") || strings.Contains(prefix, "#")
 }

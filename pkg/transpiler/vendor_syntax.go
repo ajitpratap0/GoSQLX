@@ -53,6 +53,9 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			continue
 		}
 		if k&special != 0 {
+			if sql[i] == '|' && (i+1 == len(sql) || sql[i+1] != '>') {
+				continue
+			}
 			if k&vendorEmptyListByte == 0 || clickHouseEmptyListSuffix(sql[i+1:]) {
 				return true
 			}
@@ -66,9 +69,11 @@ func vendorSyntaxNeeded(sql string, from, to keywords.SQLDialect) bool {
 			end++
 		}
 		if word := sql[i:end]; vendorWord(word, from) {
-			if from != dClickHouse || len(word) != 2 || word[0]|0x20 != 'a' || clickHouseAliasInList(sql[:i]) {
-				return true
+			if from == dClickHouse && (len(word) == 2 && word[0]|0x20 == 'a' && !clickHouseAliasInList(sql[:i]) ||
+				len(word) == 4 && word[0]|0x20 == 'f' && !clickHouseFromStartsQuery(sql[:i])) {
+				continue
 			}
+			return true
 		}
 	}
 	return false
@@ -97,9 +102,9 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcdsaet", vendorFirstClickHouse)
+	mark("0123456789nivpcdsaetfw", vendorFirstClickHouse)
 	mark("(,[", vendorEmptyListByte)
-	mark(":^@", vendorPathByte)
+	mark(":^@|", vendorPathByte)
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
 	}
@@ -120,7 +125,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 			return strings.EqualFold(word, "nan") || strings.EqualFold(word, "inf")
 		case 4:
 			// DESC is mostly a sort order: the caller looks at the statement.
-			return strings.EqualFold(word, "view")
+			return strings.EqualFold(word, "view") || strings.EqualFold(word, "from") || strings.EqualFold(word, "with")
 		case 5:
 			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone") || strings.EqualFold(word, "array")
 		case 6:
@@ -261,6 +266,8 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.PipeQuery:
+		return clickHousePipeSourceSyntax(s, to)
 	case *ast.SelectStatement:
 		return clickHouseSelectQuerySyntax(s)
 	case *ast.JoinClause:

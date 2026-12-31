@@ -134,7 +134,7 @@ func TestPipeQuery_Errors(t *testing.T) {
 			t.Errorf("%s: error %q does not say %q", sql, err, want)
 		}
 	}
-	for _, dialect := range []string{"postgresql", "mysql", "snowflake", "redshift", "oracle", "sqlserver", "clickhouse"} {
+	for _, dialect := range []string{"postgresql", "mysql", "snowflake", "redshift", "oracle", "sqlserver"} {
 		if _, err := parsePipeSQL(t, "FROM t |> WHERE a > 1", dialect); err == nil {
 			t.Errorf("%s accepts pipe syntax", dialect)
 		}

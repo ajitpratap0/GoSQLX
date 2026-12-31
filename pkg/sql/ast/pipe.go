@@ -21,7 +21,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
-// PipeQuery is a GoogleSQL (BigQuery) pipe query: a query followed by |>
+// PipeQuery is a BigQuery or ClickHouse query followed by |>
 // operators, each of which takes the rows of the step before it.
 //
 //	FROM orders |> WHERE total > 10 |> AGGREGATE COUNT(*) AS n GROUP BY region
@@ -42,7 +42,9 @@ type PipeQuery struct {
 	From  []TableReference
 	Joins []JoinClause
 	// Operators are the |> operators in the order written.
-	Operators []PipeOperator
+	Operators    []PipeOperator
+	Settings     []QuerySetting // ClickHouse settings after the last step
+	OutputFormat string         // ClickHouse FORMAT name
 	// FromOmitted reports a query that starts with an aliased query instead
 	// of FROM: (SELECT 1 AS a) AS t |> .... From holds that derived table.
 	FromOmitted bool
@@ -79,6 +81,8 @@ const (
 	PipePivot
 	PipeUnpivot
 	PipeMatchRecognize
+	PipeArrayJoin
+	PipeOffset
 )
 
 var pipeOperatorNames = [...]string{
@@ -102,6 +106,8 @@ var pipeOperatorNames = [...]string{
 	PipePivot:          "PIVOT",
 	PipeUnpivot:        "UNPIVOT",
 	PipeMatchRecognize: "MATCH_RECOGNIZE",
+	PipeArrayJoin:      "ARRAY JOIN",
+	PipeOffset:         "OFFSET",
 }
 
 // String returns the keyword of the operator, "" for an unknown kind.
@@ -117,7 +123,9 @@ func (k PipeOperatorKind) String() string {
 type PipeOperator struct {
 	Kind PipeOperatorKind
 	// Distinct is the DISTINCT of |> SELECT DISTINCT.
-	Distinct bool
+	Distinct   bool
+	All        bool // explicit ClickHouse |> SELECT ALL
+	GroupByAll bool // ClickHouse |> AGGREGATE ... GROUP BY ALL
 	// SelectAs is the AS STRUCT / AS VALUE of |> SELECT.
 	SelectAs SelectShape
 	// GroupAndOrder reports GROUP AND ORDER BY in |> AGGREGATE, which also
@@ -137,11 +145,14 @@ type PipeOperator struct {
 	Windows []WindowSpec
 	// Join is the JOIN of the step. Its Left is empty: the rows on the left
 	// are those of the step before.
-	Join *JoinClause
+	Join      *JoinClause
+	MoreJoins []JoinClause     // ClickHouse joins in the same step
+	ArrayJoin *ArrayJoinClause // ClickHouse |> ARRAY JOIN
 	// Call is the table function of CALL.
 	Call *FunctionCall
 	// OrderBy is the list of ORDER BY.
-	OrderBy []OrderByExpression
+	OrderBy     []OrderByExpression
+	Interpolate *InterpolateClause // ClickHouse ORDER BY ... WITH FILL INTERPOLATE
 	// Limit and Offset are the row counts of LIMIT.
 	Limit  Expression
 	Offset Expression
@@ -173,6 +184,7 @@ type PipeSetOperator struct {
 	Distinct bool
 	// ColumnMatch is the BY NAME / CORRESPONDING part, nil when absent.
 	ColumnMatch *SetColumnMatch
+	BareQuery   bool // ClickHouse operand written without parentheses
 }
 
 // PipeItem is an item of |> AGGREGATE or of its GROUP BY: an expression,
@@ -255,7 +267,7 @@ func (q PipeQuery) Children() []Node {
 	for i := range q.Operators {
 		nodes = append(nodes, &q.Operators[i])
 	}
-	return nodes
+	return appendSettingValues(nodes, q.Settings)
 }
 
 // TokenLiteral returns the operator's keyword.
@@ -286,11 +298,18 @@ func (o PipeOperator) Children() []Node {
 	if o.Join != nil {
 		nodes = append(nodes, o.Join)
 	}
+	for i := range o.MoreJoins {
+		nodes = append(nodes, &o.MoreJoins[i])
+	}
+	nodes = appendArrayJoinChildren(nodes, o.ArrayJoin)
 	if o.Call != nil {
 		nodes = append(nodes, o.Call)
 	}
 	for i := range o.OrderBy {
 		nodes = append(nodes, &o.OrderBy[i])
+	}
+	if o.Interpolate != nil {
+		nodes = append(nodes, o.Interpolate)
 	}
 	if o.Limit != nil {
 		nodes = append(nodes, o.Limit)
@@ -388,12 +407,14 @@ func (m *SetColumnMatch) Suffix() string {
 // A nil function uses the node's SQL form.
 type PipeStyle struct {
 	DDLStyle
-	TableRef func(*TableReference) string
-	Join     func(*JoinClause) string
-	With     func(*WithClause) string
-	Columns  func([]Expression) string
-	OrderBy  func([]OrderByExpression) string
-	Window   func(*WindowSpec) string
+	TableRef    func(*TableReference) string
+	Join        func(*JoinClause) string
+	With        func(*WithClause) string
+	Columns     func([]Expression) string
+	OrderBy     func([]OrderByExpression) string
+	Window      func(*WindowSpec) string
+	ArrayJoin   func(*ArrayJoinClause) string
+	Interpolate func(*InterpolateClause) string
 }
 
 // SQL returns the query as written: FROM t |> WHERE a > 1 |> LIMIT 10.
@@ -511,6 +532,16 @@ func (q *PipeQuery) write(buf *bytes.Buffer, st *PipeStyle) {
 		buf.WriteString("|> ")
 		q.Operators[i].write(buf, st)
 	}
+	if len(q.Settings) > 0 {
+		buf.WriteString(st.sep())
+		st.writeKw(buf, "SETTINGS ")
+		writeQuerySettings(buf, q.Settings)
+	}
+	if name := FormatNameText(q.OutputFormat); name != "" {
+		buf.WriteString(st.sep())
+		st.writeKw(buf, "FORMAT ")
+		buf.WriteString(name)
+	}
 	writeRepeated(buf, ')', q.Parens)
 }
 
@@ -522,6 +553,19 @@ func (o *PipeOperator) write(buf *bytes.Buffer, st *PipeStyle) {
 	case PipeJoin:
 		if o.Join != nil {
 			st.writeJoin(buf, o.Join)
+		}
+		for i := range o.MoreJoins {
+			buf.WriteString(st.sep())
+			st.writeJoin(buf, &o.MoreJoins[i])
+		}
+		return
+	case PipeArrayJoin:
+		if o.ArrayJoin != nil {
+			if st.ArrayJoin != nil {
+				buf.WriteString(st.ArrayJoin(o.ArrayJoin))
+			} else {
+				o.ArrayJoin.writeSQL(buf)
+			}
 		}
 		return
 	case PipeWith:
@@ -555,6 +599,8 @@ func (o *PipeOperator) write(buf *bytes.Buffer, st *PipeStyle) {
 		buf.WriteByte(' ')
 		if o.Distinct {
 			st.writeKw(buf, "DISTINCT ")
+		} else if o.All {
+			st.writeKw(buf, "ALL ")
 		}
 		if t := SelectAsText(o.SelectAs); t != "" {
 			st.writeKw(buf, t)
@@ -610,6 +656,16 @@ func (o *PipeOperator) write(buf *bytes.Buffer, st *PipeStyle) {
 	case PipeOrderBy:
 		buf.WriteByte(' ')
 		st.writeOrderBy(buf, o.OrderBy)
+		if o.Interpolate != nil {
+			if st.Interpolate != nil {
+				buf.WriteString(st.Interpolate(o.Interpolate))
+			} else {
+				writeInterpolate(buf, o.Interpolate)
+			}
+		}
+	case PipeOffset:
+		buf.WriteByte(' ')
+		st.writeExpr(buf, o.Offset)
 	case PipeLimit:
 		buf.WriteByte(' ')
 		st.writeExpr(buf, o.Limit)
@@ -623,6 +679,10 @@ func (o *PipeOperator) write(buf *bytes.Buffer, st *PipeStyle) {
 
 func (o *PipeOperator) writeAggregate(buf *bytes.Buffer, st *PipeStyle) {
 	writePipeItems(buf, o.Aggregates, st)
+	if o.GroupByAll {
+		st.writeKw(buf, " GROUP BY ALL")
+		return
+	}
 	if len(o.GroupBy) == 0 {
 		return
 	}
@@ -674,6 +734,11 @@ func (o *PipeOperator) writeSetOperation(buf *bytes.Buffer, st *PipeStyle) {
 	}, "")
 	st.writeKw(buf, text)
 	writeSetMatchColumns(buf, op.ColumnMatch, st.DDLStyle)
+	if op.BareQuery && len(o.Queries) == 1 {
+		buf.WriteByte(' ')
+		st.writeStmt(buf, o.Queries[0])
+		return
+	}
 	for i, q := range o.Queries {
 		if i > 0 {
 			buf.WriteByte(',')
@@ -728,6 +793,10 @@ func releasePipeQuery(q *PipeQuery, mode releaseMode) {
 	}
 	releaseSelectStatement(&SelectStatement{With: q.With, From: q.From, Joins: q.Joins}, mode)
 	q.With, q.From, q.Joins = nil, nil, nil
+	for i := range q.Settings {
+		releaseExpression(q.Settings[i].Value, mode)
+	}
+	q.Settings = nil
 	if q.Query != nil {
 		releaseStatement(q.Query, mode)
 		q.Query = nil
@@ -739,7 +808,11 @@ func releasePipeQuery(q *PipeQuery, mode releaseMode) {
 			Windows: o.Windows, OrderBy: o.OrderBy,
 		}
 		if o.Join != nil {
-			s.Joins = []JoinClause{*o.Join}
+			s.Joins = append([]JoinClause{*o.Join}, o.MoreJoins...)
+		}
+		s.ArrayJoin = o.ArrayJoin
+		if o.Interpolate != nil {
+			s.EnsureExtras().Interpolate = o.Interpolate
 		}
 		s.From = []TableReference{{Pivot: o.Pivot, MatchRecognize: o.MatchRecognize}}
 		if o.Call != nil {

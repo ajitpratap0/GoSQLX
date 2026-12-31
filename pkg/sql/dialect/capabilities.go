@@ -562,3 +562,8 @@ func (d Dialect) Capabilities() Capabilities {
 		}
 	}
 }
+
+// SupportsPipeQueries reports whether a dialect uses |> to start query steps.
+func (d Dialect) SupportsPipeQueries() bool {
+	return d == BigQuery || d == ClickHouse
+}

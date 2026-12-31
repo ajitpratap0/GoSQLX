@@ -2895,8 +2895,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypeStringConcat, Value: "||"})
 			}
-			// |> starts a step of a BigQuery pipe query.
-			if nxtR == '>' && t.dialect == keywords.DialectBigQuery {
+			// |> starts a step of a BigQuery or ClickHouse pipe query.
+			if nxtR == '>' && (t.dialect == keywords.DialectBigQuery || t.dialect == keywords.DialectClickHouse) {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypePipeInput, Value: "|>"})
 			}

@@ -58,3 +58,13 @@ func TestClickHouseQueryArrayJoinsFillAndTotalsRefusals(t *testing.T) {
 	wantRefusal(t, "SELECT a FROM t ORDER BY a WITH FILL STALENESS 3", dClickHouse, dPostgres, "WITH FILL STALENESS")
 	wantRefusal(t, "SELECT count() FROM t WITH TOTALS", dClickHouse, dPostgres, "WITH TOTALS")
 }
+
+func TestClickHouseQueryPipeTranslations(t *testing.T) {
+	const sql = "FROM t |> WHERE a = 1"
+	wantRefusal(t, sql, dClickHouse, dPostgres, "ClickHouse pipe syntax (|>)")
+	wantRefusal(t, "FROM t", dClickHouse, dPostgres, "ClickHouse bare FROM query")
+	wantTranspiled(t, sql, dClickHouse, dBigQuery, sql)
+	wantTranspiled(t, sql, dBigQuery, dClickHouse, sql)
+	wantRefusal(t, "FROM t |> LEFT ARRAY JOIN a", dClickHouse, dBigQuery, "pipe ARRAY JOIN")
+	wantRefusal(t, "FROM t |> RENAME a AS b", dBigQuery, dClickHouse, "pipe RENAME")
+}

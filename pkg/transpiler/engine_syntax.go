@@ -341,6 +341,19 @@ func postgresTargetPart(e ast.Expression) string {
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
 	switch n {
 	case enginePipeQuery:
+		if w.from == dClickHouse {
+			// The ClickHouse source walk checks whether its steps can be
+			// written in the target dialect.
+			return
+		}
+		if w.to == dClickHouse {
+			if q := addr[ast.PipeQuery](v); q != nil {
+				if name := clickHousePipeTargetSyntax(q); name != "" {
+					w.syntaxError(name, "", pos)
+				}
+			}
+			return
+		}
 		w.require(hzPipe, pos)
 	case engineColumnMatch:
 		if w.from != w.to {

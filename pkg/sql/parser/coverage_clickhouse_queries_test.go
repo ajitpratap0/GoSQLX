@@ -197,3 +197,25 @@ func TestClickHouseQueryArrayJoinsFillAndTotalsDialectGates(t *testing.T) {
 		rejectClickHouseQueryIn(t, sql, keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectDuckDB, keywords.DialectGeneric)
 	}
 }
+
+func TestClickHouseQueryPipes(t *testing.T) {
+	q := clickHouseQueryTree(t, "FROM t |> WHERE a = 1 |> LEFT ARRAY JOIN b AS c |> OFFSET 1 SETTINGS max_threads = 1").(*ast.PipeQuery)
+	if len(q.From) != 1 || q.From[0].Name != "t" || len(q.Operators) != 3 {
+		t.Fatalf("unexpected pipe source or operators: %#v", q)
+	}
+	if op := q.Operators[0]; op.Kind != ast.PipeWhere || op.Condition.(*ast.BinaryExpression).Right.(*ast.LiteralValue).SQL() != "1" {
+		t.Fatalf("unexpected WHERE step: %#v", op)
+	}
+	if op := q.Operators[1]; op.Kind != ast.PipeArrayJoin || !op.ArrayJoin.Left || op.ArrayJoin.Elements[0].Alias != "c" {
+		t.Fatalf("unexpected ARRAY JOIN step: %#v", op)
+	}
+	if op := q.Operators[2]; op.Kind != ast.PipeOffset || op.Offset.(*ast.LiteralValue).SQL() != "1" {
+		t.Fatalf("unexpected OFFSET step: %#v", op)
+	}
+	if len(q.Settings) != 1 || q.Settings[0].Name != "max_threads" {
+		t.Fatalf("unexpected pipe settings: %#v", q.Settings)
+	}
+	rejectClickHouseQueryIn(t, "FROM t |> WHERE a = 1", keywords.DialectPostgreSQL, keywords.DialectMySQL, keywords.DialectDuckDB, keywords.DialectGeneric)
+	rejectClickHouseQueryIn(t, "FROM t |> LEFT ARRAY JOIN a", keywords.DialectBigQuery)
+	rejectClickHouseQueryIn(t, "FROM t |> CALL f()", keywords.DialectClickHouse)
+}

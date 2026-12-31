@@ -272,7 +272,7 @@ func TestDialectOperators(t *testing.T) {
 		{keywords.DialectMySQL, "a @? b", "a @ ? b"},
 		{keywords.DialectGeneric, "a <<= b", "a << = b"},
 		{keywords.DialectMySQL, "a !< b", "a ! < b"},
-		{keywords.DialectPostgreSQL, "a ^= b", "a ^ = b"},
+		{keywords.DialectPostgreSQL, "a ^= b", "a ^= b"},
 	}
 	for _, c := range cases {
 		toks, err := lexOne(c.d, c.sql)

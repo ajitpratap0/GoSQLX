@@ -1072,3 +1072,24 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// postgresCoverageSyntax checks PostgreSQL forms before target-specific
+// rewrites can change their operator spelling or drop sort modifiers.
+func postgresCoverageSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch s := n.(type) {
+	case *ast.BinaryExpression:
+		if postgresNewOperator(s.Operator) {
+			if to == keywords.DialectDuckDB && (s.Operator == "^@" || s.Operator == "~~" || s.Operator == "~~*" || s.Operator == "~~~") {
+				return ""
+			}
+			return s.Operator + " operator"
+		}
+	case *ast.PrefixOperatorExpression:
+		return s.Operator + " prefix operator"
+	case *ast.OrderByExpression:
+		if s.UsingOperator != "" {
+			return "ORDER BY USING " + s.UsingOperator
+		}
+	}
+	return ""
+}

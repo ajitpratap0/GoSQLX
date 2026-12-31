@@ -99,6 +99,12 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		}, nil
 	}
 
+	if postgresPrefixTypes.has(p.currentToken.Token.Type) && p.dialectTyped == dialect.PostgreSQL {
+		if expr, ok, err := p.postgresPrefixExpression(); ok {
+			return expr, err
+		}
+	}
+
 	// Bitwise NOT (~a: MySQL, PostgreSQL, SQL Server, SQLite) and MySQL's !a,
 	// a synonym of NOT with a higher precedence.
 	if p.isType(models.TokenTypeTilde) || (p.isType(models.TokenTypeExclamationMark) && p.isMySQLFamily()) {

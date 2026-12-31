@@ -1078,17 +1078,12 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 		} else if p.isType(models.TokenTypeDesc) {
 			entry.Ascending = false
 			p.advance()
-		} else if p.isType(models.TokenTypeUsing) && p.dialect == string(keywords.DialectPostgreSQL) {
-			// PostgreSQL ORDER BY expr USING <op>
-			op := ast.OrderUsingOperatorText(p.peekToken().Token.Value)
-			if op == "" {
-				p.advance() // USING
+		} else if p.isType(models.TokenTypeUsing) && p.IsPostgreSQL() {
+			var err error
+			if entry.UsingOperator, err = p.readPostgresSortOperator(); err != nil {
 				p.orderDrop(base)
-				return nil, p.expectedError("sort operator after USING")
+				return nil, err
 			}
-			p.advance() // USING
-			p.advance() // operator
-			entry.UsingOperator = op
 		}
 
 		nullsFirst, err := p.parseNullsClause()

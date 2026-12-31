@@ -28,6 +28,7 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"sort"
 	"strings"
 	"unicode"
@@ -1059,7 +1060,7 @@ func isQualifiedOperator(op string) bool {
 	if c := inner[0]; c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
 		return false
 	}
-	return IsOperatorText(inner)
+	return dialect.IsPostgreSQLOperatorName(inner)
 }
 
 // writeOperator writes a binary, set or quantified-comparison operator:
@@ -1068,7 +1069,7 @@ func isQualifiedOperator(op string) bool {
 // fails to re-parse rather than changing its meaning. Only a hand-built AST
 // can hold such an operator.
 func writeOperator(buf *bytes.Buffer, op string) {
-	if IsOperatorText(op) {
+	if IsOperatorText(op) || dialect.IsPostgreSQLOperatorName(op) {
 		buf.WriteString(op)
 		return
 	}

@@ -1140,14 +1140,9 @@ func OffsetRowsKeyword(s *SelectStatement) string {
 	return "ROWS"
 }
 
-// OrderUsingOperatorText returns op when it is a PostgreSQL ORDER BY ...
-// USING sort operator (<, >, <=, >=) and "" otherwise.
+// OrderUsingOperatorText returns a validated PostgreSQL ORDER BY operator.
 func OrderUsingOperatorText(op string) string {
-	switch op {
-	case "<", ">", "<=", ">=":
-		return op
-	}
-	return ""
+	return postgresSortOperatorText(op)
 }
 
 // writeInterpolate writes " INTERPOLATE [(col [AS expr], ...)]".

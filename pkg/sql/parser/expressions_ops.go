@@ -118,13 +118,13 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 		return "#", 2, 1
 	case models.TokenTypeCaretAt:
-		if p.duckDB() {
+		if p.pgOperators() {
 			return "^@", 2, 1
 		}
 	case models.TokenTypeTilde, models.TokenTypeTildeAsterisk,
 		models.TokenTypeExclamationMarkTilde, models.TokenTypeExclamationMarkTildeAsterisk:
 		// The other dialects read the match operators as comparisons.
-		if p.duckDB() {
+		if p.pgOperators() {
 			return p.currentToken.Token.Value, 2, 1
 		}
 	case models.TokenTypeLtEq:
@@ -167,7 +167,14 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 				return text, 2, n
 			}
 		}
+	case models.TokenTypeAtSign, models.TokenTypeExclamationMark, models.TokenTypeDoubleEq:
+		if p.dialectTyped == dialect.PostgreSQL {
+			return p.currentToken.Token.Value, 2, 1
+		}
 	case models.TokenTypeCustomBinaryOperator:
+		if p.dialectTyped == dialect.PostgreSQL {
+			return p.currentToken.Token.Value, 2, 1
+		}
 		switch v := p.currentToken.Token.Value; v {
 		case "<->", "<#>":
 			// PostgreSQL's distance operators (pg_trgm, pgvector's <-> and
@@ -312,6 +319,8 @@ var bitwiseEndTypes = func() *tokenTypeSet {
 // or <=> (see bitwiseOperator).
 func (p *Parser) atBitwiseEnd() bool {
 	switch t := p.currentToken.Token.Type; t {
+	case models.TokenTypeDoubleEq:
+		return p.dialectTyped != dialect.PostgreSQL
 	case models.TokenTypeLt, models.TokenTypeGt, models.TokenTypeLtEq:
 		switch p.peekTypeAt(1) {
 		case models.TokenTypeLt, models.TokenTypeGt, models.TokenTypeArrow:
@@ -350,7 +359,7 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.atBitwiseEnd() && !(p.duckDB() && p.isDuckDBMatchOperator()) {
+	if p.atBitwiseEnd() && !(p.pgOperators() && p.isDuckDBMatchOperator()) {
 		return left, nil
 	}
 	if left, err = p.parseArithmeticTail(left); err != nil {

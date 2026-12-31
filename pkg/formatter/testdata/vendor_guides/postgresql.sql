@@ -184,3 +184,18 @@ ALTER LANGUAGE l OWNER TO u
 ALTER RULE r ON t RENAME TO q
 ALTER ROUTINE r() OWNER TO u
 ALTER GROUP g ADD USER u
+SELECT * FROM t WHERE a ~~* 'x%'
+SELECT * FROM t WHERE a ^@ 'x'
+SELECT * FROM t WHERE box1 &< box2 OR box1 &> box2 OR box1 <<| box2 OR box1 |>> box2 OR box1 ~= box2
+SELECT * FROM t WHERE p <^ q OR p >^ q OR p ?-| q OR p ?|| q
+SELECT @ -5, |/ 25, ||/ 27, @@ box '((0,0),(2,2))', ?- lseg '((0,0),(2,2))', # path '((1,0),(0,1))'
+SELECT * FROM t ORDER BY embedding <+> '[1,2]' LIMIT 5
+SELECT * FROM t ORDER BY a <~> b, a <%> b LIMIT 5
+SELECT * FROM t WHERE a <<% 'x' OR a %>> 'x' OR a %> 'y'
+SELECT * FROM t WHERE a <<< 1000 OR a *= b OR a *<> b
+SELECT * FROM t WHERE doc @@@ 'x' OR a &&& 'x' OR a ||| 'y'
+SELECT a COLLATE "C" < b FROM t ORDER BY a USING ~<~
+SELECT array_agg(a ORDER BY a USING <) FROM t
+SELECT a+/* comment */-b, x<+-y, a +-@ b, a ## b, a `+ b
+SELECT x ORDER BY x USING OPERATOR(pg_catalog.<) NULLS LAST
+SELECT percentile_disc(0.5) WITHIN GROUP (ORDER BY x USING >)

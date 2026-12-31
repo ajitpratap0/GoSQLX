@@ -322,7 +322,8 @@ type Tokenizer struct {
 	// The one-byte fields from strEscape to inExec share one word; keep them
 	// together so the struct stays in the 416-byte allocation class (see
 	// TestTokenizerSize).
-	strEscape sqldialect.StringEscape
+	strEscape         sqldialect.StringEscape
+	postgresOperators bool // Explicit PostgreSQL operator lexing.
 	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
 	// internal/tokhook.SetLegacyBigQueryLexing).
 	legacyBigQuery bool
@@ -386,9 +387,10 @@ type Tokenizer struct {
 	// Forward cursor used by hasCodeBeforeOnLine so that a run of comments
 	// on one line costs time linear in the line length instead of
 	// rescanning the line prefix for every comment. Invalidated by Reset().
-	inlLine int  // index into lineStarts of the cursor's line, plus one; 0 means unset
-	inlScan int  // byte offset the line has been scanned up to
-	inlCode bool // whether a non-whitespace byte was seen in [lineStart, inlScan)
+	inlLine          int    // index into lineStarts of the cursor's line, plus one; 0 means unset
+	inlScan          int    // byte offset the line has been scanned up to
+	inlCode          bool   // whether a non-whitespace byte was seen in [lineStart, inlScan)
+	postgresSignsEnd uint32 // End of an operator run’s trimmed trailing signs.
 
 	// tokBuf is the token slice of the internal scratch path (package
 	// internal/tokscratch), which GoSQLX's own parse entry points use
@@ -461,6 +463,7 @@ func (t *Tokenizer) Dialect() keywords.SQLDialect {
 // SetDialect is O(1) and allocation-free; dialect-specific recognition is
 // driven by the configured dialect at tokenize time.
 func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
+	t.postgresOperators = false
 	if dialect == "" || dialect == keywords.DialectUnknown {
 		t.dialect = keywords.DialectPostgreSQL
 		t.strEscape = sqldialect.StringEscapeStrict
@@ -474,6 +477,7 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 	}
 	t.dialect = dialect
 	t.strEscape = d.StringEscape()
+	t.postgresOperators = d == sqldialect.PostgreSQL
 }
 
 func init() {
@@ -1145,7 +1149,7 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 				return t.readQuotedString(out, '"')
 			}
 			return t.readQuotedIdentifier(out)
-		case r == '`':
+		case r == '`' && (!t.postgresOperators || t.legacyLexing):
 			// MySQL-style backtick identifier
 			return t.readBacktickIdentifier(out)
 		case r == '\'' || r == '\u2018' || r == '\u2019' || r == '\u00AB' || r == '\u00BB':
@@ -1195,6 +1199,13 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 				t.tokStart = t.toSQLPosition(t.pos)
 				continue
 			}
+		}
+
+		if t.postgresOperators && !t.legacyLexing && t.postgresSymbolRun(r) {
+			if (r == '?' || r == '%') && t.host != 0 && t.readHostParam(out) {
+				return nil
+			}
+			return t.readPostgresOperator(out)
 		}
 
 		// Slower path for punctuation and operators

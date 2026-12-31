@@ -269,6 +269,11 @@ type AlterTableOperation struct {
 	ExchangeTable ObjectName
 	Validation    string
 
+	// Unchecked is set by the parser when the action is kept as written, in
+	// whole or in part (Text, ConstraintSuffix), and matched none of the
+	// action forms it knows. See AST.UncheckedStatements.
+	Unchecked bool
+
 	// Pos is the source position of the action's first word (zero when
 	// built by code).
 	Pos models.Location

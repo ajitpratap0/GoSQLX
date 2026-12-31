@@ -1,0 +1,4 @@
+- `gosqlx validate` says when a statement was accepted without being checked. `LOAD DATA`, `UNLOAD`, `BULK INSERT`, `EXPORT DATA`, `SET`, `SHOW`, `USE`, `CREATE ROLE`, `COMMENT ON`, `ALTER TABLE` actions and the other statements kept as written are compared with the statement forms of their dialect. `LOAD DATA nonsense`, which was plain "Valid SQL", now adds "1 statement(s) were not fully checked: line 1".
+  - Nothing that parsed before is rejected. The exit code stays 0 without `--strict`.
+  - `AST.UncheckedStatements()`, JSON output, MCP `validate_sql` and the WASM build report the same statements. SARIF uses the new rule `sql-unchecked-statement`.
+  - New fields: `ast.UncheckedStatement.Procedural`, and `Unchecked` on `ast.UtilityStatement`, `ast.SetStatement`, `ast.UseStatement` and `ast.AlterTableOperation`.

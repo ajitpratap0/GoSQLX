@@ -41,6 +41,10 @@ type UtilityStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Unchecked is set by the parser when Text matched none of the statement
+	// forms it knows, so the statement may be invalid. See
+	// AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (u *UtilityStatement) statementNode()      {}
@@ -112,6 +116,9 @@ type SetStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Unchecked is set by the parser when Text matched none of the SET forms
+	// it knows. See AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (s *SetStatement) statementNode()      {}
@@ -148,6 +155,9 @@ type UseStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Unchecked is set by the parser when Text matched none of the USE forms
+	// it knows. See AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (u *UseStatement) statementNode()      {}

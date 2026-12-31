@@ -80,7 +80,7 @@ func ValidateWithUnchecked(sql, dialect string) ([]ast.UncheckedStatement, error
 }
 
 // UncheckedStatements lists the statements of valid sql that the parser kept
-// as verbatim procedural text, so their syntax was not fully checked. It
+// as verbatim text, so their syntax was not fully checked. It
 // returns nil for blank or invalid sql.
 func UncheckedStatements(sql, dialect string) []ast.UncheckedStatement {
 	if strings.TrimSpace(sql) == "" {

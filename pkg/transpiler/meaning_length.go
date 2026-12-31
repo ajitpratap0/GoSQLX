@@ -159,7 +159,7 @@ func translateEnds(f *ast.FunctionCall, name string, from, to keywords.SQLDialec
 		}
 	}
 	b := substringBuilder{f: f, args: []ast.Expression{s, n, n}, to: to}
-	v, fixed := intValue(n)
+	v, _ := intValue(n)
 	if !atLeast(n, 0) && !isParameter(n) && source != target && source != lengthError {
 		switch {
 		case !repeatable(n):
@@ -191,7 +191,7 @@ func translateEnds(f *ast.FunctionCall, name string, from, to keywords.SQLDialec
 		return call("SUBSTR", s, numberLiteral(1), n), nil
 	}
 	negated := func(e ast.Expression) ast.Expression { return &ast.UnaryExpression{Operator: ast.Minus, Expr: e} }
-	v, fixed = intValue(n)
+	v, fixed := intValue(n)
 	if fixed && v == 0 {
 		return call("SUBSTR", s, numberLiteral(1), n), nil
 	}

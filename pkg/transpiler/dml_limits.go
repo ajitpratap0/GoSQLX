@@ -50,7 +50,7 @@ func (d *change) limit() {
 		return
 	}
 	n, ok := decimalInt(count)
-	if !ok || int64(int(n)) != n {
+	if !ok {
 		d.refuse(what, "give a nonnegative integer row count")
 		return
 	}

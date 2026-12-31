@@ -331,7 +331,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// aliases ClickHouse reads it with, and before NULL placement re-spells
 		// the sort keys.
 		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
-			if err := resolveClickHouseAliases(stmt, to); err != nil {
+			r := aliasResolver{to: to}
+			err := r.resolveClickHouseAliases(stmt)
+			for _, e := range r.found {
+				refused.add(i, e)
+			}
+			if err != nil {
 				refused.add(i, err)
 				continue
 			}

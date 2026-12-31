@@ -44,6 +44,7 @@ func TestTranspileTranslatesSemanticHazards(t *testing.T) {
 		from, to keywords.SQLDialect
 		want     string
 	}{
+		{"clickhouse SETTINGS", `SELECT a FROM t SETTINGS max_threads = 1`, ch, pg, "SELECT a FROM t"},
 		{"mysql group_concat to oracle", `SELECT GROUP_CONCAT(a) FROM t`, my, ora, `SELECT LISTAGG(a, ',') FROM t`},
 		{"mysql group_concat to sqlserver", `SELECT GROUP_CONCAT(a) FROM t`, my, ms, `SELECT STRING_AGG(a, ',') FROM t`},
 		{"snowflake qualify", `SELECT a FROM t QUALIFY ROW_NUMBER() OVER (ORDER BY a) = 1`, sf, pg, `SELECT a FROM (SELECT a, ROW_NUMBER() OVER (ORDER BY a) AS qualify_1 FROM t) qualified WHERE qualify_1 = 1`},
@@ -114,7 +115,6 @@ func TestTranspileFailsClosed(t *testing.T) {
 		{"clickhouse SAMPLE", `SELECT a FROM t SAMPLE 0.1`, ch, pg, "SAMPLE"},
 		{"clickhouse LIMIT BY", `SELECT a FROM t ORDER BY a LIMIT 1 BY a`, ch, pg, "LIMIT"},
 		{"clickhouse ARRAY JOIN", `SELECT a FROM t ARRAY JOIN arr AS a`, ch, pg, "ARRAY JOIN"},
-		{"clickhouse SETTINGS", `SELECT a FROM t SETTINGS max_threads = 1`, ch, pg, "SETTINGS"},
 		{"on duplicate key", `INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2`, my, pg, "ON DUPLICATE KEY"},
 		{"mysql engine", `CREATE TABLE t (a INT) ENGINE=InnoDB`, my, pg, "table option"},
 		{"mysql unsigned", `CREATE TABLE t (a INT UNSIGNED)`, my, pg, "UNSIGNED"},

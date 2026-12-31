@@ -71,20 +71,12 @@ const (
 // resolveClickHouseAliases writes the ClickHouse select-list alias
 // references of every SELECT in stmt as the aliased expressions, for target
 // to (not ClickHouse).
-func resolveClickHouseAliases(stmt ast.Statement, to keywords.SQLDialect) error {
+func (r *aliasResolver) resolveClickHouseAliases(stmt ast.Statement) error {
 	if stmt == nil {
 		return nil
 	}
 	v := reflect.ValueOf(stmt)
-	r := aliasResolver{to: to}
-	if err := r.walk(v, reflplan.Of(v.Type())); err != nil {
-		if e, ok := err.(*UnsupportedConstructError); ok {
-			r.found = append(r.found, e)
-		} else {
-			return err
-		}
-	}
-	return allFound(r.found)
+	return r.walk(v, reflplan.Of(v.Type()))
 }
 
 var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
@@ -132,6 +124,11 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 		r.done = append(r.done, s)
 		return resolveSelectAliases(s, r.to)
 	case reflect.Struct:
+		if p.Type == insertType {
+			if ins := addr[ast.InsertStatement](v); ins != nil && ins.Extras != nil {
+				r.settings(&ins.Extras.Settings)
+			}
+		}
 		for _, f := range p.Fields {
 			if err := r.walk(v.Field(f.Index), f.Plan); err != nil {
 				return err

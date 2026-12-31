@@ -268,7 +268,7 @@ func TestClickHouseAliasNestedSelects(t *testing.T) {
 	}
 	defer ast.ReleaseAST(tree)
 	stmt := tree.Statements[0]
-	if n := testing.AllocsPerRun(20, func() { _ = resolveClickHouseAliases(stmt, pg) }); n != 0 {
+	if n := testing.AllocsPerRun(20, func() { _ = (&aliasResolver{to: pg}).resolveClickHouseAliases(stmt) }); n != 0 {
 		t.Errorf("resolveClickHouseAliases without aliases: %v allocs, want 0", n)
 	}
 }

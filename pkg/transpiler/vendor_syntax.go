@@ -90,7 +90,7 @@ var vendorBytes = func() (t [256]uint8) {
 	}
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
-	mark("wvcrimuefp", vendorFirstBigQuery)
+	mark("wvcrimuefpd", vendorFirstBigQuery)
 	mark("0123456789nivpcd", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
@@ -131,7 +131,7 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 	case 6:
 		return strings.EqualFold(word, "unnest") || strings.EqualFold(word, "undrop")
 	case 7:
-		return strings.EqualFold(word, "collate")
+		return strings.EqualFold(word, "collate") || strings.EqualFold(word, "declare")
 	case 8:
 		return strings.EqualFold(word, "interval") || strings.EqualFold(word, "enforced") ||
 			strings.EqualFold(word, "function") || strings.EqualFold(word, "policies")
@@ -221,6 +221,8 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 		if len(s.Options) > 0 {
 			return "BigQuery materialized view OPTIONS"
 		}
+	case *ast.CreateRoutineStatement, *ast.DeclareStatement:
+		return googleSQLScriptSyntax(s)
 	case *ast.CreateTableFunctionStatement:
 		return s.TokenLiteral()
 	case *ast.CreateIndexStatement:

@@ -355,6 +355,10 @@ type Capabilities struct {
 	SupportsTableFunction bool
 }
 
+// SupportsGoogleSQLScripting reports support for GoogleSQL routine definitions
+// and procedural statements. Other engines have different block grammars.
+func (d Dialect) SupportsGoogleSQLScripting() bool { return d == BigQuery }
+
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags

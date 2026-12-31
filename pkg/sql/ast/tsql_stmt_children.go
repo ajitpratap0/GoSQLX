@@ -188,6 +188,11 @@ func (n *CreateRoutineStatement) childrenInPlace() []Node {
 	for _, child := range n.Params {
 		nodes = appendTSQLChild(nodes, child)
 	}
+	if b := n.BigQuery; b != nil {
+		nodes = appendTSQLChild(nodes, b.RemoteConnection)
+		nodes = appendTableOptionChildren(nodes, b.Options)
+		nodes = appendTSQLChild(nodes, b.Expression)
+	}
 	for _, child := range n.Body {
 		nodes = appendTSQLChild(nodes, child)
 	}

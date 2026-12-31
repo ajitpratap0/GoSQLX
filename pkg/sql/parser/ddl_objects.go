@@ -201,6 +201,8 @@ func (p *Parser) createVerbatimKind() string {
 // NOTIFICATION and API kinds exist only as ... INTEGRATION.
 func (p *Parser) verbatimKindAllowed(i int) bool {
 	switch p.wordAt(i) {
+	case "FUNCTION":
+		return !p.foreignGoogleSQLFunction(i)
 	case "STORAGE", "NOTIFICATION", "API":
 		return p.wordAt(i+1) == "INTEGRATION" && p.alterDialect(dialectSnowflake)
 	}

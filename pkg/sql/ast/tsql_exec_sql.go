@@ -206,6 +206,9 @@ func (s *CreateRoutineStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
+	if s.BigQuery != nil {
+		return s.RenderSQL(DDLStyle{})
+	}
 	buf := getBuf()
 	defer putBuf(buf)
 	writeTSQLRoutine(buf, s, nil, 0)

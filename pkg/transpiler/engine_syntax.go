@@ -1072,3 +1072,9 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
 }
+
+// GoogleSQL routines and script statements must be rewritten as a unit.
+// Even where a target has the same opener, its body grammar differs.
+func googleSQLScriptSyntax(n ast.Node) string {
+	return "BigQuery " + n.TokenLiteral()
+}

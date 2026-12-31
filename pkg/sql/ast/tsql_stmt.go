@@ -90,6 +90,8 @@ type WhileStatement struct {
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.
 type DeclareStatement struct {
+	// BigQuery shares one type and DEFAULT across Vars, stored on the last name.
+	BigQuery bool
 	StmtSpan
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text   string
@@ -244,9 +246,10 @@ type LabelStatement struct {
 }
 
 // CreateRoutineStatement represents CREATE, CREATE OR ALTER, or ALTER of a
-// SQL Server procedure or function. The parser reads CREATE TRIGGER as a
+// SQL Server procedure or function, or a GoogleSQL CREATE routine. The parser reads CREATE TRIGGER as a
 // CreateTriggerStatement instead.
 type CreateRoutineStatement struct {
+	BigQuery *BigQueryRoutine
 	StmtSpan
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text string

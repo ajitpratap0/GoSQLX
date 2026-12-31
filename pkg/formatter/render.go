@@ -310,8 +310,17 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderExplain(v, opts)
 	case *ast.UnsupportedStatement:
 		return renderUnsupported(v, opts)
-	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement,
-		*ast.CreateRoutineStatement:
+	case *ast.DeclareStatement:
+		if v.BigQuery {
+			return renderStyled(v, opts)
+		}
+		return stmtSQL(v)
+	case *ast.CreateRoutineStatement:
+		if v.BigQuery != nil {
+			return renderStyled(v, opts)
+		}
+		return renderTSQLBlock(v, opts)
+	case *ast.BlockStatement, *ast.TryCatchStatement, *ast.IfStatement, *ast.WhileStatement:
 		return renderTSQLBlock(v, opts)
 	case *ast.CreateTableFunctionStatement:
 		return renderStyled(v, opts)

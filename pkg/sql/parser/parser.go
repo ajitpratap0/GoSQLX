@@ -1145,6 +1145,7 @@ func (p *Parser) warehouseStatement() (ast.Statement, error) {
 			p.advance()
 			return p.parseBigQueryModel(true)
 		}
+		return p.bigQueryScriptStatement()
 	case dialect.Snowflake:
 		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
 			return p.snowflakeProcedure()

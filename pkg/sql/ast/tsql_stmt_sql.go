@@ -571,6 +571,9 @@ func (s *DeclareStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
+	if s.BigQuery {
+		return s.RenderSQL(DDLStyle{})
+	}
 	if s.Cursor != nil {
 		return "DECLARE " + s.Cursor.SQL()
 	}

@@ -30,7 +30,7 @@ format:
 # Validate Configuration
 # Controls SQL validation behavior
 validate:
-  # SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+  # SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
   # Default: postgresql
   dialect: postgresql
 

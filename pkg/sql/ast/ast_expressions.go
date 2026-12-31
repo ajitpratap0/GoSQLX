@@ -634,6 +634,9 @@ func (l ListExpression) Children() []Node     { return nodifyExpressions(l.Value
 // Used in: WHERE (user_id, status) IN ((1, 'active'), (2, 'pending'))
 type TupleExpression struct {
 	Expressions []Expression
+	// Single records the comma of a DuckDB tuple of one value, (1,), without
+	// which (1) is the value itself.
+	Single bool
 }
 
 func (t *TupleExpression) expressionNode()     {}
@@ -825,6 +828,8 @@ type AliasedExpression struct {
 	// BigQuery), or a word read as a keyword (SELECT a value). SQL() writes
 	// it back without AS. It follows AliasQuote so that both share a word.
 	AliasBare bool `astjson:"after=AliasLiteral"`
+	// AliasFirst reports DuckDB's prefix form, total: a + b.
+	AliasFirst bool `astjson:"after=AliasBare"`
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.
@@ -969,6 +974,11 @@ type ArraySliceExpression struct {
 	Array Expression // The array expression being sliced
 	Start Expression // Start index (nil means from beginning)
 	End   Expression // End index (nil means to end)
+	// Step is the third part of a DuckDB slice, arr[start:end:step].
+	Step Expression
+	// OpenEnd records that an absent End was written "-", as DuckDB's
+	// arr[1:-:2] does.
+	OpenEnd bool
 }
 
 func (a *ArraySliceExpression) expressionNode()     {}
@@ -983,6 +993,9 @@ func (a ArraySliceExpression) Children() []Node {
 	}
 	if a.End != nil {
 		children = append(children, a.End)
+	}
+	if a.Step != nil {
+		children = append(children, a.Step)
 	}
 	return children
 }

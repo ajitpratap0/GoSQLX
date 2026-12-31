@@ -14,7 +14,10 @@
 
 package ast
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 // SQL returns the composite-field selection, preserving quoted field names
 // and the parentheses that distinguish it from a qualified column reference.
@@ -32,7 +35,7 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
-	if f.DynamicType || f.Subobject || f.Bare && bareAccessBase(f.Expr) {
+	if f.DynamicType || f.Subobject || f.Bare && IsBareAccessBase(f.Expr) {
 		writeExpr(buf, f.Expr)
 	} else {
 		f.writeBase(buf)
@@ -40,15 +43,18 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 	f.writeMember(buf)
 }
 
-// bareAccessBase reports whether e may be written without parentheses before
+// IsBareAccessBase reports whether e may be written without parentheses before
 // the '.' of a call-result member access: a call, a cast call or a static
 // member call.
-func bareAccessBase(e Expression) bool {
+func IsBareAccessBase(e Expression) bool {
 	switch x := e.(type) {
 	case *FunctionCall, *CastExpression, *StaticMemberExpression, *FieldAccessExpression:
 		return true
+	case *ListComprehension, *ArrayConstructorExpression, *ObjectLiteral, *ArraySubscriptExpression, *ArraySliceExpression,
+		*PositionalReference, *CaseExpression, *Identifier:
+		return true // DuckDB: [1, 2].len(), a.b.c.d.e
 	case *LiteralValue:
-		return x != nil && x.Type == "placeholder"
+		return x != nil && (x.Type == "placeholder" || strings.EqualFold(x.Type, "string"))
 	}
 	return false
 }

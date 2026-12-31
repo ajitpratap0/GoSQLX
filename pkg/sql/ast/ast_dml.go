@@ -233,6 +233,8 @@ type InsertDialectFields struct {
 	// TableAliasBare marks TableAlias as written without AS (Oracle
 	// INSERT INTO t x (...)); the other dialects accept only the AS form.
 	TableAliasBare bool
+	// By is DuckDB's INSERT INTO t BY {NAME | POSITION}.
+	By ColumnMatchBy `astjson:"after=Overriding"`
 	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
 	// follows the table name.
 	Partitions []*Identifier

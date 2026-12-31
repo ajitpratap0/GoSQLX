@@ -118,7 +118,7 @@ GoSQLX searches for configuration files in this order:
 
 | Option | Default | Type | Options |
 |--------|---------|------|---------|
-| `validate.dialect` | `postgresql` | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse |
+| `validate.dialect` | `postgresql` | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb |
 | `validate.strict_mode` | `false` | bool | - |
 | `validate.params` | `false` | bool | - |
 | `validate.jinja` | `false` | bool | - |
@@ -199,7 +199,7 @@ format:
 
 SQL dialect for validation.
 
-**Options**: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+**Options**: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
 
 ```yaml
 validate:
@@ -436,7 +436,7 @@ analyze:
 
 ### Dialect Validation
 
-Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
 
 ### Lint Validation
 

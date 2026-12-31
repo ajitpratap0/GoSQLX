@@ -464,6 +464,10 @@ func (b *BinaryExpression) writeSQL(buf *bytes.Buffer) {
 	if b == nil {
 		return
 	}
+	if b.Lambda && b.Extras != nil && b.Extras.LambdaKeyword {
+		b.writeLambda(buf)
+		return
+	}
 	op := b.Operator
 	if b.CustomOp != nil {
 		op = b.CustomOp.String()
@@ -600,6 +604,10 @@ func (u *UnaryExpression) writeSQL(buf *bytes.Buffer) {
 		writeUnaryOperand(buf, u)
 	case PGPostfixFactorial:
 		writeUnaryOperand(buf, u)
+		// "!!" is another operator: 3! ! keeps its space.
+		if b := buf.Bytes(); len(b) > 0 && b[len(b)-1] == '!' {
+			buf.WriteByte(' ')
+		}
 		buf.WriteByte('!')
 	case Plus:
 		buf.WriteByte('+')
@@ -667,6 +675,12 @@ func (a *AliasedExpression) SQL() string {
 
 func (a *AliasedExpression) writeSQL(buf *bytes.Buffer) {
 	if a == nil {
+		return
+	}
+	if a.AliasFirst {
+		writeNameQ(buf, a.Alias, a.AliasQuote)
+		buf.WriteString(": ")
+		writeExpr(buf, a.Expr)
 		return
 	}
 	writeExpr(buf, a.Expr)
@@ -1042,7 +1056,7 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 	}
 	writeFunctionArgs(buf, f.Arguments)
 	if f.Extras != nil {
-		if t := NullTreatmentText(f.Extras.NullsInside); t != "" {
+		if t := NullTreatmentText(f.Extras.NullsInside); t != "" && !f.Extras.NullsAfterOrder {
 			buf.WriteByte(' ')
 			buf.WriteString(t)
 		}
@@ -1057,7 +1071,12 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteString(" ORDER BY ")
 		writeOrderBy(buf, f.OrderBy)
 	}
-
+	if f.Extras != nil && f.Extras.NullsAfterOrder {
+		if t := NullTreatmentText(f.Extras.NullsInside); t != "" {
+			buf.WriteByte(' ')
+			buf.WriteString(t)
+		}
+	}
 	if f.Extras != nil {
 		for _, t := range f.Extras.Tail {
 			buf.WriteByte(' ')
@@ -1101,7 +1120,10 @@ func (f *FunctionCall) writeSQLWithLink(buf *bytes.Buffer, t *TableReference) {
 		buf.WriteByte(')')
 	}
 	if f.Filter != nil {
-		buf.WriteString(" FILTER (WHERE ")
+		buf.WriteString(" FILTER (")
+		if !f.extrasRO().FilterBare {
+			buf.WriteString("WHERE ")
+		}
 		writeExpr(buf, f.Filter)
 		buf.WriteByte(')')
 	}
@@ -1324,6 +1346,9 @@ func (t *TupleExpression) writeSQL(buf *bytes.Buffer) {
 	}
 	buf.WriteByte('(')
 	writeExprList(buf, t.Expressions)
+	if t.Single && len(t.Expressions) == 1 {
+		buf.WriteByte(',')
+	}
 	buf.WriteByte(')')
 }
 
@@ -1411,7 +1436,14 @@ func (a *ArraySliceExpression) writeSQL(buf *bytes.Buffer) {
 	buf.WriteByte('[')
 	writeExpr(buf, a.Start)
 	buf.WriteByte(':')
+	if a.End == nil && a.OpenEnd {
+		buf.WriteByte('-')
+	}
 	writeExpr(buf, a.End)
+	if a.Step != nil {
+		buf.WriteByte(':')
+		writeExpr(buf, a.Step)
+	}
 	buf.WriteByte(']')
 }
 
@@ -1514,7 +1546,11 @@ func (s *SelectStatement) SQL() string {
 
 // writeFromClause writes the FROM clause of s with its joins.
 func (s *SelectStatement) writeFromClause(buf *bytes.Buffer) {
-	buf.WriteString("FROM ")
+	if s.duckDB().TableWord {
+		buf.WriteString("TABLE ")
+	} else {
+		buf.WriteString("FROM ")
+	}
 	writeOpenParens(buf, s.Joins)
 	writeTableRefList(buf, s.From)
 	for i := range s.Joins {
@@ -1543,37 +1579,16 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteByte(' ')
 	}
 
+	duck := s.duckDB()
 	if s.FromFirst && len(s.From) > 0 {
 		s.writeFromClause(buf)
-		buf.WriteByte(' ')
-	}
-	buf.WriteString("SELECT ")
-	if mode := s.Privacy.String(); mode != "" {
-		buf.WriteString("WITH ")
-		buf.WriteString(mode)
-		if len(s.Settings) > 0 {
-			buf.WriteString(" OPTIONS (")
-			writeQuerySettings(buf, s.Settings)
-			buf.WriteByte(')')
+		if !duck.NoSelect {
+			buf.WriteByte(' ')
 		}
-		buf.WriteByte(' ')
 	}
-	if len(s.DistinctOnColumns) > 0 {
-		buf.WriteString("DISTINCT ON (")
-		writeExprList(buf, s.DistinctOnColumns)
-		buf.WriteString(") ")
-	} else if s.Distinct {
-		buf.WriteString(DistinctKeyword(s))
-		buf.WriteByte(' ')
+	if !duck.NoSelect {
+		s.writeSelectClause(buf, x)
 	}
-	writeSelectModifiers(buf, x.SelectModifiers)
-	if t := SelectAsText(x.SelectAs); t != "" {
-		buf.WriteString(t)
-		buf.WriteByte(' ')
-	}
-	writeTop(buf, s.Top)
-
-	writeExprList(buf, s.Columns)
 
 	if x.Into != nil && !x.Into.Trailing {
 		writeSelectInto(buf, x.Into)
@@ -1640,9 +1655,17 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		writeExpr(buf, s.Having)
 	}
 
+	if duck.WindowFirst {
+		s.writeWindowClause(buf)
+	}
+
 	if s.Qualify != nil {
 		buf.WriteString(" QUALIFY ")
 		writeExpr(buf, s.Qualify)
+	}
+
+	if duck.Sample != nil {
+		writeUsingSample(buf, duck.Sample, identityKeyword)
 	}
 
 	if s.Extras != nil && s.Extras.Model != nil && s.Extras.Model.Text != "" {
@@ -1650,17 +1673,8 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(s.Extras.Model.SQL())
 	}
 
-	if len(s.Windows) > 0 {
-		buf.WriteString(" WINDOW ")
-		for i := range s.Windows {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			writeNameQ(buf, s.Windows[i].Name, s.Windows[i].NameQuote)
-			buf.WriteString(" AS (")
-			writeWindowSpec(buf, s.Windows[i].BaseWindow, s.Windows[i].BaseWindowQuote, &s.Windows[i])
-			buf.WriteByte(')')
-		}
+	if !duck.WindowFirst {
+		s.writeWindowClause(buf)
 	}
 
 	// (SELECT ...) ORDER BY x: the clauses below follow the parentheses.
@@ -1700,6 +1714,53 @@ func (s *SelectStatement) writeSQL(buf *bytes.Buffer) {
 	writeQueryHints(buf, x.QueryHints)
 	writeFormat(buf, x.OutputFormat)
 	writeRepeated(buf, ')', x.OuterParens)
+}
+
+// writeWindowClause writes the WINDOW clause.
+func (s *SelectStatement) writeWindowClause(buf *bytes.Buffer) {
+	if len(s.Windows) > 0 {
+		buf.WriteString(" WINDOW ")
+		for i := range s.Windows {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeNameQ(buf, s.Windows[i].Name, s.Windows[i].NameQuote)
+			buf.WriteString(" AS (")
+			writeWindowSpec(buf, s.Windows[i].BaseWindow, s.Windows[i].BaseWindowQuote, &s.Windows[i])
+			buf.WriteByte(')')
+		}
+	}
+}
+
+// writeSelectClause writes SELECT [DISTINCT] and the select list.
+func (s *SelectStatement) writeSelectClause(buf *bytes.Buffer, x *SelectExtras) {
+	buf.WriteString("SELECT ")
+	if mode := s.Privacy.String(); mode != "" {
+		buf.WriteString("WITH ")
+		buf.WriteString(mode)
+		if len(s.Settings) > 0 {
+			buf.WriteString(" OPTIONS (")
+			writeQuerySettings(buf, s.Settings)
+			buf.WriteByte(')')
+		}
+		buf.WriteByte(' ')
+	}
+	if len(s.DistinctOnColumns) > 0 {
+		buf.WriteString("DISTINCT ON (")
+		writeExprList(buf, s.DistinctOnColumns)
+		buf.WriteString(") ")
+	} else if s.Distinct {
+		buf.WriteString(DistinctKeyword(s))
+		buf.WriteByte(' ')
+	}
+	writeSelectModifiers(buf, x.SelectModifiers)
+	if t := SelectAsText(x.SelectAs); t != "" {
+		buf.WriteString(t)
+		buf.WriteByte(' ')
+	}
+	writeTop(buf, s.Top)
+
+	writeExprList(buf, s.Columns)
 }
 
 // SQL returns the full SQL string for this INSERT statement, including the
@@ -2226,8 +2287,12 @@ func (m *MergeStatement) SQL() string {
 		// The alias moved off SourceTable, so its column list renders here.
 		sb.WriteString(TableColumnAliasesSQL(&m.SourceTable))
 	}
-	sb.WriteString(" ON ")
-	sb.WriteString(exprSQL(m.OnCondition))
+	if m.Using != nil {
+		writeMergeUsing(sb, m.Using.Columns, identityKeyword)
+	} else {
+		sb.WriteString(" ON ")
+		sb.WriteString(exprSQL(m.OnCondition))
+	}
 
 	if m.RemoveDuplicates {
 		sb.WriteString(" REMOVE DUPLICATES")
@@ -2536,6 +2601,8 @@ func writeOrderBy(buf *bytes.Buffer, orders []OrderByExpression) {
 			buf.WriteString(op)
 		} else if !o.Ascending {
 			buf.WriteString(" DESC")
+		} else if o.ExplicitAsc {
+			buf.WriteString(" ASC")
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {
@@ -2612,10 +2679,16 @@ func writeTableRef(buf *bytes.Buffer, t *TableReference) {
 			m.Values.writeSQL(buf)
 			buf.WriteByte(')')
 		}
-	} else if m.Pipe != nil {
+	} else if d := m.dialectTable(); d.Pipe != nil {
 		buf.WriteByte('(')
-		m.Pipe.writeSQL(buf)
+		d.Pipe.writeSQL(buf)
 		buf.WriteByte(')')
+	} else if d.Query != nil {
+		buf.WriteByte('(')
+		writeStmt(buf, d.Query)
+		buf.WriteByte(')')
+	} else if d.File {
+		writeStringLiteral(buf, t.Name)
 	} else {
 		if t.Only {
 			buf.WriteString("ONLY ")
@@ -2854,6 +2927,9 @@ func writeCTE(buf *bytes.Buffer, cte *CommonTableExpr) {
 		writeNameListQ(buf, cte.Columns, cte.ColumnQuotes)
 		buf.WriteByte(')')
 	}
+	if cte.UsingKey != nil {
+		buf.WriteString(CTEUsingKeySQL(cte.UsingKey, identityKeyword))
+	}
 	buf.WriteString(" AS ")
 	if cte.Materialized != nil {
 		if *cte.Materialized {
@@ -2983,6 +3059,9 @@ func alterActionSQL(a *AlterTableAction) string {
 }
 
 func mergeActionSQL(a *MergeAction) string {
+	if s := DuckDBMergeActionSQL(a, identityKeyword); s != "" {
+		return s
+	}
 	if a.AllColumns && a.By == "NAME" && (a.ActionType == "UPDATE" || a.ActionType == "INSERT") {
 		return a.ActionType + " ALL BY NAME"
 	}

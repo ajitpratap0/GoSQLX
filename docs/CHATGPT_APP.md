@@ -77,7 +77,7 @@ Only `analyze_sql` gets the widget. The widget renders the composite report shap
 tools return different shapes and stay text and JSON only.
 
 The `validate_sql` `dialect` enum is `generic, postgresql, mysql, mariadb, sqlserver,
-oracle, sqlite, snowflake, bigquery, redshift, clickhouse`: all 11 dialects GoSQLX
+oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb`: all 12 dialects GoSQLX
 supports, the same list the other tools' `dialect` parameters use. A test checks that
 each one is accepted by `gosqlx.ParseWithDialect`.
 

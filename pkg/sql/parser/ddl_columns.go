@@ -84,7 +84,7 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 	// arguments and array suffixes; see parseColumnType. SQLite, ClickHouse and
 	// SQL Server columns may omit it.
 	dataTypeStr := ""
-	if !attribute && !p.columnTypeOmitted() {
+	if !attribute && !p.columnTypeOmitted() && !p.isDuckDBUntypedColumn() {
 		var err error
 		dataTypeStr, err = p.parseColumnType()
 		if err != nil {

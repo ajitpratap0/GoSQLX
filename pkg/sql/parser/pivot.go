@@ -114,13 +114,13 @@ func (p *Parser) pivotDialectAllowed() bool {
 // It also gates the multi-column UNPIVOT form, which the same two dialects
 // support.
 func (p *Parser) pivotMultiAggregateAllowed() bool {
-	return p.IsOracle() || p.IsBigQuery()
+	return p.IsOracle() || p.IsBigQuery() || p.duckDB()
 }
 
 // unpivotNullHandlingAllowed reports whether the dialect accepts
 // UNPIVOT { INCLUDE | EXCLUDE } NULLS (Oracle, Snowflake, BigQuery).
 func (p *Parser) unpivotNullHandlingAllowed() bool {
-	return p.IsOracle() || p.IsSnowflake() || p.IsBigQuery()
+	return p.IsOracle() || p.IsSnowflake() || p.IsBigQuery() || p.duckDB()
 }
 
 // isQualifyKeyword returns true if the current token is the Snowflake /
@@ -220,6 +220,9 @@ func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 		return nil, p.expectedError("FOR in PIVOT clause")
 	}
 	p.advance() // consume FOR
+	if p.duckDB() {
+		return clause, p.parseDuckDBPivotColumns(clause)
+	}
 
 	// Parse pivot column name
 	if !p.isIdentifier() {
@@ -390,6 +393,19 @@ func (p *Parser) parseUnpivotClause() (*ast.UnpivotClause, error) {
 		return nil, p.expectedError("( after IN in UNPIVOT")
 	}
 	p.advance() // consume (
+
+	if p.duckDB() {
+		u := &ast.UnpivotClause{NullHandling: nullHandling, ValueColumn: valueCol, ValueColumns: valueCols, NameColumn: nameCol, Pos: pos}
+		var err error
+		if u.InExpressions, u.InColumns, err = p.parseDuckDBPivotItems(); err != nil {
+			return nil, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(") to close UNPIVOT clause")
+		}
+		p.advance() // Consume )
+		return u, nil
+	}
 
 	// Parse IN columns (or column sets in the multi-column form) — each may
 	// have an optional alias: Oracle north_sales AS 'North'; BigQuery also
@@ -632,6 +648,9 @@ func (p *Parser) isSampleKeywordAt() bool {
 	v := p.currentToken.Token.Value
 	if !equalsUpper(v, "SAMPLE") && !equalsUpper(v, "TABLESAMPLE") {
 		return false
+	}
+	if p.duckDB() {
+		return equalsUpper(v, "TABLESAMPLE") // reserved in DuckDB
 	}
 	// Require '(' or a method keyword as lookahead to disambiguate from
 	// a table actually named "sample".

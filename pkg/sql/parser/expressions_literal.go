@@ -544,7 +544,11 @@ func (p *Parser) parseNotOperand() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.parseComparisonExpression()
+	operand, err := p.parseComparisonExpression()
+	if err == nil && p.duckDB() && p.isType(models.TokenTypeArrow) {
+		return p.parseDuckDBArrowTail(operand)
+	}
+	return operand, err
 }
 
 // parseSubquery parses a nested subquery (SELECT or WITH statement), such as
@@ -568,6 +572,9 @@ func (p *Parser) parseSubquery() (ast.Statement, error) {
 // parseQuerySource parses a SELECT or WITH statement without changing the
 // DML RETURNING context.
 func (p *Parser) parseQuerySource() (ast.Statement, error) {
+	if p.duckDB() && !p.isType(models.TokenTypeValues) {
+		return p.parseDuckDBQuery()
+	}
 	if p.isType(models.TokenTypeWith) {
 		// WITH statement handles its own token consumption
 		return p.parseWithStatement()
@@ -652,12 +659,12 @@ func (p *Parser) valuesSubqueryAllowed(ctx valuesContext) bool {
 	switch ctx {
 	case valuesInList:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
-			dialect.SQLite, dialect.ClickHouse) && p.valuesRowsAhead()
+			dialect.SQLite, dialect.ClickHouse, dialect.DuckDB) && p.valuesRowsAhead()
 	case valuesInQuantified:
 		return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
-			dialect.ClickHouse)
+			dialect.ClickHouse, dialect.DuckDB)
 	}
-	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.SQLite)
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.SQLite, dialect.DuckDB)
 }
 
 // valuesRowsAhead reports whether the VALUES at the current token starts a
@@ -750,6 +757,9 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 	n := 2
 	lastQuoted := ident.Quoted
 	for p.isType(models.TokenTypePeriod) && !p.clickHouseJSONAccess() {
+		if p.duckDB() && n == maxColumnRefParts {
+			return nil // parseDuckDBOperand reads the rest as struct fields and calls
+		}
 		p.advance() // Consume .
 		if n == maxColumnRefParts {
 			return goerrors.InvalidSyntaxError(
@@ -800,6 +810,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 func (p *Parser) isQualifiedNamePart() bool {
 	return p.isIdentifier() || p.isNonReservedKeyword() || p.isKeywordColumnName() ||
 		(p.isMySQLFamily() && p.isType(models.TokenTypeRow)) || // t.row: any word follows a dot
+		(p.duckDB() && p.isWordToken()) ||
 		(p.dialect == string(keywords.DialectClickHouse) && p.isNumericLiteral()) ||
 		p.isSnowflakePositionalColumn()
 }
@@ -1169,7 +1180,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 				if err := p.parseMultiPartColumnRef(ident); err != nil {
 					return nil, err
 				}
-				if p.isType(models.TokenTypePeriod) { // ClickHouse t.json.^a
+				if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
 					return p.parseClickHouseJSONAccess(ident)
 				}
 			}

@@ -192,7 +192,16 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Array = c.expr(v.Array)
 		copy.Start = c.expr(v.Start)
 		copy.End = c.expr(v.End)
+		copy.Step = c.expr(v.Step)
 		return c.result(&copy)
+	case *ast.ListComprehension:
+		copy := *v
+		copy.Element = c.expr(v.Element)
+		copy.List = c.expr(v.List)
+		copy.If = c.expr(v.If)
+		return c.result(&copy)
+	case *ast.PositionalReference:
+		return v.SQL()
 	case *ast.ExtractExpression:
 		copy := *v
 		copy.Source = c.expr(v.Source)
@@ -256,8 +265,12 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Args = c.exprs(v.Args)
 		marker := c.slot("")
 		copy.Expr = &ast.Identifier{Name: marker}
+		copy.Bare = false // the marker stands in parentheses
 		suffix := strings.TrimPrefix(copy.SQL(), "("+marker+")")
 		root := exprSQL(c.expr(v.Expr))
+		if v.Bare && ast.IsBareAccessBase(v.Expr) {
+			return root + suffix
+		}
 		switch v.Expr.(type) {
 		case *ast.ParenthesizedExpression, *ast.SubqueryExpression, *ast.TupleExpression,
 			*ast.FieldAccessExpression, *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:

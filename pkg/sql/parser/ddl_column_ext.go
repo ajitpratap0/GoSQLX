@@ -70,8 +70,8 @@ func (p *Parser) columnTypeOmitted() bool {
 			(p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen)
 	case dialect.SQLServer:
 		return p.isType(models.TokenTypeAs)
-	case dialect.Oracle, dialect.Generic:
-		// Oracle virtual column without a data type: name AS (expr) or
+	case dialect.Oracle, dialect.Generic, dialect.DuckDB:
+		// Oracle and DuckDB virtual column without a data type: name AS (expr) or
 		// name GENERATED ALWAYS AS (expr).
 		return p.isType(models.TokenTypeAs) && p.peekToken().Token.Type == models.TokenTypeLParen ||
 			p.isUnquotedWord("GENERATED") && p.peekValueIs(1, "ALWAYS") &&
@@ -175,6 +175,9 @@ func (p *Parser) typeWordFollows(prev, first string) bool {
 // round-trips the type string.
 func (p *Parser) parseColumnType() (string, error) {
 	p.freeFormType = false
+	if p.duckDB() {
+		return p.parseDataType()
+	}
 	// Use parseColumnName to accept keyword-based type names such as
 	// INTEGER, TEXT, REAL.
 	typeName := typeNameTokenSQL(p.currentToken.Token)
@@ -653,6 +656,17 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 	case (p.isUnquotedWord("INVISIBLE") || p.isUnquotedWord("VISIBLE")) &&
 		p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.Generic):
 		c.Type = strings.ToUpper(t.Value)
+		p.advance()
+		return true, nil
+
+	case t.Type == models.TokenTypeUsing && p.duckDB() && p.peekValueIs(1, "COMPRESSION"):
+		// DuckDB: USING COMPRESSION method.
+		p.advance() // Consume USING
+		p.advance() // Consume COMPRESSION
+		if !p.isWordToken() || p.isQuotedIdentifierToken() {
+			return false, p.expectedError("compression method after USING COMPRESSION")
+		}
+		c.Type, c.Value = "USING COMPRESSION", p.currentToken.Token.Value
 		p.advance()
 		return true, nil
 

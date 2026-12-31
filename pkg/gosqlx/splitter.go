@@ -180,6 +180,8 @@ func profileForDialect(dialect string) dialectProfile {
 			supportsEStrings:            true,
 			supportsNestedBlockComments: true,
 		}
+	case sqldialect.DuckDB:
+		return dialectProfile{supportsDollarQuoting: true, supportsEStrings: true}
 	case sqldialect.Snowflake, sqldialect.Redshift:
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.

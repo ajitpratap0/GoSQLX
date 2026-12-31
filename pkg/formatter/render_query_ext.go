@@ -46,6 +46,10 @@ func cteSQL(cte *ast.CommonTableExpr, f *nodeFormatter) string {
 		sb.WriteString(f.quoteNamesWith(cte.Columns, cte.ColumnQuotes))
 		sb.WriteString(") ")
 	}
+	if cte.UsingKey != nil {
+		sb.WriteString(ast.CTEUsingKeySQL(cte.UsingKey, f.kw)[1:])
+		sb.WriteString(" ")
+	}
 	sb.WriteString(f.kw("AS"))
 	sb.WriteString(" ")
 	if cte.Materialized != nil {

@@ -195,6 +195,11 @@ func (p *Parser) parseSetOperationsFrom(left ast.Statement, leftParens bool, min
 			if err := p.parseSetColumnMatch(setOp); err != nil {
 				return nil, false, err
 			}
+		} else if p.duckDB() && p.isType(models.TokenTypeBy) && p.peekValueIs(1, "NAME") && equalsUpper(setOp.Operator, "UNION") {
+			// DuckDB UNION [ALL] BY NAME
+			setOp.ColumnMatch = &ast.SetColumnMatch{ByName: true}
+			p.advance() // BY
+			p.advance() // NAME
 		}
 
 		right, rightParens, err := p.parseSetOperand(setOp.Operator)
@@ -244,6 +249,10 @@ func (p *Parser) parseSetOperand(operationLiteral string) (ast.Statement, bool, 
 		}
 		return v, false, nil
 	}
+	if p.duckDB() && p.isDuckDBQueryWord() {
+		stmt, err := p.parseDuckDBQueryTerm()
+		return stmt, false, err
+	}
 	// Parse the right-hand SELECT statement
 	if !p.isType(models.TokenTypeSelect) {
 		return nil, false, p.expectedError("SELECT after set operation")
@@ -267,6 +276,9 @@ func (p *Parser) parseSetOperand(operationLiteral string) (ast.Statement, bool, 
 // parenthesized query expression followed by optional set operations.
 // ctx names what was expected, for the error on any other token.
 func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
+	if p.duckDB() && p.isDuckDBQueryWord() {
+		return p.parseDuckDBQuery()
+	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeWith:
 		stmt, err := p.parseWithStatement()
@@ -279,7 +291,8 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		if _, ok := stmt.(*ast.SetOperation); ok {
 			return stmt, nil
 		}
-		if _, ok := stmt.(*ast.PipeQuery); ok {
+		switch stmt.(type) {
+		case *ast.PipeQuery, *ast.PivotStatement:
 			return stmt, nil
 		}
 		return nil, p.expectedError("SELECT statement in derived table")
@@ -477,7 +490,7 @@ func (p *Parser) parseQueryTail(op *ast.SetOperation) error {
 // stand-alone VALUES query.
 func (p *Parser) attachValuesTail(v *ast.Values, stmt ast.Statement) error {
 	if !p.isQueryTailStart() ||
-		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.Oracle) {
+		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.DuckDB) {
 		return nil
 	}
 	if op, ok := stmt.(*ast.SetOperation); ok {

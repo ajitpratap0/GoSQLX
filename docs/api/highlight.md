@@ -44,7 +44,7 @@ Classifies `sql` for syntax highlighting.
 
 ### `WithDialect(d keywords.SQLDialect) Option`
 
-Selects the dialect used for tokenization and keyword recognition. It accepts the 11 values of `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` and `clickhouse`. An empty or unknown dialect uses the generic keyword set.
+Selects the dialect used for tokenization and keyword recognition. It accepts the 12 values of `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` and `duckdb`. An empty or unknown dialect uses the generic keyword set.
 
 ```go
 type Option func(*config)

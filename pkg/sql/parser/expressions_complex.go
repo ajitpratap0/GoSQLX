@@ -304,6 +304,10 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	if lit, ok := value.(*ast.LiteralValue); ok && hostParam {
 		return &ast.IntervalExpression{Value: fmt.Sprint(lit.Value), ValueExpr: value}, nil
 	}
+	if _, ok := value.(*ast.ParenthesizedExpression); ok && p.duckDB() {
+		// DuckDB: INTERVAL (text) converts a string.
+		return &ast.FunctionCall{Name: "INTERVAL", Arguments: []ast.Expression{value.(*ast.ParenthesizedExpression).Expr}, Pos: intervalPos}, nil
+	}
 	if isCall {
 		fc := &ast.FunctionCall{Name: "INTERVAL", Pos: intervalPos}
 		switch v := value.(type) {

@@ -153,6 +153,10 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		return op, nil
 	}
 
+	if p.duckDB() && p.isDuckDBAlterAction() {
+		return p.parseAlterGeneric(op, "")
+	}
+
 	switch word {
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c

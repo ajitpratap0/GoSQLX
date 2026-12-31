@@ -18,6 +18,7 @@ package linter_test
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -54,6 +55,16 @@ func rwDialects(tb testing.TB) []string {
 		}
 	}
 	return out
+}
+
+// pooledDialects are the dialects whose statements the benchmarks below lint
+// together in one op (LintParallel, LintRule, LintNodes). The list is fixed,
+// so that such a row lints the same dialects in every revision: with all of
+// rwDialects, adding a dialect would add statements to the op and read as a
+// slowdown of the linter. BenchmarkLintRW has a row of its own for each
+// dialect, newer ones included.
+var pooledDialects = []string{
+	"postgresql", "mysql", "mariadb", "sqlserver", "oracle", "sqlite", "snowflake", "clickhouse",
 }
 
 // rwSQL returns the SQL text of the dialect's real-world statements below
@@ -167,11 +178,11 @@ func BenchmarkLintRW(b *testing.B) {
 // BenchmarkLintParallel runs the documented concurrent pattern (many goroutines,
 // each linting its own Contexts) so a process-wide lock or shared cache line on
 // the lint path shows up; the serial benchmarks cannot see it. Run with
-// -cpu 1,8. ns/op is one pass over every RW dialect per goroutine iteration.
+// -cpu 1,8. ns/op is one pass over every pooled dialect per goroutine iteration.
 func BenchmarkLintParallel(b *testing.B) {
 	b.Run("rules", func(b *testing.B) {
 		var protos []*linter.Context
-		for _, d := range rwDialects(b) {
+		for _, d := range pooledDialects {
 			for _, in := range buildInputs(b, rwSQL(b, d), d) {
 				protos = append(protos, in.proto)
 			}
@@ -197,7 +208,7 @@ func BenchmarkLintParallel(b *testing.B) {
 			d keywords.SQLDialect
 		}
 		var items []item
-		for _, d := range rwDialects(b) {
+		for _, d := range pooledDialects {
 			for _, s := range rwSQL(b, d) {
 				items = append(items, item{s, keywords.SQLDialect(d)})
 			}
@@ -285,7 +296,7 @@ func BenchmarkLintPhase(b *testing.B) {
 // is in BenchmarkLintPhase/rules and BenchmarkLintNodes.
 func BenchmarkLintRule(b *testing.B) {
 	var inputs []lintInput
-	for _, d := range rwDialects(b) {
+	for _, d := range pooledDialects {
 		inputs = append(inputs, buildInputs(b, rwSQL(b, d), d)...)
 	}
 	rules := benchRules()
@@ -309,7 +320,7 @@ func BenchmarkLintRule(b *testing.B) {
 // pooled here.
 func BenchmarkLintNodes(b *testing.B) {
 	var inputs []lintInput
-	for _, d := range rwDialects(b) {
+	for _, d := range pooledDialects {
 		inputs = append(inputs, buildInputs(b, rwSQL(b, d), d)...)
 	}
 	b.ReportAllocs()
@@ -363,8 +374,13 @@ func TestBenchRulesAreTheDefaultSet(t *testing.T) {
 // the rule benchmark inputs produce violations at all.
 func TestBenchInputsAreMeaningful(t *testing.T) {
 	dialects := rwDialects(t)
-	if len(dialects) != 8 {
-		t.Fatalf("real-world dialects = %v, want 8", dialects)
+	if len(dialects) != 9 {
+		t.Fatalf("real-world dialects = %v, want 9", dialects)
+	}
+	for _, d := range pooledDialects {
+		if !slices.Contains(dialects, d) {
+			t.Errorf("pooled dialect %s has no real-world statements", d)
+		}
 	}
 	violations := 0
 	for _, d := range dialects {

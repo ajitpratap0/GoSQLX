@@ -248,10 +248,10 @@ func TestBenchMatrixParseCellsParse(t *testing.T) {
 			ast.ReleaseAST(tree)
 		}
 	}
-	if len(dialects) != 8 {
-		t.Errorf("RW grid covers %d dialects, want 8: %v", len(dialects), dialects)
+	if len(dialects) != 9 {
+		t.Errorf("RW grid covers %d dialects, want 9: %v", len(dialects), dialects)
 	}
-	if want := 8 * len(benchcorpus.Buckets); len(mxRWCells(set)) != want {
+	if want := 9 * len(benchcorpus.Buckets); len(mxRWCells(set)) != want {
 		t.Errorf("RW cells = %d, want %d", len(mxRWCells(set)), want)
 	}
 	if len(mxTPCCells(set)) != len(mxTPCCorpora) {

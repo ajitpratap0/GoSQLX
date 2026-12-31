@@ -38,7 +38,7 @@ func (p *Parser) newStringLiteralFrom(value string, first int) *ast.LiteralValue
 		lit.SetRawBackslash(true)
 	} else if (p.dialectTyped == dialect.MySQL || p.dialectTyped == dialect.MariaDB) && p.sourceHadLineBreak(value, first) {
 		lit.SetRawControl(true)
-	} else if p.bigQueryStrings {
+	} else if p.bigQueryStrings() {
 		lit.SetBackslashQuote(true)
 	}
 	return lit

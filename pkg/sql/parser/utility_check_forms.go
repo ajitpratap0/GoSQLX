@@ -68,6 +68,10 @@ var utilityFragments = [...]struct{ name, form string }{
 	{"MSFILE", `( {{NAME | NEWNAME | FILENAME | SIZE | FILEGROWTH} = <val> [%] | MAXSIZE = {UNLIMITED | <val>} | OFFLINE},... )`},
 	{"MSSEQ", `{START WITH <num> | INCREMENT BY <num> | MINVALUE <num> | MAXVALUE <num> | NO {MINVALUE | MAXVALUE | CYCLE | CACHE} | CYCLE | CACHE [<num>]}`},
 	{"MSCOL", `{NULL | NOT NULL | IDENTITY [( <num> , <num> )] | ROWGUIDCOL | COLLATE <id> | DEFAULT <expr> | {PRIMARY KEY | UNIQUE} [CLUSTERED | NONCLUSTERED] | CHECK ( <expr> ) | INDEX <id> [CLUSTERED | NONCLUSTERED]}`},
+	{"DUCKOPTS", `( [{<name> [=] [{<expr> | ( {<expr> [ASC | DESC] [NULLS {FIRST | LAST}]},... )}]},...] )`},
+	{"DUCKARG", `[<id> {':=' | '=>' | =}] <expr>`},
+	{"DUCKMACRO", `( [{<id> [<type>] [{':=' | '=>'} <expr>]},...] ) AS {TABLE <query> | <expr>}`},
+	{"DUCKSEQ", `{INCREMENT [BY] <num> | MINVALUE <num> | MAXVALUE <num> | NO {MINVALUE | MAXVALUE | CYCLE} | START [WITH] <num> | CYCLE | OWNED BY <name>}`},
 	{"SFOPT", `<name> = {<val> | <eqopts> | ( [{<val> | <num>},...] )}`},
 	{"SFTAG", `[WITH] TAG ( {<name> = <str>},... )`},
 	{"SFAT", `{AT | BEFORE} ( {TIMESTAMP | OFFSET | STATEMENT | STREAM} '=>' <expr> )`},
@@ -84,4 +88,5 @@ var utilityFragments = [...]struct{ name, form string }{
 var utilityForms = [...][]utilityForm{
 	mysqlUtilityForms, clickhouseUtilityForms, postgresUtilityForms, sqliteUtilityForms,
 	oracleUtilityForms, sqlserverUtilityForms, snowflakeUtilityForms, bigqueryUtilityForms,
+	duckdbUtilityForms,
 }

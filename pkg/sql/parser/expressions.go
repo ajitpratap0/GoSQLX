@@ -191,6 +191,11 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.duckDB() && p.isType(models.TokenTypeArrow) {
+		if left, err = p.parseDuckDBArrowTail(left); err != nil {
+			return nil, err
+		}
+	}
 
 	// Handle AND operators (middle precedence, left-associative)
 	// (MySQL and MariaDB also read && as AND.) The operator is stored as the
@@ -203,6 +208,11 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 		right, err := p.parseComparisonExpression()
 		if err != nil {
 			return nil, err
+		}
+		if p.duckDB() && p.isType(models.TokenTypeArrow) {
+			if right, err = p.parseDuckDBArrowTail(right); err != nil {
+				return nil, err
+			}
 		}
 
 		left = &ast.BinaryExpression{
@@ -314,7 +324,7 @@ func (p *Parser) parseMultiplicativeTail(left ast.Expression) (ast.Expression, e
 	for {
 		wordOp, isWord := "", false
 		if !(p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) ||
-			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod)) {
+			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod) || p.isType(models.TokenTypeDuckIntDiv)) {
 			if wordOp, isWord = p.wordMulOperator(); !isWord {
 				break
 			}
@@ -351,7 +361,7 @@ func (p *Parser) caretOperator() bool {
 		return false
 	}
 	return p.dialect == "" || p.dialect == string(keywords.DialectGeneric) ||
-		p.IsPostgreSQL() || p.isMySQLFamily()
+		p.pgOperators() || p.isMySQLFamily()
 }
 
 // parsePowerExpression parses the ^ operator (left-associative), which binds
@@ -369,12 +379,16 @@ func (p *Parser) parsePowerExpression() (ast.Expression, error) {
 func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 	for p.caretOperator() {
 		opPos := p.currentLocation()
+		operator := "^"
+		if len(p.currentToken.Token.Value) == 2 {
+			operator = "**" // DuckDB
+		}
 		p.advance() // Consume ^
 		right, err := p.parseJSONExpression()
 		if err != nil {
 			return nil, err
 		}
-		left = &ast.BinaryExpression{Left: left, Operator: "^", Right: right, BitwiseXor: p.isMySQLFamily(), Pos: opPos}
+		left = &ast.BinaryExpression{Left: left, Operator: operator, Right: right, BitwiseXor: p.isMySQLFamily(), Pos: opPos}
 	}
 	return left, nil
 }
@@ -382,6 +396,9 @@ func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 // parseJSONExpression parses JSON/JSONB operators (PostgreSQL) and type casting
 // Handles: ->, ->>, #>, #>>, @>, <@, ?, ?|, ?&, #-, ::
 func (p *Parser) parseJSONExpression() (ast.Expression, error) {
+	if p.duckDB() {
+		return p.parseDuckDBPostfixExpression()
+	}
 	// Parse the left side using primary expression. A plain identifier goes
 	// straight to parseIdentifierPrimary, as parsePrimaryExpression would
 	// send it (same two checks): skipping that frame keeps nested calls

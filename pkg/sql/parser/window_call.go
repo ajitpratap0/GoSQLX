@@ -12,10 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package parser - window.go
-// Window function parsing for the SQL parser.
-// Includes OVER clause, PARTITION BY, ORDER BY, and frame specifications.
-
 package parser
 
 import (
@@ -62,7 +58,7 @@ func (p *Parser) parseSpecialArg(funcName string, quirky bool, argBase int) (ast
 	// back with =>).
 	if next := p.peekTypeAt(1); (next == models.TokenTypeRArrow || next == models.TokenTypeAssignment) &&
 		(p.isIdentifier() || p.isWordToken()) &&
-		(next == models.TokenTypeRArrow || p.alterDialect(txnPostgres) && (p.isIdentifier() || p.isNonReservedKeyword())) {
+		(next == models.TokenTypeRArrow || p.duckDB() || p.alterDialect(txnPostgres) && (p.isIdentifier() || p.isNonReservedKeyword())) {
 		return nil, argWhole, p.pushNamedArgument()
 	}
 	if p.IsPostgreSQL() && p.postgresVariadicAhead() {
@@ -144,9 +140,16 @@ func (p *Parser) pushNamedArgument() error {
 	return nil
 }
 
-// finishSpecialArg reads what may follow an argument of a Snowflake call or
-// of a function with quirky arguments, and returns the finished argument.
+// finishSpecialArg reads what may follow an argument of a Snowflake or DuckDB
+// call or of a function with quirky arguments, and returns the finished argument.
 func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.Expression) (ast.Expression, error) {
+	if p.duckDB() && isStarArg(arg) && p.isStarModifierStart() {
+		// COLUMNS(* EXCLUDE (a)), struct_pack(t.* EXCLUDE (a))
+		var err error
+		if arg, err = p.parseStarModifiers(arg); err != nil {
+			return nil, err
+		}
+	}
 	if p.IsSnowflake() && !pushed {
 		var err error
 		if arg, err = p.snowflakeArgTail(funcName, arg); err != nil {
@@ -242,6 +245,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
+			item.ExplicitAsc = p.duckDB()
 			p.advance() // Consume ASC
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false
@@ -262,6 +266,7 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		case p.isWord("SEPARATOR"): // parseCallTail reads these clauses
 		case p.jsonTailAllowed(funcName) && p.isJSONTailStart():
 		case p.isType(models.TokenTypeLimit) && (p.IsBigQuery() || p.mariaAggregateLimit(funcName)):
+		case p.duckDB() && p.isBigQueryAggregateClause():
 		default:
 			return nil, p.expectedError(", or )")
 		}
@@ -337,24 +342,29 @@ func (p *Parser) parseWithinGroup() ([]ast.OrderByExpression, error) {
 	return list, nil
 }
 
-// parseFilterClause parses FILTER (WHERE condition) after a call.
-func (p *Parser) parseFilterClause() (ast.Expression, error) {
+// parseFilterClause parses FILTER (WHERE condition) into call. DuckDB also
+// takes the condition without WHERE.
+func (p *Parser) parseFilterClause(call *ast.FunctionCall) error {
 	p.advance() // Consume FILTER
 	if !p.isType(models.TokenTypeLParen) {
-		return nil, p.expectedError("( after FILTER")
+		return p.expectedError("( after FILTER")
 	}
 	p.advance() // Consume (
-	if !p.isType(models.TokenTypeWhere) {
-		return nil, p.expectedError("WHERE after FILTER (")
+	if p.isType(models.TokenTypeWhere) {
+		p.advance() // Consume WHERE
+	} else if p.duckDB() {
+		call.EnsureExtras().FilterBare = true
+	} else {
+		return p.expectedError("WHERE after FILTER (")
 	}
-	p.advance() // Consume WHERE
 	filter, err := p.parseExpression()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(") after FILTER condition")
+		return p.expectedError(") after FILTER condition")
 	}
 	p.advance() // Consume )
-	return filter, nil
+	call.Filter = filter
+	return nil
 }

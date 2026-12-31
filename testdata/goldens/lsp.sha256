@@ -14,6 +14,8 @@ generic@generic 1 2149f5236e4717e5 4a00d713d77fc423 e07f9525973d8443
 generic@redshift 1 2149f5236e4717e5 4a00d713d77fc423 e07f9525973d8443
 rw-clickhouse@clickhouse 1 2149f5236e4717e5 b6405117039d22eb 3da7d4f7a9bc8483
 rw-clickhouse@generic 1 9be6c7354f4098eb 6e677175fd312ead 9517e1aa987edd02
+rw-duckdb@duckdb 1 2149f5236e4717e5 f3c2c9b49afb9d0e a607f4d14ee06a41
+rw-duckdb@generic 1 bb28a88bbe5103af 6d60c5eab0a3aec6 9517e1aa987edd02
 rw-mariadb@generic 1 35e5b2332207c326 be970f88de99eddc 9517e1aa987edd02
 rw-mariadb@mariadb 1 2149f5236e4717e5 e8d201c81cbf6f6f 1dd74dc7b19bdb98
 rw-mysql@generic 1 c7ba2eb6569248ff 2847573242da4b8e 9517e1aa987edd02

@@ -135,6 +135,9 @@ func (r *symbolTable) with(i, end int, parent *queryScope, outer *cteScope) (int
 		if r.is(j, "(") {
 			j = r.next(j)
 		}
+		if r.d == "duckdb" && r.is(j, "USING") && r.is(j+1, "KEY") {
+			j = r.next(j + 2)
+		}
 		if !r.is(j, "AS") {
 			break
 		}
@@ -217,12 +220,18 @@ func (r *symbolTable) with(i, end int, parent *queryScope, outer *cteScope) (int
 	return j, scope
 }
 
+// duckDBQuery reports whether token i is a word that starts a query in
+// DuckDB only: FROM without a SELECT in front, and the PIVOT statements.
+func (r *symbolTable) duckDBQuery(i int) bool {
+	return r.d == "duckdb" && r.is(i, "FROM", "PIVOT", "PIVOT_WIDER", "UNPIVOT", "PIVOT_LONGER")
+}
+
 func (r *symbolTable) query(start, end int, parent *queryScope, ctes *cteScope) {
 	if start >= end {
 		return
 	}
 	if r.is(start, "EXPLAIN") {
-		for start < end && !r.is(start, "SELECT", "UPDATE", "DELETE", "INSERT", "WITH") {
+		for start < end && !r.is(start, "SELECT", "UPDATE", "DELETE", "INSERT", "WITH") && !r.duckDBQuery(start) {
 			start = r.next(start)
 		}
 	}
@@ -235,6 +244,9 @@ func (r *symbolTable) query(start, end int, parent *queryScope, ctes *cteScope) 
 			start = i + 1
 			if r.is(start, "ALL", "DISTINCT") {
 				start++
+			}
+			if r.is(start, "BY") && r.is(start+1, "NAME") {
+				start += 2
 			}
 		}
 	}
@@ -328,7 +340,7 @@ func (r *symbolTable) arm(start, end int, parent *queryScope, ctes *cteScope) {
 	var pending []pendingQuery
 	a := armResolver{symbolTable: r, scope: &queryScope{parent: parent, exposed: map[string]*symbol{}}, ctes: ctes, groups: map[int]bool{}, subqueries: &pending}
 	verb := r.word(start)
-	known := r.is(start, "SELECT", "VALUES", "INSERT", "UPDATE", "REPLACE", "DELETE", "MERGE", "TRUNCATE", "GRANT", "COMMENT", "EXPLAIN", "(")
+	known := r.is(start, "SELECT", "VALUES", "INSERT", "UPDATE", "REPLACE", "DELETE", "MERGE", "TRUNCATE", "GRANT", "COMMENT", "EXPLAIN", "(") || r.duckDBQuery(start)
 	if r.is(start, "CREATE", "DROP", "ALTER") {
 		for i := start + 1; i < end; i++ {
 			if r.is(i, "OR", "REPLACE", "ALTER", "TEMP", "TEMPORARY", "GLOBAL", "LOCAL", "MATERIALIZED", "UNIQUE", "UNLOGGED", "EXTERNAL", "CLUSTERED", "NONCLUSTERED", "SECURE", "TRANSIENT", "FORCE", "ONLINE", "FULLTEXT", "SPATIAL", "BITMAP") {

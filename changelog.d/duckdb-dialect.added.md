@@ -1,0 +1,7 @@
+- Add DuckDB as a dialect with its own grammar (`duckdb`, `keywords.DialectDuckDB`). Parsing, validation, formatting, linting, highlighting and the editor support take it through `--dialect duckdb`, `.gosqlx.yml`, the GitHub Action, the MCP server, the Python package and the VS Code extension.
+  - Queries: `FROM t SELECT a`, `SELECT * EXCLUDE / REPLACE / RENAME`, `COLUMNS(...)`, `GROUP BY ALL`, `QUALIFY`, `UNION BY NAME`, `ASOF` and `POSITIONAL` joins, `PIVOT` and `UNPIVOT`, `USING SAMPLE`, files as tables, and `USING KEY` in recursive queries.
+  - Expressions: lists, structs, maps, lambdas in both spellings, list comprehensions, slices with a step, method calls and `name: expr` aliases.
+  - Statements: `MERGE` with `USING (key)` and column-free actions, `INSERT BY NAME`, `EXPLAIN` of any statement, `COPY`, `ATTACH`, `SUMMARIZE` and the other DuckDB commands.
+  - Of the 2,898 statements in DuckDB's documentation that the engine accepts, 2,894 parse and format.
+  - `validate` checks the form of the commands it keeps as written and says when one was not checked, as for the other dialects.
+  - Translation does not support DuckDB yet: `transpile` refuses it as a source or a target.

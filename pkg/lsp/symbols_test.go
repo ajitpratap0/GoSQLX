@@ -91,6 +91,16 @@ func TestSymbolOccurrences(t *testing.T) {
 		{"bigquery", tableKind, "SELECT |t.x FROM `p.d.|t`"},
 		{"bigquery", tableKind, "SELECT * FROM |\"Users\"; SELECT * FROM |users"},
 		{"generic", tableKind, "SELECT * FROM /* FROM t */ |t -- JOIN t"},
+		{"duckdb", tableKind, "FROM |t; FROM |t SELECT a, t WHERE |t.b > 1; EXPLAIN FROM |t; CREATE TABLE u AS FROM |t"},
+		{"duckdb", aliasKind, "SELECT |o.a FROM (FROM t SELECT a, b) |o JOIN u ON |o.a = u.a"},
+		{"duckdb", tableKind, "SELECT a FROM u UNION ALL BY NAME SELECT a FROM |t; FROM u UNION BY NAME FROM |t"},
+		{"duckdb", cteKind, "WITH RECURSIVE |r(a, n) USING KEY (a) AS (SELECT 1, 0 UNION SELECT a, n + 1 FROM |r) FROM |r"},
+		{"duckdb", cteKind, "WITH |c AS (FROM t) PIVOT |c ON x USING sum(y), max(z)"},
+		{"duckdb", tableKind, "PIVOT |t ON x; UNPIVOT |t ON a, b INTO NAME n VALUE v; CREATE TABLE p AS PIVOT |t ON x; SELECT * FROM (PIVOT |t ON x)"},
+		{"duckdb", aliasKind, "SELECT |o.a FROM |o: orders, u: users WHERE |o.id = u.id"},
+		{"duckdb", tableKind, "SELECT * FROM o: |orders, |orders"},
+		{"duckdb", tableKind, "SELECT * FROM a JOIN b ON a.x IN [b.y, t], |t"},
+		{"duckdb", tableKind, "SELECT trim(FROM t) FROM |t"},
 	} {
 		t.Run(string(tc.d)+"/"+tc.sql, func(t *testing.T) {
 			parts := strings.Split(tc.sql, "|")
@@ -107,6 +117,32 @@ func TestSymbolOccurrences(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// DuckDB can name a table where navigation does not follow it. A rename
+// must be refused there, because it would miss that use.
+func TestDuckDBRenameRefused(t *testing.T) {
+	for _, sql := range []string{
+		"SELECT * FROM t; SELECT * FROM (DESCRIBE t)",
+		"SELECT * FROM t; SELECT * FROM (SUMMARIZE t)",
+		"SELECT * FROM t; SUMMARIZE t",
+		"SELECT * FROM t; SELECT * FROM query_table('t')",
+		"SELECT * FROM t; SELECT * FROM query_table(['t', 'u'])",
+		"SELECT * FROM t; COPY t TO 't.csv'",
+		"SELECT * FROM t; CREATE MACRO m() AS TABLE SELECT * FROM t",
+	} {
+		if _, err := parseForDialect(sql, "duckdb"); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+		r := resolveSymbols(sql, "duckdb")
+		s := r.lookup(len("SELECT * FROM "))
+		if s == nil {
+			t.Fatalf("%s: no symbol", sql)
+		}
+		if _, err := r.rename(s, "fresh", true); err == nil {
+			t.Errorf("%s: rename was not refused", sql)
+		}
 	}
 }
 
@@ -141,7 +177,7 @@ func FuzzResolveSymbols(f *testing.F) {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, sql string) {
-		for _, d := range []keywords.SQLDialect{"generic", "sqlserver", "bigquery", "clickhouse", "snowflake"} {
+		for _, d := range []keywords.SQLDialect{"generic", "sqlserver", "bigquery", "clickhouse", "snowflake", "duckdb"} {
 			r := resolveSymbols(sql, d)
 			for _, s := range r.symbols {
 				for _, o := range s.occurrences {

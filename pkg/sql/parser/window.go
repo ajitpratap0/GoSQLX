@@ -90,7 +90,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			if form == argPlain && err == nil {
 				arg, err = p.parseExpression()
 			}
-			if err == nil && (quirky || p.IsSnowflake()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
+			if err == nil && (quirky || p.IsSnowflake() || p.duckDB()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
 				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)
 			}
 			if err != nil {
@@ -107,6 +107,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			// Check for comma or end of arguments
 			if p.isType(models.TokenTypeComma) {
 				p.advance() // Consume comma
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break // f(a, b,)
+				}
 				continue
 			}
 			if p.isType(models.TokenTypeRParen) || p.isType(models.TokenTypeOrder) && form != argWhole {
@@ -146,7 +149,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// BigQuery aggregate clauses before ORDER BY:
 	// ARRAY_AGG(x {IGNORE | RESPECT} NULLS HAVING {MAX | MIN} y ORDER BY ...).
 	var bq *ast.FunctionExtras
-	if p.dialectTyped == dialect.BigQuery && p.isBigQueryAggregateClause() {
+	if (p.dialectTyped == dialect.BigQuery || p.duckDB()) && p.isBigQueryAggregateClause() {
 		var err error
 		if bq, err = p.parseBigQueryAggregateClause(); err != nil {
 			return nil, err
@@ -156,10 +159,15 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Parse ORDER BY clause inside aggregate functions (STRING_AGG, ARRAY_AGG, etc.)
 	// Syntax: STRING_AGG(name, ', ' ORDER BY name ASC)
 	var orderByExprs []ast.OrderByExpression
-	if p.isType(models.TokenTypeOrder) {
+	if p.isType(models.TokenTypeOrder) && (bq == nil || !p.duckDB()) {
 		var err error
 		if orderByExprs, err = p.parseCallOrderBy(funcName, false); err != nil {
 			return nil, err
+		}
+		if p.duckDB() && p.isBigQueryAggregateClause() {
+			bq = &ast.FunctionExtras{NullsInside: strings.ToUpper(p.currentToken.Token.Value) + " NULLS", NullsAfterOrder: true}
+			p.advance() // IGNORE / RESPECT
+			p.advance() // NULLS
 		}
 	}
 
@@ -192,7 +200,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 	if bq != nil {
 		x := funcCall.EnsureExtras()
-		x.NullsInside, x.HavingKind, x.Having = bq.NullsInside, bq.HavingKind, bq.Having
+		x.NullsInside, x.NullsAfterOrder, x.HavingKind, x.Having = bq.NullsInside, bq.NullsAfterOrder, bq.HavingKind, bq.Having
 	}
 
 	// ClickHouse parametric aggregates: funcName(params)(args).
@@ -243,8 +251,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	// Check for FILTER clause (SQL:2003 T612)
 	// Syntax: FILTER (WHERE condition)
 	if p.isType(models.TokenTypeFilter) {
-		var err error
-		if funcCall.Filter, err = p.parseFilterClause(); err != nil {
+		if err := p.parseFilterClause(funcCall); err != nil {
 			return nil, err
 		}
 	}
@@ -370,7 +377,7 @@ func (p *Parser) parseWindowSpec() (*ast.WindowSpec, error) {
 
 			// Check for ASC/DESC after the expression
 			if p.isType(models.TokenTypeAsc) {
-				orderByExpr.Ascending = true
+				orderByExpr.ExplicitAsc = p.duckDB()
 				p.advance() // Consume ASC
 			} else if p.isType(models.TokenTypeDesc) {
 				orderByExpr.Ascending = false
@@ -689,11 +696,11 @@ func (p *Parser) isBigQueryRelationArg() bool {
 // BigQuery aggregate clause that follows the arguments: {IGNORE | RESPECT}
 // NULLS or HAVING {MAX | MIN}.
 func (p *Parser) isBigQueryAggregateClause() bool {
-	if p.dialectTyped != dialect.BigQuery {
+	if p.dialectTyped != dialect.BigQuery && !p.duckDB() {
 		return false
 	}
 	if p.isType(models.TokenTypeHaving) {
-		return true
+		return !p.duckDB()
 	}
 	if p.peekTypeAt(1) != models.TokenTypeNulls {
 		return false

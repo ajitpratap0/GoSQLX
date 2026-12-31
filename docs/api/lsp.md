@@ -293,7 +293,7 @@ They cover tables, views, table aliases and common table expressions in one docu
 
 ## SQL Dialect
 
-One dialect drives diagnostics, formatting, document symbols, completion, hover, semantic tokens, definition, references and rename. The default is `generic`. Accepted values are the 11 names from `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` and `clickhouse`. Values are trimmed and lower-cased; a missing, non-string, empty or unrecognised value selects `generic`.
+One dialect drives diagnostics, formatting, document symbols, completion, hover, semantic tokens, definition, references and rename. The default is `generic`. Accepted values are the 12 names from `keywords.AllDialects()`: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` and `duckdb`. Values are trimmed and lower-cased; a missing, non-string, empty or unrecognised value selects `generic`.
 
 ### At startup: `initializationOptions`
 

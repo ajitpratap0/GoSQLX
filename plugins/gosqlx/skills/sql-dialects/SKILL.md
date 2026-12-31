@@ -11,9 +11,9 @@ Input: `$ARGUMENTS` - usually a dialect name and SQL (string or `.sql` path). If
 
 ## MCP tool
 
-Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Every MCP tool except `security_scan` takes the same optional `dialect` argument. The 11 dialects are:
+Call `validate_sql` (`mcp__plugin_gosqlx_gosqlx__validate_sql`) with `sql` and `dialect`. Every MCP tool except `security_scan` takes the same optional `dialect` argument. The 12 dialects are:
 
-`generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+`generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
 
 Names are case-insensitive, and these aliases are accepted: `postgres`, `pg` -> `postgresql`; `mssql`, `tsql`, `sql-server`, `sql_server` -> `sqlserver`; `plsql`, `pl/sql` -> `oracle`; `sqlite3` -> `sqlite`; `ch` -> `clickhouse`; `bq` -> `bigquery`; `ansi`, `standard` -> `generic`. Azure SQL is `sqlserver`. An unknown dialect comes back as a tool error (`isError`), not as `valid: false`.
 
@@ -33,4 +33,4 @@ gosqlx validate --list-dialects
 3. Suggest an equivalent for the target dialect. Separate GoSQLX's verdict from your own knowledge of the database.
 4. A pass means GoSQLX parses it; it does not prove the target database accepts every function or type. Say so when it matters.
 
-For conversion, the CLI has `gosqlx transpile --from <d> --to <d>`, which accepts all 11 dialects and the aliases above. Constructs it has no rewrite rule for fail closed with an error that names the construct, instead of being copied into SQL the target would reject; report that error rather than hand-translating silently.
+For conversion, the CLI has `gosqlx transpile --from <d> --to <d>`, which accepts all 12 dialects and the aliases above, except that DuckDB is not translated yet. Constructs it has no rewrite rule for fail closed with an error that names the construct, instead of being copied into SQL the target would reject; report that error rather than hand-translating silently.

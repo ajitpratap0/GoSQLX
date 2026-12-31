@@ -505,14 +505,18 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 		n := 0
 		for i := range o.Sub {
 			sub := &o.Sub[i]
-			if !isOptionWords(sub.Name) {
+			if !sub.StringName && !isOptionWords(sub.Name) {
 				continue
 			}
 			if n > 0 {
 				buf.WriteString(", ")
 			}
 			n++
-			buf.WriteString(sub.Name)
+			if sub.StringName {
+				writeStringLiteral(buf, sub.Name)
+			} else {
+				buf.WriteString(sub.Name)
+			}
 			if sub.HasValue {
 				buf.WriteString(" = ")
 				writeOptionValueKind(buf, sub.Value, sub.ValueKind)

@@ -64,6 +64,7 @@ var Accepted = []Name{
 	{"bigquery", "bigquery", everywhere},
 	{"redshift", "redshift", everywhere},
 	{"clickhouse", "clickhouse", everywhere},
+	{"duckdb", "duckdb", everywhere},
 
 	// CLI aliases (also accepted by dialect.Parse).
 	{"postgres", "postgresql", cliAlias},

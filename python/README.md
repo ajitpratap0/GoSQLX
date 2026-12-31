@@ -152,7 +152,7 @@ earlier releases.
 ```python
 print(pygosqlx.dialects())
 # ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle',
-#  'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse']
+#  'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse', 'duckdb']
 
 sql = "SELECT TOP 5 [id] FROM [dbo].[users]"
 pygosqlx.validate(sql)                       # False - not generic SQL

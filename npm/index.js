@@ -4,7 +4,7 @@
 // Canonical names and aliases from keywords.ResolveDialect.
 const dialects = new Set([
   "generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle",
-  "sqlite", "snowflake", "bigquery", "redshift", "clickhouse",
+  "sqlite", "snowflake", "bigquery", "redshift", "clickhouse", "duckdb",
   "postgres", "pg", "mssql", "tsql", "sql-server", "sql_server",
   "sqlite3", "plsql", "pl/sql", "ch", "bq", "ansi", "standard",
 ]);

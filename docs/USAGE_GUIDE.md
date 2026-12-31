@@ -1400,6 +1400,7 @@ The LSP server provides:
 5. **Signature Help** - Function parameter information
 6. **Document Symbols** - Outline of the statements in a file
 7. **Code Actions** - Quick fixes
+8. **Definition, References and Rename** - Tables, views, aliases and common table expressions in the open file
 
 ### IDE Configuration
 

@@ -60,6 +60,8 @@ import (
 //   - textDocument/didSave: Document saved to disk
 //
 // Code Intelligence:
+//   - textDocument/definition and textDocument/references: Local SQL symbols
+//   - textDocument/prepareRename and textDocument/rename: Single-file rename
 //   - textDocument/hover: Show keyword documentation (60+ SQL keywords)
 //   - textDocument/completion: Auto-complete keywords and snippets (100+ items)
 //   - textDocument/formatting: Format SQL with intelligent indentation
@@ -182,6 +184,8 @@ func (h *Handler) HandleRequest(method string, params json.RawMessage) (any, err
 		return h.handleInitialize(params)
 	case "shutdown":
 		return h.handleShutdown()
+	case "textDocument/definition", "textDocument/references", "textDocument/prepareRename", "textDocument/rename":
+		return h.navigation(method, params)
 	case "textDocument/hover":
 		return h.handleHover(params)
 	case "textDocument/completion":
@@ -246,6 +250,10 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 	}
 
 	posEnc := h.negotiatePositionEncoding(initParams.Capabilities.General.PositionEncodings)
+	var renameProvider any = true
+	if initParams.Capabilities.TextDocument.Rename.PrepareSupport {
+		renameProvider = RenameOptions{PrepareProvider: true}
+	}
 
 	return &InitializeResult{
 		Capabilities: ServerCapabilities{
@@ -261,7 +269,8 @@ func (h *Handler) handleInitialize(params json.RawMessage) (*InitializeResult, e
 				TriggerCharacters: []string{" ", ".", "("},
 				ResolveProvider:   false,
 			},
-			HoverProvider:              true,
+			HoverProvider:      true,
+			DefinitionProvider: true, ReferencesProvider: true, RenameProvider: renameProvider,
 			DocumentFormattingProvider: true,
 			DocumentSymbolProvider:     true,
 			SignatureHelpProvider: &SignatureHelpOptions{

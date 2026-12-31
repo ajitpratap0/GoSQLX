@@ -36,6 +36,14 @@ analyze:
   security: true
   performance: true
   complexity: true
+
+rules:
+  L005:
+    params:
+      max_length: 120
+
+ignore:
+  - "migrations/*.sql"
 ```
 
 ---
@@ -68,6 +76,15 @@ analyze:
   performance: <bool>           # Enable performance analysis
   complexity: <bool>            # Enable complexity analysis
   all: <bool>                   # Enable all analysis features
+
+rules:                          # Lint settings per rule, L001 to L030
+  <rule ID>:
+    enabled: <bool>             # Add the rule to the profile, or remove it
+    severity: <string>          # error, warning or info
+    params: <map>               # Settings of the rule, such as max_length for L005
+
+ignore: <list of globs>         # Files that are not linted
+default_severity: <string>      # Severity of the rules that do not set one
 ```
 
 ---
@@ -240,6 +257,21 @@ output:
   verbose: true
 ```
 
+### Lint Options
+
+`rules`, `ignore` and `default_severity` apply to `gosqlx lint`, `gosqlx action` and the editors. [Linting Rules](LINTING_RULES.md#configuration) describes them and lists the parameters of each rule.
+
+```yaml
+rules:
+  L007:
+    params:
+      case: lower
+  L011:
+    enabled: true     # check DELETE without WHERE in the core profile too
+ignore:
+  - "vendor/**"
+```
+
 ### Analyze Options
 
 ```yaml
@@ -382,6 +414,10 @@ analyze:
 ### Dialect Validation
 
 Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+
+### Lint Validation
+
+A severity must be `error`, `warning` or `info`, and a rule ID one of `L001` to `L030`. Other values have no effect and are warnings, as is an unknown parameter. A parameter value the rule cannot use is an error, for example "rules.L005.params: max_length must be a whole number of at least 1, got wide".
 
 ### Output Format Validation
 

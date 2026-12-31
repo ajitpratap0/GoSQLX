@@ -32,6 +32,11 @@ type Config struct {
     Validation ValidationConfig // SQL validation options
     Output     OutputConfig     // Output formatting options
     Analyze    AnalyzeConfig    // Analysis feature options
+
+    // Lint settings, see pkg/linter/config
+    Rules           map[string]lintconfig.RuleConfig
+    Ignore          []string
+    DefaultSeverity string
 }
 ```
 

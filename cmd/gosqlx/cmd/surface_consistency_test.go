@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"encoding/json"
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"strings"
 	"testing"
 )
@@ -212,7 +213,7 @@ func TestCLI_LintRunsTheDocumentedCoreRules(t *testing.T) {
 	if strings.Contains(res.stdout, "L011") {
 		t.Errorf("default profile reported a full-only rule: %q", res.stdout)
 	}
-	for _, rule := range createLinter().Rules() {
+	for _, rule := range createLinter(lintCmd, &lintconfig.Config{}).Rules() {
 		if id := rule.ID(); id < "L001" || id > "L010" {
 			t.Errorf("CLI linter runs %s, outside the documented L001-L010", id)
 		}

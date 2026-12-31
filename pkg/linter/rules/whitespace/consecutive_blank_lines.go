@@ -15,6 +15,7 @@
 package whitespace
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
@@ -153,6 +154,9 @@ func (r *ConsecutiveBlankLinesRule) Check(ctx *linter.Context) ([]linter.Violati
 // any sequence. Additional blank lines beyond the limit are removed. Also trims
 // excess trailing blank lines at file end.
 //
+// Violations limit the fix to the runs that start on their lines. Without any,
+// every run is shortened.
+//
 // Returns the fixed content with consecutive blank lines reduced to maximum, and nil error.
 func (r *ConsecutiveBlankLinesRule) Fix(content string, violations []linter.Violation) (string, error) {
 	kept, ok := findLiterals(content, nil, r.dialect)
@@ -166,12 +170,18 @@ func (r *ConsecutiveBlankLinesRule) Fix(content string, violations []linter.Viol
 	// A blank line inside a string is part of its value and stays.
 	consecutiveCount := 0
 	next := 0
-	for _, line := range lines {
+	shorten := false
+	for i, line := range lines {
 		lineStart := next
 		next += len(line) + 1
 		if strings.TrimSpace(line) == "" && !kept.inside(lineStart) {
+			if consecutiveCount == 0 {
+				shorten = len(violations) == 0 || slices.ContainsFunc(violations, func(v linter.Violation) bool {
+					return v.Location.Line == i+1
+				})
+			}
 			consecutiveCount++
-			if consecutiveCount > r.maxConsecutive {
+			if shorten && consecutiveCount > r.maxConsecutive {
 				continue
 			}
 		} else {
@@ -206,4 +216,16 @@ func (r *ConsecutiveBlankLinesRule) WithDialect(dialect sqlkeywords.SQLDialect) 
 	c := *r
 	c.dialect = dialect
 	return &c
+}
+
+// ParamNames implements linter.Configurable.
+func (r *ConsecutiveBlankLinesRule) ParamNames() []string { return []string{"max_consecutive"} }
+
+// WithParams implements linter.Configurable.
+func (r *ConsecutiveBlankLinesRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.IntParam(params, "max_consecutive", &c.maxConsecutive); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }

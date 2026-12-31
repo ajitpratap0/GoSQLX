@@ -75,6 +75,26 @@ analyze:
   # Default: false
   all: false
 
+# Lint settings - used by lint, action and the editors
+# (docs/LINTING_RULES.md lists the rules and their parameters)
+#
+# rules:
+#   L005:
+#     params:
+#       max_length: 120
+#   L007:
+#     enabled: false
+#   L016:
+#     enabled: true      # adds a rule to the core profile (L001-L010)
+#     severity: error    # error, warning, info
+#
+# Files that are not linted:
+# ignore:
+#   - "migrations/*.sql"
+#
+# Severity of the rules that do not set one:
+# default_severity: warning
+
 # Configuration Precedence:
 # 1. CLI flags (highest priority)
 # 2. .gosqlx.yml in current directory

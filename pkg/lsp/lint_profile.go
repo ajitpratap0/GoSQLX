@@ -55,6 +55,12 @@ type diagnosticSettings struct {
 	profile string
 	// disabled is set by validation.enable=false: no syntax or lint diagnostics.
 	disabled bool
+	// files finds the .gosqlx.yml of a document. A nil files uses none.
+	files *lintConfigFiles
+	// revision changes with every report that a configuration file changed, so
+	// that diagnostics computed before it are dropped like those of older
+	// settings.
+	revision int
 }
 
 func (h *Handler) diagnosticSettings() diagnosticSettings {
@@ -90,11 +96,12 @@ func (h *Handler) configure(d keywords.SQLDialect, options any) (dialectChanged,
 }
 
 func (cfg diagnosticSettings) lint(uri, content string, utf8Pos bool) []Diagnostic {
-	build := rules.CoreRules
-	if cfg.profile == "full" {
-		build = rules.FullRules
+	path := uriPath(uri)
+	settings := cfg.files.forFile(path)
+	if path != "" && settings.ShouldIgnore(path) {
+		return nil
 	}
-	l := linter.New(build(rules.DefaultCoreConfig())...)
+	l := linter.New(settings.BuiltinRules(cfg.profile == "full", rules.DefaultCoreConfig())...)
 	if !usesDefaultPipeline(cfg.dialect) {
 		l.SetDialect(cfg.dialect)
 	}

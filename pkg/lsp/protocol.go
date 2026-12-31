@@ -166,8 +166,26 @@ type InitializeParams struct {
 	ProcessID             int                `json:"processId"`
 	RootURI               string             `json:"rootUri"`
 	RootPath              string             `json:"rootPath,omitempty"`
+	WorkspaceFolders      []WorkspaceFolder  `json:"workspaceFolders,omitempty"`
 	Capabilities          ClientCapabilities `json:"capabilities"`
 	InitializationOptions any                `json:"initializationOptions,omitempty"`
+}
+
+// WorkspaceFolder is a folder the client has open.
+type WorkspaceFolder struct {
+	URI  string `json:"uri"`
+	Name string `json:"name"`
+}
+
+// DidChangeWatchedFilesParams reports changes to files the client watches.
+type DidChangeWatchedFilesParams struct {
+	Changes []FileEvent `json:"changes"`
+}
+
+// FileEvent is one change to a watched file.
+type FileEvent struct {
+	URI  string `json:"uri"`
+	Type int    `json:"type"` // 1 created, 2 changed, 3 deleted
 }
 
 // ClientCapabilities describes the client's capabilities

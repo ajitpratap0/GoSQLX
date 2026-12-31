@@ -337,7 +337,7 @@ async function startLanguageServer(context: vscode.ExtensionContext, retryCount:
             { scheme: 'untitled', language: 'sql' }
         ],
         synchronize: {
-            fileEvents: vscode.workspace.createFileSystemWatcher('**/*.sql')
+            fileEvents: vscode.workspace.createFileSystemWatcher('**/{*.sql,.gosqlx.yml}')
         },
         outputChannel: outputChannel,
         traceOutputChannel: outputChannel,

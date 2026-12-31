@@ -71,7 +71,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L029](#l029-subquery-can-be-join) | Subquery Can Be JOIN | Warning | No | Enabled |
 | [L030](#l030-distinct-on-many-columns) | Distinct on Many Columns | Warning | No | Enabled |
 
-Severity and auto-fix values are the defaults declared by each rule. In the Go library only, a [`.gosqlx.yml` configuration](#configuration) read by `pkg/linter/config` can override the severity or disable individual rules. The `gosqlx lint` CLI ignores these settings.
+Severity and auto-fix values are the defaults declared by each rule. The [`rules` settings](#configuration) of `.gosqlx.yml` change the severity, enable or disable a rule, and set its parameters. A [comment](#ignore-comments) silences single findings.
 
 ---
 
@@ -750,22 +750,69 @@ Python bindings report it for L001-L010 and the WASM playground for L001-L030.
 
 ## Configuration
 
-**Go library only.** The `pkg/linter/config` package loads a `.gosqlx.yml` file that controls which rules run, per-rule severity overrides, and ignore patterns. The `gosqlx lint` CLI, the GitHub Action and the editors do not read `rules:`. Rules that do not appear in the file keep their defaults.
+Put lint settings in the project's `.gosqlx.yml`, next to the [other settings](CONFIGURATION.md). `gosqlx lint`, `gosqlx action`, the language server (VS Code and other editors) and the Go package `pkg/linter/config` obey them.
 
 ```yaml
 rules:
   L001:
-    enabled: true
-    severity: error
-  L016:
-    enabled: false    # allow SELECT *
-ignore:
+    severity: error       # error, warning or info
+  L005:
+    params:
+      max_length: 120
+  L007:
+    enabled: false        # do not run this rule
+  L011:
+    enabled: true         # run it with the core profile too
+ignore:                   # files that are not linted
   - "migrations/*.sql"
   - "vendor/**"
-default_severity: warning
+default_severity: warning # for every rule without its own severity
 ```
 
-Unknown rule IDs are reported as warnings and do not fail loading, so a config can reference rules from newer releases. See the [Configuration reference](CONFIGURATION.md) for the full file format.
+- The profile (`core` or `full`) chooses the rules, then `enabled: true` adds a rule to it and `enabled: false` removes one. Rules that do not appear in the file keep their defaults.
+- `ignore` patterns match the path as given, or relative to the directory of the settings file. `*` stays within one directory and `**` crosses directories. An ignored file is not linted, not fixed by `--auto-fix` and not scanned by `--security`.
+- Command-line flags win: `--max-length` replaces the `max_length` of L005.
+
+These rules take parameters:
+
+| Rule | Parameter | Value | Default |
+|------|-----------|-------|---------|
+| L003 | `max_consecutive` | Blank lines allowed in a row, 1 or more | `1` |
+| L004 | `max_depth` | Indentation levels allowed, 1 or more | `4` |
+| L004 | `indent_size` | Spaces per level, 1 or more | `4` |
+| L005 | `max_length` | Bytes per line, 1 or more | `100` |
+| L007 | `case` | `upper` or `lower` | `upper` |
+| L008 | `style` | `trailing` or `leading` | `trailing` |
+
+An unknown rule ID, parameter, severity or key is a warning and has no effect, so a file can name rules of newer releases. A parameter value the rule cannot use, such as `max_length: wide`, is an error.
+
+The file is the first one found of `$GOSQLX_CONFIG`, `.gosqlx.yml` in the current directory, `~/.gosqlx.yml` and `/etc/gosqlx.yml`. Editors use the workspace folder as the current directory. The MCP server, the playground, the Python and C bindings and `gosqlx.Lint` do not read a settings file.
+
+## Ignore Comments
+
+A `gosqlx:ignore` comment silences findings in the SQL itself. Every GoSQLX linter obeys it: the CLI, the editors, the MCP server, the playground, the bindings and the Go API.
+
+```sql
+SELECT * FROM events; -- gosqlx:ignore L016
+
+-- gosqlx:ignore L016, L024 -- the export needs every column
+SELECT * FROM users u JOIN events e ON e.user_id = u.id;
+
+-- gosqlx:ignore-file L005
+```
+
+| Comment | Silences |
+|---------|----------|
+| `-- gosqlx:ignore L016` at the end of a line | L016 on that line |
+| `-- gosqlx:ignore L016` on its own line | L016 on the next line of SQL. Several such comments can be stacked |
+| `-- gosqlx:ignore-file L016`, anywhere | L016 in the whole file |
+| The same without rule IDs | Every rule |
+
+Separate rule IDs with commas or spaces, and put a reason after ` -- `. The directive must come first in the comment. `/* gosqlx:ignore L016 */` works too, and so does `#` in MySQL.
+
+A finding belongs to one line, the one the report names. For a statement of several lines, put the comment on or above that line.
+
+`--auto-fix` leaves silenced findings as they are. `gosqlx lint` reports how many findings comments silenced. Comments do not affect syntax errors or the `--security` scanner.
 
 ---
 

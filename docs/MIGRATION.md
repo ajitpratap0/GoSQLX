@@ -38,11 +38,16 @@
   - `highlight`, `transpile`, `optimize`, `watch` and `action` now load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.
   - `lint -r` and `action` reject files over the limit before reading them.
   - `lint --security` fails when it cannot read a file again for the scan.
+- [ ] **Lint settings**: `gosqlx lint`, `gosqlx action` and the editors now apply `rules`, `ignore` and `default_severity` from `.gosqlx.yml`, which v1.20.0 ignored with a warning. Check that these settings say what you want.
+  - A parameter value the rule cannot use, such as `max_length: wide`, is an error.
+  - In `pkg/linter/config`, `params` take effect, and an unknown key is in `Config.Warnings` instead of an error from `Load`.
+  - The `RULES` setting of `gosqlx action` accepts L011-L030.
 - [ ] **Translated output**: several constructs are now written in the target's spelling instead of copied (intervals, `CURRENT_DATE()`, `LOCALTIME`, JSON aggregates, Oracle `MERGE`, quoted names for BigQuery). Update snapshots.
 
 ### Optional new features
 
 - All 30 lint rules: `gosqlx lint --profile full`, `lint-profile: full` in the Action, `profile` in MCP `lint_sql`. Editors need `gosqlx.lintProfile` (`core` or `full`); the default `off` checks syntax only.
+- Ignore comments: `-- gosqlx:ignore L016` silences one finding. See [Linting Rules](LINTING_RULES.md#ignore-comments).
 - `schema.ValidateQueryScoped`, `schema.TraceSelectLineage`, `schema.TraceSelectDependencies` and `schema.TraceNestedSelectDependencies`.
 
 ## v1.19.0 → v1.20.0 (2026-12-25)

@@ -209,3 +209,15 @@ func (r *CommaPlacementRule) Fix(content string, violations []linter.Violation) 
 	// No auto-fix available
 	return content, nil
 }
+
+// ParamNames implements linter.Configurable.
+func (r *CommaPlacementRule) ParamNames() []string { return []string{"style"} }
+
+// WithParams implements linter.Configurable.
+func (r *CommaPlacementRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.EnumParam(params, "style", &c.preferredStyle, CommaTrailing, CommaLeading); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}

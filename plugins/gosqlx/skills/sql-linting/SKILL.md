@@ -65,7 +65,7 @@ Full reference with examples: https://github.com/ajitpratap0/GoSQLX/blob/main/do
 
 ## Exit codes and CI
 
-`gosqlx lint` exits 1 on an error-severity violation (such as L002) or a syntax error. Warnings fail the run only with `--fail-on-warn`. Info rules (L005, L006, L008, L010) never fail it. The codes are the same for files, inline SQL and stdin, and `passed` in `lint_sql` mirrors them. Before v1.19.0 a file exited 1 on any violation, so CI jobs that should fail on warnings need `--fail-on-warn`. `gosqlx lint` also reads `validate.dialect` from `.gosqlx.yml`.
+`gosqlx lint` exits 1 on an error-severity violation (such as L002) or a syntax error. Warnings fail the run only with `--fail-on-warn`. Info rules (L005, L006, L008, L010) never fail it. The codes are the same for files, inline SQL and stdin, and `passed` in `lint_sql` mirrors them. Before v1.19.0 a file exited 1 on any violation, so CI jobs that should fail on warnings need `--fail-on-warn`. `gosqlx lint` also reads `validate.dialect` and, after v1.20.0, the lint settings `rules`, `ignore` and `default_severity` from `.gosqlx.yml`. After v1.20.0, `-- gosqlx:ignore L016` at the end of a line or on the line above silences that rule there; add one only when the user agrees the finding is intended.
 
 ## Fallback when the MCP tools are unavailable
 

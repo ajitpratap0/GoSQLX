@@ -378,7 +378,20 @@ Missing or invalid profile values keep the current profile. A single notificatio
 can change both settings. The server republishes diagnostics once per open
 document within the size limit and clears previous lint findings on `off`.
 Syntax errors always take priority. Lint runs only after a successful parse
-and uses the active dialect and the CLI's default rule settings.
+and uses the active dialect.
+
+The `rules`, `ignore` and `default_severity` settings of the project's
+[`.gosqlx.yml`](LINTING_RULES.md#configuration) apply to lint diagnostics as they do
+to `gosqlx lint`. The server looks for the file in the workspace folder that
+contains the document, then for `~/.gosqlx.yml` and `/etc/gosqlx.yml`; a document
+outside every folder uses its own directory. A client that reports file changes
+(`workspace/didChangeWatchedFiles`), as VS Code does, gets new diagnostics when
+the file changes. If the file cannot be used, the server shows a warning and lints
+without settings. The server takes the dialect and format settings from the
+editor only.
+
+A `-- gosqlx:ignore L016` comment silences a finding in the editor too. See
+[Ignore Comments](LINTING_RULES.md#ignore-comments).
 
 For example, `DELETE FROM users` reports error `L011` only with `full`.
 Each finding has source `gosqlx`, the rule ID as its code and the rule's

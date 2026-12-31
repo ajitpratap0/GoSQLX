@@ -203,7 +203,7 @@ gosqlx lsp --log /tmp/lsp-debug.log
 
 **Solutions:**
 
-Check the language mode of the file in the editor, and set the dialect in the [editor settings](LSP_GUIDE.md#sql-dialect). The server does not read `.gosqlx.yml`. It reports parse errors by default. Set `gosqlx.lintProfile` to `core` or `full` to add lint diagnostics for valid SQL.
+Check the language mode of the file in the editor, and set the dialect in the [editor settings](LSP_GUIDE.md#sql-dialect). The server reports parse errors by default. Set `gosqlx.lintProfile` to `core` or `full` to add lint diagnostics for valid SQL. It takes the lint settings, but not the dialect, from the [`.gosqlx.yml`](LINTING_RULES.md#configuration) of the workspace folder. A disabled rule or an ignored file shows no lint diagnostics.
 
 **Verify Diagnostics Programmatically:**
 
@@ -362,7 +362,7 @@ The default `core` profile runs L001-L010. Choose `--profile full` to include sa
 
 **Solutions:**
 ```yaml
-# .gosqlx.yml - read by pkg/linter/config (Go library), not by the gosqlx lint CLI
+# .gosqlx.yml
 rules:
   L001:
     enabled: true
@@ -379,7 +379,7 @@ ignore:
 default_severity: warning
 ```
 
-Rule IDs are `L001` to `L030`; severities are `error`, `warning` and `info`. Unknown rule IDs become `Config.Warnings` rather than errors, but an unknown top-level key (for example a `linter:` wrapper) is a load error.
+Rule IDs are `L001` to `L030`; severities are `error`, `warning` and `info`. An unknown rule ID, parameter or key (for example a `linter:` wrapper) has no effect and is a warning, which `gosqlx lint` prints on stderr. A comment such as `-- gosqlx:ignore L011` silences a finding too: look for "Silenced by comments" in the output.
 
 **Test Rule Detection:**
 ```go
@@ -411,7 +411,7 @@ func TestRuleDetection(sql string, rule linter.Rule) {
 
 **Diagnosis:**
 
-`gosqlx lint` loads `.gosqlx.yml` like the other commands (a broken file is an error, and `validate.dialect` is the default dialect), then runs the selected rules (L001-L010 by default or L001-L030 with `--profile full`) with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). Rule-level settings under `linter:` are read by the Go package `pkg/linter/config`, not by the CLI.
+`gosqlx lint` loads `.gosqlx.yml` like the other commands (a broken file is an error, and `validate.dialect` is the default dialect), then runs the selected rules (L001-L010 by default or L001-L030 with `--profile full`) with its own flags (`--max-length`, `--auto-fix`, `--fail-on-warn`, `--dialect`, `--security`). It applies the `rules`, `ignore` and `default_severity` settings to them. Check the file and read its warnings with `gosqlx config validate`.
 
 ```bash
 # Validate YAML syntax
@@ -1356,7 +1356,7 @@ require('lspconfig').gosqlx.setup{
 
 #### Q: Can I disable specific linter rules in the LSP?
 
-**A:** Set `gosqlx.lintProfile` to `off` for syntax diagnostics only, `core` for ten rules or `full` for all 30. This setting selects a profile for the entire document. In Go, `pkg/linter/config` reads a `rules` map that can disable individual rules.
+**A:** Set `gosqlx.lintProfile` to `off` for syntax diagnostics only, `core` for ten rules or `full` for all 30. The `rules` map in the `.gosqlx.yml` of the workspace folder then enables or disables single rules. Changes to the file apply to open documents at once in VS Code.
 ```yaml
 rules:
   L001:
@@ -1384,7 +1384,7 @@ Not auto-fixable: L004 (Indentation Depth), L005 (Long Lines), L006 (Column Alig
 
 #### Q: How do I run only specific linter rules?
 
-**A:** The CLI offers two profiles, `core` and `full`. For a custom subset in Go, use `.gosqlx.yml` with `pkg/linter/config` or pass the rules to `linter.New(rules...)`.
+**A:** Choose the `core` or `full` profile, then add or remove rules in `.gosqlx.yml`. In Go, you can also pass the rules to `linter.New(rules...)`.
 ```go
 l := linter.New(
     whitespace.NewTrailingWhitespaceRule(),
@@ -1392,7 +1392,7 @@ l := linter.New(
 )
 ```
 
-Or disable rules in `.gosqlx.yml`:
+In `.gosqlx.yml`:
 ```yaml
 rules:
   L004:
@@ -1403,7 +1403,7 @@ rules:
 
 #### Q: Can I customize linter rule severity?
 
-**A:** Yes, in `.gosqlx.yml` (read by `pkg/linter/config`):
+**A:** Yes, in `.gosqlx.yml`:
 ```yaml
 rules:
   L001:
@@ -1414,7 +1414,12 @@ rules:
 
 #### Q: How do I ignore linter warnings for specific queries?
 
-**A:** Comments that switch rules off inside a file are not supported. In Go code, use the `ignore` list of `pkg/linter/config` to skip files, or turn a rule off with `enabled: false`.
+**A:** Add a comment to the line, or on its own line above it:
+```sql
+SELECT * FROM events; -- gosqlx:ignore L016
+```
+
+`-- gosqlx:ignore-file L016` covers the whole file. See [Ignore Comments](LINTING_RULES.md#ignore-comments). To skip files, use the `ignore` list in `.gosqlx.yml`.
 
 ### Parser Questions
 
@@ -1518,11 +1523,9 @@ gosqlx config init
 # Creates .gosqlx.yml with default settings
 ```
 
-> **Note:** The CLI config written by `gosqlx config init` (top-level `format`, `validate`, `output`, `analyze` keys) and the `pkg/linter/config` schema (`rules`, `ignore`) cannot share one `.gosqlx.yml`, because the linter config rejects unknown keys. Keep the linter config in a separate file and pass its path explicitly to `config.Load`.
-
 #### Q: Can I use different configs for different environments?
 
-**A:** Yes. `gosqlx lint` reads CLI settings such as `validate.security.max_file_size` from `.gosqlx.yml`. To select a separate file for lint rules in Go, use `config.Load` from `pkg/linter/config`.
+**A:** Yes. Set `GOSQLX_CONFIG` to the path of the file to use. In Go, pass the path to `config.Load` from `pkg/linter/config`.
 
 ```go
 cfg, err := config.Load("ci/.gosqlx.yml") // pick the file per environment

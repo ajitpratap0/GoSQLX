@@ -1,7 +1,7 @@
 # GoSQLX Configuration Example
-# Place this file in your project root as .gosqlx.yml. Every key must be one
-# the CLI knows (see `gosqlx config init` for the full template): an unknown
-# key is an error. CLI flags override these settings.
+# Place this file in your project root as .gosqlx.yml. See
+# `gosqlx config init` for the full template. An unknown key is ignored with a
+# warning. CLI flags override these settings.
 
 # Validation settings (validate, and the default dialect of lint)
 validate:

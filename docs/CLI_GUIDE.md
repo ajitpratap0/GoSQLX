@@ -621,7 +621,7 @@ gosqlx analyze < query.sql
 
 ### `gosqlx lint` - Style and Quality Checking
 
-By default, `gosqlx lint` runs ten style rules (L001-L010). Choose `--profile full` to include safety, performance and naming checks (L011-L030). Both profiles use the same exit policy and line length limit. See [Linting Rules](LINTING_RULES.md).
+By default, `gosqlx lint` runs ten style rules (L001-L010). Choose `--profile full` to include safety, performance and naming checks (L011-L030). Both profiles use the same exit policy and line length limit. The `rules`, `ignore` and `default_severity` settings of `.gosqlx.yml` change the rules that run, their severity and parameters, and the files to skip. A `-- gosqlx:ignore L016` comment silences one finding. See [Linting Rules](LINTING_RULES.md#configuration).
 
 #### Syntax
 
@@ -638,7 +638,7 @@ gosqlx lint [file...] [flags]
 | `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
-| `--max-length` | int | 100 | Maximum line length for L005 rule |
+| `--max-length` | int | 100 | Maximum line length for L005 rule; wins over `rules.L005.params.max_length` |
 | `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 

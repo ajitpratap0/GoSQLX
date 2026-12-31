@@ -243,25 +243,18 @@ Add to LSP.sublime-settings:
 
 # Configuration
 
-The LSP server can be configured via .gosqlx.yml in your project root:
+The client sends the dialect, the lint profile and the format settings in
+initializationOptions or workspace/didChangeConfiguration. Lint diagnostics also
+obey the lint settings of the .gosqlx.yml in the workspace folder:
 
-	# SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
-	dialect: postgresql
-
-	# Linting rules (see docs/LINTING_RULES.md)
-	linter:
-	  enabled: true
-	  rules:
-	    L001: error  # Keyword capitalization
-	    L002: warn   # Indentation style
-	    L003: error  # Trailing whitespace
-
-	# Formatting options
-	formatter:
-	  indent_size: 2
-	  indent_style: space
-	  keyword_case: upper
-	  max_line_length: 100
+	rules:
+	  L007:
+	    enabled: false
+	  L005:
+	    params:
+	      max_length: 120
+	ignore:
+	  - "migrations/*.sql"
 
 See docs/CONFIGURATION.md for complete configuration reference.
 

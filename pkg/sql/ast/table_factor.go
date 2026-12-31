@@ -330,10 +330,13 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 //
 //	name type ['$.path'] [AS JSON]
 type OpenJSONColumn struct {
-	Name   string
-	Type   string
-	Path   string // the JSON path without quotes; "" when omitted
-	AsJSON bool
+	NameQuote      NameQuote
+	Collation      string
+	CollationQuote NameQuote
+	Name           string
+	Type           string
+	Path           string // the JSON path without quotes; "" when omitted
+	AsJSON         bool
 }
 
 // tableSample returns the sampling clause of t, or nil.
@@ -1091,9 +1094,13 @@ func writeOpenJSONSchema(w textWriter, cols []OpenJSONColumn, kw func(string) st
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString(QuoteColumnName(c.Name))
+		w.WriteString(QuoteColumnNameWith(c.Name, c.NameQuote))
 		w.WriteByte(' ')
 		w.WriteString(QuoteDataType(c.Type))
+		if c.Collation != "" {
+			w.WriteString(kw(" COLLATE "))
+			w.WriteString(QuoteNameWith(c.Collation, c.CollationQuote))
+		}
 		if c.Path != "" {
 			buf := getBuf()
 			writeStringLiteral(buf, c.Path)

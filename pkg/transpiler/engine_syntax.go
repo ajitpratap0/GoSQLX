@@ -1076,6 +1076,13 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 // jsonXMLSyntax runs on the source tree, including arguments which may
 // otherwise turn into plain calls or disappear during a rewrite.
 func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
+	if r, ok := n.(*ast.TableReference); ok && from == dSQLServer && r.Modifiers != nil {
+		for _, col := range r.Modifiers.WithSchema {
+			if col.Collation != "" {
+				return "OPENJSON WITH ... COLLATE"
+			}
+		}
+	}
 	f, ok := n.(*ast.FunctionCall)
 	if !ok || f.NameQuote != 0 || len(f.Name) < 4 {
 		return ""

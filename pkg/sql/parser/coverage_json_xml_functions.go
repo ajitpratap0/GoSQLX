@@ -578,3 +578,15 @@ func (p *Parser) oracleJSONColumnType() bool {
 	}
 	return true
 }
+
+// In OPENJSON the collation qualifies the column type, before its path.
+func (p *Parser) openJSONCollation(col *ast.OpenJSONColumn) error {
+	p.advance()
+	if !p.isIdentifier() && !p.isNonReservedKeyword() {
+		return p.expectedError("collation name in OPENJSON WITH")
+	}
+	col.Collation = p.currentToken.Token.Value
+	col.CollationQuote = p.currentNameQuote()
+	p.advance()
+	return nil
+}

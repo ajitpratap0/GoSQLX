@@ -34,6 +34,7 @@ func TestJSONXMLRefusals(t *testing.T) {
 		{dPostgres, `SELECT json_scalar(1)`, "JSON_SCALAR"},
 		{dPostgres, `SELECT json_object('k': a FORMAT JSON)`, "FORMAT JSON"},
 		{dOracle, `SELECT JSON_ARRAY(a FORMAT JSON,b)`, "JSON_ARRAY"},
+		{dSQLServer, `SELECT * FROM OPENJSON(@j) WITH (a nvarchar(50) COLLATE Latin1_General_BIN2 '$.a')`, "OPENJSON"},
 		{dSQLServer, `SELECT JSON_ARRAYAGG(a NULL ON NULL)`, "JSON_ARRAYAGG"},
 		{dSQLServer, `SELECT JSON_VALUE(c,'$' RETURNING int)`, "JSON_VALUE"},
 		{dMySQL, `SELECT JSON_VALUE(c,'$' RETURNING SIGNED ERROR ON ERROR)`, "JSON_VALUE"},

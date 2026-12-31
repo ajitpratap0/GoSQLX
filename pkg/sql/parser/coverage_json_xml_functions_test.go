@@ -105,3 +105,18 @@ func TestJSONXMLTableTree(t *testing.T) {
 		t.Fatal(arg.SQL())
 	}
 }
+
+func TestJSONXMLOpenJSON(t *testing.T) {
+	const sql = `SELECT * FROM OPENJSON(@j) WITH (a nvarchar(50) COLLATE Latin1_General_BIN2 '$.a')`
+	q := openSourceNode[*ast.SelectStatement](t, keywords.DialectSQLServer, sql)
+	col := q.From[0].Modifiers.WithSchema[0]
+	if col.Collation != "Latin1_General_BIN2" || col.Path != "$.a" {
+		t.Error(q.SQL())
+	}
+	for _, d := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectOracle, keywords.DialectMySQL} {
+		if tree, err := ParseWithDialect(sql, d); err == nil {
+			ast.ReleaseAST(tree)
+			t.Errorf("%s accepted %s", d, sql)
+		}
+	}
+}

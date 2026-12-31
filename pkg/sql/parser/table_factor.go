@@ -1135,13 +1135,18 @@ func (p *Parser) parseOpenJSONSchema() ([]ast.OpenJSONColumn, error) {
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
 			return nil, p.expectedError("column name in OPENJSON WITH")
 		}
-		col := ast.OpenJSONColumn{Name: p.currentToken.Token.Value}
+		col := ast.OpenJSONColumn{Name: p.currentToken.Token.Value, NameQuote: p.currentNameQuote()}
 		p.advance()
 		typ, err := p.parseDataType()
 		if err != nil {
 			return nil, err
 		}
 		col.Type = typ
+		if p.isType(models.TokenTypeCollate) {
+			if err := p.openJSONCollation(&col); err != nil {
+				return nil, err
+			}
+		}
 		if p.isStringLiteral() {
 			col.Path = p.currentToken.Token.Value
 			p.advance()

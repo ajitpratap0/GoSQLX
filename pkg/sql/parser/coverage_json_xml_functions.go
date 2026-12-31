@@ -421,7 +421,7 @@ func (p *Parser) isJSONArrayFormat() bool {
 // omit the row path and put COLUMNS immediately after the document.
 func (p *Parser) isJSONTableClause() bool {
 	switch p.dialectTyped {
-	case dialect.MySQL, dialect.MariaDB:
+	case dialect.MySQL, dialect.MariaDB, dialect.Unknown:
 		return p.isWord("COLUMNS")
 	case dialect.Oracle:
 		return p.isWord("COLUMNS") || p.isWord("ERROR") || p.isWord("NULL") || p.isWord("PASSING")
@@ -457,7 +457,7 @@ func (p *Parser) parseJSONTable(nested bool) (*ast.JSONTable, error) {
 		if !p.isAliasAfterAS() {
 			return nil, p.expectedError("JSON_TABLE path name")
 		}
-		t.PathName = &ast.Identifier{Name: p.currentToken.Token.Value, Quotes: p.aliasNameQuote()}
+		t.PathName = &ast.Ident{Name: p.currentToken.Token.Value, Quote: p.aliasNameQuote()}
 		p.advance()
 	}
 	if !nested {
@@ -518,7 +518,7 @@ func (p *Parser) parseJSONTableColumn() (*ast.JSONTableColumn, error) {
 	if !p.isWordToken() {
 		return nil, p.expectedError("JSON_TABLE column name")
 	}
-	c.Name = &ast.Identifier{Name: p.currentToken.Token.Value, Quotes: p.aliasNameQuote()}
+	c.Name = &ast.Ident{Name: p.currentToken.Token.Value, Quote: p.aliasNameQuote()}
 	p.advance()
 	if p.takeWords("FOR", "ORDINALITY") {
 		c.Ordinality = true
@@ -598,7 +598,13 @@ func (p *Parser) openJSONCollation(col *ast.OpenJSONColumn) error {
 	return nil
 }
 
-// Preserve the explicit AS on the PostgreSQL JSON_TABLE row source.
+// Retain AS for PostgreSQL row clauses while preserving the existing
+// normalization of a plain JSON_TABLE(... COLUMNS ...) alias.
 func (p *Parser) keepJSONAlias(f *ast.FunctionCall) bool {
-	return p.IsPostgreSQL() && equalsUpper(f.Name, "JSON_TABLE")
+	if !p.IsPostgreSQL() || len(f.Arguments) != 2 || !equalsUpper(f.Name, "JSON_TABLE") {
+		return false
+	}
+	_, formatted := f.Arguments[0].(*ast.JSONFormat)
+	a, ok := f.Arguments[1].(*ast.ClauseArgument)
+	return ok && a.Table != nil && (formatted || a.Table.PathName != nil || len(a.Table.Passing) != 0 || len(a.Table.Tail) != 0)
 }

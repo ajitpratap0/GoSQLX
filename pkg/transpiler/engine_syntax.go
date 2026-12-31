@@ -1102,8 +1102,13 @@ func jsonXMLSyntax(n ast.Node, from, to keywords.SQLDialect) string {
 			}
 		}
 	case "JSON_TABLE":
-		for _, a := range f.Arguments {
-			if arg, ok := a.(*ast.ClauseArgument); ok && arg.Table != nil {
+		// Ordinary MySQL and Oracle tables already have a named refusal
+		// in the table-function translator.
+		if len(f.Arguments) != 0 {
+			_, formatted := f.Arguments[0].(*ast.JSONFormat)
+			arg, ok := f.Arguments[len(f.Arguments)-1].(*ast.ClauseArgument)
+			if ok && arg.Table != nil && (from == dPostgres || from == dOracle &&
+				(len(f.Arguments) == 1 || formatted || len(arg.Table.Tail) > 0 || len(arg.Table.Passing) > 0)) {
 				return "JSON_TABLE ... COLUMNS"
 			}
 		}

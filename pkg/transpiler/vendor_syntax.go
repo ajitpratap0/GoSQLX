@@ -156,7 +156,8 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	} else if w.from == dClickHouse {
 		name = clickHouseSyntax(n, w.to)
 	} else if name = jsonXMLSyntax(n, w.from, w.to); name != "" {
-		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos, Reason: "the " + name + " syntax has no equivalent in " + string(w.to)})
+		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos, Reason: "the " + name + " syntax has no equivalent in " + string(w.to),
+			Hint: "rewrite " + name + " explicitly for " + string(w.to)})
 		return
 	}
 	if name != "" {

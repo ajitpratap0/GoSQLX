@@ -1978,14 +1978,14 @@ func (c *expressionCase) jsonClauses(x ast.JSONClauses) ast.JSONClauses {
 func (c *expressionCase) jsonTable(t *ast.JSONTable) *ast.JSONTable {
 	copy := *t
 	if t.PathName != nil {
-		copy.PathName = &ast.Identifier{Name: c.slot(t.PathName.SQL())}
+		copy.PathName = &ast.Ident{Name: c.slot(ast.QuoteNameWith(t.PathName.Name, t.PathName.Quote))}
 	}
 	copy.JSONClauses = c.jsonClauses(t.JSONClauses)
 	copy.Columns = make([]*ast.JSONTableColumn, len(t.Columns))
 	for i, col := range t.Columns {
 		x := *col
 		if col.Name != nil {
-			x.Name = &ast.Identifier{Name: c.slot(col.Name.SQL())}
+			x.Name = &ast.Ident{Name: c.slot(ast.QuoteColumnNameWith(col.Name.Name, col.Name.Quote))}
 		}
 		if col.Type != "" {
 			x.Type = c.slot(lowerDataType(col.Type))

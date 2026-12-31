@@ -29,9 +29,9 @@ type JSONClauses struct {
 	Tail    []Expression
 }
 
-func (*JSONClauses) TokenLiteral() string { return "JSON" }
-func (c *JSONClauses) Children() []Node   { return c.appendChildren(nil) }
-
+// Keep the entries as direct children of the function. Giving this
+// embedded group the Node methods would also turn FunctionExtras into
+// a Node and hide the other fields it owns from visitors.
 func (c *JSONClauses) appendChildren(dst []Node) []Node {
 	return appendExprChildren(appendExprChildren(dst, c.Passing), c.Tail)
 }

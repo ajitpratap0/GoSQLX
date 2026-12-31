@@ -19,7 +19,7 @@ import "bytes"
 // JSONTable holds the path name, bindings, columns and row-level behavior
 // following the path expression in a JSON_TABLE argument or NESTED column.
 type JSONTable struct {
-	PathName *Identifier
+	PathName *Ident
 	JSONClauses
 	Columns       []*JSONTableColumn
 	BeforeColumns bool // Oracle writes row handlers before COLUMNS
@@ -48,7 +48,7 @@ func (t *JSONTable) Children() []Node {
 // JSONTableColumn models one value, EXISTS, FOR ORDINALITY or NESTED
 // column. Options precede PATH and handlers follow it.
 type JSONTableColumn struct {
-	Name               *Identifier
+	Name               *Ident
 	Type               string
 	Ordinality, Exists bool
 	Options            JSONClauses
@@ -90,7 +90,7 @@ func (t *JSONTable) SQL() string {
 func (t *JSONTable) writeSQL(b *bytes.Buffer) {
 	if t.PathName != nil {
 		b.WriteString("AS ")
-		writeExpr(b, t.PathName)
+		b.WriteString(QuoteNameWith(t.PathName.Name, t.PathName.Quote))
 		b.WriteByte(' ')
 	}
 	if len(t.Passing) > 0 {
@@ -139,7 +139,9 @@ func (c *JSONTableColumn) writeSQL(b *bytes.Buffer) {
 		c.Nested.writeSQL(b)
 		return
 	}
-	writeExpr(b, c.Name)
+	if c.Name != nil {
+		b.WriteString(QuoteColumnNameWith(c.Name.Name, c.Name.Quote))
+	}
 	if c.Ordinality {
 		b.WriteString(" FOR ORDINALITY")
 		return

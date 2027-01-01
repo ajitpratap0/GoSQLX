@@ -28,6 +28,37 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+// setTableAlias records the alias before consuming its token. In ClickHouse
+// AS disambiguates join modifiers and SAMPLE, so the name needs only its
+// delimiter style (ALL is always rendered delimited).
+func (p *Parser) setTableAlias(t *ast.TableReference, as bool, joinType string) {
+	t.Alias = p.currentToken.Token.Value
+	if as && p.IsClickHouse() && p.names != namesStable && ast.ClickHouseAliasNeedsAS(t.Alias) {
+		t.AliasAS = true
+		t.AliasQuote = ast.NameQuoteOf(p.currentIdentQuote())
+		return
+	}
+	t.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, t) || p.sqlServerRowset(t))
+	t.AliasQuote = p.currentNameQuote()
+}
+
+// stageAliasAhead reports whether the word after "@stage/path/ " is the alias
+// of the stage and not a further path segment: it ends the table reference.
+func (p *Parser) stageAliasAhead() bool {
+	next := p.peekToken().Token.Type
+	end := tableRefEndTypes.has(next) || next.IsJoinKeyword() || next == models.TokenTypeFetch
+	if p.isType(models.TokenTypeAs) {
+		return !end && next != models.TokenTypePeriod && next != models.TokenTypeDiv
+	}
+	if !p.isTableAliasToken() {
+		return false
+	}
+	for _, w := range [...]string{"QUALIFY", "WINDOW", "ASOF", "SAMPLE", "TABLESAMPLE", "PIVOT", "UNPIVOT", "MATCH_RECOGNIZE"} {
+		end = end || p.peekValueIs(1, w)
+	}
+	return end
+}
+
 // parseFromTableReference parses a single table reference in a FROM clause,
 // including derived tables (subqueries), LATERAL, and optional aliases.
 func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
@@ -98,7 +129,13 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		// Slash tokenizes as TokenTypeDiv.
 		for p.isType(models.TokenTypeDiv) {
 			stageName += "/"
+			adjacent := p.nextAdjacent(1)
 			p.advance()
+			// A separated alias belongs to FROM. Keep accepting spaced
+			// path segments when another segment or alias follows.
+			if !adjacent && p.stageAliasAhead() {
+				break
+			}
 			stageName += p.parseStagePathSegment()
 		}
 		tableRef = ast.TableReference{
@@ -194,9 +231,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
-			tableRef.Alias = p.currentToken.Token.Value
-			tableRef.AliasQuote = p.currentNameQuote()
+			p.setTableAlias(&tableRef, as, "")
 			p.advance()
 			if p.IsRedshift() {
 				if err := p.redshiftAtAlias(&tableRef, as); err != nil {
@@ -422,9 +457,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref))
-			ref.Alias = p.currentToken.Token.Value
-			ref.AliasQuote = p.currentNameQuote()
+			p.setTableAlias(&ref, as, joinType)
 			p.advance()
 			if err := p.parseTableColumnAliases(&ref); err != nil {
 				return ref, err

@@ -244,7 +244,14 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		return p.parseDuckDBStarModifiers(star)
 	}
 	se := &ast.StarExpression{Star: star}
+	stages := 0
 	for p.isStarModifierStart() {
+		if p.newStarStage(se) {
+			if stages++; stages > MaxRecursionDepth {
+				return nil, goerrors.RecursionDepthLimitError(stages, MaxRecursionDepth, p.currentLocation(), "")
+			}
+			se = &ast.StarExpression{Star: se}
+		}
 		switch {
 		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
 			se.Like = p.isType(models.TokenTypeLike)
@@ -381,6 +388,33 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		}
 	}
 	return se, nil
+}
+
+// newStarStage reports whether the ClickHouse wildcard modifier at the current
+// token must start a new StarExpression around s. ClickHouse applies the
+// modifiers in the order written (* APPLY (sum) REPLACE (1 AS a) is not
+// * REPLACE (1 AS a) APPLY (sum)), and one node writes each of them once, in
+// the order LIKE, EXCEPT ('regexp'), EXCEPT (list), REPLACE, APPLY.
+// https://clickhouse.com/docs/sql-reference/statements/select#select-modifiers
+func (p *Parser) newStarStage(s *ast.StarExpression) bool {
+	if p.dialectTyped != dialect.ClickHouse {
+		return false
+	}
+	switch {
+	case p.isUnquotedWord("APPLY"):
+		return false
+	case len(s.Apply) > 0 || len(s.Replace) > 0:
+		return true
+	case p.isType(models.TokenTypeExcept):
+		// Two lists without STRICT mean the same as one list.
+		pattern := p.peekTypeAt(1) == models.TokenTypeLParen && p.isStringLiteralAt(2)
+		return (len(s.Exclude) > 0 || s.ExceptPattern != nil) &&
+			(pattern || s.ExcludeStrict || p.peekValueIs(1, "STRICT"))
+	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
+		return false
+	default: // LIKE, ILIKE
+		return s.Ilike != nil || s.ExceptPattern != nil || len(s.Exclude) > 0
+	}
 }
 
 // starColumnDots treats each name token (including DuckDB string aliases)

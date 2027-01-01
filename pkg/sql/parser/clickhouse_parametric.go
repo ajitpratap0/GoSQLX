@@ -22,6 +22,20 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
+// In a ClickHouse argument list, DISTINCT and ALL without an operand
+// are column names. A following operator can still start an operand (+1).
+func (p *Parser) isClickHouseQuantifierColumn() bool {
+	return p.IsClickHouse() && (p.isType(models.TokenTypeDistinct) || p.isType(models.TokenTypeAll)) &&
+		(p.peekTypeAt(1) == models.TokenTypeRParen || p.peekTypeAt(1) == models.TokenTypeComma)
+}
+
+func (p *Parser) parseCallExpression() (ast.Expression, error) {
+	if p.isClickHouseQuantifierColumn() {
+		return p.parseIdentifierPrimary()
+	}
+	return p.parseExpression()
+}
+
 // parseClickHouseParametricArgs parses the argument group of a ClickHouse
 // parametric aggregate, fn(params)(args), e.g. quantile(0.5)(x) or
 // topK(10)(name). On entry funcCall holds the first paren group, which becomes
@@ -46,13 +60,13 @@ func (p *Parser) parseClickHouseParametricArgs(funcCall *ast.FunctionCall, disti
 	funcCall.Parameters = funcCall.Arguments
 	funcCall.Arguments = nil
 	p.advance() // Consume second (
-	if p.isType(models.TokenTypeDistinct) {
+	if p.isType(models.TokenTypeDistinct) && !p.isClickHouseQuantifierColumn() {
 		funcCall.Distinct = true
 		p.advance()
 	}
 	if !p.isType(models.TokenTypeRParen) {
 		for {
-			arg, err := p.parseExpression()
+			arg, err := p.parseCallExpression()
 			if err != nil {
 				return err
 			}

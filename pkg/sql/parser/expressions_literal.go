@@ -750,6 +750,19 @@ func (p *Parser) parseValuesSubquery() (ast.Statement, error) {
 // (SQL Server server.database.schema.table.column).
 const maxColumnRefParts = 5
 
+// appendColumnQuote keeps the delimiter style of the qualifier without
+// applying it to a keyword accepted bare after the dot, as in "Q".Key.
+func (p *Parser) appendColumnQuote(ident *ast.Identifier, q rune) {
+	if q != 0 {
+		ident.QuoteStyle = q
+	} else if ident.QuoteStyle != 0 && p.isBareReservedWord() {
+		ident.Quotes = ident.Quotes.WithBareHash(true)
+	}
+	if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
+		ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
+	}
+}
+
 // parseMultiPartColumnRef continues a qualified column reference whose first
 // two parts are already in ident (Table, Name) and whose current token is the
 // third '.'. The parts are collected and joined once, so the cost is linear in
@@ -785,12 +798,7 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 			parts[n] = p.currentToken.Token.Value
 			q := p.digitLeadingQuote(parts[n], p.currentIdentQuote())
 			lastQuoted = q == '"'
-			if q != 0 {
-				ident.QuoteStyle = q
-			}
-			if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
-				ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
-			}
+			p.appendColumnQuote(ident, q)
 			n++
 			p.advance()
 		default:
@@ -1170,12 +1178,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 			ident.Name = p.currentToken.Token.Value
 			q := p.digitLeadingQuote(ident.Name, p.currentIdentQuote())
 			ident.Quoted = q == '"'
-			if q != 0 {
-				ident.QuoteStyle = q
-			}
-			if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
-				ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
-			}
+			p.appendColumnQuote(ident, q)
 			p.advance()
 
 			// Multi-part reference: db.table.column (MySQL/MariaDB),

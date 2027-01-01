@@ -27,10 +27,13 @@ type RoutineBody struct {
 
 // ProcedureStatement is a procedural construct within a RoutineBody.
 // Names are local bindings, Exprs the operands, and Query the statement
-// associated with a cursor. Text remains the source for SQL even after edits.
+// associated with a cursor. GoogleSQL renders the fields directly. Other
+// procedural languages use Text as the source for SQL even after edits.
 type ProcedureStatement struct {
 	StmtSpan
 	Kind, Label, Text string
+	BigQuery          bool
+	EndLabel          string // optional repeated label after END
 	Names             []string
 	Exprs             []Expression
 	Query             Statement
@@ -91,6 +94,9 @@ func (s ProcedureStatement) TokenLiteral() string { return s.Kind }
 func (s *ProcedureStatement) SQL() string {
 	if s == nil {
 		return ""
+	}
+	if s.BigQuery {
+		return s.RenderSQL(DDLStyle{})
 	}
 	return s.Text
 }

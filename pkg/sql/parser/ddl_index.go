@@ -20,6 +20,7 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // parseCreateIndex parses CREATE [UNIQUE] [kind] INDEX after the INDEX
@@ -33,6 +34,7 @@ import (
 func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexStatement, error) {
 	stmt := &ast.CreateIndexStatement{
 		Unique: unique,
+		Kind:   kind,
 	}
 
 	if p.wordAt(0) == "CONCURRENTLY" {
@@ -69,6 +71,11 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		}
 	}
 
+	if p.isType(models.TokenTypeUsing) && p.dialectTyped.IsMySQLFamily() {
+		if err := p.mysqlMariaDBCreateIndexMethod(stmt); err != nil {
+			return nil, err
+		}
+	}
 	// Expect ON
 	if !p.isType(models.TokenTypeOn) {
 		return nil, p.expectedError("ON")
@@ -77,6 +84,7 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 	if p.isType(models.TokenTypeOnly) {
 		p.advance()
 		stmt.Only = true
+		p.markPostgreSQLForm()
 	}
 
 	// Parse table name (supports schema.table qualification and double-quoted identifiers)
@@ -91,6 +99,9 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 		stmt.SetTableDots(p.recoverNameDots(from))
 	}
 
+	if (kind == "SPATIAL" || kind == "XML" || kind == "PRIMARY XML") && p.dialectTyped == dialect.SQLServer {
+		return p.parseSQLServerSpecialIndex(stmt, kind)
+	}
 	if p.IsBigQuery() && (kind == "SEARCH" || kind == "VECTOR") {
 		return p.parseBigQueryIndex(stmt, kind)
 	}
@@ -203,10 +214,23 @@ func (p *Parser) parseCreateIndex(unique bool, kind string) (*ast.CreateIndexSta
 // it: LOCAL (PARTITION p [TABLESPACE ts], ...) or GLOBAL PARTITION BY RANGE
 // (cols) (PARTITION p VALUES LESS THAN (...), ...).
 func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.TableOption) ([]ast.TableOption, error) {
+	if p.dialectTyped == dialect.Oracle {
+		return p.parseCoverageOracleIndexOptions(stmt, opts)
+	}
 	for {
 		var err error
 		if opts, err = p.parseTableOptions(p.indexSpecs(), opts); err != nil {
 			return opts, err
+		}
+		if p.dialectTyped.IsMySQLFamily() {
+			extra, ok, err := p.mysqlMariaDBIndexOption(stmt)
+			if err != nil {
+				return opts, err
+			}
+			if ok {
+				opts = append(opts, extra)
+				continue
+			}
 		}
 		if stmt.Partitioning != nil || len(stmt.PartitionDefs) > 0 || len(opts) == 0 {
 			return opts, nil
@@ -257,7 +281,11 @@ func (p *Parser) parseIndexOptions(stmt *ast.CreateIndexStatement, opts []ast.Ta
 // expression, then [COLLATE c] [opclass] [ASC | DESC] [NULLS FIRST | LAST].
 func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 	col := ast.IndexColumn{}
-	if p.isIdentifier() && p.isIndexElementEnd(1) {
+	if p.startsPrefixLength() {
+		if err := p.parseIndexPrefix(&col); err != nil {
+			return col, err
+		}
+	} else if p.isIdentifier() && p.isIndexElementEnd(1) {
 		col.Column = p.currentToken.Token.Value
 		col.ColumnQuote = p.aliasNameQuote()
 		p.advance()
@@ -289,7 +317,12 @@ func (p *Parser) parseIndexElement() (ast.IndexColumn, error) {
 	}
 
 	// PostgreSQL operator class: (attrs jsonb_path_ops)
-	if p.isIdentifier() && !p.isQuotedIdentifierToken() && p.isIndexElementEnd(1) {
+	if p.isIdentifier() && p.IsPostgreSQL() && p.postgresIndexClassDetailsAhead() {
+		var err error
+		if col.OpClassDetails, err = p.parsePostgresIndexClass(true); err != nil {
+			return col, err
+		}
+	} else if p.isIdentifier() && !p.isQuotedIdentifierToken() && p.isIndexElementEnd(1) {
 		col.OpClass = p.currentToken.Token.Value
 		p.advance()
 	}

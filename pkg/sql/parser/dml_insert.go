@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -82,11 +83,16 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		if !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("(")
 		}
-		fn, err := p.parseFunctionCall(name)
+		fn, err := p.parseTableFunctionArguments(name)
 		if err != nil {
 			return nil, err
 		}
 		stmt.EnsureExtras().TableFunction = fn
+		if p.isType(models.TokenTypePartition) {
+			if err := p.parseInsertFunctionPartition(stmt); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		// Parse table name (supports schema.table qualification and double-quoted identifiers)
 		from, noted := p.currentPos, p.hasLostDelimiter
@@ -110,12 +116,17 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 		stmt.EnsureExtras().TableHints = hints
 	}
+	if p.dialectTyped == dialect.Oracle && p.coverageOraclePartitionAhead() {
+		if err := p.parseCoverageOracleInsertPartition(stmt); err != nil {
+			return nil, err
+		}
+	}
 	// PostgreSQL: INSERT INTO t AS u [(cols)] ... — the target-table alias.
 	// AS is required (a bare alias is invalid SQL for INSERT), so AS here is
 	// unambiguous and accepted regardless of dialect.
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
-		if !p.isIdentifier() || p.isReservedTopName() {
+		if !p.isIdentifier() && !(p.IsPostgreSQL() && p.isNonReservedAliasKeyword()) || p.isReservedTopName() {
 			return nil, p.expectedError("alias after AS")
 		}
 		x := stmt.EnsureExtras()
@@ -123,7 +134,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		x.TableAliasQuote = p.currentNameQuote()
 		p.advance()
 	} else if p.IsOracle() && stmt.TableName != "" && p.isDMLTargetAlias() && !p.isInsertOverriding() &&
-		(tableQuoteOf(stmt) != 0 || !strings.EqualFold(stmt.TableName, "TABLE")) {
+		(tableQuoteOf(stmt).HasParts() || !strings.EqualFold(stmt.TableName, "TABLE")) {
 		// Oracle: INSERT INTO t x (cols) ... - the alias takes no AS. TABLE
 		// is reserved in Oracle, so "INSERT INTO TABLE events" is not a
 		// table named TABLE with an alias (ORA-00903); main's leniency for
@@ -204,20 +215,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	// fold to those of OVERRIDING, so the length test skips the EqualFold
 	// call for every other word.
 	if v := p.currentToken.Token.Value; len(v) == len("OVERRIDING") && p.isTokenMatch("OVERRIDING") {
-		p.advance() // Consume OVERRIDING
-		switch {
-		case p.isTokenMatch("SYSTEM"):
-			stmt.EnsureExtras().Overriding = "SYSTEM"
-		case p.isTokenMatch("USER"):
-			stmt.EnsureExtras().Overriding = "USER"
-		default:
-			return nil, p.expectedError("SYSTEM or USER")
+		mode, err := p.parseOverridingValue()
+		if err != nil {
+			return nil, err
 		}
-		p.advance()
-		if !p.isTokenMatch("VALUE") {
-			return nil, p.expectedError("VALUE")
-		}
-		p.advance() // Consume VALUE
+		stmt.EnsureExtras().Overriding = mode.String()
 	}
 
 	switch {
@@ -229,8 +231,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.Query = qe
-	case p.isType(models.TokenTypeValues):
-		p.advance() // Consume VALUES
+	case p.isType(models.TokenTypeValues), p.mysqlMariaDBSingularValue():
+		if !p.isType(models.TokenTypeValues) {
+			stmt.EnsureExtras().SingularValue = true
+		}
+		p.advance() // VALUES or VALUE
 		if p.isHostListParam() {
 			// VALUES %s, which the driver replaces by all the rows.
 			rows, err := p.parsePrimaryExpression()
@@ -279,9 +284,12 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, p.expectedError("VALUES or SELECT after a column list")
 		}
 		p.advance() // Consume SET
-		cols, row, err := p.parseInsertSetList()
+		cols, row, colons, err := p.parseInsertSetList()
 		if err != nil {
 			return nil, err
+		}
+		if len(colons) > 0 {
+			stmt.EnsureExtras().SetColons = colons
 		}
 		stmt.Columns = cols
 		stmt.Values = [][]ast.Expression{row}
@@ -404,7 +412,7 @@ func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 			return nil, p.expectedError("=")
 		}
 		p.advance() // Consume =
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, err
 		}
@@ -661,7 +669,7 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+		if p.isInsertQualifiedColumn() {
 			col, err := p.parseAssignmentColumn()
 			if err != nil {
 				return nil, err
@@ -772,33 +780,6 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 	}
 }
 
-// parseInsertSetList parses the MySQL "col = expr, ..." list of INSERT/REPLACE
-// ... SET; the current token is the first column.
-func (p *Parser) parseInsertSetList() ([]ast.Expression, []ast.Expression, error) {
-	var columns []ast.Expression
-	row := make([]ast.Expression, 0)
-	for {
-		if !p.isWordToken() {
-			return nil, nil, p.expectedError("column name")
-		}
-		columns = append(columns, p.currentColumnIdent())
-		p.advance()
-		if !p.isType(models.TokenTypeEq) {
-			return nil, nil, p.expectedError("=")
-		}
-		p.advance() // Consume =
-		expr, err := p.parseDMLValue()
-		if err != nil {
-			return nil, nil, err
-		}
-		row = append(row, expr)
-		if !p.isType(models.TokenTypeComma) {
-			return columns, row, nil
-		}
-		p.advance() // Consume comma
-	}
-}
-
 // parseInsertRowAlias parses the MySQL row alias "AS name [(cols)]"; the
 // current token must be AS.
 func (p *Parser) parseInsertRowAlias(stmt *ast.InsertStatement) error {
@@ -866,6 +847,9 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 		}
 		p.advance() // Consume )
 	}
+	if parens > 0 && p.hasStatementSettings() {
+		return nil, p.expectedError("end of parenthesized INSERT source")
+	}
 	p.recordQueryParens(stmt, parens)
 	return stmt, nil
 }
@@ -901,7 +885,15 @@ func (p *Parser) parseOnConflictClause() (*ast.OnConflict, error) {
 						"",
 					).WithCause(err)
 				}
+				if p.isIdentifier() && p.IsPostgreSQL() {
+					if expr, err = p.postgresIndexKey(expr); err != nil {
+						return nil, err
+					}
+				}
 				target = expr
+			}
+			if (p.isType(models.TokenTypeAsc) || p.isType(models.TokenTypeDesc)) && p.IsSQLite() {
+				target = p.sqliteConflictDirection(target)
 			}
 			targets = append(targets, target)
 

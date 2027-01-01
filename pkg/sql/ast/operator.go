@@ -419,9 +419,27 @@ func (op BinaryOperator) String() string {
 // CustomBinaryOperator represents a custom binary operator (PostgreSQL-specific)
 type CustomBinaryOperator struct {
 	Parts []string
+	// Quotes is indexed by qualifier part and preserves delimited schema names.
+	Quotes []NameQuote
 }
 
 // String returns the string representation of the custom binary operator
 func (op *CustomBinaryOperator) String() string {
-	return fmt.Sprintf("OPERATOR(%s)", strings.Join(op.Parts, "."))
+	if len(op.Quotes) == 0 {
+		return fmt.Sprintf("OPERATOR(%s)", strings.Join(op.Parts, "."))
+	}
+	var out strings.Builder
+	out.WriteString("OPERATOR(")
+	for i, part := range op.Parts {
+		if i > 0 {
+			out.WriteByte('.')
+		}
+		if i < len(op.Parts)-1 && i < len(op.Quotes) && op.Quotes[i].Part(0) {
+			out.WriteString(QuoteNameWith(part, op.Quotes[i]))
+		} else {
+			out.WriteString(part)
+		}
+	}
+	out.WriteByte(')')
+	return out.String()
 }

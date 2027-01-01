@@ -30,17 +30,3 @@ func (t *Tokenizer) duckDBNameRune(r rune) bool {
 		!unicode.IsSpace(r) && !unicode.IsControl(r) && (!unicode.Is(unicode.Cf, r) || r == '\u200D') && !isUnicodeQuote(r) &&
 		r != '\u2018' && r != '\u2019' && r != '\u00AB' && r != '\u00BB'
 }
-
-// readDuckDBTildes reads the rest of DuckDB's spelled-out LIKE operators after
-// a first "~", the current byte being the second one, and returns the whole
-// operator: ~~ (LIKE), ~~* (ILIKE) or ~~~ (GLOB).
-func (t *Tokenizer) readDuckDBTildes() string {
-	n := 1
-	if i := t.pos.Index + 1; i < len(t.input) && (t.input[i] == '*' || t.input[i] == '~') {
-		n = 2
-	}
-	op := t.src[t.pos.Index-1 : t.pos.Index+n]
-	t.pos.Index += n
-	t.pos.Column += n
-	return op
-}

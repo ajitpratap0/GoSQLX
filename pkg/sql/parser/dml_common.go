@@ -176,6 +176,9 @@ func (p *Parser) isDMLTargetAliasAt() bool {
 	if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
 		return false
 	}
+	if p.dialectTyped.IsMySQLFamily() && p.isIndexHintStartAt() {
+		return false
+	}
 	if !p.isIdentifier() {
 		return false
 	}
@@ -200,10 +203,10 @@ func (p *Parser) parseDMLTargetRef() (ast.TableReference, error) {
 
 // parseDMLTargetName parses a plain UPDATE/DELETE target: a possibly
 // qualified table name with an optional alias. The alias is set only after
-// the name parsed; on an error after AS only the name is set. When portion
-// is not nil, a MariaDB FOR PORTION OF clause between the name and the alias
-// is parsed into it.
-func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote, portion **ast.ForPortionOf, dots *ast.NameDots) error {
+// the name parsed; on an error after AS only the name is set. When extras
+// is present, a MariaDB FOR PORTION OF or Oracle partition extension can
+// follow the name, before the alias.
+func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alias *string, aliasQuote *ast.NameQuote, extras *ast.DMLTargetFields, dots *ast.NameDots) error {
 	from, noted := p.currentPos, p.hasLostDelimiter
 	n, q, err := p.parseTableNameQuoted()
 	if err != nil {
@@ -213,12 +216,17 @@ func (p *Parser) parseDMLTargetName(name *string, nameQuote *ast.NameQuote, alia
 		*dots = p.recoverNameDots(from)
 	}
 	*name, *nameQuote = n, q
-	if portion != nil && p.isMariaDB() && p.isType(models.TokenTypeFor) && p.peekValueIs(1, "PORTION") {
+	if extras != nil && p.isMariaDB() && p.isType(models.TokenTypeFor) && p.peekValueIs(1, "PORTION") {
 		po, err := p.parseForPortionOf()
 		if err != nil {
 			return err
 		}
-		*portion = po
+		extras.PortionOf = po
+	}
+	if extras != nil && p.dialectTyped == dialect.Oracle && p.coverageOraclePartitionAhead() {
+		if err := p.parseCoverageOracleDMLPartition(extras); err != nil {
+			return err
+		}
 	}
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
@@ -296,8 +304,13 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		// building a TableReference.
 		var n, a string
 		var nq, aq ast.NameQuote
-		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, &d.PortionOf, &q.dots); err != nil {
+		if err := p.parseDMLTargetName(&n, &nq, &a, &aq, d, &q.dots); err != nil {
 			return false, err
+		}
+		if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeLParen {
+			if err := p.parseSQLServerTargetHints(d); err != nil {
+				return false, err
+			}
 		}
 		*name, *alias = n, a
 		*q.name, *q.alias = nq, aq
@@ -307,11 +320,21 @@ func (p *Parser) parseDMLTargets(name, alias *string, q *dmlTargetQuotes, d *ast
 		}
 		isParen = true
 	}
+	if paren != nil && !isParen && p.isIndexHintStart() {
+		if err := p.mysqlMariaDBFirstUpdateHints(d); err != nil {
+			return false, err
+		}
+	}
 	for multi && p.isType(models.TokenTypeComma) {
 		p.advance() // Consume ,
 		ref, err := p.parseDMLTargetRef()
 		if err != nil {
 			return isParen, err
+		}
+		if paren != nil && p.isIndexHintStart() {
+			if err := p.mysqlMariaDBUpdateRefHints(&ref); err != nil {
+				return isParen, err
+			}
 		}
 		d.Tables = append(d.Tables, ref)
 	}
@@ -542,23 +565,9 @@ func (p *Parser) parseDMLOutputClause() ([]ast.Expression, *ast.OutputInto, erro
 		return items, nil, nil
 	}
 	p.advance() // Consume INTO
-	into := &ast.OutputInto{}
-	if p.isType(models.TokenTypePlaceholder) {
-		into.Target = p.currentToken.Token.Value
-		p.advance()
-	} else {
-		name, err := p.parseQualifiedName()
-		if err != nil {
-			return nil, nil, p.qualifiedNameError(err, "OUTPUT INTO target")
-		}
-		into.Target = name
-	}
-	if p.isType(models.TokenTypeLParen) && p.peekToken().Token.Type != models.TokenTypeSelect {
-		cols, err := p.parseInsertColumnList()
-		if err != nil {
-			return nil, nil, err
-		}
-		into.Columns = cols
+	into, err := p.parseSQLServerOutputInto()
+	if err != nil {
+		return nil, nil, err
 	}
 	return items, into, nil
 }

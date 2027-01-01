@@ -14,22 +14,28 @@
 
 package parser
 
-import (
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-)
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
-// Leave .:Type and .^path for JSON access when reading a dotted name.
-func (p *Parser) clickHouseJSONAccess() bool {
-	return p.IsClickHouse() && p.clickHouseJSONAhead()
+// Leave JSON paths and tuple element accesses out of a qualified name.
+func (p *Parser) clickHouseValueAccess() bool {
+	return p.IsClickHouse() && p.clickHouseValueAhead()
 }
 
-// clickHouseJSONAhead is clickHouseJSONAccess past its inline dialect test.
+// clickHouseValueAhead is clickHouseValueAccess past its inline dialect test.
 //
 //go:noinline
-func (p *Parser) clickHouseJSONAhead() bool {
-	next := p.peekTypeAt(1)
-	return next == models.TokenTypeColon || next == models.TokenTypeCaret
+func (p *Parser) clickHouseValueAhead() bool {
+	switch p.peekTypeAt(1) {
+	case models.TokenTypeColon, models.TokenTypeCaret, models.TokenTypeAtSign:
+		return true
+	case models.TokenTypeNumber:
+		return p.tupleChainAhead()
+	case models.TokenTypePlaceholder:
+		v := p.peekToken().Token.Value
+		return len(v) > 1 && v[0] == '@'
+	default:
+		return false
+	}
 }
 
 // isClickHouseFloatWord reports whether the current token is the float
@@ -40,28 +46,4 @@ func (p *Parser) isClickHouseFloatWord() bool {
 		return false
 	}
 	return p.isUnquotedWord("NAN") || p.isUnquotedWord("INF")
-}
-
-func (p *Parser) parseClickHouseJSONAccess(base ast.Expression) (ast.Expression, error) {
-	e := &ast.FieldAccessExpression{Expr: base, Pos: p.currentLocation()}
-	p.advance() // .
-	if p.matchType(models.TokenTypeColon) {
-		typ, err := p.parseDataType()
-		if err != nil {
-			return nil, err
-		}
-		e.DynamicType = true
-		e.Field = typ
-	} else {
-		p.advance() // ^
-		if !p.isQualifiedNamePart() {
-			return nil, p.expectedError("JSON path after .^")
-		}
-		e.Subobject = true
-		e.Field = p.currentToken.Token.Value
-		e.QuoteStyle = p.currentIdentQuote()
-		e.Quoted = e.QuoteStyle != 0
-		p.advance()
-	}
-	return e, nil
 }

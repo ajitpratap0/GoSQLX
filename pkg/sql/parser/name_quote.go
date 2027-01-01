@@ -47,9 +47,9 @@ const (
 	// delimiters of a double-quoted name, and a delimited name that the
 	// target's engine reserves stays delimited.
 	namesRetarget
-	// namesTSQLLeaf retains even optional delimiters when replacing a
-	// verbatim SQL Server statement with a typed one.
-	namesTSQLLeaf
+	// namesKeepAll retains optional delimiters when replacing previously
+	// verbatim SQL Server statements or engine arguments with typed nodes.
+	namesKeepAll
 )
 
 // delimitedNameMustStayQuoted reports whether name, written delimited with
@@ -60,7 +60,7 @@ func (p *Parser) delimitedNameMustStayQuoted(name string, quote rune) bool {
 	if quote == 0 {
 		return false
 	}
-	if p.names == namesTSQLLeaf {
+	if p.names == namesKeepAll {
 		return true
 	}
 	if p.names == namesStable {
@@ -118,6 +118,12 @@ func (p *Parser) isBareReservedWord() bool {
 	return p.names != namesStable && ast.IsReservedNameWord(p.currentToken.Token.Value)
 }
 
+// isBareKeywordName is isBareReservedWord for a token of a keyword type; a
+// plain identifier costs one comparison.
+func (p *Parser) isBareKeywordName() bool {
+	return p.currentToken.Token.Type >= models.TokenRangeKeywordStart && p.currentToken.Token.Quote == 0 && p.isBareReservedWord()
+}
+
 // appendNamePart returns q extended by the current token as the next part of
 // a dotted name (see ast.NameQuote.AppendPart).
 func (p *Parser) appendNamePart(q ast.NameQuote) ast.NameQuote {
@@ -161,7 +167,7 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 		}
 		return q
 	}
-	keep := p.delimitedNameMustStayQuoted(p.currentToken.Token.Value, quote)
+	keep := quote == models.QuoteBigQueryBacktick || p.delimitedNameMustStayQuoted(p.currentToken.Token.Value, quote)
 	q = q.AppendPart(keep)
 	if keep && !q.HasStyle() {
 		q = q.WithStyle(quote)
@@ -309,7 +315,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 		return "", 0, p.expectedError("table name (TOP is reserved in SQL Server; quote it as [top])")
 	}
 	if !p.isIdentifier() && !p.isNonReservedKeyword() && !(target && p.isDialectUnreservedWord()) &&
-		!p.isClickHouseFinalName() {
+		!p.isClickHouseFinalName() && !p.isUnreservedWord() {
 		return "", 0, p.expectedError("identifier")
 	}
 	first := p.currentToken.Token.Value
@@ -319,6 +325,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 	if p.nameQuoteRelevant(firstQuote) {
 		q = p.appendNamePartQuoted(0, firstQuote)
 	}
+	bareWord := p.isBareKeywordName()
 	p.advance()
 	if dashed && firstQuote == 0 && p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeMinus) {
 		if dashed, ok := p.parseBigQueryDashedName(first); ok {
@@ -339,6 +346,9 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 		}
 	}
 	if !p.isType(models.TokenTypePeriod) {
+		if bareWord && q == 0 && (!table || target || !p.isType(models.TokenTypeLParen)) {
+			q = q.WithBareHash(true) // FROM hash: written bare again. hash(...) is a call.
+		}
 		if p.names != namesStable && q.Part(0) && strings.IndexByte(first, '.') >= 0 {
 			if strings.Count(first, ".") > ast.MaxWholeDots {
 				p.noteLostDelimiterAt(start) // too many dots to mark as one token
@@ -362,9 +372,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 		p.advance() // Consume .
 		if (p.isEmptyNamePart() || (p.IsSnowflake() && n == 1 && p.isType(models.TokenTypePeriod))) && n < maxQualifiedNameParts {
 			// Snowflake and SQL Server db..t omit the schema.
-			if q != 0 {
-				q = p.appendBarePart(q)
-			}
+			q = p.omittedNamePart(q)
 			n++
 			continue
 		}
@@ -375,7 +383,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 				"",
 			).WithCause(errQualifiedNameTooLong)
 		}
-		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName() && !(p.duckDB() && p.isWordToken())) {
+		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName() && !(p.duckDB() && p.isWordToken()) && !p.isNamePartWord()) {
 			return "", 0, p.expectedError("identifier after .")
 		}
 		parts[n] = p.currentToken.Token.Value
@@ -385,8 +393,12 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 		if quote := p.currentIdentQuote(); q != 0 || p.nameQuoteRelevant(quote) {
 			q = p.appendNamePartQuoted(q, quote)
 		}
+		bareWord = bareWord || p.isBareKeywordName()
 		n++
 		p.advance()
+	}
+	if bareWord && q == 0 {
+		q = q.WithBareHash(true)
 	}
 
 	if n == 1 {

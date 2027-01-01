@@ -161,14 +161,14 @@ func (p *Parser) parseBigQueryWithOffset(ref *ast.TableReference) error {
 	switch {
 	case p.isType(models.TokenTypeAs):
 		p.advance() // Consume AS
-		if !p.isIdentifier() || p.isReservedTopName() {
+		if !p.isIdentifier() && !p.sharedColumnWord() {
 			return p.expectedError("alias after WITH OFFSET AS")
 		}
-	case !p.isIdentifier() || p.isReservedTopName():
+	case !p.isIdentifier() && !p.sharedColumnWord():
 		return nil
 	}
 	clause.Alias = p.currentToken.Token.Value
-	clause.AliasQuote = p.currentNameQuote()
+	clause.AliasQuote = p.aliasNameQuote()
 	p.advance()
 	return nil
 }

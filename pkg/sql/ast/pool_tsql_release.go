@@ -76,6 +76,10 @@ func releaseTSQLNode(node Node, mode releaseMode) {
 		children = s.Children()
 		*s = LabelStatement{}
 	case *CreateRoutineStatement:
+		if b := s.BigQuery; b != nil {
+			resetTableOptions(b.Options, mode)
+			b.Options = nil
+		}
 		children = s.Children()
 		*s = CreateRoutineStatement{}
 	case *IfBranch:

@@ -43,7 +43,7 @@ func (p *Parser) parseClickHouseParametricArgs(funcCall *ast.FunctionCall, disti
 			"ORDER BY is not allowed in the parameter list of ClickHouse parametric function %s", funcCall.Name),
 			p.currentLocation(), "")
 	}
-	funcCall.Parameters = funcCall.Arguments
+	funcCall.Parameters = clickHouseParameters(funcCall.Arguments)
 	funcCall.Arguments = nil
 	p.advance() // Consume second (
 	if p.isType(models.TokenTypeDistinct) {

@@ -131,6 +131,12 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		}
 	}
 
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.DuckDB {
+		if err := p.duckDBViewOptions(stmt); err != nil {
+			return nil, err
+		}
+	}
+
 	// Expect AS
 	if !p.isType(models.TokenTypeAs) {
 		return nil, p.expectedError("AS")
@@ -160,6 +166,11 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		)
 	}
 	stmt.Query = query
+	if p.hasClickHouseSettingsOrFormat() {
+		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
+			return nil, err
+		}
+	}
 	if duality {
 		stmt.Duality = true
 		return stmt, p.parseDualityActions(stmt)
@@ -331,6 +342,8 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		}
 	}
 
+	p.parseCoverageViewCopyGrants(stmt)
+
 	// Parse optional column list: names, or ClickHouse typed columns
 	if p.isType(models.TokenTypeLParen) {
 		if clickhouse && p.wordAt(1) != "" && p.tokenAt(2).Token.Type != models.TokenTypeComma &&
@@ -368,6 +381,12 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
+	}
+
+	if (p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeWith)) && p.IsPostgreSQL() {
+		if err := p.postgresMaterializedViewOptions(stmt); err != nil {
+			return nil, err
+		}
 	}
 
 	// Parse optional TABLESPACE
@@ -472,6 +491,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		)
 	}
 	stmt.Query = query
+	if p.hasClickHouseSettingsOrFormat() {
+		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
+			return nil, err
+		}
+	}
 
 	// Parse optional WITH [NO] DATA
 	// Note: DATA and NO may be tokenized as IDENT since they're common identifiers
@@ -538,6 +562,13 @@ func (p *Parser) parseRefreshStatement() (*ast.RefreshMaterializedViewStatement,
 	stmt.NameQuote = refreshQuote
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
+	}
+
+	if p.IsRedshift() && !stmt.Concurrently {
+		stmt.DependencyMode = p.parseRefreshDependencyMode()
+		if stmt.DependencyMode != ast.RefreshDefault {
+			return stmt, nil
+		}
 	}
 
 	// Parse optional WITH [NO] DATA

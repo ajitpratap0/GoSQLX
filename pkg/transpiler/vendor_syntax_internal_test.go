@@ -31,7 +31,7 @@ import (
 // TestVendorSyntaxPrefilter checks that vendorSyntaxNeeded never skips a
 // statement in which checkVendorSyntax would have found something.
 func TestVendorSyntaxPrefilter(t *testing.T) {
-	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dOracle, dSnowflake} {
 		data, err := os.ReadFile("../formatter/testdata/vendor_guides/" + string(from) + ".sql")
 		if err != nil {
 			t.Fatal(err)
@@ -134,21 +134,22 @@ func TestVendorWordFirstLetters(t *testing.T) {
 	_, body, _ := strings.Cut(string(src), "func vendorWord(")
 	body, _, _ = strings.Cut(body, "\n}\n")
 	words := 0
-	for _, part := range strings.Split(body, "EqualFold(word, \"")[1:] {
-		word, _, _ := strings.Cut(part, "\"")
-		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+	parts := strings.Split(body, "\"")
+	for i := 1; i < len(parts); i += 2 {
+		word := parts[i]
+		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dSnowflake, dMySQL, dPostgres, dOracle, dSQLServer, dSQLite, dRedshift, keywords.DialectDuckDB} {
 			if !vendorWord(word, from) {
 				continue
 			}
 			words++
-			for _, sql := range []string{word, strings.ToUpper(word), "a " + word + " b"} {
-				if !vendorSyntaxNeeded(sql, from, dMySQL) {
-					t.Errorf("%s: %q is skipped", from, sql)
+			for _, c := range []byte{word[0], strings.ToUpper(word)[0]} {
+				if vendorBytes[c]&vendorSourceBits(from) == 0 {
+					t.Errorf("%s: %q is skipped: no flag for %q", from, word, c)
 				}
 			}
 		}
 	}
-	if words < 20 {
+	if words < 150 {
 		t.Errorf("only %d words found", words)
 	}
 }

@@ -377,12 +377,12 @@ func (p *Parser) writeTypeWords(sb *strings.Builder, class typeWordClass, nation
 		// name follows. This runs again after the length is parsed, so it only
 		// fires when the next tokens really are CHARACTER SET or CHARSET.
 		switch {
-		case cur("CHARACTER") && p.peekValueIs(1, "SET") && p.peekAt(2).Token.Value != "":
+		case cur("CHARACTER") && p.peekValueIs(1, "SET") && p.bareTypeCharset(2):
 			write() // CHARACTER
 			write() // SET
 			write() // charset name
 			return
-		case cur("CHARSET") && p.peekAt(1).Token.Value != "":
+		case cur("CHARSET") && p.bareTypeCharset(1):
 			write() // CHARSET
 			write() // charset name
 			return

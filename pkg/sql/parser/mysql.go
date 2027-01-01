@@ -94,7 +94,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		// Optional FROM database
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			show.From = p.currentToken.Token.Value
+			show.From, show.FromQuote = p.currentToken.Token.Value, p.currentNameQuote()
 			p.advance()
 		}
 	case "DATABASES":
@@ -105,7 +105,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		if p.isType(models.TokenTypeTable) {
 			show.ShowType = "CREATE TABLE"
 			p.advance() // Consume TABLE
-			name, err := p.parseQualifiedName()
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -113,7 +113,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		} else {
 			show.ShowType = "CREATE " + strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "object name")
 			}
@@ -124,7 +124,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -135,7 +135,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseQualifiedName()
+			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -158,8 +158,22 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 // "QUERY PLAN" or "PLAN FOR") it returns an ExplainStatement wrapping it;
 // otherwise it parses DESCRIBE [object kind] table_name.
 func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
+	if p.IsRedshift() && keyword == "DESC" {
+		if stmt, err := p.parseRedshiftAdministrativeDescription(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	if keyword == "EXPLAIN" && p.IsPostgreSQL() && p.postgresExtendedExplainAhead() {
+		return p.parsePostgresExtendedExplain()
+	}
 	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
 		return p.snowflakeResult(keyword)
+	}
+	if p.IsSnowflake() && keyword != "EXPLAIN" && p.isUnquotedWord("TRANSACTION") && p.peekTypeAt(1) != models.TokenTypeEOF && p.peekTypeAt(1) != models.TokenTypeSemicolon {
+		return p.parseSnowflakeDescribeTransaction(keyword)
+	}
+	if p.isMySQLFamily() && keyword != "ANALYZE" && p.formattedExplainConnectionAhead() {
+		return p.parseFormattedExplainForConnection(keyword)
 	}
 	if n := p.explainOptionTokens(); n >= 0 {
 		explain := &ast.ExplainStatement{Keyword: keyword}
@@ -184,17 +198,24 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	}
 
 	kind := p.describeObjectKind()
+	if p.IsSnowflake() && keyword != "EXPLAIN" {
+		if stmt, err := p.parseSnowflakeDescribeDetails(keyword, kind); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	if p.IsClickHouse() && (keyword == "DESCRIBE" || keyword == "DESC") && (kind == "" || kind == "TABLE") && (p.isType(models.TokenTypeLParen) || p.peekTypeAt(1) == models.TokenTypeLParen) {
 		return p.parseClickHouseDescribe(keyword, kind)
 	}
 
-	name, err := p.parseQualifiedName()
+	var quote ast.NameQuote
+	var dots ast.NameDots
+	name, err := p.parseMarkedName(&quote, &dots)
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	desc := ast.GetDescribeStatement()
 	p.notePooledDraw()
-	desc.TableName = name
+	desc.TableName, desc.TableQuote, desc.TableDots = name, quote, dots
 	desc.Keyword = keyword
 	desc.ObjectKind = kind
 	if kind == "" && p.alterMask()&dialectMySQLFamily != 0 {
@@ -203,6 +224,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 			desc.Filter = p.renderTokenRange(i, i+1)
 			p.advance()
 		}
+	}
+	if p.hasClickHouseSettingsOrFormat() {
+		return p.finishClickHouseDescribe(desc)
 	}
 	return desc, nil
 }

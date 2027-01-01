@@ -20,21 +20,12 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
-// ClauseArgument is a function argument followed by dialect clause words that
-// are kept as text: the path of a JSON_TABLE call with its COLUMNS clause
-// (MySQL, MariaDB, Oracle), or the XPath of XMLTABLE with PASSING and COLUMNS.
-//
-//	JSON_TABLE(doc, '$[*]' COLUMNS (id INT PATH '$.id', n FOR ORDINALITY))
-//	XMLTABLE('/rows/row' PASSING XMLTYPE(:x) COLUMNS id NUMBER PATH 'id')
-//
-// The clause is kept as the text of its tokens, with string literals and
-// delimited names exactly as written, because each dialect has its own column
-// grammar (PATH, EXISTS PATH, NESTED PATH, ON EMPTY / ON ERROR handlers,
-// FORMAT JSON, ...).
+// ClauseArgument pairs a path expression with its JSON_TABLE or XMLTABLE clauses.
 type ClauseArgument struct {
-	// Head is the argument the clause belongs to, usually a path literal.
-	Head Expression
-	// Clause is the clause text, "COLUMNS (id INT PATH '$.id', ...)".
+	Head  Expression
+	Table *JSONTable
+	// Clause holds the XMLTABLE clause. For MySQL JSON_TABLE it is a
+	// compatibility snapshot generated from Table, never used to render it.
 	Clause string
 	// Pos is the position of the first clause word.
 	Pos models.Location
@@ -43,8 +34,11 @@ type ClauseArgument struct {
 func (c *ClauseArgument) expressionNode()     {}
 func (c ClauseArgument) TokenLiteral() string { return "COLUMNS" }
 
-// Children returns the head expression.
+// Children returns the head and any structured JSON_TABLE clauses.
 func (c ClauseArgument) Children() []Node {
+	if c.Table != nil {
+		return []Node{c.Head, c.Table}
+	}
 	if c.Head == nil {
 		return nil
 	}
@@ -72,6 +66,11 @@ func (c *ClauseArgument) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writeExpr(buf, c.Head)
+	if c.Table != nil {
+		buf.WriteByte(' ')
+		c.Table.writeSQL(buf)
+		return
+	}
 	// A clause that is not plain text (hand-built AST) is dropped rather than
 	// written where it could change the statement.
 	if c.Clause != "" && rawTextIsPlain(c.Clause) {

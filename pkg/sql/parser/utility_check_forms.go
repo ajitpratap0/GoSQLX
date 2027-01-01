@@ -88,5 +88,5 @@ var utilityFragments = [...]struct{ name, form string }{
 var utilityForms = [...][]utilityForm{
 	mysqlUtilityForms, clickhouseUtilityForms, postgresUtilityForms, sqliteUtilityForms,
 	oracleUtilityForms, sqlserverUtilityForms, snowflakeUtilityForms, bigqueryUtilityForms,
-	duckdbUtilityForms,
+	duckdbUtilityForms, sqlServerAdministrativeForms, redshiftAdministrativeForms, postgresAdministrativeForms, snowflakeAdministrativeForms, oracleAdministrativeForms, mysqlAdministrativeForms,
 }

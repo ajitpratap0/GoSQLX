@@ -32,24 +32,29 @@ import (
 // MySQL 8.4: https://dev.mysql.com/doc/refman/8.4/en/keywords.html
 const mysqlWords = `CUBE CUME_DIST DENSE_RANK FIRST_VALUE FUNCTION GROUPS KEY LAG LAST_VALUE LEAD
 NTH_VALUE NTILE OF OVER PERCENT_RANK RANK ROW ROWS ROW_NUMBER SYSTEM WINDOW INDEX RANGE READ TABLE
-CONDITION USAGE CHECK CHANGE DATABASE SCHEMA ORDER GROUP LATERAL SQL`
+CONDITION USAGE CHECK CHANGE DATABASE SCHEMA ORDER GROUP LATERAL SQL ADD ALTER CASCADE DATABASES
+DELETE DESCRIBE DROP EXPLAIN GROUPING IF INSERT MAXVALUE PARTITION RECURSIVE RENAME REPLACE RESTRICT
+SHOW UPDATE`
 
 // MariaDB: https://mariadb.com/docs/server/reference/sql-structure/sql-language-structure/reserved-words
 const mariadbWords = `KEY ROWS OVER INDEX RANGE READ TABLE CONDITION USAGE CHECK CHANGE ORDER
-GROUP SQL`
+GROUP SQL ADD ALTER CASCADE DATABASES DELETE DESCRIBE DROP EXPLAIN GROUPING IF INSERT MAXVALUE
+PARTITION RECURSIVE RENAME REPLACE RESTRICT SHOW UPDATE`
 
 // SQL Server:
 // https://learn.microsoft.com/en-us/sql/t-sql/language-elements/reserved-keywords-transact-sql
 const sqlServerWords = `BACKUP BROWSE BULK CHECK CLOSE COLUMN COMPUTE CONTAINS CURSOR DATABASE DISK
 DUMP EXIT EXTERNAL FILE FUNCTION GROUP IDENTITY INDEX KEY KILL LOAD NATIONAL OFF OPEN OPTION ORDER
 PERCENT PIVOT PLAN PRINT PROC PROCEDURE PUBLIC READ RULE SAVE SCHEMA STATISTICS TABLE TOP TRAN
-TRANSACTION TRIGGER USE VIEW`
+TRANSACTION TRIGGER USE VIEW ADD ALTER CASCADE CURRENT DELETE DROP IF INSERT MERGE OF RESTRICT
+TRUNCATE UPDATE WITHIN`
 
 // Oracle 19c:
 // https://docs.oracle.com/en/database/oracle/oracle-database/19/sqlrf/Oracle-SQL-Reserved-Words.html
 const oracleWords = `ACCESS AUDIT CLUSTER COMMENT COMPRESS DATE FILE IDENTIFIED INCREMENT INDEX
 INITIAL LEVEL LOCK LONG MODE NUMBER OPTION PRIOR RAW RESOURCE ROW ROWID ROWNUM ROWS SESSION SHARE
-SIZE START SYNONYM TABLE TRIGGER UID VALIDATE VIEW`
+SIZE START SYNONYM TABLE TRIGGER UID VALIDATE VIEW ADD ALTER CURRENT DELETE DROP
+INSERT NOWAIT OF RENAME UPDATE`
 
 // maxTargetWord is the length of the longest word above.
 const maxTargetWord = 12
@@ -107,6 +112,7 @@ func holdsTargetWord(sql string, from, to keywords.SQLDialect) bool {
 		return false
 	}
 	user := mysqlFamily(from) && (to == dSQLServer || to == dOracle)
+	first := true
 	dotted := false // the last byte that is not a space is a dot
 	for i := 0; i < len(sql); {
 		if !isNameByte(sql[i]) {
@@ -121,6 +127,10 @@ func holdsTargetWord(sql string, from, to keywords.SQLDialect) bool {
 		w := sql[start:i]
 		if to == dOracle && w[0] == '_' || user && strings.EqualFold(w, "USER") {
 			return true
+		}
+		if first {
+			first = false // INSERT, UPDATE, ALTER start the statement
+			continue
 		}
 		if isTargetWord(words, w) && (dotted || !startsByClause(w, sql[i:])) {
 			return true

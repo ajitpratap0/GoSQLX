@@ -54,6 +54,8 @@ func expressionPrecedence(e Expression) int {
 			}
 		}
 		return 10
+	case *PrefixOperatorExpression:
+		return 6
 	case *BetweenExpression, *InExpression, *AnyExpression, *AllExpression, *AnyAllExpression, *IsPredicateExpression:
 		return 5
 	case *AtTimeZoneExpression, *CollateExpression:
@@ -74,6 +76,8 @@ func parsedOperand(parentPositioned bool, child Expression) bool {
 	case *BinaryExpression:
 		return x.Pos.Line != 0
 	case *UnaryExpression:
+		return x.Pos.Line != 0
+	case *PrefixOperatorExpression:
 		return x.Pos.Line != 0
 	case *BetweenExpression:
 		return x.Pos.Line != 0

@@ -42,7 +42,7 @@ func TestVendorFormsRefused(t *testing.T) {
 		{dPostgres, dMySQL, "UPDATE t SET a = 1 RETURNING WITH (OLD AS o) o.a", "RETURNING WITH"},
 		{dPostgres, dMySQL, "INSERT INTO t VALUES (1) RETURNING WITH (NEW AS n) n.a", "RETURNING WITH"},
 		{dPostgres, dMySQL, "UPDATE t SET c.x = 1", "composite field assignment target"},
-		{dPostgres, dMySQL, "UPDATE t SET c[1].x = 1", "composite field assignment target"},
+		{dPostgres, dMySQL, "UPDATE t SET c[1].x = 1", "field after array subscript"},
 		{dSnowflake, dPostgres, "CREATE VIEW v COPY GRANTS AS SELECT 1", "Snowflake view COPY GRANTS"},
 		{dOracle, dMySQL, "SELECT JSON_OBJECT(*) FROM t", "JSON_OBJECT(*)"},
 	} {

@@ -234,7 +234,7 @@ func TestTraceColumnLineage(t *testing.T) {
 		{"lateral alias", sf, "SELECT total + 1 AS more, more * 2 AS twice FROM orders", "more=orders.total, twice=orders.total"},
 		{"alias and column agree", pg, "SELECT upper(name) AS name, name || '!' AS loud FROM users", "name=users.name, loud=users.name"},
 		{"alias and column differ", pg, "SELECT email AS name, name || '!' AS loud FROM users", "name=users.email, loud=?"},
-		{"assignment", ms, "SELECT total = SUM(id), day = day + 1, x = day FROM orders", "=?, =orders.day, x=orders.day"},
+		{"assignment", ms, "SELECT total = SUM(id), day = day + 1, x = day FROM orders", "total=orders.id, day=orders.day, x=orders.day"},
 		{"ambiguous column", pg, "SELECT id FROM users, orders", "id=?"},
 		{"ambiguous alias", pg, "SELECT u.id FROM users u, orders u", "id=?"},
 	} {

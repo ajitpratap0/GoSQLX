@@ -113,7 +113,7 @@ func TestParser_KeywordColumnNames(t *testing.T) {
 	}
 
 	// KEY, INDEX and VIEW are reserved in MySQL, MariaDB, SQL Server's and
-	// Oracle's grammars; a keyword followed by '(' is not a column.
+	// Oracle's grammars.
 	for _, tc := range []struct {
 		dialect keywords.SQLDialect
 		sql     string
@@ -121,7 +121,6 @@ func TestParser_KeywordColumnNames(t *testing.T) {
 		{keywords.DialectMySQL, "SELECT key FROM t"},
 		{keywords.DialectMariaDB, "SELECT index FROM t"},
 		{keywords.DialectOracle, "SELECT view FROM t"},
-		{keywords.DialectPostgreSQL, "SELECT share(1)"},
 	} {
 		if _, err := ParseWithDialect(tc.sql, tc.dialect); err == nil {
 			t.Errorf("%s: %q parsed, want an error", tc.dialect, tc.sql)

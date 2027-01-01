@@ -283,8 +283,18 @@ func (p *Parser) parseStringLiteralExpr() ast.Expression {
 	p.advance()
 	var pieces []string
 	onLines := false
-	if (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) &&
-		p.concatsAdjacentStrings() {
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeDoubleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() {
+			return p.mysqlMariaDBStringPieces(value, first, "")
+		}
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBStringPieceAt(0) {
+			return p.mysqlMariaDBStringPieces(value, first, "")
+		}
+		if !p.concatsAdjacentStrings() {
+			break
+		}
 		var sb strings.Builder
 		sb.WriteString(value)
 		pieces = append(pieces, value)
@@ -392,7 +402,7 @@ func (p *Parser) parseSystemVariable() ast.Expression {
 	p.advance() // Consume @@
 	name := p.currentToken.Token.Value
 	p.advance()
-	if p.isType(models.TokenTypePeriod) && ast.SystemVariableScopeText(name) != "" {
+	if p.isType(models.TokenTypePeriod) && (ast.SystemVariableScopeText(name) != "" || p.bigQueryErrorScope(name)) {
 		next := p.peekToken().Token
 		if next.Quote == 0 && isBareWord(next.Value) {
 			p.advance() // Consume .
@@ -502,6 +512,8 @@ func (p *Parser) parsePrimaryFallback() (ast.Expression, error) {
 		return p.parseNextValueFor()
 	case p.isSystemVariable():
 		return p.parseSystemVariable(), nil
+	case p.isUnreservedWord():
+		return p.parseSharedName()
 	}
 	return nil, nil
 }

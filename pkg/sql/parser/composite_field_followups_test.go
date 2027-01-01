@@ -363,7 +363,7 @@ func TestTableFunctionAliasListInvalid(t *testing.T) {
 	for _, query := range []string{
 		`SELECT * FROM unnest(a) AS g()`,
 		`SELECT * FROM unnest(a) AS g(x,)`,
-		`SELECT * FROM unnest(a) AS g(x y)`,
+		`SELECT * FROM unnest(a) AS g(x y z)`,
 		`SELECT * FROM unnest(a) AS g(x`,
 		`SELECT * FROM unnest(a) AS g(order)`,
 		`SELECT * FROM unnest(a) AS g(1)`,

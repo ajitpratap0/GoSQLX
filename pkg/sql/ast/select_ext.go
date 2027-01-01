@@ -80,8 +80,9 @@ type SelectExtras struct {
 	// WithBeforeParens reports that the WITH clause was written before the
 	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
 	WithBeforeParens bool `astjson:"after=OuterParens"`
-	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
-	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
+	// DistinctWord preserves a SELECT quantifier spelling: DISTINCTROW
+	// (MySQL, MariaDB), UNIQUE (Oracle), or PostgreSQL's explicit ALL on an
+	// empty target list. DistinctPlain is the zero value.
 	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
 	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
 	// shape; JSON writes it after Model.
@@ -101,6 +102,33 @@ type SelectExtras struct {
 	Model *ModelClause
 	// DuckDB holds the DuckDB-only parts of the SELECT, nil when absent.
 	DuckDB *DuckDBSelect
+	// ClickHouse holds the ClickHouse-only parts of the SELECT that have no
+	// field of their own, nil when absent.
+	ClickHouse *ClickHouseSelect
+}
+
+// ClickHouseSelect holds the rare ClickHouse parts of a SELECT
+// (SelectExtras.ClickHouse).
+type ClickHouseSelect struct {
+	LocalSettings bool                 // SETTINGS on a nested or INSERT source query
+	ArrayJoins    []ArrayJoinPlacement // ARRAY JOINs interleaved with regular joins
+}
+
+// EnsureClickHouse returns x.ClickHouse, allocating it on first use.
+func (x *SelectExtras) EnsureClickHouse() *ClickHouseSelect {
+	if x.ClickHouse == nil {
+		x.ClickHouse = new(ClickHouseSelect)
+	}
+	return x.ClickHouse
+}
+
+// InterleavedArrayJoins returns the ClickHouse ARRAY JOINs written between
+// regular joins, nil when there are none.
+func (x *SelectExtras) InterleavedArrayJoins() []ArrayJoinPlacement {
+	if x == nil || x.ClickHouse == nil {
+		return nil
+	}
+	return x.ClickHouse.ArrayJoins
 }
 
 // MySQLSelect holds the clauses that follow LIMIT in MySQL and MariaDB only
@@ -201,6 +229,8 @@ const (
 	DistinctRow
 	// DistinctUnique is the Oracle synonym UNIQUE.
 	DistinctUnique
+	// SelectAllRows preserves explicit ALL when a PostgreSQL SELECT has no targets.
+	SelectAllRows
 )
 
 // DistinctSynonymOf returns the DistinctSynonym spelled word
@@ -222,6 +252,8 @@ func (d DistinctSynonym) Keyword() string {
 		return "DISTINCTROW"
 	case DistinctUnique:
 		return "UNIQUE"
+	case SelectAllRows:
+		return "ALL"
 	}
 	return "DISTINCT"
 }
@@ -371,6 +403,10 @@ type SelectInto struct {
 	Kind string
 	// Table is the target table name (Kind TABLE), possibly qualified.
 	Table string
+	// SQL Server filegroup placement and the target delimiters.
+	Filegroup  *SQLServerPlacement
+	TableQuote NameQuote
+	TableDots  NameDots
 	// Temporary is the PostgreSQL TEMP / TEMPORARY / UNLOGGED modifier.
 	Temporary string
 	// TableKeyword records the optional PostgreSQL TABLE keyword.
@@ -386,6 +422,8 @@ type SelectInto struct {
 	// FieldsOptions / LinesOptions are the OUTFILE export options.
 	FieldsOptions []IntoFileOption
 	LinesOptions  []IntoFileOption
+	// ColumnsKeyword preserves COLUMNS as the introducer for FieldsOptions.
+	ColumnsKeyword bool
 	// Trailing records that the clause was written after the FROM ...
 	// clauses (MySQL), rather than right after the select list.
 	Trailing bool
@@ -398,6 +436,30 @@ type SelectInto struct {
 	// COMPRESSION 'type' [LEVEL n] options; nil when absent.
 	Compression      Expression
 	CompressionLevel Expression
+}
+
+// OutfileFieldsKeyword is the spelling of the field section of INTO OUTFILE.
+func (s *SelectInto) OutfileFieldsKeyword() string {
+	if s.ColumnsKeyword {
+		return "COLUMNS"
+	}
+	return "FIELDS"
+}
+
+func releaseSelectInto(in *SelectInto, mode releaseMode) {
+	if in == nil {
+		return
+	}
+	for _, t := range in.Targets {
+		releaseExpression(t, mode)
+	}
+	releaseExpression(in.File, mode)
+	for _, o := range in.FieldsOptions {
+		releaseExpression(o.Value, mode)
+	}
+	for _, o := range in.LinesOptions {
+		releaseExpression(o.Value, mode)
+	}
 }
 
 // IntoFileOption is one OUTFILE export option such as TERMINATED BY ','.
@@ -658,17 +720,9 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 	if x.DuckDB != nil {
 		releaseTableSample(x.DuckDB.Sample, mode)
 	}
-	if x.Into != nil {
-		for _, t := range x.Into.Targets {
-			releaseExpression(t, mode)
-		}
-		releaseExpression(x.Into.File, mode)
-		for _, o := range x.Into.FieldsOptions {
-			releaseExpression(o.Value, mode)
-		}
-		for _, o := range x.Into.LinesOptions {
-			releaseExpression(o.Value, mode)
-		}
+	releaseSelectInto(x.Into, mode)
+	for _, a := range x.InterleavedArrayJoins() {
+		releaseArrayJoin(a.Clause, mode)
 	}
 	if x.Interpolate != nil {
 		for _, it := range x.Interpolate.Items {
@@ -778,7 +832,7 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 				buf.WriteString(" CHARACTER SET ")
 				writeName(buf, in.CharacterSet)
 			}
-			writeIntoFileOptions(buf, "FIELDS", in.FieldsOptions)
+			writeIntoFileOptions(buf, in.OutfileFieldsKeyword(), in.FieldsOptions)
 			writeIntoFileOptions(buf, "LINES", in.LinesOptions)
 			if in.AndStdout {
 				buf.WriteString(" AND STDOUT")
@@ -806,7 +860,11 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 		if in.TableKeyword {
 			buf.WriteString("TABLE ")
 		}
-		writeQualifiedName(buf, in.Table)
+		if in.Filegroup == nil {
+			writeQualifiedName(buf, in.Table)
+		} else {
+			in.writeSQLServerIntoTable(buf, DDLStyle{})
+		}
 	}
 }
 
@@ -833,6 +891,9 @@ func writeIntoFileOptions(buf *bytes.Buffer, clause string, opts []IntoFileOptio
 func writeGroupBy(buf *bytes.Buffer, s *SelectStatement) {
 	m := s.extrasRO().GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
+		if m.WithTotals {
+			buf.WriteString(" WITH TOTALS")
+		}
 		return
 	}
 	buf.WriteString(" GROUP BY ")
@@ -1140,14 +1201,9 @@ func OffsetRowsKeyword(s *SelectStatement) string {
 	return "ROWS"
 }
 
-// OrderUsingOperatorText returns op when it is a PostgreSQL ORDER BY ...
-// USING sort operator (<, >, <=, >=) and "" otherwise.
+// OrderUsingOperatorText returns a validated PostgreSQL ORDER BY operator.
 func OrderUsingOperatorText(op string) string {
-	switch op {
-	case "<", ">", "<=", ">=":
-		return op
-	}
-	return ""
+	return postgresSortOperatorText(op)
 }
 
 // writeInterpolate writes " INTERPOLATE [(col [AS expr], ...)]".

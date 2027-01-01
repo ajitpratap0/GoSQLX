@@ -512,6 +512,17 @@ func TestParenQuery_Controls(t *testing.T) {
 	}
 	for _, d := range []string{"", "postgresql", "mysql"} {
 		for _, tc := range errs {
+			if d == "postgresql" && tc.sql == "SELECT * FROM (t JOIN u ON true) x" {
+				tree, err := parenParse(t, d, tc.sql)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if parenSelect(t, parenOnlyStmt(t, tree)).From[0].Alias != "x" {
+					t.Fatal("missing join alias")
+				}
+				ast.ReleaseAST(tree)
+				continue
+			}
 			_, err := parenParse(t, d, tc.sql)
 			if err == nil {
 				t.Errorf("%s: %q: expected an error", dialectName(d), tc.sql)
@@ -542,7 +553,8 @@ func TestParenQuery_UnsupportedTail(t *testing.T) {
 		dialects []string
 		code     string
 	}{
-		{"(SELECT a FROM t ORDER BY a LIMIT 1) ORDER BY a", parenLimitDialects, string(goerrors.ErrCodeUnsupportedFeature)},
+		// MySQL permits ORDER BY and LIMIT at both query levels.
+		{"(SELECT a FROM t ORDER BY a LIMIT 1) ORDER BY a", []string{"", "generic", "postgresql", "mariadb", "sqlite", "snowflake", "clickhouse"}, string(goerrors.ErrCodeUnsupportedFeature)},
 		{"SELECT * FROM (WITH c AS (SELECT 1) INSERT INTO t VALUES (1)) x", parenDialects, ""},
 	}
 	for _, tc := range tests {

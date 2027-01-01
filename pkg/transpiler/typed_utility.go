@@ -35,6 +35,9 @@ func typedUtilityRefusal(stmt ast.Statement, from, to keywords.SQLDialect) error
 		construct = stmt.TokenLiteral()
 	case *ast.CopyIntoStatement:
 		construct, hint, pos = "Snowflake COPY INTO", "load or unload files with the target's own bulk-load command", s.Pos
+		if s.SQLServer != nil {
+			construct = "SQL Server COPY INTO"
+		}
 	case *ast.CreateTaskStatement:
 		construct, hint, pos = "Snowflake CREATE TASK", "schedule the statement with the target's own scheduler", s.Pos
 	case *ast.MaterializedViewLogStatement:

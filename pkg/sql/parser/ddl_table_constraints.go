@@ -41,6 +41,9 @@ func (p *Parser) isTableConstraintStart() bool {
 	if tableConstraintStartTypes.has(p.currentToken.Token.Type) {
 		return true
 	}
+	if p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("CONNECTION") && p.peekTypeAt(1) == models.TokenTypeLParen {
+		return true
+	}
 	return p.excludeAhead() || p.isTableElementStart()
 }
 
@@ -61,13 +64,15 @@ func (p *Parser) isTableElementStart() bool {
 			// INDEX followed by a type and no "(" is an old-style column
 			// that happens to be called key.
 			next := p.peekToken().Token
-			return next.Type == models.TokenTypeLParen ||
+			return next.Type == models.TokenTypeLParen || p.mysqlMariaDBUnnamedIndexMethod(next) ||
 				(next.Value != "" && (p.peekAt(2).Token.Type == models.TokenTypeLParen || p.peekValueIs(2, "USING")))
 		case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL") || p.mariaVectorIndex():
 			next := p.peekToken().Token
 			return next.Type == models.TokenTypeKey || next.Type == models.TokenTypeIndex ||
 				next.Type == models.TokenTypeLParen || p.peekAt(2).Token.Type == models.TokenTypeLParen
 		}
+	case dialect.SQLServer:
+		return p.sqlServerInlineIndexAhead()
 	case dialect.ClickHouse:
 		switch {
 		case p.isType(models.TokenTypeIndex) || p.isUnquotedWord("INDEX"):
@@ -75,7 +80,8 @@ func (p *Parser) isTableElementStart() bool {
 		case p.isUnquotedWord("PROJECTION"):
 			// PROJECTION name (SELECT ...); "projection FixedString(16)" is
 			// a column.
-			return p.peekAt(2).Token.Type == models.TokenTypeLParen && p.peekValueIs(3, "SELECT")
+			return p.peekAt(2).Token.Type == models.TokenTypeLParen && (p.peekValueIs(3, "SELECT") || p.peekValueIs(3, "WITH")) ||
+				p.peekAt(2).Token.Type == models.TokenTypeIndex
 		}
 	}
 	if !p.isType(models.TokenTypeLike) {
@@ -195,10 +201,19 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 	// A double-quoted name is accepted too: SQL Server keeps "x y" as a
 	// DOUBLE_QUOTED_STRING token, and the renderer writes such names quoted.
 	if p.isIdentifier() && !p.excludeAhead() &&
-		!p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) {
+		!p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) &&
+		!(p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("CONNECTION")) {
 		constraint.Name = p.currentToken.Token.Value
 		constraint.NameQuote = p.currentNameQuote()
 		p.advance()
+	}
+
+	if named && constraint.Name == "" && p.dialectTyped.IsMySQLFamily() {
+		constraint.ExplicitConstraint = true
+	}
+
+	if p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("CONNECTION") {
+		return p.parseSQLServerConnection(constraint)
 	}
 
 	// PostgreSQL EXCLUDE [USING method] (element WITH operator, ...)
@@ -214,6 +229,9 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		}
 		p.advance() // Consume KEY
 		constraint.Type = "PRIMARY KEY"
+		if p.dialectTyped.IsMySQLFamily() {
+			p.mysqlMariaDBIndexName(constraint)
+		}
 		constraint.Cluster = p.parseClusterKeyword()
 		p.parseIndexMethod(constraint)
 		if err := p.parseKeyPartsOrUsingIndex(constraint); err != nil {
@@ -234,6 +252,9 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 		}
 		p.advance() // Consume KEY
 		constraint.Type = "FOREIGN KEY"
+		if p.dialectTyped.IsMySQLFamily() {
+			p.mysqlMariaDBIndexName(constraint)
+		}
 
 		// Parse column list
 		columns, columnQuotes, err := p.parseConstraintColumnListQuoted()
@@ -386,11 +407,8 @@ func (p *Parser) parseIndexHead(tc *ast.TableConstraint) {
 		tc.Keyword = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 	}
-	if tc.Keyword != "" && p.isWordToken() && !p.isType(models.TokenTypeLParen) &&
-		!p.isUnquotedWord("USING") {
-		tc.IndexName = p.currentToken.Token.Value
-		tc.IndexNameQuote = p.currentNameQuote()
-		p.advance()
+	if p.dialectTyped.IsMySQLFamily() || tc.Keyword != "" {
+		p.mysqlMariaDBIndexName(tc)
 	}
 	p.parseIndexMethod(tc)
 }
@@ -510,18 +528,11 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) error {
 	case p.isType(models.TokenTypeLike):
 		return p.parseLikeElement(tc)
 
+	case p.dialectTyped == dialect.SQLServer:
+		return p.parseSQLServerInlineIndex(tc, false)
+
 	case p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("PROJECTION"):
-		p.advance() // Consume PROJECTION
-		tc.Type = "PROJECTION"
-		tc.IndexName = p.currentToken.Token.Value
-		tc.IndexNameQuote = p.currentNameQuote()
-		p.advance()
-		body, err := p.parseTypeArgsString()
-		if err != nil {
-			return err
-		}
-		tc.Text = body
-		return nil
+		return p.parseClickHouseProjection(tc)
 
 	case p.dialectTyped == dialect.ClickHouse:
 		return p.parseClickHouseIndex(tc)
@@ -659,6 +670,9 @@ func (p *Parser) finishTableConstraint(tc *ast.TableConstraint, tail bool) error
 // parseKeyPartsOrUsingIndex parses the key parts of PRIMARY KEY / UNIQUE, or
 // PostgreSQL's "USING INDEX name" that promotes an existing index instead.
 func (p *Parser) parseKeyPartsOrUsingIndex(tc *ast.TableConstraint) error {
+	if tc.Cluster == "NONCLUSTERED" && p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("HASH") {
+		return p.parseSQLServerHashKey(tc)
+	}
 	if p.isUnquotedWord("USING") && p.peekValueIs(1, "INDEX") && p.dialectAllows(dialect.PostgreSQL) {
 		u, err := p.parseUsingIndex()
 		if err != nil {
@@ -802,6 +816,11 @@ func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
 	p.advance() // Consume USING
 	p.advance() // Consume INDEX
 	u := &ast.ConstraintUsingIndex{}
+	if p.dialectTyped == dialect.Oracle {
+		if handled, err := p.parseCoverageOracleUsingIndex(u); handled {
+			return u, err
+		}
+	}
 	switch {
 	case p.isUnquotedWord("TABLESPACE"):
 		p.advance() // Consume TABLESPACE
@@ -812,6 +831,9 @@ func (p *Parser) parseUsingIndex() (*ast.ConstraintUsingIndex, error) {
 		u.TablespaceQuote = p.currentNameQuote()
 		p.advance()
 	case p.isType(models.TokenTypeLParen):
+		if p.peekTypeAt(1) == models.TokenTypeCreate {
+			return nil, p.expectedError("an index name")
+		}
 		args, err := p.parseTypeArgsString()
 		if err != nil {
 			return nil, err
@@ -858,10 +880,15 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 	// INITIALLY) starts with these tokens, so skip the checks below.
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeSemicolon, models.TokenTypeEOF:
-		return t, nil
+		if t == nil || t.SQLServer == nil || !t.SQLServer.Hash {
+			return t, nil
+		}
 	}
 	isKey := kind == "PRIMARY KEY" || kind == "UNIQUE"
 	isCheck := kind == "CHECK"
+	if isKey && p.dialectTyped == dialect.SQLServer {
+		return p.parseSQLServerConstraintTail(t)
+	}
 	get := func() *ast.ConstraintTail {
 		if t == nil {
 			t = &ast.ConstraintTail{}

@@ -41,6 +41,8 @@ func renderQuotedIdent(tok models.Token) string {
 		return "[" + strings.ReplaceAll(tok.Value, "]", "]]") + "]"
 	case '"':
 		return "\"" + strings.ReplaceAll(tok.Value, "\"", "\"\"") + "\""
+	case models.QuoteBigQueryBacktick:
+		return ast.QuoteNameWith(tok.Value, ast.QuotedName(q))
 	case '`':
 		return "`" + strings.ReplaceAll(tok.Value, "`", "``") + "`"
 	}
@@ -224,6 +226,9 @@ func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 		return clause, p.parseDuckDBPivotColumns(clause)
 	}
 
+	if p.dialectTyped == dialect.Oracle && p.isType(models.TokenTypeLParen) || p.dialectTyped.QualifiedPivot() && p.peekToken().Token.Type == models.TokenTypePeriod {
+		return clause, p.sharedPivotColumns(clause)
+	}
 	// Parse pivot column name
 	if !p.isIdentifier() {
 		return nil, p.expectedError("column name after FOR in PIVOT")
@@ -550,6 +555,11 @@ func (p *Parser) parseSnowflakeTimeTravel() (*ast.TimeTravelClause, error) {
 			return nil, err
 		}
 		head.Chained = append(head.Chained, next)
+	}
+	if p.isType(models.TokenTypeEnd) {
+		if err := p.parseCoverageChangesEnd(head); err != nil {
+			return nil, err
+		}
 	}
 	return head, nil
 }

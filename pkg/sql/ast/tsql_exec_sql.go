@@ -174,7 +174,10 @@ func (s *BreakStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
-	return "BREAK"
+	if s.Label != "" {
+		return s.TokenLiteral() + " " + s.Label
+	}
+	return s.TokenLiteral()
 }
 
 // SQL returns CONTINUE.
@@ -182,7 +185,10 @@ func (s *ContinueStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
-	return "CONTINUE"
+	if s.Label != "" {
+		return s.TokenLiteral() + " " + s.Label
+	}
+	return s.TokenLiteral()
 }
 
 // SQL returns GOTO and its label.
@@ -205,6 +211,9 @@ func (s *LabelStatement) SQL() string {
 func (s *CreateRoutineStatement) SQL() string {
 	if s == nil {
 		return ""
+	}
+	if s.BigQuery != nil {
+		return s.RenderSQL(DDLStyle{})
 	}
 	buf := getBuf()
 	defer putBuf(buf)
@@ -291,6 +300,10 @@ func (s *RoutineParam) SQL() string {
 }
 
 func (s *RoutineParam) writeSQL(buf *bytes.Buffer) {
+	if s.Mode != "" {
+		buf.WriteString(s.Mode)
+		buf.WriteByte(' ')
+	}
 	buf.WriteString(s.Name)
 	buf.WriteByte(' ')
 	buf.WriteString(s.DataType)

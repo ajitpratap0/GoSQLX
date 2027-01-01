@@ -42,7 +42,7 @@ func TestTranspileRefusesEngineOnlyForms(t *testing.T) {
 	for _, c := range cases {
 		if out, err := Transpile(c.sql, c.from, c.to); err == nil {
 			t.Errorf("%s -> %s: %q transpiled to %q, want an error", c.from, c.to, c.sql, out)
-		} else if !strings.Contains(err.Error(), "no equivalent") {
+		} else if !strings.Contains(err.Error(), "no equivalent") && !strings.Contains(err.Error(), "no safe equivalent") {
 			t.Errorf("%s -> %s: unexpected error %v", c.from, c.to, err)
 		}
 	}

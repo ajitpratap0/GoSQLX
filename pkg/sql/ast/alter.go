@@ -105,6 +105,8 @@ type AlterStatement struct {
 	IfExists bool
 	// Only is true for ALTER TABLE ONLY name (PostgreSQL).
 	Only bool
+	// InheritStar records the explicit descendant marker after the name.
+	InheritStar bool
 	// Modifiers are the words written between ALTER and TABLE, upper-cased
 	// (MariaDB ONLINE / IGNORE).
 	Modifiers []string
@@ -122,6 +124,9 @@ type AlterStatement struct {
 	// Wait is the MariaDB lock-wait clause written after the table name:
 	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
 	Wait string
+	// Settings holds ClickHouse ALTER TABLE trailing SETTINGS.
+	Settings     []QuerySetting
+	OutputFormat *ClickHouseStatementFormat
 }
 
 func (a *AlterStatement) statementNode() {}
@@ -137,12 +142,13 @@ func (a AlterStatement) Children() []Node {
 		for i, op := range a.Operations {
 			children[i] = op
 		}
-		return children
+		return appendSettingValues(children, a.Settings)
 	}
+	var children []Node
 	if a.Operation != nil {
-		return []Node{a.Operation}
+		children = append(children, a.Operation)
 	}
-	return nil
+	return appendSettingValues(children, a.Settings)
 }
 
 // AlterType represents the type of object being altered
@@ -163,10 +169,13 @@ type AlterOperation interface {
 
 // AlterTableOperation represents operations that can be performed on a table
 type AlterTableOperation struct {
-	MorePartitions   []ExternalPartition
-	Conjunction      string // Redshift RLS conjunction type (AND or OR)
-	ForDatashares    bool
-	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
+	MorePartitions []ExternalPartition
+	Conjunction    string // Redshift RLS conjunction type (AND or OR)
+	ForDatashares  bool
+	// OfType is the composite type in the PostgreSQL OF action.
+	OfType           *ObjectName
+	Encoding         string // Redshift ALTER COLUMN ... ENCODE
+	RedshiftLayout   *RedshiftLayoutChange
 	PartitionValues  []Expression // Redshift external table partition assignments
 	Location         string       // LOCATION of an external partition
 	Type             AlterTableOpType
@@ -195,6 +204,7 @@ type AlterTableOperation struct {
 	CascadeDrops     bool                  // Used for DropColumn, DropConstraint
 
 	// Extended ALTER TABLE action fields (see alter_ext.go).
+	SQLServer *SQLServerAlterTableOptions
 
 	// Modifier is a phrase written before the action: WITH CHECK or
 	// WITH NOCHECK (SQL Server), upper-cased.
@@ -206,6 +216,15 @@ type AlterTableOperation struct {
 	// MODIFY (SQL Server ADD a INT, b INT; Oracle ADD (a INT, b INT)); it is
 	// nil for a single column. ColumnDef is its first element.
 	ColumnDefs []*ColumnDef
+	// AddedConstraints are the table constraints and indexes within ADD (...).
+	AddedConstraints []TableConstraint
+	// NoComma records an action appended without a comma (such as REMOVE
+	// PARTITIONING after ADD COLUMN).
+	NoComma bool
+	// RenameEquals preserves ALTER TABLE ... RENAME = name.
+	RenameEquals bool
+	// TableOption is the typed option of a SetTableOption action.
+	TableOption *TableOption
 	// Period is the PERIOD FOR SYSTEM_TIME (start, end) that ends a SQL
 	// Server ADD list (ADD vf ..., vt ..., PERIOD FOR SYSTEM_TIME (vf, vt));
 	// nil when absent.
@@ -261,6 +280,9 @@ type AlterTableOperation struct {
 	Assignments   []UpdateExpression
 	PartitionExpr Expression
 	Where         Expression
+	PartitionMode ClickHousePartitionMode
+	ClickHouse    *ClickHouseAlterFields
+	ActionParens  bool // ClickHouse parenthesized ALTER TABLE action
 
 	// Structured MySQL partition actions; Keyword identifies the action.
 	Partitioning         *PartitionBy
@@ -275,6 +297,9 @@ type AlterTableOperation struct {
 	// t [WITH | WITHOUT VALIDATION]; Validation is "", "WITH" or "WITHOUT".
 	ExchangeTable ObjectName
 	Validation    string
+
+	// Oracle holds INMEMORY or FLASHBACK ARCHIVE options.
+	Oracle *OracleTableAlteration
 
 	// Unchecked is set by the parser when the action is kept as written, in
 	// whole or in part (Text, ConstraintSuffix), and matched none of the
@@ -307,6 +332,12 @@ func (a AlterTableOperation) Children() []Node {
 	if a.Constraint != nil {
 		children = append(children, a.Constraint)
 	}
+	for i := range a.AddedConstraints {
+		children = append(children, &a.AddedConstraints[i])
+	}
+	if a.TableOption != nil {
+		children = append(children, a.TableOption)
+	}
 	if a.Period != nil {
 		children = append(children, a.Period)
 	}
@@ -315,6 +346,9 @@ func (a AlterTableOperation) Children() []Node {
 	}
 	if a.AlterColumnOp != nil {
 		children = append(children, a.AlterColumnOp)
+	}
+	if a.OfType != nil {
+		children = append(children, a.OfType)
 	}
 	children = append(children, a.extChildren()...)
 	return children
@@ -358,6 +392,21 @@ const (
 	AlterPartitioning
 	AddExternalPartition
 	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	// RenamePartition is Oracle RENAME {PARTITION | SUBPARTITION} name or
+	// FOR (values), TO NewName. Keyword holds PARTITION or SUBPARTITION.
+	RenamePartition
+	AlterInMemory         // Oracle INMEMORY or NO INMEMORY
+	AlterFlashbackArchive // Oracle FLASHBACK ARCHIVE or NO FLASHBACK ARCHIVE
+	ClickHouseAlterTable  // action described by ClickHouseAlterFields
+	AlterTableOf          // PostgreSQL OF composite_type
+	AlterTableNotOf       // PostgreSQL NOT OF
+	SetTableOption        // MySQL/MariaDB table option
+	// SetConstraintChecking is SQL Server CHECK or NOCHECK CONSTRAINT.
+	SetConstraintChecking
+	DropExternalPartition
+	RedshiftAlterDistStyle
+	RedshiftAlterDistKey
+	RedshiftAlterSortKey
 )
 
 // RoleOption represents an option in ROLE statement
@@ -459,6 +508,7 @@ type AlterRoleOperation struct {
 	ConfigName      string
 	ConfigValue     Expression
 	InDatabase      string
+	ClickHouse      *ClickHouseAlterRoleOptions
 }
 
 func (a *AlterRoleOperation) alterOperationNode() {}
@@ -473,6 +523,9 @@ func (a AlterRoleOperation) Children() []Node {
 	if a.ConfigValue != nil {
 		children = append(children, a.ConfigValue)
 	}
+	if a.ClickHouse != nil {
+		children = a.ClickHouse.appendChildren(children)
+	}
 	return children
 }
 
@@ -486,6 +539,7 @@ const (
 	SetConfig
 	ResetConfig
 	WithOptions
+	AlterClickHouseRole
 )
 
 // AlterPolicyOperation represents operations that can be performed on a policy

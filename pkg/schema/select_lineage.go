@@ -79,7 +79,7 @@ func traceSelectLineage(tree *ast.AST, cat *Catalog, deps *SelectDependencies, n
 	if cat == nil || tree == nil || len(tree.Statements) != 1 {
 		return noLineage("expected a catalog and one SELECT")
 	}
-	s, _ := tree.Statements[0].(*ast.SelectStatement)
+	s, _ := lineageQuery(tree.Statements[0]).(*ast.SelectStatement)
 	if !plainLineageSelect(s) {
 		return noLineage("unsupported SELECT shape")
 	}

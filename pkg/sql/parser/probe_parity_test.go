@@ -88,7 +88,7 @@ func probeDialects() []string {
 
 func legacyIsJoinKeyword(p *Parser) bool {
 	if p.dialect == string(keywords.DialectClickHouse) &&
-		p.isType(models.TokenTypeLeft) &&
+		p.isAnyType(models.TokenTypeLeft, models.TokenTypeInner) &&
 		p.peekToken().Token.Type == models.TokenTypeArray {
 		return false
 	}

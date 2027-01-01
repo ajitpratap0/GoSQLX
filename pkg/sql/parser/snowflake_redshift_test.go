@@ -225,7 +225,6 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"SELECT * FROM SEMANTIC_VIEW(sales DIMENSIONS customers.region METRICS orders.total)",
 		"SHOW TABLES ->> SELECT * FROM $1",
 		"WITH p AS PROCEDURE () RETURNS INT LANGUAGE SQL AS $$ BEGIN RETURN 1; END; $$ CALL p()",
-		"SELECT s.a[0].b FROM t",
 		"SELECT * FROM t, t.arr AS x AT i",
 		"SELECT * FROM t, UNPIVOT t.o AS v AT k",
 		"SELECT a INTO #tmp FROM t",
@@ -242,7 +241,6 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 		"CREATE DATASHARE ds SET PUBLICACCESSIBLE TRUE",
 		"ALTER DATASHARE ds ADD TABLE public.t",
 		"DROP DATASHARE ds",
-		"CREATE GROUP g WITH USER u",
 		"CANCEL 123",
 		"USE db",
 		"GRANT USAGE ON DATASHARE ds TO NAMESPACE 'abc'",
@@ -269,10 +267,17 @@ func TestSnowflakeRedshiftDialectBoundaries(t *testing.T) {
 			}
 		}
 	}
+	const group = "CREATE GROUP g WITH USER u"
+	warehouseTree[*ast.UtilityStatement](t, keywords.DialectPostgreSQL, group)
+	if tree, err := parser.ParseWithDialect(group, keywords.DialectSQLite); err == nil {
+		ast.ReleaseAST(tree)
+		t.Errorf("SQLite accepted %s", group)
+	}
 	for _, tc := range []struct {
 		d   keywords.SQLDialect
 		sql string
 	}{
+		{"sqlite", "SELECT s.a[0].b FROM t"},
 		{"snowflake", "SELECT * FROM t START WITH parent IS NULL"},
 		{"snowflake", "SELECT * FROM t CONNECT BY NOCYCLE PRIOR id = parent"},
 		{"snowflake", "SELECT {* EXCLUDE a, 'k':1} FROM t"},

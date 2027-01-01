@@ -56,6 +56,8 @@ type ConstraintTail struct {
 	FilegroupArgs  string
 	// Options are the MySQL index options in source order.
 	Options []ConstraintIndexOption
+	// SQLServer holds the structured SQL Server storage clauses.
+	SQLServer *SQLServerConstraintOptions
 }
 
 // ConstraintUsingIndex is a USING INDEX clause: PostgreSQL "UNIQUE USING INDEX name"
@@ -70,6 +72,9 @@ type ConstraintUsingIndex struct {
 	// Args is the verbatim parenthesised text of an Oracle
 	// "USING INDEX (CREATE INDEX ...)".
 	Args string
+	// Options are Oracle physical attributes. Index is an inline CREATE INDEX.
+	Options []TableOption
+	Index   *CreateIndexStatement
 }
 
 // ConstraintIndexOption is one MySQL index option. Name is COMMENT, VISIBLE,
@@ -151,6 +156,18 @@ func (t *ConstraintTail) release(mode releaseMode) {
 	if t == nil {
 		return
 	}
+	if u := t.UsingIndex; u != nil {
+		resetTableOptions(u.Options, mode)
+		if u.Index != nil {
+			releaseStatement(u.Index, mode)
+		}
+	}
+	if x := t.SQLServer; x != nil {
+		if x.On != nil && x.On.PartitionColumn != nil {
+			releaseExpression(x.On.PartitionColumn, mode)
+		}
+		releaseExpression(x.Filter, mode)
+	}
 	for i := range t.Options {
 		releaseExpression(t.Options[i].Expr, mode)
 	}
@@ -161,6 +178,28 @@ func (t *ConstraintTail) children() []Node {
 		return nil
 	}
 	var out []Node
+	if u := t.UsingIndex; u != nil {
+		for i := range u.Options {
+			out = append(out, &u.Options[i])
+		}
+		if u.Index != nil {
+			out = append(out, u.Index)
+		}
+	}
+	if x := t.SQLServer; x != nil {
+		if x.On != nil && x.On.PartitionColumn != nil {
+			out = append(out, x.On.PartitionColumn)
+		}
+		if x.Filter != nil {
+			out = append(out, x.Filter)
+		}
+		if x.Connection != nil {
+			for i := range x.Connection.Pairs {
+				pair := &x.Connection.Pairs[i]
+				out = append(out, &pair.From, &pair.To)
+			}
+		}
+	}
 	for _, o := range t.Options {
 		if o.Expr != nil {
 			out = append(out, o.Expr)
@@ -196,6 +235,12 @@ func writeUsingIndex(buf *bytes.Buffer, u *ConstraintUsingIndex) {
 	case u.Tablespace != "":
 		buf.WriteString(" TABLESPACE ")
 		writeTableAliasQ(buf, u.Tablespace, u.TablespaceQuote)
+	case u.Index != nil:
+		buf.WriteString(" (")
+		writeCreateIndex(buf, u.Index, DDLStyle{})
+		buf.WriteByte(')')
+	case len(u.Options) > 0:
+		writeIndexOptions(buf, u.Options, DDLStyle{})
 	case u.Args != "":
 		buf.WriteByte(' ')
 		writeRawArgs(buf, u.Args)
@@ -261,6 +306,9 @@ func writeConstraintTail(buf *bytes.Buffer, t *ConstraintTail) {
 		buf.WriteString(" ON ")
 		writeTableAliasQ(buf, t.Filegroup, t.FilegroupQuote)
 		writeRawArgs(buf, t.FilegroupArgs)
+	}
+	if t.SQLServer != nil {
+		t.SQLServer.writeSQL(buf)
 	}
 	if c := keywordOneOf(t.OnConflict, conflictKeywords); c != "" {
 		buf.WriteString(" ON CONFLICT " + c)

@@ -57,6 +57,49 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	return nil
 }
 
+// clickHouseQueryTail reads the SETTINGS and FORMAT after a parenthesized
+// query, where they apply to the whole query: (SELECT 1) UNION ALL (SELECT 2)
+// SETTINGS a = 1. A statement that reads its own suffix after the query keeps
+// a single SELECT that already has settings unchanged.
+func (p *Parser) clickHouseQueryTail(stmt ast.Statement) error {
+	op, ok := stmt.(*ast.SetOperation)
+	if !ok {
+		return nil
+	}
+	var err error
+	if op.Tail == nil {
+		op.Tail = &ast.QueryTail{}
+	}
+	if p.isSettingsKeyword() {
+		if op.Tail.Settings, err = p.parseQuerySettingsList(); err != nil {
+			return err
+		}
+	}
+	if p.isFormatClauseStart() {
+		op.Tail.OutputFormat = p.parseFormatClause()
+	}
+	return nil
+}
+
+// clickHouseParenSelectTail reads the SETTINGS and FORMAT after (SELECT ...),
+// which are written after the parentheses again (SelectExtras.Parens).
+func (p *Parser) clickHouseParenSelectTail(sel *ast.SelectStatement) error {
+	x := sel.DialectExtras()
+	if len(sel.Settings) > 0 || x.OutputFormat != "" || x.Parens == 0 {
+		return p.expectedError("end of query after a parenthesized query with its own suffix")
+	}
+	var err error
+	if p.isSettingsKeyword() {
+		if sel.Settings, err = p.parseQuerySettingsList(); err != nil {
+			return err
+		}
+	}
+	if p.isFormatClauseStart() {
+		sel.EnsureExtras().OutputFormat = p.parseFormatClause()
+	}
+	return nil
+}
+
 // parseQuerySettingsList parses "SETTINGS name = expr [, name = expr]...".
 // The current token must be SETTINGS. Setting names may tokenize as keywords
 // (limit, final), so any non-string token starting with a letter or '_' is
@@ -78,7 +121,7 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 		}
 		p.advance()
 
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse SETTINGS value for %s: %v", name, err),

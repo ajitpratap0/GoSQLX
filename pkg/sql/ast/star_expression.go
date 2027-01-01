@@ -31,13 +31,13 @@ import (
 // StarExpression is only produced when at least one modifier is present.
 type StarExpression struct {
 	// Star is the wildcard itself: an *Identifier with Name "*" and an
-	// optional Table qualifier.
+	// optional Table qualifier. ClickHouse also allows the result of earlier
+	// modifiers here, preserving the order of repeated or interleaved stages.
 	Star Expression
 	// Ilike is the Snowflake / ClickHouse ILIKE pattern (a string literal),
 	// or nil. With Like set it is a ClickHouse LIKE pattern instead, matched
 	// case-sensitively.
 	Ilike Expression
-	Like  bool
 	// ExcludeKeyword is EXCLUDE or EXCEPT; Exclude lists the excluded columns.
 	ExcludeKeyword string
 	Exclude        []string
@@ -45,6 +45,7 @@ type StarExpression struct {
 	// ExcludeStrict is the ClickHouse EXCEPT STRICT, which fails when an
 	// excluded column does not exist.
 	ExcludeStrict bool
+	Like          bool
 	// ExceptPattern is the ClickHouse EXCEPT ('regexp') pattern (a string
 	// literal): the columns whose names match are left out. nil when absent.
 	ExceptPattern Expression
@@ -64,6 +65,22 @@ type StarExpression struct {
 	// parentheses (APPLY toString), which renderers write back that way;
 	// ClearSourceSpellings writes APPLY (f). Only the first 64 are marked.
 	ApplyBare uint64
+	// Delimiter marks for EXCEPT or EXCLUDE names. Nil for ordinary names.
+	ExcludeMarks *StarExcludeMarks
+}
+
+// StarExcludeMarks keeps delimiter information only for lists needing it.
+type StarExcludeMarks struct {
+	Quotes []NameQuote
+	Dots   []NameDots
+}
+
+// ExcludeNameMarks returns the delimiter marks of the i-th EXCEPT / EXCLUDE name.
+func (s *StarExpression) ExcludeNameMarks(i int) (NameQuote, NameDots) {
+	if m := s.ExcludeMarks; m != nil && i >= 0 {
+		return nameQuoteAt(m.Quotes, i), dotsAt(m.Dots, i)
+	}
+	return 0, 0
 }
 
 // applyBareAt reports whether Apply[i] was written without parentheses (a
@@ -159,7 +176,7 @@ func (s *StarExpression) writeSQL(buf *bytes.Buffer) {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
-			writeStarColumnName(buf, n, dotsAt(s.excludeDots, i))
+			s.writeExcludeName(buf, n, i)
 		}
 		buf.WriteByte(')')
 	}
@@ -228,12 +245,23 @@ func (s *StarExpression) writeReplaceName(buf *bytes.Buffer, i int) {
 			buf.WriteByte('.')
 		}
 	}
-	writeName(buf, s.Replace[i].Alias)
+	writeNameQ(buf, s.Replace[i].Alias, s.Replace[i].AliasQuote)
 }
 
 // ExcludeSQL renders one EXCLUDE or EXCEPT name.
 func (s *StarExpression) ExcludeSQL(i int) string {
-	return starColumnSQL(s.Exclude[i], dotsAt(s.excludeDots, i))
+	buf := getBuf()
+	defer putBuf(buf)
+	s.writeExcludeName(buf, s.Exclude[i], i)
+	return buf.String()
+}
+
+func (s *StarExpression) writeExcludeName(buf *bytes.Buffer, name string, i int) {
+	if q, d := s.ExcludeNameMarks(i); q != 0 {
+		writeQualifiedNameDots(buf, name, q, d)
+		return
+	}
+	writeStarColumnName(buf, name, dotsAt(s.excludeDots, i))
 }
 
 // ColumnSQL renders the source name of a RENAME item.

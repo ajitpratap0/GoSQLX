@@ -28,12 +28,15 @@ import (
 )
 
 // SUM(salary) OVER (PARTITION BY dept ORDER BY date ROWS UNBOUNDED PRECEDING) -> window function with frame
-func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
+func (p *Parser) parseFunctionCallArgs(funcName string, table bool) (*ast.FunctionCall, error) {
 	// Expect opening parenthesis
 	if !p.isType(models.TokenTypeLParen) {
 		return nil, p.expectedError("(")
 	}
 	p.advance() // Consume (
+	if p.isType(models.TokenTypeColon) && p.IsSnowflake() && equalsUpper(funcName, "IDENTIFIER") {
+		return p.parseCoverageNamedBinding(funcName)
+	}
 
 	if p.IsSQLServer() && p.isChangeTableCall(funcName) {
 		return p.parseChangeTable(funcName)
@@ -49,6 +52,10 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		distinct = true
 		distinctPos = p.currentLocation()
 		p.advance()
+		if p.isType(models.TokenTypeAll) && p.mysqlMariaDBDistinctAll(funcName) {
+			allQuantifier = true
+			p.advance()
+		}
 	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
 		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() &&
 		(!p.IsRedshift() || equalsUpper(funcName, "COUNT")) {
@@ -69,7 +76,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		arguments = args
-	} else if !p.isType(models.TokenTypeRParen) && !(p.isWord("RETURNING") && p.postgresEmptyConstructor(funcName)) {
+	} else if !p.isType(models.TokenTypeRParen) && !(p.isWord("RETURNING") && p.emptyJSONConstructor(funcName)) {
 		// Arguments are collected on the parser's scratch stack and copied once
 		// into the call's co-allocated storage (see newFunctionCall). Every
 		// error return in the loop drops the stack back to argBase first: a
@@ -81,16 +88,25 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// call skips those checks.
 		quirky := hasQuirkyArgs(funcName)
 		for !p.isType(models.TokenTypeOrder) {
+			if table && p.dialectTyped == dialect.ClickHouse && p.isSettingsKeyword() {
+				if err := p.pushClickHouseFunctionSettings(); err != nil {
+					p.exprDrop(argBase)
+					return nil, err
+				}
+				break
+			}
 			var arg ast.Expression
 			var err error
 			form := argPlain
-			if quirky || p.startsSpecialArg() {
+			if table && p.duckDB() && p.startsTableOption() {
+				form, err = argWhole, p.pushNamedArgument()
+			} else if quirky || p.startsSpecialArg() {
 				arg, form, err = p.parseSpecialArg(funcName, quirky, argBase)
 			}
 			if form == argPlain && err == nil {
 				arg, err = p.parseExpression()
 			}
-			if err == nil && (quirky || p.IsSnowflake() || p.duckDB()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
+			if err == nil && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) && p.mayFinishSpecialArg(quirky) {
 				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)
 			}
 			if err != nil {
@@ -122,7 +138,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			if form == argWhole {
 				err = p.expectedError(", or )")
 			} else {
-				err = p.endArguments(funcName, quirky, arg)
+				err = p.endArguments(funcName, quirky, arg, argBase)
 			}
 			if err != nil {
 				p.exprDrop(argBase)
@@ -134,6 +150,9 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 		// return has anything to unwind on the scratch stack.
 		funcCall = newFunctionCall(p.exprScratch[argBase:])
 		p.exprDrop(argBase)
+		if distinct && allQuantifier && len(funcCall.Arguments) != 1 {
+			return nil, p.expectedError("one expression after DISTINCT ALL")
+		}
 		if allQuantifier && p.IsRedshift() {
 			args := funcCall.Arguments
 			if len(args) != 1 || !p.isType(models.TokenTypeRParen) {
@@ -226,6 +245,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 			return nil, err
 		}
 		funcCall.EnsureExtras().Keep = keep
+	}
+
+	if p.currentToken.Token.Type == models.TokenTypeFrom && len(funcName) == len("NTH_VALUE") && p.coverageNthValueFromAhead(funcName) {
+		if err := p.parseCoverageNthValueFrom(funcCall); err != nil {
+			return nil, err
+		}
 	}
 
 	// Check for IGNORE NULLS / RESPECT NULLS (SQL:2016 null treatment).
@@ -652,7 +677,7 @@ func (p *Parser) parseJSONObjectArg() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos, FormatJSON: p.IsOracle() && p.takeWords("FORMAT", "JSON")}, nil
+	return &ast.JSONObjectEntry{Key: key, Value: value, KeyKeyword: keyword, Colon: colon, Pos: pos}, nil
 }
 
 // isXMLNamedArgFunc reports whether funcName is an SQL/XML constructor whose
@@ -667,6 +692,9 @@ func isXMLNamedArgFunc(funcName string) bool {
 // JSON_OBJECTAGG. It
 // looks at the name length first so ordinary calls pay almost nothing.
 func hasQuirkyArgs(funcName string) bool {
+	if len(funcName) >= 4 && funcName[0]|32 == 'j' {
+		return jsonFunctionArgs(funcName)
+	}
 	switch len(funcName) {
 	case 4:
 		return equalsUpper(funcName, "VIEW")
@@ -677,14 +705,10 @@ func hasQuirkyArgs(funcName string) bool {
 	case 9:
 		return equalsUpper(funcName, "XMLFOREST")
 	case 10:
-		return equalsUpper(funcName, "OPENROWSET") || equalsUpper(funcName, "JSON_TABLE") ||
+		return equalsUpper(funcName, "OPENROWSET") ||
 			equalsUpper(funcName, "XMLELEMENT")
-	case 11:
-		return equalsUpper(funcName, "JSON_OBJECT")
 	case 13:
 		return equalsUpper(funcName, "XMLATTRIBUTES") || equalsUpper(funcName, "VECTOR_SEARCH")
-	case 14:
-		return equalsUpper(funcName, "JSON_OBJECTAGG") || equalsUpper(funcName, "JSON_TRANSFORM")
 	}
 	return false
 }

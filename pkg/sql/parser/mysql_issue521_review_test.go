@@ -191,7 +191,7 @@ func TestIssue521_ModifiersAfterJoinGroupRejected(t *testing.T) {
 		sql     string
 		wantErr string
 	}{
-		{"AS alias on join group", keywords.DialectPostgreSQL,
+		{"AS alias on join group", keywords.DialectMySQL,
 			"SELECT * FROM (a JOIN b ON a.id = b.id) AS x", "alias after a parenthesized join group"},
 		{"bare alias on join group", keywords.DialectMySQL,
 			"SELECT * FROM (a JOIN b ON a.id = b.id) x", "alias after a parenthesized join group"},

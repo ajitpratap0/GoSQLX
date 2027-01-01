@@ -39,6 +39,8 @@ func (p *Parser) mysqlStandalone() (ast.Statement, error) {
 	switch {
 	case p.isWord("SIGNAL"):
 		return p.mysqlSignal()
+	case p.isUnquotedWord("RESIGNAL"):
+		return p.parseMySQLResignal()
 	case p.isWord("GET") && p.mysqlDiagnosticsAhead():
 		return p.mysqlDiagnostics()
 	case p.IsMySQL() && p.isWord("IMPORT"):
@@ -229,7 +231,7 @@ func (p *Parser) mysqlOJ() (ast.TableReference, []ast.JoinClause, error) {
 		return ast.TableReference{}, nil, p.expectedError("joined table and }")
 	}
 	p.advance()
-	if outer && (joins[0].Type == "LEFT" || joins[0].Type == "RIGHT") {
+	if outer && (joins[0].Type == "LEFT" || joins[0].Type == "RIGHT" || joins[0].Type == "FULL") {
 		joins[0].Type += " OUTER"
 	}
 	g := &ast.JoinGroup{ODBC: true, Tables: []ast.TableReference{first}, Joins: joins}

@@ -571,6 +571,9 @@ func (s *DeclareStatement) SQL() string {
 	if s == nil {
 		return ""
 	}
+	if s.BigQuery {
+		return s.RenderSQL(DDLStyle{})
+	}
 	if s.Cursor != nil {
 		return "DECLARE " + s.Cursor.SQL()
 	}
@@ -745,7 +748,13 @@ func (s *SetVariableStatement) SQL() string {
 	buf := getBuf()
 	defer putBuf(buf)
 	buf.WriteString("SET ")
-	buf.WriteString(s.Variable)
+	if len(s.Variables) > 0 {
+		buf.WriteByte('(')
+		buf.WriteString(strings.Join(s.Variables, ", "))
+		buf.WriteByte(')')
+	} else {
+		buf.WriteString(s.Variable)
+	}
 	buf.WriteByte(' ')
 	if s.Operator == "" {
 		buf.WriteByte('=')

@@ -79,7 +79,7 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	// Reject TOP in dialects that use LIMIT/OFFSET or ROWNUM/FETCH FIRST instead.
 	// String comparison is used here because the lexer has no TokenTypeTOP constant;
 	// TOP is emitted as an identifier literal (see parseTopClause comment).
-	if p.isNonTopDialect() && p.isUnquotedWord("TOP") {
+	if p.isNonTopDialect() && p.isUnquotedWord("TOP") && !(p.dialectTyped == dialect.Oracle && p.sharedNamePosition()) {
 		if p.dialect == string(keywords.DialectOracle) {
 			return nil, goerrors.UnsupportedFeatureError(
 				"TOP clause is not supported in Oracle; use ROWNUM or FETCH FIRST … ROWS ONLY instead",
@@ -117,7 +117,12 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	// return has anything to unwind. FROM follows the list directly or after
 	// INTO, so the table slot is reserved unless the list ends the statement.
 	colBase := p.exprMark()
-	if err = p.pushSelectColumns(); err != nil {
+	emptyTargets := p.IsPostgreSQL() && p.postgresEmptyProjection(isDistinct)
+	emptyAll := emptyTargets && p.currentPos > 0 && p.tokens[p.currentPos-1].Token.Type == models.TokenTypeAll
+	if !emptyTargets {
+		err = p.pushSelectColumns(p.dialectTyped == dialect.SQLServer)
+	}
+	if err != nil {
 		p.exprDrop(colBase)
 		return nil, err
 	}
@@ -151,6 +156,8 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	var joins []ast.JoinClause
 	if fromFirst != nil {
 		tableName, tables, joins = fromFirst.tableName, fromFirst.tables, fromFirst.joins
+	} else if emptyTargets && p.atSelectEnd() {
+		// SELECT with no target list and no FROM
 	} else if tableName, tables, joins, err = p.parseFromClause(fromBuf, false); err != nil {
 		return nil, err
 	}
@@ -170,6 +177,9 @@ func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, err
 	}
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
+	}
+	if emptyAll {
+		selectStmt.EnsureExtras().DistinctWord = ast.SelectAllRows
 	}
 	selectStmt.FromFirst = fromFirst != nil
 	return p.parseSelectRest(selectStmt)
@@ -197,7 +207,7 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 	// for the clauses below instead of copying the matrix for each gate.
 	capabilities := p.Capabilities()
 	if capabilities.SupportsArrayJoin {
-		if selectStmt.ArrayJoin, err = p.parseArrayJoinClause(); err != nil {
+		if err = p.parseSelectArrayJoins(selectStmt); err != nil {
 			return nil, err
 		}
 	}
@@ -249,6 +259,8 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 		if selectStmt.GroupBy, err = p.parseGroupByClause(selectStmt); err != nil {
 			return nil, err
 		}
+	} else if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.ClickHouse {
+		p.parseClickHouseStandaloneTotals(selectStmt)
 	}
 
 	// HAVING
@@ -279,7 +291,7 @@ func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement
 			return nil, p.redshiftQualifyNeedsAlias()
 		}
 		p.advance() // Consume QUALIFY
-		qexpr, qerr := p.parseExpression()
+		qexpr, qerr := p.finishClickHouseExpressionAlias(p.parseExpression())
 		if qerr != nil {
 			return nil, qerr
 		}
@@ -639,7 +651,7 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinct
 			}
 			p.advance() // Consume )
 		}
-	} else if p.isType(models.TokenTypeAll) {
+	} else if p.isType(models.TokenTypeAll) && !(p.dialectTyped == dialect.ClickHouse && p.sharedNamePosition()) {
 		p.advance() // ALL is the default; just consume it
 	}
 	return isDistinct, "", distinctOnColumns, nil
@@ -749,7 +761,7 @@ func (p *Parser) parseTopClause() (*ast.TopClause, error) {
 func (p *Parser) parseSelectColumnList() ([]ast.Expression, error) {
 	base := p.exprMark()
 	defer p.exprDrop(base)
-	if err := p.pushSelectColumns(); err != nil {
+	if err := p.pushSelectColumns(p.dialectTyped == dialect.Oracle); err != nil {
 		return nil, err
 	}
 	return p.exprPop(base), nil
@@ -759,7 +771,7 @@ func (p *Parser) parseSelectColumnList() ([]ast.Expression, error) {
 // The caller owns the region it grows: it takes a mark first, drops back to it
 // on every error return (see scratch.go), and copies the region out once the
 // list is complete.
-func (p *Parser) pushSelectColumns() error {
+func (p *Parser) pushSelectColumns(prefixes bool) error {
 	// Guard: SELECT immediately followed by FROM is an error.
 	if p.isType(models.TokenTypeFrom) {
 		return goerrors.ExpectedTokenError(
@@ -789,13 +801,24 @@ func (p *Parser) pushSelectColumns() error {
 			continue
 		}
 
-		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
+		if prefixes && p.startsPrefixItem() {
+			var err error
+			if expr, err = p.parsePrefixItem(); err != nil {
+				return err
+			}
+		} else if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.
 			// The tokenizer may produce either depending on context.
 			expr = &ast.Identifier{Name: "*", Pos: p.currentLocation()}
 			p.advance()
 			var err error
 			if expr, err = p.parseStarModifiers(expr); err != nil {
+				return err
+			}
+		} else if prefixes && p.isType(models.TokenTypePlaceholder) && p.dialectTyped == dialect.SQLServer && p.sqlServerSelectAssignmentAhead() {
+			var err error
+			expr, err = p.parseSQLServerSelectAssignment()
+			if err != nil {
 				return err
 			}
 		} else {
@@ -834,7 +857,7 @@ func (p *Parser) pushSelectColumns() error {
 					// literal is kept so formatting writes it as written.
 					alias, aliasQuote, aliasLiteral = p.parseStringAlias()
 				} else {
-					if !p.isAliasAfterAS() {
+					if !p.isAliasAfterAS() && !p.sharedColumnWord() && !p.isUnreservedWord() {
 						return p.expectedError("alias name after AS")
 					}
 					alias = p.currentToken.Token.Value

@@ -96,7 +96,7 @@ func TestParamParseAcceptanceUnchanged(t *testing.T) {
 	// accepted[dialect] lists the forms the parser accepts in
 	// "SELECT * FROM t WHERE a = <form>", recorded before #1043.
 	accepted := map[keywords.SQLDialect]string{
-		pg:  "$1 $a @a",
+		pg:  "$1 $a @a @@version", // @@ is a PostgreSQL prefix operator
 		rs:  "$1 $a @a @@version",
 		my:  "? $1 $a @a @@version",
 		mar: "? $1 $a @a @@version",

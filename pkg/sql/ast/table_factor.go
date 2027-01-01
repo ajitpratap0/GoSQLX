@@ -117,6 +117,8 @@ type IndexHint struct {
 	For string
 	// Names are the index names; empty for USE INDEX ().
 	Names []string
+	// NameQuotes retains the delimiters of named indexes.
+	NameQuotes []NameQuote
 }
 
 // DialectTable holds the forms of a FROM entry that a single dialect has. At
@@ -125,8 +127,8 @@ type DialectTable struct {
 	// Pipe is a derived table whose body is a BigQuery pipe query:
 	// FROM (FROM t |> WHERE a > 1) AS s.
 	Pipe *PipeQuery
-	// Query is a DuckDB derived table whose body is neither a SELECT, a set
-	// operation nor VALUES: FROM (PIVOT t ON a), FROM (DESCRIBE t).
+	// Query is a dialect-specific derived table: DuckDB FROM (PIVOT t ON a),
+	// ClickHouse FROM (EXPLAIN SELECT ...) or a RedshiftUnpivotSource.
 	Query Statement
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
@@ -134,6 +136,12 @@ type DialectTable struct {
 	// SourceColumns belongs to the table alias before a DuckDB PIVOT or
 	// UNPIVOT. TableReference.ColumnAliases belongs to the result.
 	SourceColumns *ColumnAliasList
+	// Subpartition distinguishes Oracle SUBPARTITION (name) from PARTITION.
+	Subpartition bool
+	// OnlyParenthesized preserves PostgreSQL ONLY (name) on a MERGE target.
+	OnlyParenthesized bool
+	StageLocation     *StageLocation // structured Snowflake stage reference
+	SQLServer         *SQLServerTableSource
 }
 
 var noDialectTable DialectTable
@@ -208,7 +216,7 @@ type TableModifiers struct {
 	WithOffset *WithOffsetClause
 	// Group is set when the reference is a parenthesized joined table used as
 	// a join operand: a JOIN (b JOIN c ON ...) ON ... or t1 LEFT JOIN (t2, t3)
-	// ON .... The reference has no name, alias or other modifier then.
+	// ON .... In PostgreSQL, the group may carry an alias of its own.
 	Group *JoinGroup
 }
 
@@ -249,7 +257,10 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
-	ODBC bool // MySQL and MariaDB { OJ ... } escape
+	ODBC bool // ODBC { OJ ... } escape
+	// Unwrapped is set for a bare joined table: the input of an Oracle PIVOT
+	// or UNPIVOT, or the source of a PostgreSQL MERGE USING.
+	Unwrapped bool
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -311,7 +322,7 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	if g.ODBC {
 		buf.WriteString("{ OJ ")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte('(')
 	}
 	writeOpenParens(buf, g.Joins)
@@ -324,7 +335,7 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	}
 	if g.ODBC {
 		buf.WriteString(" }")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte(')')
 	}
 }
@@ -333,10 +344,13 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 //
 //	name type ['$.path'] [AS JSON]
 type OpenJSONColumn struct {
-	Name   string
-	Type   string
-	Path   string // the JSON path without quotes; "" when omitted
-	AsJSON bool
+	NameQuote      NameQuote
+	Collation      string
+	CollationQuote NameQuote
+	Name           string
+	Type           string
+	Path           string // the JSON path without quotes; "" when omitted
+	AsJSON         bool
 }
 
 // tableSample returns the sampling clause of t, or nil.
@@ -401,9 +415,16 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 	if m := t.Modifiers; m != nil && len(m.WithSchema) > 0 {
 		writeOpenJSONSchema(w, m.WithSchema, kw)
 	}
+	if len(t.TableHints) > 0 && t.SQLServerHintsBeforeAlias() {
+		writeLegacyTableHints(w, t.TableHints, kw)
+	}
 	if m := t.Modifiers; m != nil && len(m.Partitions) > 0 {
 		w.WriteByte(' ')
-		w.WriteString(kw("PARTITION"))
+		if m.dialectTable().Subpartition {
+			w.WriteString(kw("SUBPARTITION"))
+		} else {
+			w.WriteString(kw("PARTITION"))
+		}
 		w.WriteString(" (")
 		for i, p := range m.Partitions {
 			if i > 0 {
@@ -520,7 +541,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || ((t.ForSystemTime == nil || t.ForSystemTime.AfterAlias) && t.TimeTravel == nil && t.flashback() == nil &&
 		(t.tableSample() == nil || t.tableSample().AfterAlias) &&
 		(t.Modifiers == nil || (len(t.Modifiers.Partitions) == 0 && t.Modifiers.PartitionFor == nil && len(t.Modifiers.WithSchema) == 0 &&
-			!t.Modifiers.InheritStar && !t.Modifiers.ForPath))) {
+			!t.Modifiers.InheritStar && !t.Modifiers.ForPath && !t.SQLServerHintsBeforeAlias()))) {
 		return ""
 	}
 	if kw == nil {
@@ -631,7 +652,7 @@ func writeForSystemTime(w textWriter, c *ForSystemTimeClause, kw func(string) st
 }
 
 // timeTravelKinds are the Snowflake time-travel clause keywords.
-var timeTravelKinds = []string{"AT", "BEFORE", "CHANGES"}
+var timeTravelKinds = []string{"AT", "BEFORE", "CHANGES", "END"}
 
 // writeTimeTravel writes " AT (NAME => expr, ...)" and any chained clauses.
 // Named arguments are written in name order; their order has no meaning.
@@ -755,6 +776,13 @@ func writeFlashback(w textWriter, f *FlashbackClause, kw func(string) string) {
 	w.WriteString(exprSQL(f.Point))
 }
 
+// WriteIndexHints writes MySQL/MariaDB hints using the supplied keyword style.
+func WriteIndexHints(w textWriter, hints []IndexHint, kw func(string) string) {
+	for _, hint := range hints {
+		writeIndexHint(w, hint, kw)
+	}
+}
+
 func writeIndexHint(w textWriter, h IndexHint, kw func(string) string) {
 	action := keywordOneOf(h.Action, indexHintActions)
 	if action == "" {
@@ -779,7 +807,11 @@ func writeIndexHint(w textWriter, h IndexHint, kw func(string) string) {
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		writeBareOrQuoted(w, n)
+		if q := nameQuoteAt(h.NameQuotes, i); q != 0 {
+			w.WriteString(QuoteTableAliasWith(n, q))
+		} else {
+			writeBareOrQuoted(w, n)
+		}
 	}
 	w.WriteByte(')')
 }
@@ -937,6 +969,10 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 		if m.Dialect.Query != nil {
 			releaseStatement(m.Dialect.Query, mode)
 		}
+		m.Dialect.StageLocation.release(mode)
+		if x := m.Dialect.SQLServer; x != nil {
+			x.release(mode)
+		}
 		m.Dialect = nil
 	}
 	if g := tr.joinGroup(); g != nil {
@@ -1012,6 +1048,9 @@ func writeColumnAliasEntries(w textWriter, list *ColumnAliasList, nq func(NameQu
 		if i < len(list.Types) && list.Types[i] != "" {
 			w.WriteByte(' ')
 			w.WriteString(QuoteDataType(list.Types[i]))
+		}
+		if i < len(list.Collations) && list.Collations[i] != nil {
+			w.WriteString(list.Collations[i].SQL())
 		}
 	}
 }
@@ -1094,9 +1133,13 @@ func writeOpenJSONSchema(w textWriter, cols []OpenJSONColumn, kw func(string) st
 		if i > 0 {
 			w.WriteString(", ")
 		}
-		w.WriteString(QuoteColumnName(c.Name))
+		w.WriteString(QuoteColumnNameWith(c.Name, c.NameQuote))
 		w.WriteByte(' ')
 		w.WriteString(QuoteDataType(c.Type))
+		if c.Collation != "" {
+			w.WriteString(kw(" COLLATE "))
+			w.WriteString(QuoteNameWith(c.Collation, c.CollationQuote))
+		}
 		if c.Path != "" {
 			buf := getBuf()
 			writeStringLiteral(buf, c.Path)

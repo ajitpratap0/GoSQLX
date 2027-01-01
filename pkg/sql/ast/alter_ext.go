@@ -24,12 +24,24 @@ const (
 	// SET STATISTICS n, DROP IDENTITY, ...), kept as AlterTableOperation.Keyword
 	// and AlterTableOperation.Text.
 	AlterColumnOther
+	AlterColumnSetVisible
+	AlterColumnSetInvisible
+	// AlterColumnSQLServerProperty is ADD or DROP MASKED, SPARSE or ROWGUIDCOL.
+	AlterColumnSQLServerProperty
 )
 
 // extChildren returns the expression children contributed by the extended
 // ALTER TABLE fields.
 func (a *AlterTableOperation) extChildren() []Node {
 	var children []Node
+	if a.SQLServer != nil && a.SQLServer.Mask != nil {
+		children = append(children, a.SQLServer.Mask)
+	}
+	if a.Type == SetConstraintChecking {
+		for _, name := range a.ExtraNames {
+			children = append(children, name)
+		}
+	}
 	if a.DefaultValue != nil {
 		children = append(children, a.DefaultValue)
 	}
@@ -51,6 +63,14 @@ func (a *AlterTableOperation) extChildren() []Node {
 	for i := range a.PartitionDefinitions {
 		children = append(children, &a.PartitionDefinitions[i])
 	}
+	if a.Type == RenamePartition {
+		if a.OldName != nil {
+			children = append(children, a.OldName)
+		}
+		if a.NewName != nil {
+			children = append(children, a.NewName)
+		}
+	}
 	for _, name := range a.PartitionNames {
 		children = append(children, name)
 	}
@@ -64,6 +84,18 @@ func (a *AlterTableOperation) extChildren() []Node {
 		for _, v := range part.Values {
 			children = append(children, v)
 		}
+	}
+	if a.Oracle != nil {
+		children = append(children, a.Oracle)
+	}
+	if a.ColumnPosition != nil && a.ColumnPosition.AfterPath != nil {
+		children = append(children, a.ColumnPosition.AfterPath)
+	}
+	if x := a.ClickHouse; x != nil {
+		children = x.appendChildren(children)
+	}
+	if a.RedshiftLayout != nil {
+		children = append(children, a.RedshiftLayout)
 	}
 	return children
 }

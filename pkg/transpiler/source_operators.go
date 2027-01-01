@@ -98,8 +98,13 @@ func sourceOperator(e ast.Expression, from, to keywords.SQLDialect, joins map[*a
 		}
 	}
 	if from == dSQLite {
-		if in, ok := e.(*ast.InExpression); ok {
+		if in, ok := e.(*ast.InExpression); ok && !(to == dClickHouse && hasNullLiteral(in.List)) {
 			return sqliteIn(in, to)
+		}
+	}
+	if from == dClickHouse && to != dGeneric {
+		if in, ok := e.(*ast.InExpression); ok && hasNullLiteral(in.List) {
+			return membershipWithoutNull(in, to)
 		}
 	}
 	b, ok := e.(*ast.BinaryExpression)
@@ -447,6 +452,23 @@ func hasNullLiteral(list []ast.Expression) bool {
 		}
 	}
 	return false
+}
+
+// ClickHouse skips a NULL in the list, where other engines return unknown
+// unless another value matches.
+// https://clickhouse.com/docs/sql-reference/operators/in#null-processing
+func membershipWithoutNull(in *ast.InExpression, to keywords.SQLDialect) (ast.Expression, error) {
+	kept := in.List[:0]
+	for _, e := range in.List {
+		if l, ok := withoutParens(e).(*ast.LiteralValue); !ok || l.Type != "null" {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return nil, &UnsupportedConstructError{Construct: "IN (NULL)", Pos: in.Pos, Target: to, Hint: "ClickHouse finds no match in this list; write IS NULL or IS NOT NULL"}
+	}
+	in.List = kept
+	return in, nil
 }
 
 // ClickHouse normally treats NULL as a failed IN match. PostgreSQL

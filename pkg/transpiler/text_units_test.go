@@ -42,6 +42,10 @@ func TestTextUnits(t *testing.T) {
 
 		// ClickHouse reads a NULL in the list as no match.
 		{dPostgres, dClickHouse, "n NOT IN (1, NULL), n IN (1, NULL)", "CASE WHEN n IN (1) THEN 0 ELSE NULL END, CASE WHEN n IN (1) THEN 1 ELSE NULL END"},
+		{dSQLite, dClickHouse, "n NOT IN (1, NULL), n IN (1, NULL)", "CASE WHEN n IN (1) THEN 0 ELSE NULL END, CASE WHEN n IN (1) THEN 1 ELSE NULL END"},
+		{dClickHouse, dPostgres, "n NOT IN (1, NULL), n IN (NULL, 1, 2)", "n NOT IN (1), n IN (1, 2)"},
+		{dClickHouse, dSQLite, "n NOT IN (NULL, 1)", "n NOT IN (1)"},
+		{dClickHouse, dMySQL, "(a, b) IN ((1, NULL), (2, 3))", "(a, b) IN ((1, NULL), (2, 3))"},
 
 		{dPostgres, dClickHouse, "-1 >> 8, (1 + 1) << 30, 08 << 10", "bitShiftRight(toInt32(-1), 8), bitShiftLeft(toInt32(1 + 1), 30), bitShiftLeft(toInt32(08), 10)"},
 		{dSQLite, dClickHouse, "CAST(1 AS SMALLINT) << 30", "bitShiftLeft(toInt64(CAST(1 AS SMALLINT)), 30)"},
@@ -67,5 +71,8 @@ func TestTextUnits(t *testing.T) {
 		if got, err := Transpile(tt.sql, dPostgres, tt.to); err == nil {
 			t.Errorf("postgresql -> %s %q: got %q, want a refusal", tt.to, tt.sql, got)
 		}
+	}
+	if got, err := Transpile("SELECT 1 FROM t WHERE n NOT IN (NULL)", dClickHouse, dPostgres); err == nil {
+		t.Errorf("clickhouse -> postgresql: got %q, want a refusal", got)
 	}
 }

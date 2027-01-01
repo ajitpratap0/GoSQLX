@@ -90,6 +90,9 @@ func CompoundParts(t *models.TokenWithSpan) []models.Token {
 		return nil
 	}
 	v := t.Token.Value
+	if len(v) < len("ORDER BY") { // the shortest one
+		return nil
+	}
 	for i := range compoundByValue {
 		if len(v) == len(compoundByValue[i].value) && strings.EqualFold(v, compoundByValue[i].value) {
 			return compoundByValue[i].parts

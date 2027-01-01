@@ -503,8 +503,9 @@ func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 	hasUnicode := false
 	tokens := p.tokens[start:end]
 	for i := range tokens {
-		w := tokens[i].Token.Word
-		if w != nil && w.QuoteStyle == 'U' {
+		// The quote, which the tokenizer sets to '"' for U&"name", is in the
+		// token itself: reading Word for every token would be a cache miss each.
+		if t := &tokens[i].Token; t.Quote == '"' && t.Word != nil && t.Word.QuoteStyle == 'U' {
 			hasUnicode = true
 			break
 		}

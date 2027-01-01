@@ -60,19 +60,20 @@ func (r *pgRoutineParser) pgRoutine(b *ast.RoutineBody) bool {
 	if !ok {
 		return false
 	}
-	b.Name = r.tokens[r.currentPos-1].Token.Value
-	b.NameQuoted = name.Quote.Part(0)
-	if !r.pgParameters(&b.Names, &b.NameFlags, true) {
+	details := b.EnsureDetails()
+	details.Name = r.tokens[r.currentPos-1].Token.Value
+	details.NameQuoted = name.Quote.Part(0)
+	if !r.pgParameters(&b.Names, &details.NameFlags, true) {
 		return false
 	}
 	if kind == "FUNCTION" && r.wordAt(1) != "NULL" && r.acceptWords("RETURNS") {
 		switch {
 		case r.acceptWords("TABLE"):
 			inputs := len(b.Names)
-			if !r.pgParameters(&b.Names, &b.NameFlags, false) {
+			if !r.pgParameters(&b.Names, &details.NameFlags, false) {
 				return false
 			}
-			b.TableOutputs = len(b.Names) - inputs
+			details.TableOutputs = len(b.Names) - inputs
 		default:
 			set := r.acceptWords("SETOF")
 			typ, rowType, ok := r.pgTypeDetails(true)
@@ -82,9 +83,9 @@ func (r *pgRoutineParser) pgRoutine(b *ast.RoutineBody) bool {
 			if !set && !rowType {
 				switch {
 				case pgBuiltinType(typ, "trigger"):
-					b.TriggerType = "trigger"
+					details.TriggerType = "trigger"
 				case pgBuiltinType(typ, "event_trigger"):
-					b.TriggerType = "event_trigger"
+					details.TriggerType = "event_trigger"
 				}
 			}
 		}
@@ -447,8 +448,8 @@ func (r *pgRoutineParser) pgPLStatement(top bool) ast.Statement {
 		}
 		opener := r.currentPos
 		stmt := r.compound(start, kind, label, r.pgCompound, r.pgDepthLeaf)
-		if s, ok := stmt.(*ast.ProcedureStatement); ok {
-			s.LabelQuoted = labelQuoted
+		if s, ok := stmt.(*ast.ProcedureStatement); ok && labelQuoted {
+			s.EnsureDetails().NameQuoted = true
 		}
 		limited := r.depthLimited
 		r.depthLimited = false
@@ -633,7 +634,7 @@ func (r *pgRoutineParser) pgBranches(s *ast.ProcedureStatement, part ast.Procedu
 
 func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
 	index := len(block.Names)
-	block.NameFlags.Mark(index, r.pgNameFlag())
+	block.MarkName(index, r.pgNameFlag())
 	name := r.name()
 	if name == "" {
 		return false
@@ -646,7 +647,7 @@ func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
 		r.acceptWords("SCROLL")
 	}
 	if r.acceptWords("CURSOR") {
-		if r.isType(models.TokenTypeLParen) && !r.pgParameters(&decl.Names, &decl.NameFlags, false) {
+		if r.isType(models.TokenTypeLParen) && !r.pgParameters(&decl.Names, &decl.EnsureDetails().NameFlags, false) {
 			return false
 		}
 		if (!r.acceptWords("FOR") && !r.acceptWords("IS")) || r.atEnd() {
@@ -661,7 +662,7 @@ func (r *pgRoutineParser) pgDeclare(block, decl *ast.ProcedureStatement) bool {
 		return false
 	}
 	if row || pgBuiltinType(typ, "record") {
-		block.NameFlags.Mark(index, ast.RoutineNameRecord)
+		block.MarkName(index, ast.RoutineNameRecord)
 	}
 	if r.acceptWords("COLLATE") {
 		if _, ok := r.decodeObjectName(); !ok {
@@ -827,10 +828,10 @@ func (r *pgRoutineParser) pgLoopVariable(s *ast.ProcedureStatement, targets []as
 	}
 	s.Names = []string{id.Name}
 	if id.Quoted {
-		s.NameFlags.Mark(0, ast.RoutineNameQuoted)
+		s.MarkName(0, ast.RoutineNameQuoted)
 	}
 	if record {
-		s.NameFlags.Mark(0, ast.RoutineNameRecord)
+		s.MarkName(0, ast.RoutineNameRecord)
 	}
 	return true
 }

@@ -100,7 +100,18 @@ func (t *QueryTail) Children() []Node {
 	for i := range t.OrderBy {
 		nodes = append(nodes, &t.OrderBy[i])
 	}
-	nodes = t.Select().appendSelectExtChildren(nodes)
+	// Listed here, not through Select: the linter walks every tail, and the
+	// statement Select builds is an allocation.
+	if t.LimitBy != nil {
+		nodes = append(nodes, t.LimitBy)
+	}
+	if t.LimitExpr != nil {
+		nodes = append(nodes, t.LimitExpr)
+	}
+	if t.OffsetExpr != nil {
+		nodes = append(nodes, t.OffsetExpr)
+	}
+	nodes = t.MySQL.appendChildren(nodes)
 	if t.Fetch != nil {
 		nodes = append(nodes, t.Fetch)
 	}
@@ -130,7 +141,8 @@ func (t *QueryTail) release(mode releaseMode) {
 	for i := range t.OrderBy {
 		releaseExpression(t.OrderBy[i].Expression, mode)
 	}
-	releaseSelectExt(t.Select(), mode)
+	x := SelectExtras{LimitExpr: t.LimitExpr, OffsetExpr: t.OffsetExpr, LimitBy: t.LimitBy, MySQL: t.MySQL}
+	releaseSelectExtras(&x, mode)
 	if t.Fetch != nil {
 		releaseExpression(t.Fetch.FetchExpr, mode)
 	}

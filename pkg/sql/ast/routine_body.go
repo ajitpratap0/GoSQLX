@@ -15,14 +15,8 @@ type RoutineBody struct {
 	Statements     []Statement
 	Initialization *ProcedurePart
 
-	// Name is the unqualified name that can qualify a routine parameter.
-	Name       string
-	NameQuoted bool
-	NameFlags  RoutineNameFlags
-	// TableOutputs counts the trailing Names declared by RETURNS TABLE.
-	TableOutputs int
-	// TriggerType is "trigger" or "event_trigger" for a PostgreSQL trigger function.
-	TriggerType string
+	// Details describes the header and the names, nil when there is nothing to add.
+	Details *RoutineDetails
 }
 
 // ProcedureStatement is a procedural construct within a RoutineBody.
@@ -36,8 +30,57 @@ type ProcedureStatement struct {
 	Query             Statement
 	Parts             []ProcedurePart
 
-	NameFlags   RoutineNameFlags
-	LabelQuoted bool
+	// Details describes the label and the names, nil when there is nothing to add.
+	Details *RoutineDetails
+}
+
+// RoutineDetails holds what few routine bodies and blocks need, so that the
+// others do not pay for it. Use EnsureDetails to set a field and
+// DetailsOrZero to read one.
+type RoutineDetails struct {
+	// Name is the unqualified name that can qualify a routine parameter.
+	// It is empty for a block, whose name is its Label.
+	Name string
+	// NameQuoted reports whether that name, or the label, was quoted.
+	NameQuoted bool
+	NameFlags  RoutineNameFlags
+	// TableOutputs counts the trailing Names declared by RETURNS TABLE.
+	TableOutputs int
+	// TriggerType is "trigger" or "event_trigger" for a PostgreSQL trigger function.
+	TriggerType string
+}
+
+// EnsureDetails returns the details of b, adding them when there are none.
+func (b *RoutineBody) EnsureDetails() *RoutineDetails { return ensureRoutineDetails(&b.Details) }
+
+// EnsureDetails returns the details of s, adding them when there are none.
+func (s *ProcedureStatement) EnsureDetails() *RoutineDetails { return ensureRoutineDetails(&s.Details) }
+
+// DetailsOrZero returns a copy of the details of b, zero when there are none.
+func (b *RoutineBody) DetailsOrZero() RoutineDetails { return routineDetailsOrZero(b.Details) }
+
+// DetailsOrZero returns a copy of the details of s, zero when there are none.
+func (s *ProcedureStatement) DetailsOrZero() RoutineDetails { return routineDetailsOrZero(s.Details) }
+
+func ensureRoutineDetails(d **RoutineDetails) *RoutineDetails {
+	if *d == nil {
+		*d = &RoutineDetails{}
+	}
+	return *d
+}
+
+func routineDetailsOrZero(d *RoutineDetails) RoutineDetails {
+	if d == nil {
+		return RoutineDetails{}
+	}
+	return *d
+}
+
+// MarkName records flag for the name at i. A zero flag adds no details.
+func (s *ProcedureStatement) MarkName(i int, flag RoutineNameFlag) {
+	if flag != 0 {
+		s.EnsureDetails().NameFlags.Mark(i, flag)
+	}
 }
 
 // RoutineNameFlag describes a declaration in the parallel Names slice.

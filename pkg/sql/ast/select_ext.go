@@ -611,14 +611,7 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 	if s.extrasRO().OffsetExpr != nil {
 		children = append(children, s.extrasRO().OffsetExpr)
 	}
-	if m := x.MySQL; m != nil {
-		if m.RowsExamined != nil {
-			children = append(children, m.RowsExamined)
-		}
-		if m.Procedure != nil {
-			children = append(children, m.Procedure)
-		}
-	}
+	children = x.MySQL.appendChildren(children)
 	if x.ForOutput != nil {
 		children = append(children, x.ForOutput)
 	}
@@ -632,6 +625,19 @@ func (s *SelectStatement) appendSelectExtChildren(children []Node) []Node {
 				children = append(children, a.Expr)
 			}
 		}
+	}
+	return children
+}
+
+func (m *MySQLSelect) appendChildren(children []Node) []Node {
+	if m == nil {
+		return children
+	}
+	if m.RowsExamined != nil {
+		children = append(children, m.RowsExamined)
+	}
+	if m.Procedure != nil {
+		children = append(children, m.Procedure)
 	}
 	return children
 }

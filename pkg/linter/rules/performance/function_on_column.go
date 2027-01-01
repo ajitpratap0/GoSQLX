@@ -147,27 +147,8 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 		return v, nil
 	}
 
-	// In WHERE context: look for BinaryExpression where left is a FunctionCall
-	binExpr, ok := node.(*ast.BinaryExpression)
-	if !ok {
-		return v, nil
-	}
-
-	fn, isFn := unwrapParens(binExpr.Left).(*ast.FunctionCall)
-	if !isFn {
-		return v, nil
-	}
-
-	// Check if the function is in our known list
-	if !isIndexBreakingFunction(fn.Name) {
-		return v, nil
-	}
-
-	// Only flag if the function argument is a simple column reference
-	if len(fn.Arguments) == 0 {
-		return v, nil
-	}
-	if _, isIdent := fn.Arguments[0].(*ast.Identifier); !isIdent {
+	fn := functionOnColumn(node)
+	if fn == nil {
 		return v, nil
 	}
 
@@ -183,6 +164,35 @@ func (v *functionOnColVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	return v, nil
 }
 
+// functionOnColumn returns the call in a comparison such as YEAR(created_at) =
+// 2024, where a known function takes a plain column, or nil.
+func functionOnColumn(node ast.Node) *ast.FunctionCall {
+	binExpr, ok := node.(*ast.BinaryExpression)
+	if !ok {
+		return nil
+	}
+	fn, ok := unwrapParens(binExpr.Left).(*ast.FunctionCall)
+	if !ok || !isIndexBreakingFunction(fn.Name) || len(fn.Arguments) == 0 {
+		return nil
+	}
+	if _, isIdent := fn.Arguments[0].(*ast.Identifier); !isIdent {
+		return nil
+	}
+	return fn
+}
+
+// hasFunctionOnColumn reports whether nodes, the whole tree, holds anything
+// this rule can flag, wherever it is. Few statements do, and the list is shared
+// by the rules of a file, so the others need no walk of their own.
+func hasFunctionOnColumn(nodes []ast.Node) bool {
+	for _, n := range nodes {
+		if functionOnColumn(n) != nil {
+			return true
+		}
+	}
+	return false
+}
+
 // functionOnColWalks reuses the walk state: Check runs once per rule and file, and most
 // files are a single short statement.
 var functionOnColWalks = sync.Pool{New: func() any { return new(functionOnColWalk) }}
@@ -190,6 +200,9 @@ var functionOnColWalks = sync.Pool{New: func() any { return new(functionOnColWal
 // Check walks the AST looking for function-on-column patterns in WHERE clauses.
 func (r *FunctionOnColumnRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
 	if ctx.AST == nil {
+		return nil, nil
+	}
+	if !hasFunctionOnColumn(ctx.Nodes()) {
 		return nil, nil
 	}
 	w, _ := functionOnColWalks.Get().(*functionOnColWalk)

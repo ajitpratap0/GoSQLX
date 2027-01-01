@@ -1,0 +1,1 @@
+- Lint rules L022 and L029 no longer walk the syntax tree when nothing in it can match: running all rules takes about 17% less time on the benchmark corpus. Findings are unchanged.

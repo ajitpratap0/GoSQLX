@@ -58,12 +58,26 @@ func (p *Parser) decodeRoutineBody(u *ast.UtilityStatement, start, end int, deco
 	if view.prevEnd == 0 {
 		r.useRendering(start, u.Text)
 	}
-	b := &ast.RoutineBody{}
+	b := p.newRoutineBody()
 	if decode(&r, b) && p.currentPos == end {
 		u.Body = b
 	} else {
 		p.releaseStatements([]ast.Statement{&ast.UtilityStatement{Body: b}})
 	}
+}
+
+// newRoutineBody returns an empty body. Nearly every PostgreSQL body needs
+// its details, so there both come from one allocation.
+func (p *Parser) newRoutineBody() *ast.RoutineBody {
+	if d := p.Dialect(); d != "postgresql" && d != "redshift" {
+		return &ast.RoutineBody{}
+	}
+	both := &struct {
+		body    ast.RoutineBody
+		details ast.RoutineDetails
+	}{}
+	both.body.Details = &both.details
+	return &both.body
 }
 
 // hasIndexedBody reports whether the verbatim statement at token index start

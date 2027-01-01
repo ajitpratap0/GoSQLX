@@ -1418,10 +1418,11 @@ func (c *metadataCollector) collectRoutineBody(n *ast.RoutineBody, aliases nameL
 	s.bindings = s.inline[:0]
 	previous, wasPLSQL := c.routine, c.plsql
 	c.routine, c.plsql = s, n.Language == "PL/SQL"
+	details := n.DetailsOrZero()
 	switch {
 	case s.plpgsql:
 		s.bind(plpgsqlNames, nil, "")
-		switch n.TriggerType {
+		switch details.TriggerType {
 		case "trigger":
 			s.bind(plpgsqlTriggerNames, nil, "")
 		case "event_trigger":
@@ -1432,12 +1433,12 @@ func (c *metadataCollector) collectRoutineBody(n *ast.RoutineBody, aliases nameL
 	}
 	names, qualifier := n.Names, ""
 	if s.postgres {
-		qualifier = pgRoutineName(n.Name, n.NameQuoted)
-		if !s.plpgsql && n.TableOutputs > 0 && n.TableOutputs <= len(names) {
-			names = names[:len(names)-n.TableOutputs]
+		qualifier = pgRoutineName(details.Name, details.NameQuoted)
+		if !s.plpgsql && details.TableOutputs > 0 && details.TableOutputs <= len(names) {
+			names = names[:len(names)-details.TableOutputs]
 		}
 	}
-	s.bind(names, n.NameFlags, qualifier)
+	s.bind(names, details.NameFlags, qualifier)
 	if n.Declarations != nil {
 		c.collectFromNode(n.Declarations, aliases)
 	}
@@ -1466,10 +1467,10 @@ func (c *metadataCollector) collectRoutineIteration(n *ast.ProcedureStatement, a
 	}
 	label := ""
 	if s.plpgsql {
-		label = pgRoutineName(n.Label, n.LabelQuoted)
+		label = pgRoutineName(n.Label, n.DetailsOrZero().NameQuoted)
 	}
 	mark := len(s.bindings)
-	s.bind(n.Names, n.NameFlags, label)
+	s.bind(n.Names, n.DetailsOrZero().NameFlags, label)
 	if n.Kind == "FORALL" {
 		c.collectFromNode(n.Query, aliases)
 	}
@@ -1488,10 +1489,10 @@ func (c *metadataCollector) collectProcedure(n *ast.ProcedureStatement, aliases 
 	}
 	label := ""
 	if s.plpgsql {
-		label = pgRoutineName(n.Label, n.LabelQuoted)
+		label = pgRoutineName(n.Label, n.DetailsOrZero().NameQuoted)
 	}
 	mark := len(s.bindings)
-	s.bind(n.Names, n.NameFlags, label)
+	s.bind(n.Names, n.DetailsOrZero().NameFlags, label)
 	if c.plsql && n.Kind != "CASE" {
 		c.collectPLSQLParts(n, aliases)
 	} else {

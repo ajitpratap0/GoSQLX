@@ -464,7 +464,7 @@ func (r *routineParser) mysqlDeclare(block *ast.ProcedureStatement) bool {
 	var ok bool
 	switch {
 	case r.acceptWords("CURSOR"):
-		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
+		block.MarkName(index, ast.RoutineNameNonValue)
 		if r.isType(models.TokenTypeLParen) {
 			if !r.IsMariaDB() || !r.mysqlCursorParameters(s) {
 				break
@@ -475,7 +475,7 @@ func (r *routineParser) mysqlDeclare(block *ast.ProcedureStatement) bool {
 			ok = true
 		}
 	case r.acceptWords("CONDITION"):
-		block.NameFlags.Mark(index, ast.RoutineNameNonValue)
+		block.MarkName(index, ast.RoutineNameNonValue)
 		ok = r.acceptWords("FOR") && r.mysqlCondition()
 	default:
 		for r.matchType(models.TokenTypeComma) {

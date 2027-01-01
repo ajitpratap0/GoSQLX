@@ -6,6 +6,7 @@ package transpiler
 import (
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -20,7 +21,7 @@ import (
 // https://www.sqlite.org/lang_mathfunc.html
 // https://clickhouse.com/docs/sql-reference/functions/arithmetic-functions
 func (s *columnScope) numberCall(name string, args []ast.Expression) columnKind {
-	if from, ok := wholeCalls[name]; ok && slices.Contains(from, s.from) {
+	if from, ok := wholeCalls()[name]; ok && slices.Contains(from, s.from) {
 		return wholeKind
 	}
 	if len(args) == 0 {
@@ -93,82 +94,87 @@ func (s *columnScope) numberCall(name string, args []ast.Expression) columnKind 
 // https://cloud.google.com/bigquery/docs/reference/standard-sql/functions-all
 // https://docs.aws.amazon.com/redshift/latest/dg/c_SQL_functions.html
 // https://clickhouse.com/docs/sql-reference/functions
-var wholeCalls = map[string][]keywords.SQLDialect{
-	"NTILE": {dMySQL, dMariaDB, dPostgres, dSQLServer, dSQLite, dOracle, dSnowflake, dBigQuery, dRedshift, dClickHouse},
+//
+// Built on the first use, so a program that never translates does not carry it
+// in its start-up heap.
+var wholeCalls = sync.OnceValue(func() map[string][]keywords.SQLDialect {
+	return map[string][]keywords.SQLDialect{
+		"NTILE": {dMySQL, dMariaDB, dPostgres, dSQLServer, dSQLite, dOracle, dSnowflake, dBigQuery, dRedshift, dClickHouse},
 
-	"CHAR_LENGTH":      {dMySQL, dMariaDB, dPostgres, dRedshift, dBigQuery, dClickHouse},
-	"CHARACTER_LENGTH": {dMySQL, dMariaDB, dPostgres, dRedshift, dBigQuery, dClickHouse},
-	"LEN":              {dSQLServer, dSnowflake, dRedshift},
-	"LENGTHUTF8":       {dClickHouse},
-	"DATALENGTH":       {dSQLServer},
-	"BIT_LENGTH":       {dMySQL, dMariaDB, dPostgres, dSnowflake},
-	"OCTET_LENGTH":     {dMySQL, dMariaDB, dPostgres, dSQLite, dSnowflake, dRedshift, dBigQuery},
-	"ASCII":            {dMySQL, dMariaDB, dPostgres, dSQLServer, dOracle, dSnowflake, dRedshift, dClickHouse},
-	"UNICODE":          {dSQLServer, dSQLite, dSnowflake},
-	"LOCATE":           {dMySQL, dMariaDB},
-	"INSTR":            {dMySQL, dMariaDB, dSQLite, dOracle, dBigQuery},
-	"POSITION":         {dMySQL, dMariaDB, dPostgres, dSnowflake, dRedshift, dClickHouse},
-	"STRPOS":           {dPostgres, dRedshift, dBigQuery},
-	"CHARINDEX":        {dSQLServer, dSnowflake, dRedshift},
-	"PATINDEX":         {dSQLServer},
-	"FIELD":            {dMySQL, dMariaDB},
-	"FIND_IN_SET":      {dMySQL, dMariaDB},
-	"STRCMP":           {dMySQL, dMariaDB},
-	"JSON_LENGTH":      {dMySQL, dMariaDB},
-	"CARDINALITY":      {dPostgres},
-	"ARRAY_LENGTH":     {dPostgres, dBigQuery},
+		"CHAR_LENGTH":      {dMySQL, dMariaDB, dPostgres, dRedshift, dBigQuery, dClickHouse},
+		"CHARACTER_LENGTH": {dMySQL, dMariaDB, dPostgres, dRedshift, dBigQuery, dClickHouse},
+		"LEN":              {dSQLServer, dSnowflake, dRedshift},
+		"LENGTHUTF8":       {dClickHouse},
+		"DATALENGTH":       {dSQLServer},
+		"BIT_LENGTH":       {dMySQL, dMariaDB, dPostgres, dSnowflake},
+		"OCTET_LENGTH":     {dMySQL, dMariaDB, dPostgres, dSQLite, dSnowflake, dRedshift, dBigQuery},
+		"ASCII":            {dMySQL, dMariaDB, dPostgres, dSQLServer, dOracle, dSnowflake, dRedshift, dClickHouse},
+		"UNICODE":          {dSQLServer, dSQLite, dSnowflake},
+		"LOCATE":           {dMySQL, dMariaDB},
+		"INSTR":            {dMySQL, dMariaDB, dSQLite, dOracle, dBigQuery},
+		"POSITION":         {dMySQL, dMariaDB, dPostgres, dSnowflake, dRedshift, dClickHouse},
+		"STRPOS":           {dPostgres, dRedshift, dBigQuery},
+		"CHARINDEX":        {dSQLServer, dSnowflake, dRedshift},
+		"PATINDEX":         {dSQLServer},
+		"FIELD":            {dMySQL, dMariaDB},
+		"FIND_IN_SET":      {dMySQL, dMariaDB},
+		"STRCMP":           {dMySQL, dMariaDB},
+		"JSON_LENGTH":      {dMySQL, dMariaDB},
+		"CARDINALITY":      {dPostgres},
+		"ARRAY_LENGTH":     {dPostgres, dBigQuery},
 
-	"DIV":         {dBigQuery},
-	"INTDIV":      {dClickHouse},
-	"COUNT_BIG":   {dSQLServer},
-	"COUNT_IF":    {dSnowflake},
-	"COUNTIF":     {dBigQuery, dClickHouse},
-	"UNIQ":        {dClickHouse},
-	"UNIQEXACT":   {dClickHouse},
-	"TOINT8":      {dClickHouse},
-	"TOINT16":     {dClickHouse},
-	"TOINT32":     {dClickHouse},
-	"TOINT64":     {dClickHouse},
-	"TOUINT8":     {dClickHouse},
-	"TOUINT16":    {dClickHouse},
-	"TOUINT32":    {dClickHouse},
-	"TOUINT64":    {dClickHouse},
-	"DATEPART":    {dSQLServer},
-	"DATE_PART":   {dSnowflake},
-	"DATEDIFF":    {dMySQL, dMariaDB, dSQLServer, dSnowflake, dRedshift, dClickHouse},
-	"DATE_DIFF":   {dBigQuery, dClickHouse},
-	"TO_DAYS":     {dMySQL, dMariaDB},
-	"YEAR":        {dMySQL, dMariaDB, dSQLServer, dSnowflake},
-	"MONTH":       {dMySQL, dMariaDB, dSQLServer, dSnowflake},
-	"DAY":         {dMySQL, dMariaDB, dSQLServer, dSnowflake},
-	"QUARTER":     {dMySQL, dMariaDB, dSnowflake},
-	"WEEK":        {dMySQL, dMariaDB, dSnowflake},
-	"WEEKISO":     {dSnowflake},
-	"WEEKOFYEAR":  {dMySQL, dMariaDB, dSnowflake},
-	"WEEKDAY":     {dMySQL, dMariaDB},
-	"DAYOFMONTH":  {dMySQL, dMariaDB, dSnowflake},
-	"DAYOFWEEK":   {dMySQL, dMariaDB, dSnowflake},
-	"DAYOFYEAR":   {dMySQL, dMariaDB, dSnowflake},
-	"HOUR":        {dMySQL, dMariaDB, dSnowflake},
-	"MINUTE":      {dMySQL, dMariaDB, dSnowflake},
-	"SECOND":      {dMySQL, dMariaDB, dSnowflake},
-	"TOYEAR":      {dClickHouse},
-	"TOQUARTER":   {dClickHouse},
-	"TOMONTH":     {dClickHouse},
-	"TODAYOFWEEK": {dClickHouse},
-	"TOHOUR":      {dClickHouse},
-	"TOMINUTE":    {dClickHouse},
-	"TOSECOND":    {dClickHouse},
+		"DIV":         {dBigQuery},
+		"INTDIV":      {dClickHouse},
+		"COUNT_BIG":   {dSQLServer},
+		"COUNT_IF":    {dSnowflake},
+		"COUNTIF":     {dBigQuery, dClickHouse},
+		"UNIQ":        {dClickHouse},
+		"UNIQEXACT":   {dClickHouse},
+		"TOINT8":      {dClickHouse},
+		"TOINT16":     {dClickHouse},
+		"TOINT32":     {dClickHouse},
+		"TOINT64":     {dClickHouse},
+		"TOUINT8":     {dClickHouse},
+		"TOUINT16":    {dClickHouse},
+		"TOUINT32":    {dClickHouse},
+		"TOUINT64":    {dClickHouse},
+		"DATEPART":    {dSQLServer},
+		"DATE_PART":   {dSnowflake},
+		"DATEDIFF":    {dMySQL, dMariaDB, dSQLServer, dSnowflake, dRedshift, dClickHouse},
+		"DATE_DIFF":   {dBigQuery, dClickHouse},
+		"TO_DAYS":     {dMySQL, dMariaDB},
+		"YEAR":        {dMySQL, dMariaDB, dSQLServer, dSnowflake},
+		"MONTH":       {dMySQL, dMariaDB, dSQLServer, dSnowflake},
+		"DAY":         {dMySQL, dMariaDB, dSQLServer, dSnowflake},
+		"QUARTER":     {dMySQL, dMariaDB, dSnowflake},
+		"WEEK":        {dMySQL, dMariaDB, dSnowflake},
+		"WEEKISO":     {dSnowflake},
+		"WEEKOFYEAR":  {dMySQL, dMariaDB, dSnowflake},
+		"WEEKDAY":     {dMySQL, dMariaDB},
+		"DAYOFMONTH":  {dMySQL, dMariaDB, dSnowflake},
+		"DAYOFWEEK":   {dMySQL, dMariaDB, dSnowflake},
+		"DAYOFYEAR":   {dMySQL, dMariaDB, dSnowflake},
+		"HOUR":        {dMySQL, dMariaDB, dSnowflake},
+		"MINUTE":      {dMySQL, dMariaDB, dSnowflake},
+		"SECOND":      {dMySQL, dMariaDB, dSnowflake},
+		"TOYEAR":      {dClickHouse},
+		"TOQUARTER":   {dClickHouse},
+		"TOMONTH":     {dClickHouse},
+		"TODAYOFWEEK": {dClickHouse},
+		"TOHOUR":      {dClickHouse},
+		"TOMINUTE":    {dClickHouse},
+		"TOSECOND":    {dClickHouse},
 
-	"TODAYOFYEAR":    {dClickHouse},
-	"TODAYOFMONTH":   {dClickHouse},
-	"DAYOFWEEKISO":   {dSnowflake},
-	"YEAROFWEEK":     {dSnowflake},
-	"YEAROFWEEKISO":  {dSnowflake},
-	"UNIX_SECONDS":   {dBigQuery},
-	"DATETIME_DIFF":  {dBigQuery},
-	"TIMESTAMP_DIFF": {dBigQuery},
-}
+		"TODAYOFYEAR":    {dClickHouse},
+		"TODAYOFMONTH":   {dClickHouse},
+		"DAYOFWEEKISO":   {dSnowflake},
+		"YEAROFWEEK":     {dSnowflake},
+		"YEAROFWEEKISO":  {dSnowflake},
+		"UNIX_SECONDS":   {dBigQuery},
+		"DATETIME_DIFF":  {dBigQuery},
+		"TIMESTAMP_DIFF": {dBigQuery},
+	}
+})
 
 // extractKind returns the type of EXTRACT(field FROM x). PostgreSQL returns a
 // numeric, also for the fields that hold a whole number.

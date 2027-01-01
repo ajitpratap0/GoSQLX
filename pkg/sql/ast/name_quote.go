@@ -503,9 +503,9 @@ func QuoteNameWith(name string, q NameQuote) string {
 
 // ClickHouseAliasNeedsAS reports whether ClickHouse reads a bare word after a
 // table as something else than its alias: a join modifier (any LEFT JOIN), or
-// the start of SAMPLE, FORMAT or PARALLEL WITH. After AS it is an alias.
+// the start of SAMPLE, FORMAT, SETTINGS, WINDOW or PARALLEL WITH. After AS it is an alias.
 func ClickHouseAliasNeedsAS(name string) bool {
-	for _, w := range [...]string{"ANY", "ALL", "ASOF", "SEMI", "ANTI", "GLOBAL", "LOCAL", "PASTE", "SAMPLE", "FORMAT", "PARALLEL", "SIMILAR"} {
+	for _, w := range [...]string{"ANY", "ALL", "ASOF", "SEMI", "ANTI", "GLOBAL", "LOCAL", "PASTE", "SAMPLE", "FORMAT", "PARALLEL", "SIMILAR", "SETTINGS", "WINDOW"} {
 		if strings.EqualFold(name, w) {
 			return true
 		}

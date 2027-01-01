@@ -397,24 +397,76 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 // the order LIKE, EXCEPT ('regexp'), EXCEPT (list), REPLACE, APPLY.
 // https://clickhouse.com/docs/sql-reference/statements/select#select-modifiers
 func (p *Parser) newStarStage(s *ast.StarExpression) bool {
-	if p.dialectTyped != dialect.ClickHouse {
+	if p.dialectTyped != dialect.ClickHouse || p.names == namesStable || p.isUnquotedWord("APPLY") {
 		return false
+	}
+	if len(s.Apply) != 0 {
+		return true
+	}
+	// Lists can share a node only if they share the STRICT flag.
+	open := 1
+	strict := p.peekValueIs(1, "STRICT") && p.peekToken().Token.Quote == 0 && p.peekTypeAt(2) == models.TokenTypeLParen
+	if strict {
+		open++
 	}
 	switch {
-	case p.isUnquotedWord("APPLY"):
-		return false
-	case len(s.Apply) > 0 || len(s.Replace) > 0:
-		return true
 	case p.isType(models.TokenTypeExcept):
-		// Two lists without STRICT mean the same as one list.
-		pattern := p.peekTypeAt(1) == models.TokenTypeLParen && p.isStringLiteralAt(2)
-		return (len(s.Exclude) > 0 || s.ExceptPattern != nil) &&
-			(pattern || s.ExcludeStrict || p.peekValueIs(1, "STRICT"))
+		if p.peekTypeAt(open) == models.TokenTypeLParen && p.isStringLiteralAt(open+1) {
+			return len(s.Exclude) != 0 || s.ExceptPattern != nil || len(s.Replace) != 0
+		}
+		if len(s.Exclude) == 0 && s.ExceptPattern != nil && s.ExcludeStrict || len(s.Exclude) != 0 && strict != s.ExcludeStrict {
+			return true
+		}
+		// An EXCEPT list can move before REPLACE unless it removes a target.
+		if len(s.Replace) == 0 {
+			return false
+		}
+		if p.peekTypeAt(open) != models.TokenTypeLParen {
+			return replacesColumn(s, p.peekAt(open).Token.Value)
+		}
+		for i := open + 1; ; i += 2 {
+			if replacesColumn(s, p.peekAt(i).Token.Value) || p.peekTypeAt(i+1) == models.TokenTypePeriod {
+				return true
+			}
+			if p.peekTypeAt(i+1) != models.TokenTypeComma {
+				return false
+			}
+		}
 	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
+		if len(s.Replace) == 0 {
+			return false
+		}
+		if strict != s.ReplaceStrict {
+			return true
+		}
+		// Look only at top-level AS targets, skipping e.g. CAST(x AS Int32).
+		for i := open + 1; i < len(p.tokens)-p.currentPos; i++ {
+			switch p.peekTypeAt(i) {
+			case models.TokenTypeLParen:
+				if i = p.skipParenGroupAt(i) - 1; i < 0 {
+					return false
+				}
+			case models.TokenTypeRParen:
+				return false
+			case models.TokenTypeAs:
+				if replacesColumn(s, p.peekAt(i+1).Token.Value) {
+					return true
+				}
+			}
+		}
 		return false
 	default: // LIKE, ILIKE
-		return s.Ilike != nil || s.ExceptPattern != nil || len(s.Exclude) > 0
+		return s.Ilike != nil || s.ExceptPattern != nil || len(s.Exclude) > 0 || len(s.Replace) > 0
 	}
+}
+
+func replacesColumn(s *ast.StarExpression, name string) bool {
+	for _, item := range s.Replace {
+		if item.Alias == name {
+			return true
+		}
+	}
+	return false
 }
 
 // starColumnDots treats each name token (including DuckDB string aliases)

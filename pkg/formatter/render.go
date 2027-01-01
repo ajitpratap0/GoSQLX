@@ -1584,7 +1584,15 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 // so PIVOT/UNPIVOT/FOR/IN/AS/LATERAL keywords honor the caller's case policy.
 func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	var sb strings.Builder
-	if t.Stage && t.Alias != "" {
+	q := t.AliasQuote
+	// Decide from the output dialect, including for translated tables.
+	// Delimiters alone already disambiguate WINDOW and SETTINGS.
+	clickHouseAS := len(t.Alias) >= 3 && ast.ClickHouseAliasNeedsAS(t.Alias) &&
+		(strings.EqualFold(f.opts.Dialect, string(keywords.DialectClickHouse)) || strings.EqualFold(f.opts.Dialect, "ch")) &&
+		!(q.HasParts() && (strings.EqualFold(t.Alias, "WINDOW") || strings.EqualFold(t.Alias, "SETTINGS")))
+	if clickHouseAS {
+		sb.Grow(len(t.Name) + len(` AS ""`) + len(t.Alias))
+	} else if t.Stage && t.Alias != "" {
 		sb.Grow(len(t.Name) + 1 + len(t.Alias))
 	}
 	if t.Lateral {
@@ -1668,15 +1676,22 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	sb.WriteString(ast.TableRefPreAliasSQL(t, f.kw))
 	if t.Alias != "" && !ast.TableAliasFollowsClause(t) {
 		sb.WriteString(" ")
-		switch {
-		case f.oracleTarget():
+		if f.oracleTarget() {
 			sb.WriteString(f.oracleTableAlias(t))
-		case !t.AliasAS && !ast.TableAliasNeedsAS(t.Alias, f.nq(t.AliasQuote)):
-			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
-		default:
-			sb.WriteString(f.kw("AS"))
-			sb.WriteString(" ")
-			sb.WriteString(ast.QuoteTableAliasWith(t.Alias, f.nq(t.AliasQuote)))
+		} else {
+			q = f.nq(q)
+			if t.AliasAS || ast.TableAliasNeedsAS(t.Alias, q) || clickHouseAS {
+				sb.WriteString(f.kw("AS"))
+				sb.WriteString(" ")
+			}
+			if clickHouseAS && q.Part(0) && q.Style() != '[' {
+				// These words need no escaping or temporary quoted string.
+				sb.WriteRune(q.Style())
+				sb.WriteString(t.Alias)
+				sb.WriteRune(q.Style())
+			} else {
+				sb.WriteString(ast.QuoteTableAliasWith(t.Alias, q))
+			}
 		}
 		sb.WriteString(ast.TableColumnAliasesSQLWith(t, f.nq))
 	} else {

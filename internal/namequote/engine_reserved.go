@@ -109,9 +109,10 @@ PIVOT PIVOT_LONGER PIVOT_WIDER PLACING POSITIONAL PRIMARY QUALIFY REFERENCES RET
 SOME SUMMARIZE SYMMETRIC TABLE TABLESAMPLE THEN TO TRAILING TRUE UNION UNIQUE UNPIVOT USING VARIADIC VERBOSE WHEN
 WHERE WINDOW WITH`
 
-// clickHouseReservedWords are not reserved words: ClickHouse takes any word as a
-// column. As the alias of a table without AS it reads these as clauses.
-const clickHouseReservedWords = `SETTINGS SHUFFLE STREAM WINDOW`
+// ClickHouse reads these table aliases as clauses without AS. Our parser
+// also needs delimiters for ANY after AS and in column definitions. INF
+// and NAN are numbers, including when translating from another dialect.
+const clickHouseReservedWords = `ANY INF NAN SETTINGS SHUFFLE STREAM WINDOW`
 
 // maxEngineReservedLen is the length of the longest word in the lists above
 // (SEMANTICSIMILARITYDETAILSTABLE); longer names are never reserved.

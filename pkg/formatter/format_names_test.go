@@ -106,7 +106,7 @@ func TestClickHouseTableAliasAS(t *testing.T) {
 			alias := quote + name + quote
 			sql := "SELECT count() FROM t AS " + alias + " LEFT JOIN u USING (id)"
 			want := sql
-			if name != "all" {
+			if name != "all" && name != "any" {
 				want = strings.Replace(sql, alias, name, 1)
 			}
 			checkNameFormat(t, keywords.DialectClickHouse, sql, want, strings.ToLower(want))

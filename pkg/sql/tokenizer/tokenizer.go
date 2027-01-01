@@ -1339,6 +1339,12 @@ func (t *Tokenizer) skipLineComment(openerLen int) error {
 	// Skip until end of line or EOF
 	for t.pos.Index < len(t.input) {
 		cr, csize := utf8.DecodeRune(t.input[t.pos.Index:])
+		// A lone CR terminates -- here. Leave it to skipWhitespace so
+		// offsets keep the usual LF-based line and byte-column convention.
+		if cr == '\r' && !t.legacyLexing && (t.pos.Index+1 == len(t.input) || t.input[t.pos.Index+1] != '\n') &&
+			(t.dialect == keywords.DialectPostgreSQL || t.dialect == keywords.DialectRedshift || t.dialect == keywords.DialectDuckDB) {
+			break
+		}
 		t.pos.AdvanceRune(cr, csize)
 		if cr == '\n' {
 			break // the newline is consumed too

@@ -91,7 +91,7 @@ var vendorBytes = func() (t [256]uint8) {
 	mark("0123456789abcdefghijklmnopqrstuvwxyz", vendorWordByte)
 	t['_'] |= vendorWordByte
 	mark("wvcrimuefp", vendorFirstBigQuery)
-	mark("0123456789nivpcd", vendorFirstClickHouse)
+	mark("0123456789nivpcder", vendorFirstClickHouse)
 	t[':'], t['^'] = vendorPathByte, vendorPathByte
 	for c := utf8.RuneSelf; c < len(t); c++ {
 		t[c] = vendorAnyByte
@@ -115,7 +115,9 @@ func vendorWord(word string, from keywords.SQLDialect) bool {
 		case 5:
 			return strings.EqualFold(word, "paste") || strings.EqualFold(word, "clone")
 		case 6:
-			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile")
+			return strings.EqualFold(word, "insert") || strings.EqualFold(word, "infile") || strings.EqualFold(word, "except")
+		case 7:
+			return strings.EqualFold(word, "replace")
 		case 8:
 			return strings.EqualFold(word, "describe")
 		}
@@ -248,6 +250,11 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 	switch s := n.(type) {
+	case *ast.StarExpression:
+		// The other engines fix the order of the modifiers.
+		if _, stage := s.Star.(*ast.StarExpression); stage && to != dGeneric {
+			return "order of ClickHouse wildcard modifiers"
+		}
 	case *ast.JoinClause:
 		if s.Type == "PASTE" {
 			return "ClickHouse PASTE JOIN"

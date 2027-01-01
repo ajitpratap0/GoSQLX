@@ -31,7 +31,9 @@ import (
 // StarExpression is only produced when at least one modifier is present.
 type StarExpression struct {
 	// Star is the wildcard itself: an *Identifier with Name "*" and an
-	// optional Table qualifier.
+	// optional Table qualifier. In ClickHouse, which applies the modifiers in
+	// the order written, it is another StarExpression when a modifier follows
+	// one that is written after it here: * APPLY (sum) REPLACE (1 AS a).
 	Star Expression
 	// Ilike is the Snowflake / ClickHouse ILIKE pattern (a string literal),
 	// or nil. With Like set it is a ClickHouse LIKE pattern instead, matched

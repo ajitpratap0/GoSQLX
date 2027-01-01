@@ -45,11 +45,12 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 	// Check for DISTINCT keyword
 	var allQuantifier bool
-	if p.isType(models.TokenTypeDistinct) {
+	quantifier := !p.isClickHouseQuantifierColumn()
+	if quantifier && p.isType(models.TokenTypeDistinct) {
 		distinct = true
 		distinctPos = p.currentLocation()
 		p.advance()
-	} else if p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
+	} else if quantifier && p.isType(models.TokenTypeAll) && p.peekToken().Token.Type != models.TokenTypeRParen &&
 		p.peekToken().Token.Type != models.TokenTypeComma && !p.IsSnowflake() && !p.IsBigQuery() &&
 		(!p.IsRedshift() || equalsUpper(funcName, "COUNT")) {
 		// COUNT(ALL x): the ALL set quantifier, the default, written out.
@@ -88,7 +89,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				arg, form, err = p.parseSpecialArg(funcName, quirky, argBase)
 			}
 			if form == argPlain && err == nil {
-				arg, err = p.parseExpression()
+				arg, err = p.parseCallExpression()
 			}
 			if err == nil && (quirky || p.IsSnowflake() || p.duckDB()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
 				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)

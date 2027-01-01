@@ -501,6 +501,18 @@ func QuoteNameWith(name string, q NameQuote) string {
 	return quoteWith(name, q, writeNameQ)
 }
 
+// ClickHouseAliasNeedsAS reports whether ClickHouse reads a bare word after a
+// table as something else than its alias: a join modifier (any LEFT JOIN), or
+// the start of SAMPLE, FORMAT or PARALLEL WITH. After AS it is an alias.
+func ClickHouseAliasNeedsAS(name string) bool {
+	for _, w := range [...]string{"ANY", "ALL", "ASOF", "SEMI", "ANTI", "GLOBAL", "LOCAL", "PASTE", "SAMPLE", "FORMAT", "PARALLEL", "SIMILAR"} {
+		if strings.EqualFold(name, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // TableAliasNeedsAS reports whether a table alias written bare must follow AS
 // to read back as an alias. QUALIFY, PIVOT and UNPIVOT start a clause after a
 // table reference in some dialects (Snowflake, BigQuery, ClickHouse, Redshift,

@@ -1584,6 +1584,9 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 // so PIVOT/UNPIVOT/FOR/IN/AS/LATERAL keywords honor the caller's case policy.
 func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	var sb strings.Builder
+	if t.Stage && t.Alias != "" {
+		sb.Grow(len(t.Name) + 1 + len(t.Alias))
+	}
 	if t.Lateral {
 		sb.WriteString(f.kw("LATERAL"))
 		sb.WriteString(" ")

@@ -39,9 +39,54 @@ var tableConstraintStartTypes = newTokenTypeSet(models.TokenTypePrimary, models.
 // constraint or index element rather than a column definition.
 func (p *Parser) isTableConstraintStart() bool {
 	if tableConstraintStartTypes.has(p.currentToken.Token.Type) {
-		return true
+		return !p.clickHouseCheckColumn()
 	}
 	return p.excludeAhead() || p.isTableElementStart()
+}
+
+// clickHouseCheckColumn reports whether CHECK is the name of a ClickHouse
+// column (check UInt32). The server reads it as a name everywhere but after
+// CONSTRAINT name. An expression such as CHECK a > 0 stays a constraint.
+func (p *Parser) clickHouseCheckColumn() bool {
+	if p.dialectTyped != dialect.ClickHouse || !p.isType(models.TokenTypeCheck) {
+		return false
+	}
+	next := p.peekToken().Token
+	if next.Type == models.TokenTypeDefault {
+		return true
+	}
+	if next.Word == nil && next.Type != models.TokenTypeIdentifier {
+		return false
+	}
+	i := 2
+	if p.peekTypeAt(i) == models.TokenTypeLParen { // Array(UInt8)
+		for depth := 0; ; i++ {
+			t := p.peekTypeAt(i)
+			if t == models.TokenTypeEOF || t == models.TokenTypeUnknown { // past the end
+				return false
+			}
+			if t == models.TokenTypeLParen {
+				depth++
+			} else if t == models.TokenTypeRParen {
+				if depth--; depth == 0 {
+					i++
+					break
+				}
+			}
+		}
+	}
+	switch p.peekTypeAt(i) {
+	case models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeDefault, models.TokenTypeNull, models.TokenTypePrimary:
+		return true
+	case models.TokenTypeNot:
+		return p.peekTypeAt(i+1) == models.TokenTypeNull
+	}
+	for _, w := range [...]string{"MATERIALIZED", "ALIAS", "EPHEMERAL", "CODEC", "TTL", "COMMENT", "STATISTICS"} {
+		if p.peekValueIs(i, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTableElementStart reports whether the current token starts an element

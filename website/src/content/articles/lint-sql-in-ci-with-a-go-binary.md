@@ -102,7 +102,7 @@ The output is a stream of annotations followed by a summary:
 
 ## Going further in a Go project
 
-By default the CLI applies the style rules (L001 to L010). From v1.21.0 (not yet released when this was updated), `gosqlx lint --profile full` applies all 30 built-in rules, including safety rules such as a `DELETE` without a `WHERE` clause and performance rules such as `SELECT *`; with v1.20.0, the CLI has no such flag. The Go library exposes all 30 through `gosqlx.Lint`. If your project is written in Go, the simplest way to apply them is a test, because CI already runs `go test`:
+By default the CLI applies the style rules (L001 to L010). From v1.21.0 (not yet released when this was updated), `gosqlx lint --profile full` applies all 30 built-in rules, including safety rules such as a `DELETE` without a `WHERE` clause and performance rules such as `SELECT *`; with v1.20.1, the CLI has no such flag. The Go library exposes all 30 through `gosqlx.Lint`. If your project is written in Go, the simplest way to apply them is a test, because CI already runs `go test`:
 
 ```go
 func TestSQLFiles(t *testing.T) {

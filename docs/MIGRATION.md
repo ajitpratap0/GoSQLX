@@ -656,9 +656,8 @@ SQL the target rejects or reads differently. For example, PostgreSQL
 `ARRAY[1,2,3]` has no SQLite equivalent:
 
 ```bash
-gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE id = ANY(ARRAY[1,2,3])"
-# Error: transpile: rewrite: ANY / ALL (array) is not supported in sqlite and has no safe equivalent (line 1, column 32); use IN with a list, or a subquery
-# (v1.21.0 message; v1.20.0 reports the ARRAY[...] constructor)
+gosqlx transpile --from postgresql --to sqlite "SELECT * FROM users WHERE tags = ARRAY[1,2,3]"
+# Error: transpile: rewrite: ARRAY[...] constructor is not supported in sqlite and has no safe equivalent (line 1, column 32)
 ```
 
 SQL that both dialects accept but evaluate differently is rewritten where the

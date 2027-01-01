@@ -22,7 +22,10 @@ import (
 func translateMedian(f *ast.FunctionCall, from, to keywords.SQLDialect) (ast.Expression, error) {
 	switch {
 	case to == dPostgres:
-		if f.Over != nil || f.Distinct || len(f.Arguments) != 1 || len(f.OrderBy)+len(f.WithinGroup)+len(f.Parameters) > 0 {
+		if len(f.Arguments) != 1 {
+			return nil, dateFormatError(f, to, "MEDIAN takes one argument")
+		}
+		if f.Over != nil || f.Distinct || len(f.OrderBy)+len(f.WithinGroup)+len(f.Parameters) > 0 {
 			return nil, dateFormatError(f, to, "PERCENTILE_CONT takes no OVER and no DISTINCT: compute the medians in a subquery with GROUP BY and join it")
 		}
 		f.Name = "PERCENTILE_CONT"

@@ -180,6 +180,11 @@ func fraction(arg string, unset int) int {
 func serialColumn(col *ast.ColumnDef, from, to keywords.SQLDialect) error {
 	switch to {
 	case keywords.DialectSQLServer, keywords.DialectSnowflake, keywords.DialectRedshift, keywords.DialectOracle:
+	case keywords.DialectPostgreSQL, keywords.DialectSQLite:
+		if mysqlFamily(from) && strings.EqualFold(strings.TrimSpace(col.Type), "SERIAL") {
+			mysqlSerial(col)
+		}
+		return nil
 	default:
 		return nil
 	}
@@ -187,7 +192,7 @@ func serialColumn(col *ast.ColumnDef, from, to keywords.SQLDialect) error {
 	switch strings.ToUpper(strings.TrimSpace(col.Type)) {
 	case "SERIAL", "SERIAL4":
 		if mysqlFamily(from) {
-			return typeError(col.Type, to, "it stands for BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE", "write the column out")
+			return typeError(col.Type, to, "it stands for BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE", "write BIGINT NOT NULL AUTO_INCREMENT UNIQUE, which holds the keys up to 2^63 - 1")
 		}
 	case "BIGSERIAL", "SERIAL8":
 		typ, number = "BIGINT", "NUMBER(19)"
@@ -209,6 +214,22 @@ func serialColumn(col *ast.ColumnDef, from, to keywords.SQLDialect) error {
 	col.Type = typ
 	col.Constraints = append([]ast.ColumnConstraint{identity}, col.Constraints...)
 	return nil
+}
+
+// mysqlSerial writes out MySQL's SERIAL, for AutoIncrementTo to translate. It
+// is wider than PostgreSQL's type of that name, and unique.
+//
+//	https://dev.mysql.com/doc/refman/8.4/en/numeric-type-syntax.html
+func mysqlSerial(col *ast.ColumnDef) {
+	col.Type = "BIGINT"
+	unique := false
+	for i := range col.Constraints {
+		unique = unique || strings.EqualFold(col.Constraints[i].Type, "UNIQUE") || strings.EqualFold(col.Constraints[i].Type, "PRIMARY KEY")
+	}
+	col.Constraints = append([]ast.ColumnConstraint{{Type: "AUTO_INCREMENT", AutoIncrement: true}}, col.Constraints...)
+	if !unique {
+		col.Constraints = append(col.Constraints, ast.ColumnConstraint{Type: "UNIQUE"})
+	}
 }
 
 // columnDefaults returns the rewrite of column defaults that do not fit the

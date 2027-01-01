@@ -4,6 +4,8 @@
 package transpiler
 
 import (
+	"strings"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -228,6 +230,24 @@ func weekField(unit string, x ast.Expression, to keywords.SQLDialect) ast.Expres
 		}
 	default:
 		return extract(unit, x)
+	}
+	return nil
+}
+
+// offsetText refuses a date text with a UTC offset among the arguments of f.
+// MySQL converts it to the time zone of the session; the others keep the day
+// as written, or convert it to UTC.
+//
+//	https://dev.mysql.com/doc/refman/8.4/en/date-and-time-literals.html
+func offsetText(f *ast.FunctionCall, to keywords.SQLDialect) error {
+	for _, a := range f.Arguments {
+		s, ok := stringLiteral(withoutParens(a))
+		n := len(s)
+		if !ok || n < len("2006-01-02 15:04+01:00") || s[4] != '-' || s[n-3] != ':' || s[n-6] != '+' && s[n-6] != '-' {
+			continue
+		}
+		return &UnsupportedConstructError{Construct: strings.ToUpper(f.Name) + "() of a text with a time-zone offset", Pos: f.Pos, Target: to,
+			Hint: "MySQL converts it to the time zone of the session; write the local time without the offset"}
 	}
 	return nil
 }

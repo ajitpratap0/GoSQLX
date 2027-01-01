@@ -36,9 +36,13 @@ func translateQualify(stmt ast.Statement, from, to keywords.SQLDialect, index in
 		if !ok || s.Qualify == nil {
 			return true
 		}
+		pos := firstLocated([]ast.Expression{s.Qualify})
+		if pos.Line == 0 {
+			pos = s.Pos
+		}
 		q := qualifyQuery{from: from, visible: s.Columns}
 		if hint := q.wrap(s); hint != "" {
-			refused.add(index, &UnsupportedConstructError{Construct: "QUALIFY", Pos: s.Pos, Target: to, Hint: hint})
+			refused.add(index, &UnsupportedConstructError{Construct: "QUALIFY", Pos: pos, Target: to, Hint: hint})
 			// Other checks can still inspect the rest of this statement.
 			s.Qualify = nil
 		}

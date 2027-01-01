@@ -132,6 +132,9 @@ func datePartsCall(f *ast.FunctionCall, name string, from, to keywords.SQLDialec
 			if mysqlFamily(to) {
 				return f, nil
 			}
+			if err := offsetText(f, to); err != nil {
+				return nil, err
+			}
 			if len(a) == 2 {
 				return boundaryDiff(f, "DAY", a[1], a[0], from, to)
 			}

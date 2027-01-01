@@ -19,7 +19,7 @@ bigquery	same	same	same	same	same	SELECT SUBSTR(name, -2) FROM users ORDER BY id
 bigquery	same	same	same	same	same	SELECT id FROM users QUALIFY ROW_NUMBER() OVER (PARTITION BY dept ORDER BY id) = 1 ORDER BY id
 bigquery	refused	refused	refused	refused	same	SELECT * EXCEPT (email, created_at, active) FROM users ORDER BY id
 bigquery	refused	refused	refused	refused	refused	SELECT x FROM UNNEST([1, 2, 3]) AS x ORDER BY x
-bigquery	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+bigquery	same	same	same	same	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
 bigquery	same	same	same	same	same	SELECT LOG(100), LOG(100, 10), LN(1)
 bigquery	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
 bigquery	failed	failed	failed	failed	failed	SELECT REGEXP_CONTAINS(name, '^[A-Z]') FROM users ORDER BY id
@@ -65,7 +65,7 @@ clickhouse	same	same	same	same	-	SELECT name || '!' FROM users ORDER BY id
 clickhouse	same	same	same	same	-	SELECT number FROM numbers(3) ORDER BY number
 clickhouse	same	same	same	same	-	SELECT id FROM users WHERE id IN (1, 2) AND dept != 'ops' ORDER BY id
 clickhouse	same	same	same	same	-	SELECT round(amount), round(amount, 1), floor(amount) FROM orders ORDER BY id
-clickhouse	same	same	same	failed	-	SELECT coalesce(a, b, 0), nullIf(a, 7), greatest(a, b) FROM nums ORDER BY k
+clickhouse	same	same	same	same	-	SELECT coalesce(a, b, 0), nullIf(a, 7), greatest(a, b) FROM nums ORDER BY k
 clickhouse	same	same	same	same	-	SELECT log(100), log10(100), pow(2, 3)
 clickhouse	different	different	different	same	-	SELECT s, count() FROM nums GROUP BY s ORDER BY s
 clickhouse	same	same	same	same	-	SELECT CONCAT(name, NULL, dept) FROM users ORDER BY id
@@ -136,7 +136,7 @@ mariadb	same	same	-	same	same	SELECT YEAR(created_at), MONTH(created_at), DAY(cr
 mariadb	same	same	-	same	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
 mariadb	same	same	-	same	same	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
 mariadb	refused	same	-	refused	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
-mariadb	failed	same	-	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
+mariadb	same	same	-	same	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
 mariadb	same	same	-	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mariadb	refused	same	-	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
 mariadb	refused	same	-	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
@@ -151,7 +151,7 @@ mariadb	failed	same	-	different	same	SELECT ROUND(f), ROUND(f, 1) FROM nums ORDE
 mariadb	same	same	-	same	same	SELECT CAST(salary AS SIGNED), CAST(id AS CHAR) FROM users ORDER BY id
 mariadb	same	same	-	same	failed	SELECT CAST('12abc' AS SIGNED), '3' + 4
 mariadb	same	same	-	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * b), LOG10(b * b) FROM nums ORDER BY k
-mariadb	same	same	-	failed	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
+mariadb	same	same	-	same	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
 mariadb	same	same	-	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
 mariadb	same	same	-	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
 mariadb	failed	same	-	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
@@ -263,7 +263,7 @@ mysql	same	-	same	same	same	SELECT YEAR(created_at), MONTH(created_at), DAY(crea
 mysql	same	-	same	same	same	SELECT HOUR(created_at), MINUTE(created_at), SECOND(created_at) FROM users ORDER BY id
 mysql	same	-	same	same	same	SELECT DAYOFWEEK(created_at), WEEKDAY(created_at), DAYOFYEAR(created_at) FROM users ORDER BY id
 mysql	refused	-	same	refused	failed	SELECT QUARTER(created_at), WEEK(created_at), DAYNAME(created_at) FROM users ORDER BY id
-mysql	failed	-	same	failed	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT LAST_DAY(ordered_on) FROM orders ORDER BY id
 mysql	same	-	same	same	same	SELECT DATE(created_at) FROM users ORDER BY id
 mysql	refused	-	same	refused	refused	SELECT UNIX_TIMESTAMP('2026-01-01 00:00:00')
 mysql	refused	-	same	refused	refused	SELECT STR_TO_DATE('2026-02-03', '%Y-%m-%d')
@@ -278,7 +278,7 @@ mysql	failed	-	same	different	same	SELECT ROUND(f), ROUND(f, 1) FROM nums ORDER 
 mysql	same	-	same	same	same	SELECT CAST(salary AS SIGNED), CAST(id AS CHAR) FROM users ORDER BY id
 mysql	same	-	same	same	failed	SELECT CAST('12abc' AS SIGNED), '3' + 4
 mysql	same	-	same	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * b), LOG10(b * b) FROM nums ORDER BY k
-mysql	same	-	same	failed	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
+mysql	same	-	same	same	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
 mysql	same	-	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
 mysql	same	-	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
 mysql	failed	-	same	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
@@ -386,6 +386,11 @@ mysql	same	-	same	same	same	SELECT YEAR('2026-01-15'), DAYOFMONTH('2026-01-15 10
 mysql	same	-	same	same	same	SELECT id, LENGTH(CONCAT(name, 'é')), CHAR_LENGTH(CONCAT(name, 'é')), LEFT(CONCAT('é猫', name), 3), SUBSTR(CONCAT('é', name), 2, 2) FROM users ORDER BY id
 mysql	same	-	same	same	same	SELECT id FROM users ORDER BY LENGTH(CASE id WHEN 1 THEN '猫' WHEN 2 THEN 'aa' ELSE '' END) DESC, id LIMIT 1
 mysql	same	-	same	same	refused	SELECT GROUP_CONCAT(DISTINCT n ORDER BY n), GROUP_CONCAT(n ORDER BY 1 DESC) FROM (SELECT 2 AS n UNION ALL SELECT 10 UNION ALL SELECT 10 UNION ALL SELECT 3) AS v
+mysql	same	-	same	refused	refused	CREATE TABLE ser (a SERIAL, b INT, n INT DEFAULT (5/2)); INSERT INTO ser (b) VALUES (1), (2)
+mysql	same	-	same	same	refused	CREATE TABLE wide (a INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, n INT DEFAULT (5/2), b INT); INSERT INTO wide (a, b) VALUES (3000000000, 1)
+mysql	same	-	same	same	same	SELECT id, LAST_DAY(ordered_on) FROM orders ORDER BY id
+mysql	same	-	same	same	same	SELECT id, LAST_DAY(created_at), LAST_DAY('2024-02-03') FROM users ORDER BY id
+mysql	same	-	same	same	same	SELECT id, SUBSTR(name, GREATEST(id - 1, 1)) FROM users ORDER BY id
 oracle	same	same	same	same	same	SELECT NVL(dept, 'none') FROM users ORDER BY id
 oracle	same	same	same	same	same	SELECT NVL2(dept, 'y', 'n') FROM users ORDER BY id
 oracle	different	different	different	different	different	SELECT name || '-' || dept FROM users ORDER BY id
@@ -403,7 +408,7 @@ oracle	same	same	same	same	same	SELECT id FROM users MINUS SELECT user_id FROM o
 oracle	refused	refused	refused	refused	refused	SELECT id, LEVEL FROM users START WITH manager_id IS NULL CONNECT BY PRIOR id = manager_id
 oracle	same	same	same	same	same	SELECT u.id, o.id FROM users u, orders o WHERE u.id = o.user_id(+) ORDER BY u.id, o.id
 oracle	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
-oracle	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+oracle	same	same	same	same	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
 oracle	same	same	same	same	same	SELECT LENGTH(name), LOG(10, 100), LN(1) FROM users ORDER BY id
 oracle	same	different	different	different	same	SELECT ordered_on + 7 FROM orders ORDER BY id
 oracle	same	same	same	same	same	SELECT * FROM (SELECT id, name FROM users ORDER BY id DESC) WHERE ROWNUM <= 2
@@ -429,7 +434,7 @@ postgresql	-	same	same	same	same	SELECT ROUND(amount, 1), ROUND(amount), id FROM
 postgresql	-	same	same	same	same	SELECT FLOOR(f), CEIL(f), ABS(f), SIGN(a), k FROM nums ORDER BY k
 postgresql	-	failed	failed	same	same	SELECT TRUNC(f), k FROM nums ORDER BY k
 postgresql	-	same	same	same	same	SELECT POWER(b, 2), SQRT(ABS(a)), MOD(a, b), k FROM nums ORDER BY k
-postgresql	-	same	same	failed	same	SELECT GREATEST(a, b), LEAST(a, b), k FROM nums ORDER BY k
+postgresql	-	same	same	same	same	SELECT GREATEST(a, b), LEAST(a, b), k FROM nums ORDER BY k
 postgresql	-	same	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b, 0), k FROM nums ORDER BY k
 postgresql	-	same	same	same	same	SELECT UPPER(name), LOWER(name), LENGTH(name) FROM users ORDER BY id
 postgresql	-	different	different	refused	same	SELECT SUBSTRING(name FROM 2 FOR 2), POSITION('a' IN name) FROM users ORDER BY id
@@ -608,7 +613,7 @@ snowflake	same	same	same	same	refused	SELECT LISTAGG(name, ',') WITHIN GROUP (OR
 snowflake	same	same	same	different	failed	SELECT id::VARCHAR, salary::INT FROM users ORDER BY id
 snowflake	same	same	same	same	same	SELECT SUBSTR(name, -2) FROM users ORDER BY id
 snowflake	same	same	same	same	same	SELECT id FROM users ORDER BY salary DESC, id
-snowflake	same	same	same	failed	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
+snowflake	same	same	same	same	same	SELECT GREATEST(a, b) FROM nums ORDER BY k
 snowflake	same	same	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary) FROM users
 snowflake	failed	failed	failed	failed	failed	SELECT SPLIT_PART(email, '@', 1), CHARINDEX('@', email) FROM users ORDER BY id
 snowflake	same	same	same	same	same	SELECT id FROM users WHERE name ILIKE 'a%' ORDER BY id
@@ -707,6 +712,7 @@ sqlite	same	same	same	-	refused	INSERT INTO users (id, name) VALUES (1, 'Ann'), 
 sqlite	same	same	same	-	refused	SELECT GROUP_CONCAT(name, '|' ORDER BY id) FROM users
 sqlite	same	same	same	-	same	SELECT SUBSTR('éab', 0, 3), LENGTH('éab')
 sqlite	different	same	same	-	same	SELECT CAST(1 AS SMALLINT) << 20
+sqlite	same	same	same	-	same	SELECT time('2024-01-31')
 sqlserver	same	same	same	same	same	SELECT TOP 2 id FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT ISNULL(dept, 'none') FROM users ORDER BY id
 sqlserver	same	same	same	same	same	SELECT name + '-' + dept FROM users ORDER BY id

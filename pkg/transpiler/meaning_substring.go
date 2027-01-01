@@ -229,12 +229,21 @@ func atLeast(e ast.Expression, n int) bool {
 		return v >= n
 	}
 	switch x := e.(type) {
+	case *ast.LiteralValue:
+		return strings.EqualFold(x.Type, "null")
 	case *ast.ParenthesizedExpression:
 		return atLeast(x.Expr, n)
 	case *ast.CastExpression:
 		return atLeast(x.Expr, n)
 	case *ast.PositionExpression:
 		return n == 0
+	case *ast.CaseExpression: // such as GREATEST, rewritten for its NULLs
+		for i := range x.WhenClauses {
+			if !atLeast(x.WhenClauses[i].Result, n) {
+				return false
+			}
+		}
+		return x.ElseClause == nil || atLeast(x.ElseClause, n)
 	case *ast.BinaryExpression:
 		if x.CustomOp != nil {
 			return false

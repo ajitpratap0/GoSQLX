@@ -22,7 +22,7 @@ func smallCallsNeeded(words wordSet, sql string, from keywords.SQLDialect) bool 
 		return containsFold(sql, "max") || containsFold(sql, "min")
 	case dClickHouse:
 		return words.has(wordIf | wordClickHouse)
-	case dOracle, dSnowflake, dSQLServer, dMySQL, dMariaDB:
+	case dOracle, dSnowflake, dRedshift, dSQLServer, dMySQL, dMariaDB:
 		return words.has(wordDecode)
 	}
 	return false
@@ -42,6 +42,11 @@ func smallFunction(name string, from keywords.SQLDialect) bool {
 		return from == dSQLServer
 	case "DATABASE", "SCHEMA", "UTC_TIMESTAMP", "UTC_DATE", "UTC_TIME", "CONVERT_TZ":
 		return mysqlFamily(from)
+	case "MEDIAN":
+		return mysqlFamily(from) || from == dOracle || from == dSnowflake || from == dRedshift || from == dClickHouse
+	case "LAST_DAY":
+		// Oracle is not listed: LAST_DAY keeps the time of day there (hazards.go).
+		return mysqlFamily(from) || from == dSnowflake || from == dRedshift || from == dClickHouse
 	case "SYS_EXTRACT_UTC", "FROM_TZ", "NEW_TIME", "TZ_OFFSET":
 		return from == dOracle
 	}
@@ -52,6 +57,9 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 	a := f.Arguments
 	if (name == "MAX" || name == "MIN") && len(a) <= 1 {
 		return f, nil
+	}
+	if name == "MEDIAN" {
+		return translateMedian(f, from, to)
 	}
 	if f.Filter != nil || f.Distinct || len(f.OrderBy)+len(f.WithinGroup)+len(f.Parameters) > 0 || f.Over != nil && name != "COUNTIF" && name != "SUMIF" {
 		return nil, dateFormatError(f, to, "use a plain call without aggregate modifiers")
@@ -66,6 +74,11 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 				}
 				a[i] = &ast.LiteralValue{Type: "null"}
 			}
+		}
+	}
+	if mysqlFamily(from) && !mysqlFamily(to) {
+		if err := offsetText(f, to); err != nil {
+			return nil, err
 		}
 	}
 	if fieldFunction(name, from) {
@@ -122,6 +135,8 @@ func translateSmall(f *ast.FunctionCall, name string, from, to keywords.SQLDiale
 		return nil, &UnsupportedConstructError{Construct: "ClickHouse " + f.Name + "()", Target: to, Pos: f.Pos, Hint: "give an empty-input result for the conditional aggregate"}
 	case "MAX", "MIN":
 		return sqliteExtreme(f, name, to)
+	case "LAST_DAY":
+		return lastDay(f, to)
 	case "NEWID":
 		if len(a) == 0 {
 			return newUUID(f, to)

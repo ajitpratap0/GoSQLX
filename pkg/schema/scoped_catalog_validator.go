@@ -310,7 +310,7 @@ func columnArguments(f *ast.FunctionCall) []ast.Expression {
 	case "datepart", "datename":
 		want = 2
 	}
-	if want != len(f.Arguments) {
+	if want == 0 || want != len(f.Arguments) {
 		return nil
 	}
 	if id, ok := f.Arguments[0].(*ast.Identifier); ok && id.Table == "" && !id.Quoted && id.QuoteStyle == 0 && dateParts[strings.ToLower(id.Name)] {

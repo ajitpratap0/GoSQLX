@@ -22,11 +22,15 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/config"
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/output"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	pkgerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -43,15 +47,18 @@ import (
 //   - Quiet: Suppress output (exit code only)
 //   - ShowStats: Display performance statistics
 //   - Dialect: SQL dialect for validation (postgresql, mysql, etc.)
-//   - StrictMode: Fail when procedural code was accepted but not fully checked
+//   - StrictMode: Fail when a statement was accepted but not fully checked
 //   - Verbose: Enable verbose output with debugging information
 //   - MaxFileSize: Largest file to read, in bytes (0 means 10MB)
 type ValidatorOptions struct {
-	Recursive   bool
-	Pattern     string
-	Quiet       bool
-	ShowStats   bool
-	Dialect     string
+	Recursive bool
+	Pattern   string
+	Quiet     bool
+	ShowStats bool
+	Dialect   string
+	Jinja     bool
+	// HostSyntax is read besides Dialect (--params).
+	HostSyntax  models.HostSyntax
 	StrictMode  bool
 	Verbose     bool
 	MaxFileSize int64
@@ -292,19 +299,41 @@ func (v *Validator) ValidateInput(name string, data []byte) *output.ValidationRe
 // batches, DELIMITER scripts, procedural bodies) and each statement checked
 // on its own: a script the parser accepts statement by statement is valid, and
 // a file past the tokenizer's token limit is validated without it.
-func (v *Validator) validateData(name string, data []byte) output.FileValidationResult {
-	result := output.FileValidationResult{Path: name, Size: int64(len(data))}
+func (v *Validator) validateData(name string, data []byte) (result output.FileValidationResult) {
+	defer func() { result.SetUTF16Columns(data) }()
+	result = output.FileValidationResult{Path: name, Size: int64(len(data))}
 	if len(data) == 0 {
 		result.Valid = true
 		return result
 	}
 
-	empty, unchecked, wholeErr := v.checkSQL(string(data), 0, 0)
+	if v.Opts.Jinja {
+		t, err := jinja.Parse(string(data))
+		if err != nil {
+			result.Error = err
+			return result
+		}
+		base := result
+		err = t.Resolve(func(s string) error {
+			result = v.validateSQL(base, s)
+			return result.Error
+		})
+		if err != nil {
+			result = base
+			result.Error = err
+		}
+		return result
+	}
+	return v.validateSQL(result, string(data))
+}
+
+func (v *Validator) validateSQL(result output.FileValidationResult, sql string) output.FileValidationResult {
+	empty, unchecked, wholeErr := v.checkSQL(sql, 0, 0)
 	if empty || wholeErr == nil {
 		return v.accept(result, unchecked)
 	}
 
-	if ok, unchecked, stmtErr := v.checkStatements(string(data)); ok {
+	if ok, unchecked, stmtErr := v.checkStatements(sql); ok {
 		return v.accept(result, unchecked)
 	} else if stmtErr != nil && isTokenLimitError(wholeErr) {
 		// The whole-file error only says the file is too big to read at once.
@@ -328,7 +357,7 @@ func (v *Validator) accept(result output.FileValidationResult, unchecked []outpu
 }
 
 // validMessage is the text for a valid input: "Valid SQL", with a note when
-// some procedural code was accepted without being fully checked.
+// some statement was accepted without being fully checked.
 func validMessage(unchecked []output.UncheckedStatement) string {
 	if len(unchecked) == 0 {
 		return "Valid SQL"
@@ -351,7 +380,7 @@ func uncheckedOf(tree *ast.AST, lineOffset, colOffset int) []output.UncheckedSta
 		if u.Pos.Line == 1 {
 			col += colOffset
 		}
-		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind})
+		out = append(out, output.UncheckedStatement{Line: u.Pos.Line + lineOffset, Column: col, Kind: u.Kind, Procedural: u.Procedural})
 	}
 	return out
 }
@@ -368,10 +397,11 @@ func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool,
 	if v.Opts.Dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(v.Opts.Dialect))
 	}
+	tkz.SetHostSyntax(v.Opts.HostSyntax)
 
 	tokens, err := tkz.TokenizeString(src)
 	if err != nil {
-		return false, nil, earliestTokenizeError(src, v.Opts.Dialect, err)
+		return false, nil, earliestTokenizeError(src, v.Opts.Dialect, v.Opts.HostSyntax, err)
 	}
 	if !hasStatementTokens(tokens, tkz.Comments) {
 		return true, nil, nil
@@ -393,10 +423,10 @@ func (v *Validator) checkSQL(src string, lineOffset, colOffset int) (empty bool,
 // earliestTokenizeError reports a lexical error found in a whole script. A
 // syntax error in a complete statement before the bad token comes first in
 // the file, so it is reported instead (the same rule as parser.Validate).
-func earliestTokenizeError(src, dialect string, tokErr error) error {
+func earliestTokenizeError(src, dialect string, host models.HostSyntax, tokErr error) error {
 	var verr error
-	if dialect != "" {
-		verr = parser.ValidateWithDialect(src, keywords.SQLDialect(dialect))
+	if dialect != "" || host != 0 {
+		verr = parser.ValidateWithSyntax(src, keywords.SQLDialect(dialect), host)
 	} else {
 		verr = parser.Validate(src)
 	}
@@ -415,6 +445,37 @@ func causedByTokenizer(err error) bool {
 		}
 	}
 	return false
+}
+
+// statementError prefixes err, found by checkSQL in seg, with the number and
+// start line of the statement. seg starts at line and col (0-based) of src; the
+// statement starts after the whitespace that seg begins with. The position in
+// err counts from the start of seg, so it is moved to the position in src that
+// an error found in the whole script has.
+func statementError(src, seg string, number, line, col int, err error) error {
+	blank := seg[:len(seg)-len(strings.TrimLeftFunc(seg, unicode.IsSpace))]
+	start := line + strings.Count(blank, "\n")
+
+	var e *pkgerrors.Error
+	if errors.As(err, &e) && e.Location.Line > 0 {
+		// checkSQL puts only a prefix such as "parsing failed: " before e.
+		if prefix, ok := strings.CutSuffix(err.Error(), e.Error()); ok {
+			moved := *e
+			if e.Location.Line == 1 {
+				if line == 1 && col > 0 && strings.HasPrefix(src, "\ufeff") {
+					col -= len("\ufeff") // the tokenizer gives a byte order mark no columns
+				}
+				moved.Location.Column += col
+			}
+			moved.Location.Line += line - 1
+			if e.Context != nil && e.Context.SQL != "" {
+				// The excerpt in the message is cut out of this text at Location.
+				moved = *moved.WithContext(src, e.Context.HighlightLen)
+			}
+			err = fmt.Errorf("%s%w", prefix, &moved)
+		}
+	}
+	return fmt.Errorf("statement %d (starting at line %d): %w", number, start, err)
 }
 
 // checkStatements validates src statement by statement. ok is true when src
@@ -439,7 +500,7 @@ func (v *Validator) checkStatements(src string) (ok bool, unchecked []output.Unc
 		}
 		empty, segUnchecked, segErr := v.checkSQL(seg, line-1, col)
 		if segErr != nil {
-			return false, nil, fmt.Errorf("statement %d (starting at line %d): %w", checked+1, line, segErr)
+			return false, nil, statementError(src, seg, checked+1, line, col, segErr)
 		}
 		if !empty {
 			checked++
@@ -509,17 +570,14 @@ func (v *Validator) expandFileArgs(args []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-		} else if looksLikePath(arg) && (strings.Contains(arg, "*") || strings.Contains(arg, "?") || strings.Contains(arg, "[")) {
-			// Only treat as glob pattern if it doesn't look like SQL
-			// This prevents "SELECT * FROM" from being treated as a glob pattern
-			matches, err := filepath.Glob(arg)
+		} else {
+			// Directories, quoted globs, files and inline SQL expand by
+			// the same rules as in format and lint.
+			expanded, err := cmdutil.ExpandSQLArgs([]string{arg})
 			if err != nil {
 				return nil, err
 			}
-			files = append(files, matches...)
-		} else {
-			// Regular file or direct SQL input
-			files = append(files, arg)
+			files = append(files, expanded...)
 		}
 	}
 

@@ -586,7 +586,7 @@ class ConfigWithFallback {
             if (dialectValue === 'postgres') {
                 dialectValue = 'postgresql';
             }
-            const validDialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse'];
+            const validDialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse', 'duckdb'];
             if (validDialects.includes(dialectValue as string)) {
                 result.dialect = dialectValue as string;
             }

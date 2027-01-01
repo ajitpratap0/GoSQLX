@@ -1,0 +1,96 @@
+/* Benchmarks page only. Colours and type come from globals.css, motion from motion.css. */
+
+/* A number the browser can animate, so choosing a query moves the bars from
+   their old value to the new one while --p keeps following the scroll. */
+@property --value {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 0;
+}
+
+.bench-track {
+  height: 0.625rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+
+.bench-fill {
+  height: 100%;
+  border-radius: 999px;
+  transform: translateX(calc(min(var(--value), var(--p, 1) * 100) * 1% - 100%));
+  transition: --value var(--dur-move) var(--ease-spring);
+}
+
+.bench-option {
+  display: flex;
+  position: relative;
+  height: 2.75rem;
+  cursor: pointer;
+  align-items: center;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  transition: color var(--dur-press);
+}
+.bench-option:hover { color: var(--fg); }
+.bench-option:has(:checked) {
+  color: var(--fg);
+}
+
+/* About two screens of scrolling for all the queries. */
+.bench-explorer { --per-step: 20svh; }
+
+/* The selected query. useScrollSteps sets --at from the scroll. */
+.bench-marker {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: calc(100% / var(--count));
+  transform: translateY(calc(var(--at, 0) * 100%));
+  border: 1px solid color-mix(in srgb, var(--fg) 15%, transparent);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.bench-option:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.bench-chevron { transition: transform var(--dur-swap) var(--ease-out); }
+.bench-details[open] .bench-chevron { transform: rotate(90deg); }
+
+.bench-table { width: 100%; text-align: left; font-size: 0.875rem; }
+.bench-table :is(th, td) { padding: 0.75rem 1.5rem 0.75rem 0; vertical-align: top; }
+.bench-table thead th { font-weight: 500; color: var(--fg-muted); white-space: nowrap; }
+.bench-table tbody tr { border-top: 1px solid var(--border); }
+.bench-table tbody th { font-weight: 500; color: var(--fg); }
+.bench-table td { color: var(--fg-muted); }
+
+/* The same height for every query, so nothing moves while the page scrolls
+   through them. On short phones it gives way (33rem is the header and the rest
+   of the comparison), and a query that needs more scrolls inside. */
+.bench-sql .code-block pre {
+  --room: 8.125rem;
+  height: clamp(5.25rem, 100svh - 33rem, var(--room));
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+@media (max-width: 379.98px) {
+  .bench-sql .code-block pre { --room: 9.625rem; }
+}
+@media (max-width: 359.98px) {
+  .bench-sql .code-block pre { --room: 11.125rem; }
+}
+@media (min-width: 640px) {
+  .bench-sql .code-block pre { height: 5.25rem; }
+}
+@media (min-width: 1024px) {
+  .bench-sql .code-block pre { height: 9.625rem; }
+}
+@media (min-width: 1280px) {
+  .bench-sql .code-block pre { height: 8.125rem; }
+}

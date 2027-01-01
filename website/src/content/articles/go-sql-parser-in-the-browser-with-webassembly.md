@@ -56,7 +56,7 @@ GOOS=js GOARCH=wasm go build -trimpath -o "$OUT_DIR/gosqlx.wasm" ./wasm/
 
 It then copies `wasm_exec.js` from the same Go installation, with a comment that it "must come from the same toolchain that compiled the binary". That file is the JavaScript half of the Go runtime and ships with each Go release, so taking both from one toolchain avoids pairing a binary with a mismatched loader. The script also regenerates the homepage's sample AST with `website/scripts/gen-sample-ast`, so the static demo is produced by the parser that ships.
 
-Vercel's build image has no Go toolchain. The script handles that by downloading a pinned Go release (1.26.9 at the time of writing), checking its SHA-256, and caching it under `node_modules/.cache` so later builds reuse it. Locally, if `go` is missing, the script skips the build with a warning and the playground will not load. `--if-missing` skips the build when a binary already exists, which keeps the dev server start fast.
+Vercel's build image has no Go toolchain. The script handles that by downloading a pinned Go release (1.27.5 at the time of writing), checking its SHA-256, and caching it under `node_modules/.cache` so later builds reuse it. Locally, if `go` is missing, the script skips the build with a warning and the playground will not load. `--if-missing` skips the build when a binary already exists, which keeps the dev server start fast.
 
 ## How big is it
 

@@ -11,6 +11,10 @@ import (
 // These readers run behind the authoritative statement boundary. Their caller
 // owns speculative state and pooled expression cleanup.
 func (p *Parser) parseTSQLDeclareLeaf() *ast.DeclareStatement {
+	return p.parseTSQLDeclare(false)
+}
+
+func (p *Parser) parseTSQLDeclare(allowCursorTableAS bool) *ast.DeclareStatement {
 	p.advance()
 	if !p.tsqlLeafLocalVariable() {
 		s := &ast.DeclareStatement{Cursor: p.tsqlLeafCursor(true)}
@@ -26,28 +30,35 @@ func (p *Parser) parseTSQLDeclareLeaf() *ast.DeclareStatement {
 		}
 		v := ast.VariableDecl{Name: p.currentToken.Token.Value, Pos: p.currentLocation()}
 		p.advance()
-		switch p.utilityWord(p.currentPos) {
+		start := p.currentPos
+		kind := p.utilityWord(start)
+		as := kind == "AS"
+		if as {
+			p.advance()
+			kind = p.utilityWord(p.currentPos)
+		}
+		switch kind {
 		case "CURSOR":
+			if as && !allowCursorTableAS {
+				return nil
+			}
 			v.IsCursor = true
 			p.advance()
 		case "TABLE":
-			p.advance()
-			start := p.currentPos
-			if !p.tsqlLeafBalancedParens() {
+			if as && !allowCursorTableAS {
 				return nil
 			}
-			v.TableDef = p.renderTokenRange(start, p.currentPos)
-		default:
-			start := p.currentPos
-			if p.utilityWord(p.currentPos) == "AS" {
-				p.advance()
-				// Only scalar declarations can retain AS in DataType.
-				// The cursor and table variants have no field for it.
-				switch p.utilityWord(p.currentPos) {
-				case "CURSOR", "TABLE":
+			p.advance()
+			def := p.currentPos
+			if as {
+				if !p.tsqlTableVariableDefinition() {
 					return nil
 				}
+			} else if !p.tsqlLeafBalancedParens() {
+				return nil
 			}
+			v.TableDef = p.renderTokenRange(def, p.currentPos)
+		default:
 			if _, err := p.parseDataType(); err != nil {
 				return nil
 			}
@@ -97,7 +108,7 @@ func (p *Parser) parseTSQLSetLeaf() *ast.SetVariableStatement {
 	switch op {
 	case "=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=":
 		p.advance()
-	case "+", "-", "*", "/", "%", "&", "|", "^":
+	case "+", "-", "*", "/", "%", "%%", "&", "|", "^":
 		p.advance()
 		if !p.matchType(models.TokenTypeEq) {
 			return nil
@@ -128,6 +139,19 @@ func (p *Parser) parseTSQLSetLeaf() *ast.SetVariableStatement {
 func (p *Parser) tsqlLeafLocalVariable() bool {
 	token := p.currentToken.Token
 	return token.Type == models.TokenTypePlaceholder && token.Quote == 0 && len(token.Value) > 1 && token.Value[0] == '@' && token.Value[1] != '@'
+}
+
+// The column and constraint grammar checks the definition. Like the
+// existing table-variable form, VariableDecl only needs the original text.
+func (p *Parser) tsqlTableVariableDefinition() bool {
+	if !p.isType(models.TokenTypeLParen) {
+		return false
+	}
+	var table ast.CreateTableStatement
+	mark := p.exprDrawMark()
+	err := p.parseCreateTableElements(&table)
+	p.releaseDroppedDraws(mark)
+	return err == nil && len(table.Columns) != 0
 }
 
 func (p *Parser) tsqlLeafBalancedParens() bool {

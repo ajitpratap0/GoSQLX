@@ -171,12 +171,12 @@ func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error
 	for {
 		var arg ast.Expression
 		var err error
-		if form == formPosition && len(args) == 0 {
+		if form == formPosition && len(args) == 0 && !p.isClickHouseQuantifierColumn() {
 			// POSITION(a IN b): IN is the argument separator, so the first
 			// argument is parsed below the comparison level.
 			arg, err = p.parseStringConcatExpression()
 		} else {
-			arg, err = p.parseExpression()
+			arg, err = p.parseCallExpression()
 		}
 		if err != nil {
 			return nil, err
@@ -188,6 +188,9 @@ func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error
 		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume ,
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				return args, nil // substring(s, 2,)
+			}
 			continue
 		}
 		if p.isType(models.TokenTypeRParen) {
@@ -379,6 +382,7 @@ func (p *Parser) parseOrderByItems() ([]ast.OrderByExpression, error) {
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
+			item.ExplicitAsc = p.duckDB()
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false
@@ -510,6 +514,20 @@ func hasJSONTail(funcName string) bool {
 // Server, SQLite and ClickHouse reject them, and Snowflake, BigQuery and
 // Redshift have no such clauses. JSON_TRANSFORM is Oracle's alone.
 func (p *Parser) jsonTailAllowed(funcName string) bool {
+	// Every one of these functions starts with J.
+	if funcName == "" || funcName[0]|0x20 != 'j' {
+		return false
+	}
+	return p.jsonFunctionTailAllowed(funcName)
+}
+
+func (p *Parser) jsonFunctionTailAllowed(funcName string) bool {
+	if p.IsPostgreSQL() && postgresConstructor(funcName) {
+		return true
+	}
+	if equalsUpper(funcName, "JSON_OBJECT") || equalsUpper(funcName, "JSON_ARRAY") {
+		return p.IsOracle() || p.IsSQLServer() && p.sqlServerJSONNullClause()
+	}
 	if !hasJSONTail(funcName) {
 		return false
 	}
@@ -549,6 +567,9 @@ func isMySQLJSONValueType(typ string) bool {
 // [ARRAY] WRAPPER, WITH|WITHOUT UNIQUE KEYS, <action> ON EMPTY|ERROR|NULL,
 // PRETTY, ASCII, TRUNCATE, STRICT or FORMAT JSON.
 func (p *Parser) isJSONTailStart() bool {
+	if p.IsSQLServer() {
+		return p.sqlServerJSONNullClause()
+	}
 	t := p.currentToken.Token
 	if t.Quote != 0 || p.isStringLiteral() {
 		return false

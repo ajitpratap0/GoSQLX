@@ -17,7 +17,6 @@ package transpiler
 import (
 	"reflect"
 	"strings"
-	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -130,6 +129,7 @@ func translateNullOrdering(stmt ast.Statement, from, to keywords.SQLDialect) (as
 type nullOrderWalk struct {
 	from, to keywords.SQLDialect
 	caseKey  bool
+	alignKey bool // the CASE key sorts in the direction of the key after it
 	seen     map[uintptr]struct{}
 	// setFirst maps the SELECT (or QueryTail) holding the ORDER BY of a whole
 	// set operation to the first SELECT of that operation, whose select list
@@ -222,11 +222,11 @@ func (w *nullOrderWalk) refuse(why string) {
 
 // orderFields caches, per struct type, the indexes of its exported
 // []OrderByExpression fields.
-var orderFields sync.Map // reflect.Type -> []int
+var orderFields reflplan.TypeCache[[]int]
 
 func orderFieldsOf(t reflect.Type) []int {
-	if c, ok := orderFields.Load(t); ok {
-		return c.([]int)
+	if c := orderFields.Load(t); c != nil {
+		return *c
 	}
 	var idx []int
 	for i := 0; i < t.NumField(); i++ {
@@ -234,8 +234,7 @@ func orderFieldsOf(t reflect.Type) []int {
 			idx = append(idx, i)
 		}
 	}
-	orderFields.Store(t, idx)
-	return idx
+	return *orderFields.LoadOrStore(t, &idx)
 }
 
 // visit rewrites the ORDER BY lists held directly by the addressable struct
@@ -273,7 +272,7 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 		// DISTINCT ON is not a restriction here: the targets that need a CASE
 		// key (MySQL, MariaDB, SQL Server) lack DISTINCT ON, which a later rule
 		// refuses.
-		ctx := &selectCtx{cols: s.Columns, distinct: s.Distinct && len(s.DistinctOnColumns) == 0}
+		ctx := &selectCtx{cols: s.Columns, distinct: s.Distinct && len(s.DistinctOnColumns) == 0, grouped: len(s.GroupBy) > 0}
 		if ctx.distinct && w.distinctNeedsWrap(s.OrderBy, ctx) {
 			w.wrapSelect(s)
 			return
@@ -301,10 +300,15 @@ func (w *nullOrderWalk) visit(v reflect.Value) {
 			// the CASE key.
 			f.Over.FrameClause = nil
 		}
+		// MySQL sorts GROUP_CONCAT by the direction of a constant key instead
+		// of the direction of the key after it, and k IS NULL is constant for a
+		// NOT NULL column. Give the CASE key the direction of its own key.
+		w.alignKey = w.to == dMySQL && f.Over == nil
 		f.OrderBy = w.items(f.OrderBy, nil)
 		if !nullsIgnoredWithinGroup(f.Name) && (!w.caseKey || stringAggregate(f.Name)) {
 			f.WithinGroup = w.items(f.WithinGroup, nil)
 		}
+		w.alignKey = false
 		return
 	case windowSpecType:
 		if s := v.Addr().Interface().(*ast.WindowSpec); w.caseKey && offsetRange(s.FrameClause) {

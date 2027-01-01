@@ -36,13 +36,18 @@ type UncheckedStatement struct {
 	Kind string
 	// Pos is where the verbatim text starts.
 	Pos models.Location
+	// Procedural is true for procedural code: a block, a routine, trigger or
+	// package body, or a statement inside one. It is false for a single
+	// statement, such as LOAD DATA or SET, that is not in a form the parser
+	// knows.
+	Procedural bool
 }
 
 // uncheckedProceduralKinds lists the kinds of top-level verbatim statements
-// that are procedural code: their bodies hold statements the parser does not
-// look into. Other top-level verbatim statements (GRANT, SHOW, COMMENT, ...)
-// are complete statements whose grammar is simply not modelled, so they are
-// not reported.
+// that are procedural code: their bodies hold statements the parser did not
+// look into, so they are always reported. A decoded body is traversed
+// instead. Any other verbatim statement is reported when the parser marked it
+// Unchecked.
 var uncheckedProceduralKinds = map[string]bool{
 	"BEGIN": true, "DECLARE": true, "IF": true, "WHILE": true,
 	// MariaDB and BigQuery compound statements outside a block.
@@ -51,7 +56,7 @@ var uncheckedProceduralKinds = map[string]bool{
 	"CREATE EVENT": true, "CREATE PACKAGE": true, "CREATE PACKAGE BODY": true,
 	"CREATE TYPE BODY": true, "CREATE PROC": true, "CREATE TASK": true,
 	"ALTER PROCEDURE": true, "ALTER FUNCTION": true, "ALTER TRIGGER": true,
-	"ALTER EVENT": true,
+	"ALTER EVENT": true, "ALTER PROC": true,
 }
 
 // UncheckedKindUnknown is the Kind reported for an unchecked statement whose
@@ -59,24 +64,29 @@ var uncheckedProceduralKinds = map[string]bool{
 // misspelt "SELEC" of an invalid statement inside a T-SQL block.
 const UncheckedKindUnknown = "unknown"
 
-// uncheckedKnownWords lists the leading keywords a verbatim statement can
-// start with. The parser takes a leaf's Kind from the first word of its text,
-// so for invalid text it would be arbitrary; UncheckedStatements reports
-// such kinds as UncheckedKindUnknown, which keeps the set of kinds stable.
-var uncheckedKnownWords = map[string]bool{
-	"ALTER": true, "BACKUP": true, "BEGIN": true, "BREAK": true, "CALL": true, "CASE": true, "CHECKPOINT": true,
-	"FOR": true, "LOOP": true, "RAISE": true, "REPEAT": true,
-	"CLOSE": true, "COMMIT": true, "CONTINUE": true, "CREATE": true, "DBCC": true,
-	"DEALLOCATE": true, "DECLARE": true, "DELETE": true, "DENY": true,
-	"DISABLE": true, "DROP": true, "ELSE": true, "ENABLE": true, "END": true,
-	"EXEC": true, "EXECUTE": true, "FETCH": true, "GOTO": true, "GRANT": true,
-	"IF": true, "INSERT": true, "KILL": true, "LABEL": true, "MERGE": true,
-	"OPEN": true, "PRINT": true, "RAISERROR": true, "READTEXT": true,
-	"RECEIVE": true, "RECONFIGURE": true, "RESTORE": true, "RETURN": true,
-	"REVERT": true, "REVOKE": true, "ROLLBACK": true, "SAVE": true,
-	"SELECT": true, "SEND": true, "SET": true, "SETUSER": true, "SHUTDOWN": true,
-	"THROW": true, "TRUNCATE": true, "UPDATE": true, "UPDATETEXT": true,
-	"USE": true, "WAITFOR": true, "WHILE": true, "WITH": true, "WRITETEXT": true,
+// uncheckedKnownWord reports whether word is a leading keyword a verbatim
+// statement can start with. The parser takes a leaf's Kind from the first
+// word of its text, so for invalid text it would be arbitrary;
+// UncheckedStatements reports such kinds as UncheckedKindUnknown, which keeps
+// the set of kinds stable.
+func uncheckedKnownWord(word string) bool {
+	switch word {
+	case "ALTER", "BACKUP", "BEGIN", "BREAK", "CALL", "CASE", "CHECKPOINT",
+		"FOR", "LOOP", "RAISE", "REPEAT",
+		"CLOSE", "COMMIT", "CONTINUE", "CREATE", "DBCC",
+		"DEALLOCATE", "DECLARE", "DELETE", "DENY",
+		"DISABLE", "DROP", "ELSE", "ENABLE", "END",
+		"EXEC", "EXECUTE", "FETCH", "GOTO", "GRANT",
+		"IF", "INSERT", "KILL", "LABEL", "MERGE",
+		"OPEN", "PRINT", "RAISERROR", "READTEXT",
+		"RECEIVE", "RECONFIGURE", "RESTORE", "RETURN",
+		"REVERT", "REVOKE", "ROLLBACK", "SAVE",
+		"SELECT", "SEND", "SET", "SETUSER", "SHUTDOWN",
+		"THROW", "TRUNCATE", "UPDATE", "UPDATETEXT",
+		"USE", "WAITFOR", "WHILE", "WITH", "WRITETEXT":
+		return true
+	}
+	return false
 }
 
 // stableUncheckedKind returns kind when its first word is a known statement
@@ -89,7 +99,7 @@ func stableUncheckedKind(kind string) string {
 			break
 		}
 	}
-	if uncheckedKnownWords[first] {
+	if uncheckedKnownWord(first) {
 		return kind
 	}
 	return UncheckedKindUnknown
@@ -99,13 +109,19 @@ func stableUncheckedKind(kind string) string {
 // verbatim and not parsed, in source order. It generalises HasOpaqueTSQL and
 // covers
 //
-//   - every UtilityStatement below a typed T-SQL statement (the
+//   - every verbatim leaf of a RoutineBody that is in none of the forms the
+//     parser knows, at its own position,
+//   - every UtilityStatement leaf below a typed T-SQL statement (the
 //     HasOpaqueTSQL rule), a typed CREATE TRIGGER or a typed Snowflake
 //     CREATE TASK (a verbatim trigger or task body, such as a PL/SQL or
 //     Snowflake Scripting block or a CALL, is reported with its own kind and
 //     position; a trigger or task whose body is fully typed, such as a
 //     PostgreSQL EXECUTE FUNCTION trigger or a task running a query, is not
 //     reported), and
+//   - statements and ALTER TABLE actions the parser keeps as written and
+//     whose text is in none of the forms it knows (the Unchecked field of
+//     UtilityStatement, SetStatement, UseStatement and
+//     AlterTableOperation): LOAD DATA nonsense, SET a b c, and
 //   - top-level verbatim procedural code in any dialect: BEGIN / DECLARE
 //     blocks, CREATE PROCEDURE (or PROC) / FUNCTION / TRIGGER / EVENT / TASK / PACKAGE [BODY],
 //     the matching ALTER PROCEDURE / FUNCTION / TRIGGER / EVENT, and IF / WHILE statements (PL/SQL, MySQL routines, T-SQL fallbacks), and
@@ -113,8 +129,8 @@ func stableUncheckedKind(kind string) string {
 //     reported once per WITH clause, at its WITH keyword, with kind
 //     "WITH FUNCTION" or "WITH PROCEDURE" after its first declaration.
 //
-// Other top-level verbatim statements are not reported. The traversal is
-// iterative; shared or cyclic pointer nodes are visited once per context.
+// A statement kept as written in a known form, such as GRANT or LOAD DATA
+// INFILE 'f' INTO TABLE t, is not reported. The traversal is iterative; shared or cyclic pointer nodes are visited once per context.
 // A nil AST returns nil.
 func (a *AST) UncheckedStatements() []UncheckedStatement {
 	if a == nil {
@@ -148,21 +164,45 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 			// have its address reused by a later node, which would be skipped.
 			seen[key] = current.node
 		}
-		if u, ok := current.node.(*UtilityStatement); ok {
+		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
-			if (current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])) && !reported[u] {
+			always := current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u)
+			if (always || u.Unchecked) && !reported[u] {
 				if reported == nil {
 					reported = make(map[*UtilityStatement]bool)
 				}
 				reported[u] = true
-				out = append(out, UncheckedStatement{Index: current.index, Kind: stableUncheckedKind(u.Kind), Pos: u.Pos})
+				kind := u.Kind // one of the parser's kinds, unless inside a T-SQL block
+				if current.typed || current.routine {
+					kind = stableUncheckedKind(kind)
+				}
+				out = append(out, UncheckedStatement{
+					Index: current.index, Kind: kind, Pos: u.Pos,
+					Procedural: always || current.routine,
+				})
 			}
 			continue
 		}
+		switch n := current.node.(type) {
+		case *SetStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "SET", Pos: n.Pos})
+			}
+		case *UseStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "USE", Pos: n.Pos})
+			}
+		case *AlterTableOperation:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "ALTER TABLE", Pos: n.Pos})
+			}
+		}
 		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
-			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos})
+			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
 		switch current.node.(type) {
+		case *RoutineBody:
+			current.routine = true
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
@@ -172,7 +212,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		}
 		kids = appendChildren(kids[:0], current.node)
 		for _, child := range kids {
-			stack = append(stack, uncheckedEntry{child, current.index, current.typed})
+			stack = append(stack, uncheckedEntry{child, current.index, current.typed, current.routine})
 		}
 		clear(kids)
 	}
@@ -189,6 +229,12 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 	return out
 }
 
+// isProceduralDo reports whether u is a PostgreSQL DO statement with a
+// dollar-quoted block of code.
+func isProceduralDo(u *UtilityStatement) bool {
+	return u.Kind == "DO" && strings.Contains(u.Text, "$")
+}
+
 // withDeclarationsKind is the unchecked kind of an Oracle WITH clause's
 // declarations, named after the first one: "WITH PROCEDURE" or
 // "WITH FUNCTION".
@@ -202,11 +248,13 @@ func withDeclarationsKind(declarations string) string {
 
 // uncheckedEntry is one pending node of the UncheckedStatements traversal:
 // the node, the index of its top-level statement, and whether it is below a
-// typed procedural statement.
+// typed procedural statement, whose verbatim leaves are all unchecked, or in
+// a RoutineBody, whose leaves carry the parser's verdict.
 type uncheckedEntry struct {
-	node  Node
-	index int
-	typed bool
+	node    Node
+	index   int
+	typed   bool
+	routine bool
 }
 
 // uncheckedIdentity keys the visited set of UncheckedStatements: a pointer

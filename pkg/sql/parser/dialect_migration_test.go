@@ -127,8 +127,8 @@ func TestMigration_Qualify_BigQueryAccepts(t *testing.T) {
 	}
 }
 
-// TestMigration_Qualify_CapabilityIsolation verifies that only Snowflake
-// and BigQuery carry SupportsQualify. Adding a new dialect with this flag
+// TestMigration_Qualify_CapabilityIsolation pins the dialects that carry
+// SupportsQualify. Adding a new dialect with this flag
 // should be a deliberate decision gated by a failing test first.
 func TestMigration_Qualify_CapabilityIsolation(t *testing.T) {
 	t.Parallel()
@@ -136,6 +136,7 @@ func TestMigration_Qualify_CapabilityIsolation(t *testing.T) {
 		dialect.Snowflake:  true,
 		dialect.BigQuery:   true,
 		dialect.ClickHouse: true,
+		dialect.Redshift:   true, // docs.aws.amazon.com/redshift/latest/dg/r_QUALIFY_clause.html
 	}
 	for _, d := range []dialect.Dialect{
 		dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,
@@ -200,7 +201,7 @@ func TestMigration_IsMatchRecognizeKeyword(t *testing.T) {
 		{string(keywords.DialectOracle), true},
 		{string(keywords.DialectPostgreSQL), false},
 		{string(keywords.DialectMySQL), false},
-		{string(keywords.DialectBigQuery), false},
+		{string(keywords.DialectBigQuery), true},
 		{string(keywords.DialectClickHouse), false},
 		{"", false},
 	}
@@ -218,12 +219,13 @@ func TestMigration_IsMatchRecognizeKeyword(t *testing.T) {
 }
 
 // TestMigration_IsMatchRecognizeKeyword_CapabilityIsolation ensures
-// SupportsMatchRecognize is only set for Oracle and Snowflake.
+// SupportsMatchRecognize is only set for Oracle, Snowflake and BigQuery.
 func TestMigration_IsMatchRecognizeKeyword_CapabilityIsolation(t *testing.T) {
 	t.Parallel()
 	want := map[dialect.Dialect]bool{
 		dialect.Oracle:    true,
 		dialect.Snowflake: true,
+		dialect.BigQuery:  true,
 	}
 	for _, d := range []dialect.Dialect{
 		dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB,

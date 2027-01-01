@@ -27,7 +27,7 @@ GoSQLX is a production-ready, high-performance SQL parsing library with comprehe
 3. **Immutable Tokens**: Tokens are immutable once created - safe for concurrent access
 4. **Stateless Parsing**: Parser maintains no global state - enables horizontal scaling
 5. **Unicode-First**: Full UTF-8 support throughout (8 languages validated)
-6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+6. **Multi-Dialect**: Support for PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 7. **Type-Safe Dispatch**: O(1) integer-based token type comparisons
 8. **Lock-Free Metrics**: Atomic counters for production observability
 
@@ -110,7 +110,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
 
 - **pkg/sql/tokenizer**: Zero-copy SQL lexer
   - 120+ token types with range-based categorization
-  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL)
+  - Multi-dialect keyword recognition (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL)
   - Unicode-aware identifier processing
   - Position tracking (line, column, byte offset)
   - Object pooling for performance
@@ -163,7 +163,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
 - **pkg/lsp**: Language Server Protocol implementation
   - **Architecture**: Server → Handler → Documents
   - **server.go**: JSON-RPC 2.0 message handling over stdio
-  - **handler.go**: Request/notification dispatcher (8 methods: initialize, hover, completion, formatting, documentSymbol, signatureHelp, codeAction, shutdown)
+  - **handler.go**: Request/notification dispatcher (13 methods: initialize, hover, completion, formatting, documentSymbol, signatureHelp, codeAction, semanticTokens/full, definition, references, prepareRename, rename, shutdown)
   - **documents.go**: Document manager with incremental sync
   - **protocol.go**: LSP type definitions (requests, responses, diagnostics)
   - **Features**: Rate limiting (100 req/sec), content limits (10MB messages, 5MB documents), UTF-8 safe position handling
@@ -183,7 +183,7 @@ The codebase is organized into focused packages with clear responsibilities. Run
     - **Safety** (5 rules): L011-L015 (DELETE/UPDATE without WHERE, DROP without IF EXISTS, TRUNCATE, SELECT INTO OUTFILE)
     - **Performance** (8 rules): L016-L023 (SELECT *, full scans, leading wildcards, NOT IN with NULL, and more)
     - **Naming** (7 rules): L024-L030 (table aliases, reserved keywords, implicit INSERT columns, UNION vs UNION ALL, and more)
-  - **Auto-fix Support**: 5 of the 30 rules (L001, L002, L003, L007, L010) support automatic fixes
+  - **Auto-fix Support**: 9 of the 30 rules (L001, L002, L003, L006, L007, L008, L009, L010, L021) support automatic fixes
   - **Integration** — `gosqlx.Lint` and `gosqlx lint --profile full` use `rules.FullRules` (L001-L030). The CLI defaults to the same ten style rules as MCP `lint_sql`.
 
 - **pkg/compatibility**: Compatibility layer for API evolution
@@ -781,7 +781,7 @@ The codebase employs several design patterns for maintainability:
 ### 4. Multi-Dialect Strategy
 - **Purpose**: Support multiple SQL dialects
 - **Location**: `pkg/sql/keywords/`
-- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+- **Dialects**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 
 ## Performance Architecture
 
@@ -1033,7 +1033,7 @@ type Server struct {
 - SQL formatting
 - Diagnostic generation from parser errors
 
-**Supported LSP Methods (8 requests + 4 notifications):**
+**Supported LSP Methods (13 requests + 7 notifications):**
 
 **Requests (expect response):**
 1. `initialize` - Server capabilities negotiation
@@ -1044,6 +1044,11 @@ type Server struct {
 6. `textDocument/documentSymbol` - Statement outline for navigation
 7. `textDocument/signatureHelp` - Function signature hints (15+ functions)
 8. `textDocument/codeAction` - Quick fixes (add semicolon, uppercase keywords)
+9. `textDocument/semanticTokens/full` - Syntax highlighting
+10. `textDocument/definition` - Where a table, view, alias or common table expression is defined
+11. `textDocument/references` - Every use of that name in the document
+12. `textDocument/prepareRename` - The range a rename would change
+13. `textDocument/rename` - Checked rename in the document
 
 **Notifications (no response):**
 1. `initialized` - Client initialization complete
@@ -1052,6 +1057,7 @@ type Server struct {
 4. `textDocument/didChange` - Document content changed (incremental sync)
 5. `textDocument/didClose` - Document closed
 6. `textDocument/didSave` - Document saved
+7. `workspace/didChangeConfiguration` - Settings changed, such as the dialect
 
 **Completion Features:**
 - **Keywords**: 100+ SQL keywords (SELECT, FROM, WHERE, JOIN, etc.)
@@ -1116,8 +1122,8 @@ $ gosqlx lsp --log /tmp/lsp.log  // With debug logging
 
 // VSCode integration (.vscode/settings.json)
 {
-  "gosqlx.lsp.enabled": true,
-  "gosqlx.format.indent": 2,
+  "gosqlx.enable": true,
+  "gosqlx.format.indentSize": 2,
   "gosqlx.format.uppercaseKeywords": true
 }
 ```
@@ -1273,10 +1279,10 @@ The linter ships 30 rules (L001-L030). Each rule declares its ID, name, descript
 | Category | Rules | Auto-fix |
 |----------|-------|----------|
 | Whitespace (6) | L001 Trailing Whitespace, L002 Mixed Indentation, L003 Consecutive Blank Lines, L004 Indentation Depth, L005 Long Lines, L010 Redundant Whitespace | L001, L002, L003, L010 |
-| Style (3) | L006 Column Alignment, L008 Comma Placement, L009 Aliasing Consistency | none |
+| Style (3) | L006 Column Alignment, L008 Comma Placement, L009 Aliasing Consistency | L006, L008, L009 (with `as: explicit`) |
 | Keywords (1) | L007 Keyword Case Consistency | L007 |
 | Safety (5) | L011 Delete Without WHERE, L012 Update Without WHERE, L013 Drop Without IF EXISTS, L014 Truncate Table, L015 Select Into Outfile | none |
-| Performance (8) | L016 Select Star, L017 Missing WHERE on Full Scan, L018 Leading Wildcard LIKE, L019 NOT IN With NULL Risk, L020 Correlated Subquery in SELECT, L021 OR Instead of IN, L022 Function on Indexed Column, L023 Implicit Cross Join | none |
+| Performance (8) | L016 Select Star, L017 Missing WHERE on Full Scan, L018 Leading Wildcard LIKE, L019 NOT IN With NULL Risk, L020 Correlated Subquery in SELECT, L021 OR Instead of IN, L022 Function on Indexed Column, L023 Implicit Cross Join | L021 |
 | Naming (7) | L024 Table Alias Required, L025 Reserved Keyword Identifier, L026 Implicit Column List in INSERT, L027 UNION Instead of UNION ALL, L028 Missing ORDER BY with LIMIT, L029 Subquery Can Be JOIN, L030 Distinct on Many Columns | none |
 
 Whitespace rules inspect the source text, while most safety, performance and naming rules walk the AST.
@@ -1495,7 +1501,7 @@ func initCompiledPatterns() {
 ```bash
 # CLI usage
 $ gosqlx analyze query.sql
-$ gosqlx analyze --security query.sql     # focus on security findings
+$ gosqlx analyze --security query.sql     # only the security part
 $ gosqlx lint --security query.sql        # style rules plus the security scanner
 
 # Programmatic usage
@@ -1568,7 +1574,7 @@ cmd/gosqlx-mcp/main.go
                       ├─ extract_metadata→ pkg/gosqlx.Parse / ParseWithDialect + ExtractMetadata
                       ├─ security_scan   → pkg/sql/security.NewScanner().ScanSQL
                       ├─ lint_sql        → pkg/linter.New(core or full) [+ SetDialect].LintString
-                      └─ analyze_sql     → concurrent fan-out of all 6 above
+                      └─ analyze_sql     → all 6 above in one call
 ```
 
 ### Tool → Package Mapping
@@ -1581,10 +1587,10 @@ cmd/gosqlx-mcp/main.go
 | `extract_metadata` | `pkg/gosqlx` | `Parse()`, `ParseWithDialect()`, `ExtractMetadata()` |
 | `security_scan` | `pkg/sql/security` | `NewScanner()`, `ScanSQL()` |
 | `lint_sql` | `pkg/linter` | `New(rules...)`, `SetDialect()`, `LintString()` |
-| `analyze_sql` | all above | `sync.WaitGroup` concurrent fan-out |
+| `analyze_sql` | all above | runs them in sequence |
 
 Every tool except `security_scan` takes an optional `dialect` argument, resolved by `keywords.ResolveDialect` (case-insensitive, aliases such as `mssql`, `tsql` and `pg` accepted); without it the generic pipeline runs.
 
 ### Concurrency
 
-`analyze_sql` launches 6 goroutines via `sync.WaitGroup`, one per tool, collecting results through a buffered channel. Partial failures are surfaced under an `"errors"` key; successful results are always returned.
+`analyze_sql` runs the six tools in sequence and parses the input once for validate, parse and metadata. Partial failures are surfaced under an `"errors"` key; successful results are always returned.

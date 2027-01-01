@@ -19,6 +19,8 @@
 // (no Format() methods). This separation mirrors the go/ast + go/printer split.
 package ast
 
+import "github.com/ajitpratap0/GoSQLX/pkg/models"
+
 // KeywordCase controls how SQL keywords are emitted.
 type KeywordCase int
 
@@ -49,7 +51,11 @@ type FormatOptions struct {
 	IndentWidth int
 	// KeywordCase controls keyword casing.
 	KeywordCase KeywordCase
-	// LineWidth is the target max line width. 0 means no limit (compact).
+	// LineWidth is the longest line, in characters, that readable output
+	// (NewlinePerClause) should have; 0 means no limit. A longer line is broken
+	// after a comma or before AND and OR; one without such a place stays long.
+	// Text kept as written, such as a procedure body, is not broken.
+	// A tab counts as one character.
 	LineWidth int
 	// NewlinePerClause puts each major clause (FROM, WHERE, etc.) on its own line.
 	NewlinePerClause bool
@@ -66,6 +72,10 @@ type FormatOptions struct {
 	// formatting SQL in its own dialect never changes what it means. Empty
 	// means unknown, and the renderer rewrites for Dialect as before.
 	SourceDialect string
+	// HostSyntax is what the SQL was tokenized with besides the dialect
+	// (application parameters). The comment layout reads the rendered text
+	// back with it.
+	HostSyntax models.HostSyntax
 }
 
 // CompactStyle returns formatting options for minimal whitespace output.
@@ -86,7 +96,7 @@ func ReadableStyle() FormatOptions {
 		IndentStyle:      IndentSpaces,
 		IndentWidth:      2,
 		KeywordCase:      KeywordUpper,
-		LineWidth:        80,
+		LineWidth:        0,
 		NewlinePerClause: true,
 		AddSemicolon:     true,
 	}

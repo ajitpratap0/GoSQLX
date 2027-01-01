@@ -45,6 +45,9 @@ const (
 	bodyStatement
 	// bodyBlock: a BEGIN ... END block (optionally labelled) starts there.
 	bodyBlock
+	// bodyMySQLCompound: scan from the opening keyword with the normal
+	// unclosed-block recovery budget (see scanStatementEnd).
+	bodyMySQLCompound
 	// bodyReturn: RETURN expr (a MySQL function, a PostgreSQL SQL-standard
 	// function body); the body index is the RETURN.
 	bodyReturn
@@ -284,7 +287,7 @@ func (p *Parser) lineBodyStart(start int) lineBody {
 		if do < 0 {
 			return lineBody{fallback: implicitLineDDL}
 		}
-		return p.bodyAt(do+1, false)
+		return p.routineBodyAt(do + 1)
 	case "VIEW":
 		// CREATE VIEW name [(cols)] [options] AS query.
 		as := p.topLevelWord(obj+1, "AS")
@@ -398,7 +401,7 @@ func (p *Parser) triggerBodyStart(from int) lineBody {
 				i = j - 1
 				continue
 			}
-			return p.bodyAt(j, false)
+			return p.routineBodyAt(j)
 		}
 	}
 	return lineBody{fallback: implicitNone}
@@ -418,6 +421,11 @@ func (p *Parser) routineBodyStart(from int) lineBody {
 	}
 	i = p.nameEnd(i)
 	mysql := p.isMySQLFamily()
+	if mysql {
+		if at := p.mysqlCompoundAfterParams(i); at >= 0 {
+			return lineBody{at: at, kind: bodyMySQLCompound}
+		}
+	}
 	generic := p.alterMask() == dialectAll
 	for ; i < len(p.tokens); i++ {
 		tok := &p.tokens[i]
@@ -494,12 +502,11 @@ func (p *Parser) topLevelIsAsAfter(i int) bool {
 	return w == "IS" || w == "AS"
 }
 
-// lineBodyEnd returns the end of the verbatim statement starting at token
-// index start whose definition holds a statement (see lineBodyStart),
+// lineBodyEnd returns the end of a verbatim statement whose definition
+// holds a statement (see lineBodyStart),
 // outside SQL Server. ok is false when no such definition was found; the
 // statement then ends as fallback says.
-func (p *Parser) lineBodyEnd(start int) (end int, fallback implicitPolicy, ok bool, err error) {
-	b := p.lineBodyStart(start)
+func (p *Parser) lineBodyEnd(b lineBody) (end int, fallback implicitPolicy, ok bool, err error) {
 	switch b.kind {
 	case bodyNone:
 		return 0, b.fallback, false, nil

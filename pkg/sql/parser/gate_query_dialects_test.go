@@ -34,9 +34,24 @@ var gateDialects = [...]keywords.SQLDialect{
 // engine accepts it (checked against live PostgreSQL 17, MySQL 8.4, MariaDB
 // 11, SQL Server, Oracle 23ai, ClickHouse and SQLite 3), plus the generic
 // dialect for standard forms. Snowflake, BigQuery and Redshift were not
-// checked on live engines. Vendor docs confirm standalone GROUP BY () for
-// BigQuery and COUNT(ALL expr) for Redshift (#1044). Dialect-specific type
-// grammar includes Snowflake ARRAY / OBJECT(...) and BigQuery ARRAY<T>.
+// checked on live engines; their columns follow vendor docs (#1044):
+//   - GROUP BY () on its own: BigQuery documents it
+//     (https://cloud.google.com/bigquery/docs/reference/standard-sql/query-syntax#group_by_clause);
+//     https://docs.snowflake.com/en/sql-reference/constructs/group-by and
+//     https://docs.aws.amazon.com/redshift/latest/dg/r_GROUP_BY_clause.html do not.
+//   - COUNT(ALL x): Redshift documents it
+//     (https://docs.aws.amazon.com/redshift/latest/dg/r_COUNT.html);
+//     https://docs.snowflake.com/en/sql-reference/functions/count and
+//     https://cloud.google.com/bigquery/docs/reference/standard-sql/aggregate_functions#count
+//     show DISTINCT only.
+//   - Zone-typed literals (TIMESTAMP WITH TIME ZONE '..'):
+//     https://docs.snowflake.com/en/sql-reference/data-types-datetime shows
+//     DATE / TIME / TIMESTAMP only, and the Redshift datetime pages show none.
+//   - VALUES ... ORDER BY: https://docs.snowflake.com/en/sql-reference/constructs/values
+//     shows VALUES in FROM only.
+//
+// Dialect-specific type grammar includes Snowflake ARRAY / OBJECT(...) and
+// BigQuery ARRAY<T>.
 // The main mask records historical acceptance for the parity check.
 //
 // Columns: generic postgresql mysql mariadb sqlserver oracle sqlite
@@ -166,9 +181,9 @@ func TestQueryGrammarDialectGates(t *testing.T) {
 		{`SELECT t.geo.Lat FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT t.geo.STDistance(@p) FROM t`, "OOOOOOOOOOO", "OOOOOOOOOOO"},
 		{`SELECT t.geo.STBuffer(1).STArea() FROM t`, "....OO.....", "....OO....."},
-		{`SELECT t.geo.STAsText().Length FROM t`, "....OO.....", ".....O....."},
-		{`SELECT CAST(x AS geography).Lat FROM t`, "....O......", "..........."},
-		{`SELECT dbo.f(x).Lat`, "....OO.....", ".....O....."},
+		{`SELECT t.geo.STAsText().Length FROM t`, "....OO...O.", ".....O....."},
+		{`SELECT CAST(x AS geography).Lat FROM t`, "....O....O.", "..........."},
+		{`SELECT dbo.f(x).Lat`, "....OO...O.", ".....O....."},
 		{`SELECT 1 WHERE geography::Point(1, 2, 4326).Lat > 0`, "....O......", "..........."},
 		{`SELECT -geography::Point(1, 2, 4326).Lat`, "....O......", "..........."},
 		// SQL Server rejects these: a reserved word, a number, *, a variable

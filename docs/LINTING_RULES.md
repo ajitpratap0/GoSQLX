@@ -15,7 +15,7 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 | Performance | L016, L017, L018, L019, L020, L021, L022, L023 | 8 rules |
 | Naming | L024, L025, L026, L027, L028, L029, L030 | 7 rules |
 
-5 of the 30 rules (L001, L002, L003, L007 and L010) support automatic fixes. The other 25 report violations and a suggestion only.
+9 of the 30 rules (L001, L002, L003, L006, L007, L008, L009, L010 and L021) support automatic fixes. L009 fixes only the `AS` check of `as: explicit`. The other 21 report violations and a suggestion only.
 
 ### Which rules run where
 
@@ -27,6 +27,7 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 | `gosqlx lint --profile full` | All 30 rules (L001-L030) |
 | `gosqlx action` subcommand | The ten style rules (L001-L010) by default |
 | [GitHub Action](../ACTION_README.md) with `lint: true` | `lint-profile: core` (default) or `lint-profile: full`. The latter requires a CLI with `--profile` support. |
+| Python `pygosqlx.lint()` and C `gosqlx_lint` | `profile` set to `core` (default) or `full` |
 | [MCP](MCP_GUIDE.md) | `lint_sql` accepts `profile` set to `core` (default) or `full`. The lint step in `analyze_sql` always uses `core`. |
 | [Language server](LSP_GUIDE.md) and VS Code | `gosqlx.lintProfile` defaults to `off` for syntax diagnostics only. Choose `core` or `full` to add lint diagnostics. |
 
@@ -45,10 +46,10 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L003](#l003-consecutive-blank-lines) | Consecutive Blank Lines | Warning | Yes | Enabled |
 | [L004](#l004-indentation-depth) | Indentation Depth | Warning | No | Enabled |
 | [L005](#l005-long-lines) | Long Lines | Info | No | Enabled |
-| [L006](#l006-column-alignment) | Column Alignment | Info | No | Enabled |
+| [L006](#l006-column-alignment) | Column Alignment | Info | Yes | Enabled |
 | [L007](#l007-keyword-case-consistency) | Keyword Case Consistency | Warning | Yes | Enabled |
-| [L008](#l008-comma-placement) | Comma Placement | Info | No | Enabled |
-| [L009](#l009-aliasing-consistency) | Aliasing Consistency | Warning | No | Enabled |
+| [L008](#l008-comma-placement) | Comma Placement | Info | Yes | Enabled |
+| [L009](#l009-aliasing-consistency) | Aliasing Consistency | Warning | [Optional](#l009-aliasing-consistency) | Enabled |
 | [L010](#l010-redundant-whitespace) | Redundant Whitespace | Info | Yes | Enabled |
 | [L011](#l011-delete-without-where) | Delete Without WHERE | Error | No | Enabled |
 | [L012](#l012-update-without-where) | Update Without WHERE | Error | No | Enabled |
@@ -60,7 +61,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L018](#l018-leading-wildcard-like) | Leading Wildcard LIKE | Warning | No | Enabled |
 | [L019](#l019-not-in-with-null-risk) | NOT IN With NULL Risk | Warning | No | Enabled |
 | [L020](#l020-correlated-subquery-in-select) | Correlated Subquery in SELECT | Warning | No | Enabled |
-| [L021](#l021-or-instead-of-in) | OR Instead of IN | Warning | No | Enabled |
+| [L021](#l021-or-instead-of-in) | OR Instead of IN | Warning | Yes | Enabled |
 | [L022](#l022-function-on-indexed-column) | Function on Indexed Column | Warning | No | Enabled |
 | [L023](#l023-implicit-cross-join) | Implicit Cross Join | Warning | No | Enabled |
 | [L024](#l024-table-alias-required) | Table Alias Required | Warning | No | Enabled |
@@ -71,7 +72,7 @@ For example, `DELETE FROM users` triggers L011 only under `full`. The CLI exits 
 | [L029](#l029-subquery-can-be-join) | Subquery Can Be JOIN | Warning | No | Enabled |
 | [L030](#l030-distinct-on-many-columns) | Distinct on Many Columns | Warning | No | Enabled |
 
-Severity and auto-fix values are the defaults declared by each rule. A [`.gosqlx.yml` configuration](#configuration) can override the severity or disable individual rules.
+Severity and auto-fix values are the defaults declared by each rule. Some findings of a fixable rule are only reported, when no single correction is safe; each rule below says when. The [`rules` settings](#configuration) of `.gosqlx.yml` change the severity, enable or disable a rule, and set its parameters. A [comment](#ignore-comments) silences single findings.
 
 ---
 
@@ -101,6 +102,8 @@ SELECT * FROM users WHERE active = true
 gosqlx lint query.sql
 gosqlx lint --auto-fix query.sql
 ```
+
+The whitespace rules (L001, L002, L003, L010) neither report nor change whitespace inside string literals and quoted identifiers, including strings that span lines. Their fixes leave a file with an unterminated string unchanged. They do change whitespace inside comments.
 
 ---
 
@@ -231,7 +234,7 @@ Ensures columns in SELECT statements are consistently aligned.
 Only the SELECT lists of statements the parser understood are checked. A list ends at its first `FROM`, `INTO`, `WHERE`, ... or `;` token, and only a column that starts its own line outside parentheses counts. A `SELECT` inside a PL/SQL or PL/pgSQL body, a `$$` body or any other verbatim or procedural text is not a column list and is skipped. SQL that does not parse falls back to a line-based scan.
 
 **Severity**: Info
-**Auto-Fix**: No
+**Auto-Fix**: Yes. A misaligned column gets the indentation most columns of the list have. The finding is only reported when the line continues an expression, such as a `CASE` branch, when the first column makes another indentation just as common, and for SQL that does not parse
 
 #### Example
 
@@ -258,7 +261,7 @@ When comparing indentation, a tab counts as 4 spaces, so a tab-indented column a
 Enforces consistent comma placement (trailing or leading style).
 
 **Severity**: Info
-**Auto-Fix**: No
+**Auto-Fix**: Yes. The comma moves across the line break, past any comments, which stay where they are
 **Default**: Trailing commas
 
 #### Trailing Style (Default)
@@ -290,7 +293,7 @@ Ensures consistent use of table and column aliases.
 A table function such as `UNNEST(arr)` or `generate_series(...)` without an alias names no table, so it never makes the aliasing inconsistent.
 
 **Severity**: Warning
-**Auto-Fix**: No
+**Auto-Fix**: Only for the `AS` check of `as: explicit`. Mixed aliasing is reported, not changed
 
 #### Example
 
@@ -309,6 +312,27 @@ SELECT
 FROM users u
 JOIN orders o ON u.id = o.user_id;
 ```
+
+#### Explicit AS
+
+Set `as: explicit` in the [configuration](#configuration) to also require `AS` before every table and column alias. `--auto-fix` inserts it.
+
+```yaml
+rules:
+  L009:
+    params:
+      as: explicit
+```
+
+```sql
+-- VIOLATION with as: explicit
+SELECT u.id user_id FROM users u;
+
+-- FIXED
+SELECT u.id AS user_id FROM users AS u;
+```
+
+Oracle does not allow `AS` before a table alias, so only column aliases are checked there. SQL that does not parse is not checked for `AS`.
 
 ---
 
@@ -521,10 +545,10 @@ GROUP BY u.id;
 
 ### L021: OR Instead of IN
 
-Several equality conditions on the same column joined with `OR` should use `IN`.
+Several equality conditions on the same column joined with `OR` should use `IN`. A chain is reported once, however long it is.
 
 **Severity**: Warning
-**Auto-Fix**: No
+**Auto-Fix**: Yes, when every value is a whole number, or every value is a string. The finding is only reported for other values (decimals, `NULL`, parameters, columns, mixed types), when a comment sits inside the chain, and in ClickHouse, where `IN` can treat `NULL` differently. Oracle chains of more than 1000 values are only reported too
 
 ```sql
 -- VIOLATION
@@ -713,6 +737,9 @@ gosqlx lint --auto-fix query.sql
 
 # Auto-fix directory
 gosqlx lint --auto-fix -r ./queries/
+
+# Also rewrite OR chains as IN (L021 is in the full profile)
+gosqlx lint --auto-fix --profile full query.sql
 ```
 
 ### Options
@@ -736,8 +763,8 @@ The core profile does not check L011. The separate `--security` scanner is
 opt-in for either profile. With `--auto-fix`, the remaining violations determine
 the result.
 
-The MCP `lint_sql` tool reports `passed` for the selected profile. The C and
-Python bindings report it for L001-L010 and the WASM playground for L001-L030.
+The MCP `lint_sql` tool and the C and Python bindings report `passed` for the
+selected profile, and the WASM playground for L001-L030.
 
 | Code | Meaning |
 |------|---------|
@@ -748,22 +775,70 @@ Python bindings report it for L001-L010 and the WASM playground for L001-L030.
 
 ## Configuration
 
-The `pkg/linter/config` package loads a `.gosqlx.yml` file that controls which rules run, per-rule severity overrides, and ignore patterns. Rules that do not appear in the file keep their defaults.
+Put lint settings in the project's `.gosqlx.yml`, next to the [other settings](CONFIGURATION.md). `gosqlx lint`, `gosqlx action`, the language server (VS Code and other editors) and the Go package `pkg/linter/config` obey them.
 
 ```yaml
 rules:
   L001:
-    enabled: true
-    severity: error
-  L016:
-    enabled: false    # allow SELECT *
-ignore:
+    severity: error       # error, warning or info
+  L005:
+    params:
+      max_length: 120
+  L007:
+    enabled: false        # do not run this rule
+  L011:
+    enabled: true         # run it with the core profile too
+ignore:                   # files that are not linted
   - "migrations/*.sql"
   - "vendor/**"
-default_severity: warning
+default_severity: warning # for every rule without its own severity
 ```
 
-Unknown rule IDs are reported as warnings and do not fail loading, so a config can reference rules from newer releases. See the [Configuration reference](CONFIGURATION.md) for the full file format.
+- The profile (`core` or `full`) chooses the rules, then `enabled: true` adds a rule to it and `enabled: false` removes one. Rules that do not appear in the file keep their defaults.
+- `ignore` patterns match the path as given, or relative to the directory of the settings file. `*` stays within one directory and `**` crosses directories. An ignored file is not linted, not fixed by `--auto-fix` and not scanned by `--security`.
+- Command-line flags win: `--max-length` replaces the `max_length` of L005.
+
+These rules take parameters:
+
+| Rule | Parameter | Value | Default |
+|------|-----------|-------|---------|
+| L003 | `max_consecutive` | Blank lines allowed in a row, 1 or more | `1` |
+| L004 | `max_depth` | Indentation levels allowed, 1 or more | `4` |
+| L004 | `indent_size` | Spaces per level, 1 or more | `4` |
+| L005 | `max_length` | Bytes per line, 1 or more | `100` |
+| L007 | `case` | `upper` or `lower` | `upper` |
+| L008 | `style` | `trailing` or `leading` | `trailing` |
+| L009 | `as` | `any`, or `explicit` to require `AS` before aliases | `any` |
+
+An unknown rule ID, parameter, severity or key is a warning and has no effect, so a file can name rules of newer releases. A parameter value the rule cannot use, such as `max_length: wide`, is an error.
+
+The file is the first one found of `$GOSQLX_CONFIG`, `.gosqlx.yml` in the current directory, `~/.gosqlx.yml` and `/etc/gosqlx.yml`. Editors use the workspace folder as the current directory. The MCP server, the playground, the Python and C bindings and `gosqlx.Lint` do not read a settings file.
+
+## Ignore Comments
+
+A `gosqlx:ignore` comment silences findings in the SQL itself. Every GoSQLX linter obeys it: the CLI, the editors, the MCP server, the playground, the bindings and the Go API.
+
+```sql
+SELECT * FROM events; -- gosqlx:ignore L016
+
+-- gosqlx:ignore L016, L024 -- the export needs every column
+SELECT * FROM users u JOIN events e ON e.user_id = u.id;
+
+-- gosqlx:ignore-file L005
+```
+
+| Comment | Silences |
+|---------|----------|
+| `-- gosqlx:ignore L016` at the end of a line | L016 on that line |
+| `-- gosqlx:ignore L016` on its own line | L016 on the next line of SQL. Several such comments can be stacked |
+| `-- gosqlx:ignore-file L016`, anywhere | L016 in the whole file |
+| The same without rule IDs | Every rule |
+
+Separate rule IDs with commas or spaces, and put a reason after ` -- `. The directive must come first in the comment. `/* gosqlx:ignore L016 */` works too, and so does `#` in MySQL.
+
+A finding belongs to one line, the one the report names. For a statement of several lines, put the comment on or above that line.
+
+`--auto-fix` leaves silenced findings as they are. `gosqlx lint` reports how many findings comments silenced. Comments do not affect syntax errors or the `--security` scanner.
 
 ---
 

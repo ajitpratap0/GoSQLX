@@ -10,12 +10,31 @@ before:
     # race suite unsharded here would repeat it on one runner and risk the
     # per-package timeouts the shards avoid.
 
-# The release archives ship the example tools only. Neither example defines a
-# version variable, so a "-X main.version=..." ldflag would be a silent no-op
-# and is intentionally omitted. The gosqlx CLI reports the tag version via
-# -X github.com/ajitpratap0/GoSQLX/cmd/gosqlx/cmd.Version=<version>
-# (see .github/workflows/vscode-publish.yml, which builds the bundled binary).
+# The gosqlx CLI ships in its own archive (gosqlx_<version>_<os>_<arch>); the
+# two example tools stay in gosqlx_tools_*. Neither example defines a version
+# variable, so only the CLI is stamped with the tag version, like the binary
+# that .github/workflows/vscode-publish.yml bundles. go build applies
+# cmd/gosqlx/default.pgo. scripts/release/check-cli-archives.sh checks the
+# result, and scripts/release/homebrew-formula.sh relies on the archive names.
 builds:
+  - id: gosqlx
+    main: ./cmd/gosqlx
+    binary: gosqlx
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X github.com/ajitpratap0/GoSQLX/cmd/gosqlx/cmd.Version={{ .Version }}
+    mod_timestamp: '{{ .CommitTimestamp }}'
+
   - id: sql-validator
     main: ./examples/sql-validator
     binary: sql-validator
@@ -47,7 +66,25 @@ builds:
       - -s -w
 
 archives:
+  - id: gosqlx
+    ids: [ gosqlx ]
+    formats: [ tar.gz ]
+    format_overrides:
+      - goos: windows
+        formats: [ zip ]
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else }}{{ .Arch }}{{ end }}
+    files:
+      - LICENSE
+      - NOTICE
+      - README.md
+
   - id: gosqlx-tools
+    ids: [ sql-validator, sql-formatter ]
     formats: [ tar.gz ]
     format_overrides:
       - goos: windows
@@ -95,6 +132,9 @@ release:
   github:
     owner: ajitpratap0
     name: GoSQLX
+  # Lets a re-run of a partly failed release upload over assets that an earlier
+  # attempt left in the release.
+  replace_existing_artifacts: true
   
   header: |
     ## GoSQLX {{ .Tag }}

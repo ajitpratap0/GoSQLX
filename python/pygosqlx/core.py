@@ -26,6 +26,7 @@ from pygosqlx.exceptions import (
     FormatError,
     GoSQLXError,
     ParseError,
+    SchemaError,
     TranspileError,
     UnsupportedDialectError,
 )
@@ -202,6 +203,17 @@ class SecurityScanResult:
 
 _lib = None
 _lib_lock = threading.Lock()
+# PID of the process that loaded the shared library, and so the only one its Go
+# runtime works in; None until then.
+_lib_pid: Optional[int] = None
+
+_FORK_MESSAGE = (
+    "pygosqlx cannot be used in a process forked after its shared library was "
+    "loaded: the Go runtime does not survive fork(). Use the 'spawn' start "
+    "method, e.g. multiprocessing.get_context('spawn') or "
+    "ProcessPoolExecutor(mp_context=...), or make the first pygosqlx call "
+    "only after forking."
+)
 
 # Original single-argument exports mapped to their dialect-aware variants.
 _DIALECT_EXPORTS = {
@@ -216,6 +228,83 @@ _DIALECT_EXPORTS = {
 
 # error_code the library reports for an unknown dialect name.
 _ERR_UNSUPPORTED_DIALECT = "E4002"
+_ERR_INVALID_SCHEMA = "INVALID_SCHEMA"
+
+
+@dataclass
+class Suggestion:
+    """One piece of advice from :func:`optimize`.
+
+    ``line`` and ``column`` start at 1 and are 0 when unknown.
+    """
+
+    rule_id: str
+    severity: str
+    message: str
+    detail: str = ""
+    line: int = 0
+    column: int = 0
+    suggested_sql: str = ""
+
+
+@dataclass
+class OptimizationResult:
+    """Result of :func:`optimize`. ``score`` is 100 when there is no advice."""
+
+    score: int
+    complexity: str
+    suggestions: List[Suggestion] = field(default_factory=list)
+
+
+@dataclass
+class SchemaIssue:
+    """A problem found while matching SQL names with a schema.
+
+    ``severity`` is ``"error"`` or ``"warning"``; a check that could not be
+    completed is a warning. ``line`` and ``column`` start at 1 and are 0 when
+    unknown.
+    """
+
+    severity: str
+    message: str
+    suggestion: str = ""
+    line: int = 0
+    column: int = 0
+
+
+@dataclass
+class SchemaCheckResult:
+    """Result of :func:`check_schema`. ``valid`` allows warnings."""
+
+    valid: bool
+    issues: List[SchemaIssue] = field(default_factory=list)
+
+
+@dataclass
+class LineageOutput:
+    """One result column of a query traced by :func:`lineage`.
+
+    ``inputs`` is meaningful only when ``resolved`` is true; an empty list then
+    means a constant or ``COUNT(*)``.
+    """
+
+    ordinal: int
+    name: str
+    resolved: bool
+    inputs: List[QualifiedName] = field(default_factory=list)
+
+
+@dataclass
+class LineageResult:
+    """Result of :func:`lineage`.
+
+    ``outputs`` is empty for a query that cannot be traced, so check
+    ``complete`` first; ``issues`` gives the reasons.
+    """
+
+    complete: bool
+    outputs: List[LineageOutput] = field(default_factory=list)
+    issues: List[SchemaIssue] = field(default_factory=list)
 
 
 def _get_lib_path() -> str:
@@ -263,8 +352,16 @@ def _load_library() -> ctypes.CDLL:
     ctypes from auto-converting the pointer to bytes (which would lose the
     original pointer needed for gosqlx_free).
     """
+    global _lib_pid
     lib_path = _get_lib_path()
-    lib = ctypes.CDLL(lib_path)
+    # Recorded before loading, which starts the Go runtime, so that a fork from
+    # another thread during the load is caught too.
+    _lib_pid = os.getpid()
+    try:
+        lib = ctypes.CDLL(lib_path)
+    except OSError:
+        _lib_pid = None
+        raise
 
     # --- gosqlx_parse ---
     lib.gosqlx_parse.argtypes = [ctypes.c_char_p]
@@ -315,6 +412,13 @@ def _load_library() -> ctypes.CDLL:
     )
     _bind_optional(lib, "gosqlx_dialects", [], ctypes.c_void_p)
 
+    # --- Optimizer advice, schema check and lineage (libgosqlx 1.21.0+) ---
+    _bind_optional(
+        lib, "gosqlx_optimize", [ctypes.c_char_p] * 2, ctypes.c_void_p
+    )
+    for name in ("gosqlx_check_schema", "gosqlx_lineage"):
+        _bind_optional(lib, name, [ctypes.c_char_p] * 3, ctypes.c_void_p)
+
     return lib
 
 
@@ -333,9 +437,37 @@ def _bind_optional(
         pass
 
 
+def _forked_after_load() -> bool:
+    """True in a child forked after the parent loaded the shared library.
+
+    Comparing PIDs also catches a fork made by C code (e.g. an application
+    server) that does not run Python's fork hooks.
+    """
+    return _lib_pid is not None and _lib_pid != os.getpid()
+
+
+def _after_fork_in_child() -> None:
+    global _lib_lock, _lib_pid
+    # Another thread may have held the lock at fork time.
+    _lib_lock = threading.Lock()
+    if _lib_pid is not None:
+        _lib_pid = -1  # stays different even if a descendant reuses the PID
+
+
+if hasattr(os, "register_at_fork"):  # not on Windows, which has no fork
+    os.register_at_fork(after_in_child=_after_fork_in_child)
+
+
 def _get_lib() -> ctypes.CDLL:
-    """Get the shared library, loading it lazily with thread-safe initialization."""
+    """Get the shared library, loading it lazily with thread-safe initialization.
+
+    Raises:
+        GoSQLXError: In a child forked after the library was loaded, where a
+            call into it would hang.
+    """
     global _lib
+    if _forked_after_load():
+        raise GoSQLXError(_FORK_MESSAGE)
     if _lib is not None:
         return _lib
     with _lib_lock:
@@ -348,6 +480,16 @@ def _get_lib() -> ctypes.CDLL:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+
+def _free(lib: ctypes.CDLL, ptr: int) -> None:
+    """Free a C string returned by the library.
+
+    In a child forked between the call and here, the string is left alone:
+    gosqlx_free is a Go function and would hang.
+    """
+    if not _forked_after_load():
+        lib.gosqlx_free(ptr)
 
 
 def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
@@ -366,6 +508,7 @@ def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
     Raises:
         GoSQLXError: If the C function returns NULL.
     """
+    lib = _get_lib()
     result_ptr = func(*args)
     if result_ptr is None:
         raise GoSQLXError("C function returned NULL — possible out-of-memory")
@@ -373,7 +516,7 @@ def _call_and_decode(func: Any, *args: Any) -> Dict[str, Any]:
         result_bytes = ctypes.string_at(result_ptr)
         return json.loads(result_bytes.decode("utf-8"))
     finally:
-        _get_lib().gosqlx_free(result_ptr)
+        _free(lib, result_ptr)
 
 
 def _has_func(name: str) -> bool:
@@ -540,6 +683,10 @@ def validate(sql: str, *, dialect: Optional[str] = None) -> bool:
 
     Raises:
         UnsupportedDialectError: If ``dialect`` is not a supported dialect.
+        TypeError: If an argument is not a str.
+        ValueError: If an argument has a NUL or a lone surrogate.
+        GoSQLXError: In a child forked after the library was loaded, or if the
+            library cannot serve the call.
     """
     data = _call_sql("gosqlx_validate", sql, dialect)
     return data.get("valid", False)
@@ -698,11 +845,14 @@ def lint(
     *,
     dialect: Optional[str] = None,
     max_line_length: Optional[int] = None,
+    profile: Optional[str] = None,
 ) -> LintResult:
-    """Lint SQL with the rule set of the ``gosqlx lint`` CLI command.
+    """Lint SQL with the rules of the ``gosqlx lint`` CLI command.
 
-    The rules are L001-L010 (whitespace, indentation, line length, column
-    alignment, keyword case, comma placement, aliasing). SQL that does not
+    By default these are L001-L010 (whitespace, indentation, line length,
+    column alignment, keyword case, comma placement, aliasing).
+    ``profile="full"`` runs all 30 rules (L001-L030), adding safety,
+    performance and naming checks such as DELETE without WHERE. SQL that does not
     parse is still linted by the text and token rules, and the result's
     ``parse_error`` is set. ``LintResult.passed`` follows the ``gosqlx lint``
     exit code: a parse error or an error-severity violation fails; warnings
@@ -713,12 +863,15 @@ def lint(
         dialect: Optional SQL dialect name (see :func:`dialects`).
         max_line_length: Maximum line length for rule L005 (default 100,
             like ``gosqlx lint --max-length``). Must be a positive int.
+        profile: ``"core"`` (the default) or ``"full"``, like
+            ``gosqlx lint --profile``.
 
     Returns:
         LintResult with the list of violations.
 
     Raises:
-        ValueError: If ``max_line_length`` is not a positive int.
+        ValueError: If ``max_line_length`` is not a positive int, or
+            ``profile`` is not ``"core"`` or ``"full"``.
         UnsupportedDialectError: If ``dialect`` is not a supported dialect.
         GoSQLXError: If the library predates gosqlx_lint or linting fails.
     """
@@ -736,6 +889,10 @@ def lint(
                 f"max_line_length must be a positive int, got {max_line_length!r}"
             )
         options["max_line_length"] = max_line_length
+    if profile is not None:
+        if profile not in ("core", "full"):
+            raise ValueError(f"profile must be 'core' or 'full', got {profile!r}")
+        options["profile"] = profile
 
     _require_func("gosqlx_lint")
     lib = _get_lib()
@@ -826,9 +983,11 @@ def security_scan(sql: str) -> SecurityScanResult:
 def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
     """Convert SQL from one dialect to another.
 
-    Dedicated rewrites exist for MySQL -> PostgreSQL, PostgreSQL -> MySQL and
-    PostgreSQL -> SQLite (e.g. ``AUTO_INCREMENT`` <-> ``SERIAL``); other pairs
-    are parsed with the source dialect and re-rendered without rewrites.
+    Most rewrites depend on the construct and the target dialect (e.g.
+    ``LIMIT`` becomes ``TOP`` for SQL Server); MySQL -> PostgreSQL,
+    PostgreSQL -> MySQL and PostgreSQL -> SQLite have some extra rules.
+    Coverage is best-effort: a function that is not in the rewrite tables is
+    copied unchanged.
 
     Args:
         sql: The SQL string to convert.
@@ -865,6 +1024,161 @@ def transpile(sql: str, from_dialect: str, to_dialect: str) -> str:
     return data.get("sql", "")
 
 
+def _call_analysis(name: str, *args: bytes) -> Dict[str, Any]:
+    """Call an export of the optimize family and raise for a failed call."""
+    _require_func(name)
+    data = _call_and_decode(getattr(_get_lib(), name), *args)
+    _check_dialect_error(data)
+    if not data.get("success", False):
+        error = _parse_error_from_json(data)
+        if data.get("error_code") == _ERR_INVALID_SCHEMA:
+            raise SchemaError(
+                message=error.message,
+                code=error.code,
+                line=error.line,
+                column=error.column,
+            )
+        raise error
+    return data
+
+
+def _encode_dialect(dialect: Optional[str]) -> bytes:
+    _check_dialect_arg(dialect)
+    return _encode_text(dialect or "", "dialect")
+
+
+def _schema_issues(data: Dict[str, Any]) -> List[SchemaIssue]:
+    return [
+        SchemaIssue(
+            severity=i["severity"],
+            message=i["message"],
+            suggestion=i["suggestion"],
+            line=i["line"],
+            column=i["column"],
+        )
+        for i in data["issues"]
+    ]
+
+
+def optimize(sql: str, *, dialect: Optional[str] = None) -> OptimizationResult:
+    """Get advice for faster and safer SQL, like ``gosqlx optimize``.
+
+    The rules look for patterns such as ``SELECT *``, a missing ``WHERE`` or a
+    leading wildcard in ``LIKE``. They read the SQL only, not the database.
+
+    Args:
+        sql: The SQL string to check.
+        dialect: Optional SQL dialect name (see :func:`dialects`).
+
+    Returns:
+        OptimizationResult with a score from 0 to 100 and the suggestions.
+
+    Raises:
+        ParseError: If the SQL is invalid.
+        UnsupportedDialectError: If ``dialect`` is not a supported dialect.
+        GoSQLXError: If the library predates gosqlx_optimize.
+    """
+    data = _call_analysis(
+        "gosqlx_optimize", _encode_text(sql), _encode_dialect(dialect)
+    )
+    return OptimizationResult(
+        score=data["score"],
+        complexity=data["complexity"],
+        suggestions=[
+            Suggestion(
+                rule_id=s["rule_id"],
+                severity=s["severity"],
+                message=s["message"],
+                detail=s["detail"],
+                line=s["line"],
+                column=s["column"],
+                suggested_sql=s["suggested_sql"],
+            )
+            for s in data["suggestions"]
+        ],
+    )
+
+
+def check_schema(
+    sql: str, schema: str, *, dialect: Optional[str] = None
+) -> SchemaCheckResult:
+    """Check that the tables and columns a SQL string uses exist.
+
+    Args:
+        sql: The SQL string to check.
+        schema: ``CREATE TABLE`` and ``ALTER TABLE`` statements, in the same
+            dialect. Other statements in it are ignored.
+        dialect: Optional SQL dialect name (see :func:`dialects`).
+
+    Returns:
+        SchemaCheckResult; ``valid`` is false when an issue is an error.
+
+    Raises:
+        ParseError: If the SQL is invalid.
+        SchemaError: If ``schema`` is invalid or holds no ``CREATE TABLE``.
+        UnsupportedDialectError: If ``dialect`` is not a supported dialect.
+        GoSQLXError: If the library predates gosqlx_check_schema.
+    """
+    data = _call_analysis(
+        "gosqlx_check_schema",
+        _encode_text(sql),
+        _encode_text(schema, "schema"),
+        _encode_dialect(dialect),
+    )
+    return SchemaCheckResult(valid=data["valid"], issues=_schema_issues(data))
+
+
+def lineage(
+    sql: str, schema: str, *, dialect: Optional[str] = None
+) -> LineageResult:
+    """Find the table columns behind each result column of one query.
+
+    ``WITH`` queries, subqueries, ``UNION`` and wildcards are followed. Columns
+    that only choose rows, as in ``WHERE`` and ``ON``, are not listed.
+
+    A column without a schema name belongs to the schema ``"default"``.
+
+    Args:
+        sql: One query.
+        schema: ``CREATE TABLE`` statements, as for :func:`check_schema`.
+        dialect: Optional SQL dialect name (see :func:`dialects`).
+
+    Returns:
+        LineageResult. Check ``complete``, or ``resolved`` of an output, before
+        using ``inputs``: not every query can be traced.
+
+    Raises:
+        ParseError: If the SQL is invalid.
+        SchemaError: If ``schema`` is invalid or holds no ``CREATE TABLE``.
+        UnsupportedDialectError: If ``dialect`` is not a supported dialect.
+        GoSQLXError: If the library predates gosqlx_lineage.
+    """
+    data = _call_analysis(
+        "gosqlx_lineage",
+        _encode_text(sql),
+        _encode_text(schema, "schema"),
+        _encode_dialect(dialect),
+    )
+    return LineageResult(
+        complete=data["complete"],
+        outputs=[
+            LineageOutput(
+                ordinal=o["ordinal"],
+                name=o["name"],
+                resolved=o["resolved"],
+                inputs=[
+                    QualifiedName(
+                        name=c["column"], schema=c["schema"], table=c["table"]
+                    )
+                    for c in o["inputs"]
+                ],
+            )
+            for o in data["outputs"]
+        ],
+        issues=_schema_issues(data),
+    )
+
+
 def dialects() -> List[str]:
     """List the SQL dialect names accepted by every ``dialect`` argument.
 
@@ -894,4 +1208,4 @@ def version() -> str:
         result_bytes = ctypes.string_at(result_ptr)
         return result_bytes.decode("utf-8")
     finally:
-        lib.gosqlx_free(result_ptr)
+        _free(lib, result_ptr)

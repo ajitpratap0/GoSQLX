@@ -15,9 +15,11 @@ import (
 // parser.ParseWithDialectKeepingExecutableComments, for a tree that is
 // rendered for another dialect: a double-quoted name in a dialect where
 // "..." may be a string (MySQL, MariaDB, SQLite, BigQuery) keeps its quotes
-// only when the name needs them, since the target decides the delimiters.
+// only when the name needs them, since the target decides the delimiters. A
+// name the source delimits keeps its delimiters when the engine of target
+// reserves it, also where the source's own engine does not.
 // pkg/transpiler uses it. It is installed by pkg/sql/parser.
-var ParseForRetarget func(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
+var ParseForRetarget func(sql string, dialect, target keywords.SQLDialect) (*ast.AST, error)
 
 // ParseTokensWithSource is parser.ParseWithDialect(sql, dialect) for a caller
 // that has already tokenized sql: tokens must be what a tokenizer set to

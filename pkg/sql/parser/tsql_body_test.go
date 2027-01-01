@@ -249,9 +249,9 @@ func (c *cancelAfter) Err() error {
 	return nil
 }
 
-// BEGIN; is a statement of its own, as it was before blocks were typed, so
-// statement boundaries around it do not move.
-func TestTSQLBodySemicolonBeginUnchanged(t *testing.T) {
+// BEGIN; opens a block, since a T-SQL transaction needs TRAN. Without an END
+// it is kept as a statement of its own, as it was before blocks were typed.
+func TestTSQLBodySemicolonBegin(t *testing.T) {
 	tree, err := ParseWithDialect("BEGIN; SELECT 1;", keywords.DialectSQLServer)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -260,12 +260,32 @@ func TestTSQLBodySemicolonBeginUnchanged(t *testing.T) {
 	if len(tree.Statements) != 2 {
 		t.Fatalf("got %d statements, want 2", len(tree.Statements))
 	}
-	if leaf, ok := tree.Statements[0].(*ast.UtilityStatement); !ok || leaf.Kind != "BEGIN" {
-		t.Fatalf("got %T, want the BEGIN utility statement", tree.Statements[0])
+	if leaf, ok := tree.Statements[0].(*ast.UtilityStatement); !ok || leaf.Kind != "BEGIN" || leaf.Text != "BEGIN" {
+		t.Fatalf("got %#v, want the BEGIN utility statement", tree.Statements[0])
 	}
-	for _, sql := range []string{"BEGIN; SELECT 1; END", "BEGIN BEGIN; SELECT 1; END END"} {
-		if _, err := ParseWithDialect(sql, keywords.DialectSQLServer); err == nil {
-			t.Errorf("%q parsed, want the unmatched END error", sql)
+	for _, tc := range []struct {
+		sql  string
+		want int // statements
+	}{
+		{"BEGIN; SELECT 1; END", 1},
+		{"BEGIN;; SELECT 1 END; SELECT 2", 2},
+		{"BEGIN BEGIN; SELECT 1; END END", 1},
+		{"CREATE PROC p AS BEGIN; SELECT 1; END;", 1},
+		{"WHILE 1=1 BEGIN; BREAK; END;", 1},
+		{"IF 1=1 BEGIN; SELECT 1; END ELSE BEGIN; SELECT 2; END", 1},
+		{"CREATE TRIGGER tr ON t AFTER INSERT AS BEGIN ;WITH c AS (SELECT 1 AS a) SELECT a FROM c END", 1},
+	} {
+		tree, err := ParseWithDialect(tc.sql, keywords.DialectSQLServer)
+		if err != nil {
+			t.Errorf("%q: %v", tc.sql, err)
+			continue
 		}
+		if len(tree.Statements) != tc.want {
+			t.Errorf("%q: got %d statements, want %d", tc.sql, len(tree.Statements), tc.want)
+		}
+		if tree.HasOpaqueTSQL() {
+			t.Errorf("%q keeps a verbatim statement", tc.sql)
+		}
+		ast.ReleaseAST(tree)
 	}
 }

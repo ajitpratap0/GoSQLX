@@ -2,7 +2,7 @@
   "name": "gosqlx",
   "displayName": "GoSQLX",
   "description": "High-performance SQL parsing, validation, formatting, and analysis powered by GoSQLX",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "publisher": "ajitpratap0",
   "license": "Apache-2.0",
   "repository": {
@@ -133,7 +133,7 @@
           "enum": ["off", "core", "full"],
           "default": "off",
           "scope": "window",
-          "description": "SQL diagnostics for all open documents. Use off for syntax only, core for L001-L010 or full for L001-L030."
+          "description": "SQL diagnostics for all open documents. Use off for syntax only, core for L001-L010 or full for L001-L030. The rules and ignore settings in the workspace's .gosqlx.yml apply."
         },
         "gosqlx.dialect": {
           "type": "string",
@@ -148,7 +148,8 @@
             "snowflake",
             "bigquery",
             "redshift",
-            "clickhouse"
+            "clickhouse",
+            "duckdb"
           ],
           "default": "generic",
           "scope": "resource",
@@ -292,7 +293,7 @@
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
     "eslint": "^10.16.0",
-    "glob": "^14.0.6",
+    "glob": "^15.0.14",
     "typescript": "^5.3.2",
     "typescript-eslint": "^8.74.0"
   },

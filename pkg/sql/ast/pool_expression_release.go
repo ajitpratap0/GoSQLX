@@ -339,7 +339,24 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				*e = UnicodeEscapeExpression{}
 			}
 
+		case *NextValueForExpression:
+			workQueue = appendWindowSpecExprs(workQueue, e.Over)
+		case *WriteExpression:
+			workQueue = append(workQueue, e.Data, e.Offset, e.Length)
 		case *FunctionCall:
+			if e.Extras != nil {
+				if e.Extras.OpenXMLTable != nil {
+					workQueue = append(workQueue, e.Extras.OpenXMLTable)
+				}
+				for _, c := range e.Extras.OpenXML {
+					if c.Name != nil {
+						workQueue = append(workQueue, c.Name)
+					}
+					if c.Pattern != nil {
+						workQueue = append(workQueue, c.Pattern)
+					}
+				}
+			}
 			for _, arg := range e.Arguments {
 				if arg != nil {
 					workQueue = append(workQueue, arg)
@@ -373,6 +390,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				}
 				if e.Extras.Limit != nil {
 					workQueue = append(workQueue, e.Extras.Limit)
+				}
+				if e.Extras.Offset != nil {
+					workQueue = append(workQueue, e.Extras.Offset)
 				}
 			}
 			if mode == releaseAll {
@@ -478,6 +498,7 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			workQueue = append(workQueue, e.List...)
 
 		case *IsPredicateExpression:
+			workQueue = append(workQueue, e.TypeNames...)
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
 			}
@@ -513,6 +534,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			*e = FieldAccessExpression{}
 
 		case *CastExpression:
+			if e.ConversionDefault != nil {
+				workQueue = append(workQueue, e.ConversionDefault)
+			}
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
 			}
@@ -556,6 +580,9 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			}
 			if e.End != nil {
 				workQueue = append(workQueue, e.End)
+			}
+			if e.Step != nil {
+				workQueue = append(workQueue, e.Step)
 			}
 			*e = ArraySliceExpression{}
 			arraySliceExprPool.Put(e)
@@ -649,6 +676,11 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				unaryExprPool.Put(e)
 			}
 
+		case *WithExpression:
+			for _, b := range e.Bindings {
+				workQueue = append(workQueue, b.Name, b.Value)
+			}
+			workQueue = append(workQueue, e.Result)
 		case *ExtractExpression:
 			if e.Source != nil {
 				workQueue = append(workQueue, e.Source)
@@ -760,7 +792,16 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			e.Apply = e.Apply[:0]
 			e.ApplyBare = 0
 
+		case *LambdaParameter:
+			if e.Name != nil {
+				workQueue = append(workQueue, e.Name)
+				e.Name = nil
+			}
 		case *ObjectLiteral:
+			if e.Wildcard != nil {
+				workQueue = append(workQueue, e.Wildcard)
+				e.Wildcard = nil
+			}
 			for i := range e.Entries {
 				if e.Entries[i].Key != nil {
 					workQueue = append(workQueue, e.Entries[i].Key)
@@ -771,6 +812,23 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				e.Entries[i] = ObjectEntry{}
 			}
 			e.Entries = e.Entries[:0]
+
+		case *ListComprehension:
+			if e.Element != nil {
+				workQueue = append(workQueue, e.Element)
+			}
+			for _, v := range e.Vars {
+				if v != nil {
+					workQueue = append(workQueue, v)
+				}
+			}
+			if e.List != nil {
+				workQueue = append(workQueue, e.List)
+			}
+			if e.If != nil {
+				workQueue = append(workQueue, e.If)
+			}
+			*e = ListComprehension{}
 
 		case *VariantPath:
 			if e.Root != nil {

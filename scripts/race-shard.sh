@@ -15,6 +15,10 @@
 # every shard carries about the same race-test work. Round-robin by name put
 # pkg/transpiler, pkg/schema/mysql, pkg/sql/ast and pkg/fingerprint on one
 # shard, where transpiler hit the 120s limit. Unlisted packages cost 1.
+#
+# A package in $parts is dealt as that many parts. Each part runs every n-th
+# top-level test, so a package near the limit gets several runs, on
+# different runners, and every test still runs exactly once.
 set -euo pipefail
 
 plan=
@@ -60,22 +64,36 @@ pkg/mcp              4
 internal/tokclass    3
 '
 
+# Packages whose whole race run comes near the 120s limit on a slow CI runner
+# (cmd/gosqlx/cmd took 77 to over 120s there, pkg/formatter 78 to over 120s,
+# pkg/sql/parser 108 to over 120s), and how many parts to run.
+parts='
+cmd/gosqlx/cmd 2
+pkg/formatter  2
+pkg/sql/parser 2
+'
+
 mod=$(go list -m)
 all=$(go list ./... | grep -v /cbinding)
 
 # Deal the packages: sort by cost (descending, then name), then give each to
 # the least-loaded shard (lowest index on ties). Deterministic for a given
-# package list, so every shard job computes the same partition.
+# package list, so every shard job computes the same partition. Part i of n
+# of a package is written PACKAGE#i/n.
 assign=$(
 	awk -v mod="$mod/" '
-		NR == FNR { if (NF == 2) cost[$1] = $2; next }
+		FILENAME == ARGV[1] { if (NF == 2) cost[$1] = $2; next }
+		FILENAME == ARGV[2] { if (NF == 2) parts[$1] = $2; next }
 		{
 			rel = $0; sub("^" mod, "", rel)
 			if (rel == $0 && $0 == substr(mod, 1, length(mod) - 1)) rel = "."
 			c = (rel in cost) ? cost[rel] : 1
-			printf "%s %s\n", c, $0
+			if (rel in parts) {
+				n = parts[rel]
+				for (i = 0; i < n; i++) printf "%s %s#%d/%d\n", c / n, $0, i, n
+			} else printf "%s %s\n", c, $0
 		}
-	' <(printf '%s\n' "$costs") <(printf '%s\n' "$all") |
+	' <(printf '%s\n' "$costs") <(printf '%s\n' "$parts") <(printf '%s\n' "$all") |
 		sort -k1,1nr -k2,2 |
 		awk -v shards="$shards" '
 			{
@@ -94,14 +112,33 @@ if [[ -n $plan ]]; then
 	exit 0
 fi
 
-mine=()
+whole=()
+split=()
 while read -r s _ p; do
-	[[ $s == "$shard" ]] && mine+=("$p")
+	[[ $s == "$shard" ]] || continue
+	if [[ $p == *#* ]]; then split+=("$p"); else whole+=("$p"); fi
 done <<<"$assign"
-if ((${#mine[@]} == 0)); then
+if ((${#whole[@]} + ${#split[@]} == 0)); then
 	echo "race-shard $shard/$shards: no packages"
 	exit 0
 fi
 
-echo "race-shard $shard/$shards: ${#mine[@]} of $(wc -l <<<"$all" | tr -d ' ') packages"
-CGO_ENABLED=1 go test -race -timeout 120s "${mine[@]}"
+echo "race-shard $shard/$shards: ${#whole[@]} whole packages and ${#split[@]} parts, of $(wc -l <<<"$all" | tr -d ' ') packages"
+export CGO_ENABLED=1
+status=0
+if ((${#whole[@]})); then
+	go test -race -timeout 120s "${whole[@]}" || status=1
+fi
+for p in ${split[@]+"${split[@]}"}; do
+	pkg=${p%#*}
+	part=${p##*#}
+	names=$(go test -race -list . "$pkg" | grep -E '^(Test|Example|Fuzz)')
+	run=$(awk -v i="${part%/*}" -v n="${part#*/}" '(NR - 1) % n == i { r = r (r == "" ? "" : "|") $1 } END { print r }' <<<"$names")
+	if [[ -z $run ]]; then
+		echo "race-shard: no tests in part $part of $pkg" >&2
+		exit 1
+	fi
+	echo "race-shard: $pkg, part $part ($(tr -cd '|' <<<"$run" | wc -c | awk '{ print $1 + 1 }') of $(wc -l <<<"$names" | tr -d ' ') tests)"
+	go test -race -timeout 120s -run "^($run)\$" "$pkg" || status=1
+done
+exit "$status"

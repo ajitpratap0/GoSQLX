@@ -41,9 +41,16 @@ func (p *Parser) batchSeparatorEnd(i int) (int, bool) {
 	return end, ok && valid
 }
 
+// mayBeBatchLine is an inlinable screen for batchSeparatorEnd and batchLine:
+// it is true at every token that can be a GO.
+func (p *Parser) mayBeBatchLine(i int) bool {
+	t := &p.tokens[i].Token
+	return len(t.Value) == 2 && t.Type == models.TokenTypeIdentifier
+}
+
 // batchLine is batch.Line over the parser's tokens. Inside a T-SQL body the
 // token view hides the END that closes the body behind an EOF token (see
-// limitTokenView); a GO followed on its line by that END is not alone on its
+// enterTokenView); a GO followed on its line by that END is not alone on its
 // line, so it is not a separator.
 func (p *Parser) batchLine(i int) (end int, valid, ok bool) {
 	end, valid, ok = batch.Line(p.tokens, i)
@@ -87,15 +94,13 @@ func (p *Parser) batchLineError(start int, parseErr error) (int, error) {
 	if !p.IsSQLServer() {
 		return -1, parseErr
 	}
-	last := p.currentPos - 1
+	end := p.currentPos
 	if parseErr != nil {
-		last = p.currentPos
+		end++
 	}
-	if last >= len(p.tokens) {
-		last = len(p.tokens) - 1
-	}
-	for i := start; i <= last; i++ {
-		if t := &p.tokens[i].Token; t.Type != models.TokenTypeIdentifier || len(t.Value) != 2 {
+	tokens := p.tokens[:min(end, len(p.tokens))]
+	for i := start; i < len(tokens); i++ {
+		if len(tokens[i].Token.Value) != 2 || !p.mayBeBatchLine(i) {
 			continue
 		}
 		if _, valid, ok := p.batchLine(i); ok {
@@ -130,8 +135,10 @@ func (p *Parser) implicitStartAt(i int) bool {
 		return false
 	}
 	if p.IsSQLServer() {
-		if _, ok := p.batchSeparatorEnd(i); ok {
-			return true
+		if p.mayBeBatchLine(i) {
+			if _, ok := p.batchSeparatorEnd(i); ok {
+				return true
+			}
 		}
 		if p.isTSQLLabelAt(i) {
 			return p.startsNewStatement(i, i-1)

@@ -13,8 +13,11 @@ go test -fuzz='^FuzzTokenizerUTF8Boundary$' -fuzztime=30s ./pkg/sql/tokenizer/
 go test -fuzz='^FuzzTokenizerNumericLiterals$' -fuzztime=30s ./pkg/sql/tokenizer/
 go test -fuzz='^FuzzTokenizerStringLiterals$' -fuzztime=30s ./pkg/sql/tokenizer/
 
-# Run all tokenizer fuzz tests
-go test -run=^Fuzz -fuzztime=30s ./pkg/sql/tokenizer/
+# Fuzz the main tokenizer and parser targets, 30 seconds each
+task fuzz FUZZ_TIME=30s
+
+# Replay the seeds and saved inputs of every tokenizer fuzz test, without fuzzing
+go test -run=^Fuzz ./pkg/sql/tokenizer/
 ```
 
 ## Available Fuzz Tests

@@ -608,12 +608,24 @@ func ReleaseAST(ast *AST) {
 //	defer ast.ReleaseStatements(stmts)
 //	// ... process stmts and errs ...
 func ReleaseStatements(stmts []Statement) {
+	releaseStatements(stmts, releaseDrawn)
+}
+
+func releaseStatements(stmts []Statement, mode releaseMode) {
 	for i := range stmts {
 		if stmts[i] == nil {
 			continue
 		}
-		releaseStatement(stmts[i], releaseDrawn)
+		releaseStatement(stmts[i], mode)
 		stmts[i] = nil
+	}
+}
+
+func releaseProcedurePart(part *ProcedurePart, mode releaseMode) {
+	if part != nil {
+		releaseExpression(part.Condition, mode)
+		releaseStatements(part.Statements, mode)
+		*part = ProcedurePart{}
 	}
 }
 
@@ -627,9 +639,65 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *SignalStatement:
+		for _, item := range s.Items {
+			releaseExpression(item.Value, mode)
+		}
+		s.Items = nil
+	case *GetDiagnosticsStatement:
+		releaseExpression(s.Condition, mode)
+		for _, item := range s.Items {
+			releaseExpression(item.Value, mode)
+		}
+		s.Condition, s.Items = nil, nil
+	case *CloneStatement:
+		releaseExpression(s.LocalDirectory, mode)
+		s.LocalDirectory = nil
+	case *ImportTableStatement:
+		for _, e := range s.Files {
+			releaseExpression(e, mode)
+		}
+		s.Files = nil
+	case *UtilityStatement:
+		if s != nil && s.Body != nil {
+			body := s.Body
+			s.Body = nil
+			releaseProcedurePart(body.Declarations, mode)
+			releaseStatements(body.Statements, mode)
+			releaseProcedurePart(body.Initialization, mode)
+			*body = RoutineBody{}
+		}
+	case *ProcedureStatement:
+		if s != nil {
+			old := *s
+			*s = ProcedureStatement{}
+			for _, e := range old.Exprs {
+				releaseExpression(e, mode)
+			}
+			releaseStatement(old.Query, mode)
+			for i := range old.Parts {
+				releaseProcedurePart(&old.Parts[i], mode)
+			}
+		}
 	case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement, *DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement, *ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement, *CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement, *LabelStatement, *CreateRoutineStatement:
 		releaseTSQLNode(s, mode)
-	case *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
+	case *SymmetricKeyStatement:
+		// Name and Protector are inline identifiers.
+		releaseExpression(s.Owner, mode)
+		releaseExpression(s.Password, mode)
+	case *SendStatement:
+		releaseExpression(s.Conversation, mode)
+		releaseExpression(s.MessageType, mode)
+		releaseExpression(s.Body, mode)
+	case *ReceiveStatement:
+		if s.Top != nil {
+			releaseExpression(s.Top.Count, mode)
+		}
+		putExpressions(s.Columns, mode)
+		releaseExpression(s.Queue, mode)
+		releaseExpression(s.Into, mode)
+		releaseExpression(s.Where, mode)
+	case *CreateTableFunctionStatement, *ModelOptionsStatement, *UndropSchemaStatement, *CopyIntoStatement, *CreateTriggerStatement, *CreateTaskStatement,
 		*MaterializedViewLogStatement, *AlterCompileStatement:
 		releaseTypedUtility(s, mode)
 	case *SelectStatement:
@@ -674,6 +742,40 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseSetOperationOperands(s, mode)
 	case *Values:
 		releaseValues(s, mode)
+	case *RedshiftPolicyStatement:
+		releaseExpression(s.Using, mode)
+		s.Using = nil
+	case *CancelStatement:
+		releaseExpression(s.Message, mode)
+		s.Message = nil
+	case *DatashareStatement:
+		releaseExpression(s.Recipient, mode)
+		s.Recipient = nil
+	case *FlowStatement:
+		for _, step := range s.Steps {
+			releaseStatement(step, mode)
+		}
+		s.Steps = nil
+	case *CommentStatement:
+		releaseExpression(s.Comment, mode)
+		s.Comment = nil
+	case *AnonymousProcedureStatement:
+		releaseExpression(s.RuntimeVersion, mode)
+		releaseExpression(s.Handler, mode)
+		putExpressions(s.Packages, mode)
+		putExpressions(s.Imports, mode)
+		s.RuntimeVersion, s.Handler = nil, nil
+		s.Packages, s.Imports = nil, nil
+		releaseExpression(s.Body, mode)
+		s.Body = nil
+		if s.Call != nil {
+			putExpressions(s.Call.Arguments, mode)
+			s.Call = nil
+		}
+	case *PipeQuery:
+		releasePipeQuery(s, mode)
+	case *PivotStatement:
+		releasePivotStatement(s, mode)
 	// Sequence statements are pooled via NewXxx/ReleaseXxx helpers.
 	// Without a dispatch here, a CTE or subquery that contained one
 	// would silently leak it (the stmt type audit found these three
@@ -709,6 +811,7 @@ func PutCreateIndexStatement(stmt *CreateIndexStatement) {
 
 	for i := range stmt.Columns {
 		PutExpression(stmt.Columns[i].Expr)
+		PutExpression(stmt.Columns[i].Language)
 		stmt.Columns[i] = IndexColumn{}
 	}
 	stmt.Columns = stmt.Columns[:0]
@@ -752,11 +855,27 @@ func PutCreateViewStatement(stmt *CreateViewStatement) {
 	stmt.Columns = stmt.Columns[:0]
 	stmt.Query = nil
 	stmt.WithOption = ""
+	for _, opts := range stmt.ColumnOptions {
+		resetTableOptions(opts, releaseAll)
+	}
+	stmt.ColumnOptions = nil
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
 	stmt.nameDots = 0
 	stmt.ColumnQuotes = nil
 
+	stmt.RowAccess = nil
+	if stmt.Tags != nil {
+		releaseColumnConstraint(stmt.Tags, releaseAll)
+		stmt.Tags = nil
+	}
+	for _, policies := range stmt.ColumnPolicies {
+		for i := range policies {
+			releaseColumnConstraint(&policies[i], releaseAll)
+		}
+	}
+	stmt.ColumnPolicies = nil
+	stmt.ColumnComments = nil
 	createViewStmtPool.Put(stmt)
 }
 
@@ -784,6 +903,14 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.WithData = nil
 	stmt.Tablespace = ""
 	stmt.OrReplace = false
+	releaseExpression(stmt.PartitionExpr, releaseAll)
+	stmt.PartitionExpr = nil
+	putExpressions(stmt.ClusterBy, releaseAll)
+	stmt.ClusterBy = nil
+	if stmt.RefreshEvery != nil {
+		releaseExpression(stmt.RefreshEvery.Count, releaseAll)
+		stmt.RefreshEvery = nil
+	}
 	resetViewExtras(&stmt.ViewExtras, releaseAll)
 	stmt.NameQuote = 0
 	stmt.nameDots = 0
@@ -855,6 +982,15 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.ContinueIdentity = false
 	stmt.CascadeType = ""
 	stmt.Storage = ""
+	for _, r := range stmt.Partitions {
+		if r.Start != nil {
+			releaseExpression(r.Start, releaseAll)
+		}
+		if r.End != nil {
+			releaseExpression(r.End, releaseAll)
+		}
+	}
+	stmt.Partitions = nil
 	stmt.TableQuotes = nil
 	stmt.tableDots = nil
 
@@ -894,7 +1030,8 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Keyword = ""
 	stmt.ObjectKind = ""
 	stmt.Filter = ""
-
+	releaseExpression(stmt.Source, releaseAll)
+	stmt.Source = nil
 	describeStmtPool.Put(stmt)
 }
 
@@ -926,6 +1063,14 @@ func PutAlterStatement(stmt *AlterStatement) {
 	releaseAlterStatement(stmt, releaseAll)
 }
 
+func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
+	if op.Type == SetDefaultCollate {
+		releaseExpression(op.DefaultValue, mode)
+		op.DefaultValue = nil
+	}
+	releaseAlterPartitionFields(op, mode)
+}
+
 func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	if stmt == nil {
 		return
@@ -933,11 +1078,11 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	if len(stmt.Operations) > 0 {
 		for _, operation := range stmt.Operations {
 			if op, ok := operation.(*AlterTableOperation); ok && op != nil {
-				releaseAlterPartitionFields(op, mode)
+				releaseAlterOperation(op, mode)
 			}
 		}
 	} else if op, ok := stmt.Operation.(*AlterTableOperation); ok && op != nil {
-		releaseAlterPartitionFields(op, mode)
+		releaseAlterOperation(op, mode)
 	}
 
 	stmt.Type = 0

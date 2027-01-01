@@ -108,6 +108,7 @@ type KeywordCaseRule struct {
 	linter.BaseRule
 	preferredStyle CaseStyle
 	dialect        sqlkeywords.SQLDialect
+	host           models.HostSyntax
 }
 
 // NewKeywordCaseRule creates a new L007 rule instance.
@@ -139,6 +140,14 @@ func NewKeywordCaseRule(preferredStyle CaseStyle) *KeywordCaseRule {
 func (r *KeywordCaseRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
 	c := *r
 	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *KeywordCaseRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
 	return &c
 }
 
@@ -204,6 +213,7 @@ func (r *KeywordCaseRule) tokenize(sql string) ([]models.TokenWithSpan, bool) {
 	if r.dialect != "" && r.dialect != sqlkeywords.DialectUnknown {
 		tkz.SetDialect(r.dialect)
 	}
+	tkz.SetHostSyntax(r.host)
 	toks, err := tkz.TokenizeString(sql)
 	if err != nil {
 		return nil, false
@@ -586,6 +596,11 @@ func (x *lineIndex) offset(src string, loc models.Location) (int, bool) {
 //
 // Returns the fixed content and nil error.
 func (r *KeywordCaseRule) Fix(content string, _ []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *KeywordCaseRule) FixLines(content string, include func(line int) bool) (string, error) {
 	toks, ok := r.tokenize(content)
 	if !ok {
 		return content, nil
@@ -595,7 +610,7 @@ func (r *KeywordCaseRule) Fix(content string, _ []linter.Violation) (string, err
 	r.keywordHits(content, toks, func(h keywordHit) {
 		word := content[h.start:h.end]
 		fixed := r.convert(word)
-		if fixed == word {
+		if fixed == word || !include(h.line) {
 			return
 		}
 		if out.Len() == 0 {
@@ -617,7 +632,7 @@ func (r *KeywordCaseRule) Fix(content string, _ []linter.Violation) (string, err
 var termEnd = map[string]bool{
 	",": true, ")": true, ";": true, "]": true, "}": true,
 	"=": true, "<": true, ">": true, "<=": true, ">=": true, "<>": true, "!=": true,
-	"+": true, "-": true, "/": true, "%": true, "||": true, "::": true,
+	"+": true, "-": true, "/": true, "%": true, "%%": true, "||": true, "::": true,
 	"FROM": true, "WHERE": true, "AND": true, "OR": true, "AS": true, "ASC": true,
 	"DESC": true, "IS": true, "IN": true, "LIKE": true, "THEN": true, "ELSE": true,
 	"END": true, "WHEN": true, "ON": true, "JOIN": true, "INNER": true, "LEFT": true,
@@ -689,7 +704,11 @@ func (r *KeywordCaseRule) isKeywordRole(toks []models.TokenWithSpan, i int, kw *
 		// as a keyword (AS SELECT, AS MATERIALIZED, AS NOT MATERIALIZED).
 		if strings.EqualFold(pv, "AS") && prev.Token.Type != models.TokenTypeIdentifier {
 			switch upper {
-			case "SELECT", "WITH", "VALUES", "NOT", "MATERIALIZED", "RECURSIVE":
+			case "SELECT", "WITH", "VALUES", "NOT", "RECURSIVE":
+			case "MATERIALIZED":
+				if r.dialect == sqlkeywords.DialectClickHouse && (next == nil || wordIn(next.Token.Value, inTermEnd)) {
+					return false
+				}
 			case "TABLE":
 				// CREATE TABLE t AS TABLE src; but "AS table," is an alias.
 				if next == nil || wordIn(next.Token.Value, inTermEnd) {
@@ -736,7 +755,7 @@ var clickhouseStructural = map[string]bool{
 // keyword) begins.
 var clickhouseTermStartPunct = map[string]bool{
 	",": true, "(": true, "=": true, "<": true, ">": true, "<=": true, ">=": true,
-	"<>": true, "!=": true, "+": true, "-": true, "*": true, "/": true, "%": true,
+	"<>": true, "!=": true, "+": true, "-": true, "*": true, "/": true, "%": true, "%%": true,
 	"||": true,
 }
 
@@ -754,10 +773,17 @@ func (r *KeywordCaseRule) clickhouseName(toks []models.TokenWithSpan, i int, kw 
 			return true
 		}
 	}
+	// A standalone argument is a column, as in sum(distinct).
+	if prev != nil && next != nil && (kw.name() == "DISTINCT" || kw.name() == "ALL") &&
+		(prev.Token.Type == models.TokenTypeLParen || prev.Token.Type == models.TokenTypeComma) &&
+		(next.Token.Type == models.TokenTypeRParen || next.Token.Type == models.TokenTypeComma) {
+		return true
+	}
 	if kw.flags&inClickhouseStructural != 0 {
 		return false
 	}
-	if next != nil && !wordIn(next.Token.Value, inTermEnd) {
+	// In rows * 2 the star follows an operand. SELECT ALL * is a quantifier.
+	if next != nil && !wordIn(next.Token.Value, inTermEnd) && (next.Token.Type != models.TokenTypeMul || kw.name() == "ALL") {
 		return false
 	}
 	if prev == nil {
@@ -785,4 +811,16 @@ func isOperandPosition(prev, next *models.TokenWithSpan) bool {
 		return false // PRIMARY KEY, CURRENT ROW, CREATE TABLE, ADD COLUMN
 	}
 	return true
+}
+
+// ParamNames implements linter.Configurable.
+func (r *KeywordCaseRule) ParamNames() []string { return []string{"case"} }
+
+// WithParams implements linter.Configurable.
+func (r *KeywordCaseRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.EnumParam(params, "case", &c.preferredStyle, CaseUpper, CaseLower); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }

@@ -13,7 +13,7 @@ export interface ValidationResult {
 // enum in package.json (both checked by cmd/gosqlx/cmd/dialect_sync_test.go).
 export const VALID_DIALECTS = [
     'generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite',
-    'snowflake', 'bigquery', 'redshift', 'clickhouse'
+    'snowflake', 'bigquery', 'redshift', 'clickhouse', 'duckdb'
 ] as const;
 export type SqlDialect = typeof VALID_DIALECTS[number];
 

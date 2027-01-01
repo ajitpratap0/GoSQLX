@@ -1,1 +1,0 @@
-- Parse and render BigQuery `GROUP BY ()` as a standalone grouping clause and Redshift `COUNT(ALL expression)` with one argument. Redshift preserves the explicit `ALL` in aggregate and window calls.

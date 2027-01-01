@@ -390,8 +390,11 @@ func writeQualifiedNameQ(buf *bytes.Buffer, name string, q NameQuote) {
 // writeQualifiedNameDots is writeQualifiedNameQ for a name with dots inside
 // its parts (see NameDots).
 func writeQualifiedNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameDots) {
-	// A delimited part such as "@s.x" can look like a Snowflake stage.
-	if q == 0 || name == "" || (isStageReference(name) && d == 0 && !q.WholeFor(name)) ||
+	// A delimited part such as [@t] or "@s.x" can look like a Snowflake stage
+	// or a table variable; without its delimiters it names another object. A path
+	// (@stage/dir) is a stage either way.
+	if q == 0 || name == "" ||
+		(isStageReference(name) && d == 0 && (!q.HasParts() || strings.IndexByte(name, '/') >= 0) && !q.WholeFor(name)) ||
 		(isQueryParameterName(name) && q&(nameQuotePartsMask|nameQuoteStyleMask) == 0) {
 		writeQualifiedName(buf, name)
 		return
@@ -496,6 +499,18 @@ func QuoteNameWith(name string, q NameQuote) string {
 		return QuoteName(name)
 	}
 	return quoteWith(name, q, writeNameQ)
+}
+
+// ClickHouseAliasNeedsAS reports whether ClickHouse reads a bare word after a
+// table as something else than its alias: a join modifier (any LEFT JOIN), or
+// the start of SAMPLE, FORMAT, SETTINGS, WINDOW or PARALLEL WITH. After AS it is an alias.
+func ClickHouseAliasNeedsAS(name string) bool {
+	for _, w := range [...]string{"ANY", "ALL", "ASOF", "SEMI", "ANTI", "GLOBAL", "LOCAL", "PASTE", "SAMPLE", "FORMAT", "PARALLEL", "SIMILAR", "SETTINGS", "WINDOW"} {
+		if strings.EqualFold(name, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // TableAliasNeedsAS reports whether a table alias written bare must follow AS

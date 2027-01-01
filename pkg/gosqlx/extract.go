@@ -59,6 +59,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -182,9 +184,9 @@ func (q QualifiedName) FullName() string {
 //
 // Known limitation: statements the parser keeps as unparsed utility text
 // report no tables, columns or functions. These include COPY and Snowflake
-// COPY INTO, CREATE TRIGGER (in every dialect) and Snowflake CREATE TASK, so
-// the table a trigger is defined on and the tables a COPY or a task's body
-// reads or writes are not returned.
+// COPY INTO and CREATE TASK, so the tables a COPY or a task's body reads or
+// writes are not returned. CREATE TRIGGER reports the table it is defined on,
+// and the tables in its body where the body was parsed.
 //
 // Returns a deduplicated slice of table names, sorted in ascending byte order.
 //
@@ -364,6 +366,8 @@ func parseQualifiedTableName(name string) QualifiedName {
 type metadataCollector struct {
 	visits           int
 	want             extractKind
+	plsql            bool
+	tsqlRoutine      bool
 	tables           smallSet[string]
 	tablesQualified  smallSet[QualifiedName]
 	columns          smallSet[string]
@@ -373,7 +377,8 @@ type metadataCollector struct {
 	// sc holds the scope stacks. It is allocated on first use and kept behind
 	// a pointer so that appending to a stack does not make the result maps,
 	// which would otherwise be stack-allocated, escape to the heap.
-	sc *scopeStacks
+	sc      *scopeStacks
+	routine *routineScope
 	// noColumns is positive while bare identifiers name objects (the
 	// arguments of a table engine) instead of columns.
 	noColumns int
@@ -490,6 +495,186 @@ func (c *metadataCollector) mark() scopeMark {
 	return scopeMark{len(c.sc.cte), len(c.sc.bound)}
 }
 
+func (c *metadataCollector) bindRoutineNames(names []string) (scopeMark, bool) {
+	if len(names) == 0 {
+		return scopeMark{}, false
+	}
+	mark := c.mark()
+	sc := c.stacks()
+	sc.bound = append(sc.bound, names...)
+	return mark, true
+}
+
+type routineName struct {
+	qualifier, name string
+}
+
+type routineBinding struct {
+	key      routineName
+	previous int
+	record   bool
+}
+
+type routineScope struct {
+	bindings []routineBinding
+	inline   [8]routineBinding
+	// index points to the innermost binding. Entries are one-based so
+	// that zero represents an absent name.
+	index    map[routineName]int
+	postgres bool
+	plpgsql  bool
+}
+
+// pgRoutineName returns the name PostgreSQL resolves in UTF-8 input.
+func pgRoutineName(name string, quoted bool) string {
+	if quoted {
+		return name
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, name)
+}
+
+func (s *routineScope) bind(names []string, flags ast.RoutineNameFlags, qualifier string) {
+	for i, name := range names {
+		flag := flags.At(i)
+		if flag&ast.RoutineNameNonValue != 0 {
+			continue
+		}
+		if s.postgres {
+			name = pgRoutineName(name, flag&ast.RoutineNameQuoted != 0)
+		}
+		b := routineBinding{key: routineName{name: name}, record: flag&ast.RoutineNameRecord != 0}
+		s.push(b)
+		if qualifier != "" {
+			b.key.qualifier = qualifier
+			s.push(b)
+		}
+	}
+}
+
+// foldRoutineRune chooses a representative for strings.EqualFold's Unicode
+// equivalence classes. Use the lower-case representative for ASCII so the
+// common case can look up the original string.
+func foldRoutineRune(r rune) rune {
+	if r > unicode.MaxASCII {
+		next := unicode.SimpleFold(r)
+		for next > r {
+			next = unicode.SimpleFold(next)
+		}
+		r = next
+	}
+	if r >= 'A' && r <= 'Z' {
+		return r + ('a' - 'A')
+	}
+	return r
+}
+
+func (s *routineScope) indexKey(key routineName) routineName {
+	if !s.postgres {
+		key.name = strings.Map(foldRoutineRune, key.name)
+	}
+	return key
+}
+
+func (s *routineScope) indexBinding(b *routineBinding, position int) {
+	b.key = s.indexKey(b.key)
+	b.previous = s.index[b.key]
+	s.index[b.key] = position
+}
+
+func (s *routineScope) push(b routineBinding) {
+	if s.index == nil && len(s.bindings) == len(s.inline) {
+		s.index = make(map[routineName]int, 2*len(s.inline))
+		for i := range s.bindings {
+			s.indexBinding(&s.bindings[i], i+1)
+		}
+	}
+	if s.index != nil {
+		s.indexBinding(&b, len(s.bindings)+1)
+	}
+	s.bindings = append(s.bindings, b)
+}
+
+func (s *routineScope) restore(mark int) {
+	if s.index != nil {
+		for i := len(s.bindings) - 1; i >= mark; i-- {
+			b := s.bindings[i]
+			if b.previous == 0 {
+				delete(s.index, b.key)
+			} else {
+				s.index[b.key] = b.previous
+			}
+		}
+	}
+	s.bindings = s.bindings[:mark]
+}
+
+func (s *routineScope) lookup(key routineName) int {
+	if s.index != nil {
+		return s.index[s.indexKey(key)] - 1
+	}
+	for i := len(s.bindings) - 1; i >= 0; i-- {
+		k := s.bindings[i].key
+		if s.postgres && k == key || !s.postgres && strings.EqualFold(k.name, key.name) {
+			return i
+		}
+	}
+	return -1
+}
+
+func (s *routineScope) isRecord(key routineName) bool {
+	i := s.lookup(key)
+	return i >= 0 && s.bindings[i].record
+}
+
+func (s *routineScope) hasIdentifier(id *ast.Identifier) bool {
+	if id.Table == "" {
+		name := id.Name
+		if s.postgres {
+			name = pgRoutineName(name, id.Quoted || id.Quotes.Part(0))
+		}
+		return s.lookup(routineName{name: name}) >= 0
+	}
+	if !s.postgres {
+		return false
+	}
+
+	first, second, n := id.Table, id.Name, 2
+	if strings.IndexByte(first, '.') >= 0 {
+		parts, count := id.NameDots().Parts(first+"."+second, id.Quotes)
+		first, second, n = parts[0], parts[1], count
+	}
+	first = pgRoutineName(first, id.Quotes.Part(n-1))
+	second = pgRoutineName(second, id.Quotes.Part(n-2) || n == 2 && id.Quoted)
+	if s.plpgsql && s.isRecord(routineName{name: first}) {
+		return true
+	}
+	key := routineName{qualifier: first, name: second}
+	if n == 2 {
+		return s.lookup(key) >= 0
+	}
+	return s.plpgsql && s.isRecord(key)
+}
+
+// A field of a PostgreSQL trigger row (NEW.price) is a column of its table.
+var (
+	plpgsqlNames        = []string{"found", "sqlstate", "sqlerrm"}
+	plpgsqlTriggerNames = []string{
+		"new", "old", "tg_op", "tg_name", "tg_when", "tg_level", "tg_argv", "tg_nargs",
+		"tg_relid", "tg_relname", "tg_table_name", "tg_table_schema",
+	}
+	plpgsqlEventTriggerNames = []string{"tg_event", "tg_tag"}
+	plsqlNames               = []string{"SQLCODE", "SQLERRM"}
+	// Attributes of a PL/SQL cursor: c%FOUND, SQL%ROWCOUNT.
+	plsqlCursorAttributes = nameList{"FOUND", "NOTFOUND", "ROWCOUNT", "ISOPEN", "BULK_ROWCOUNT", "BULK_EXCEPTIONS"}
+	// Methods of a PL/SQL collection variable that take no argument.
+	plsqlCollectionMethods = nameList{"COUNT", "FIRST", "LAST", "LIMIT"}
+)
+
 func (c *metadataCollector) release(m scopeMark) {
 	if c.sc == nil {
 		return
@@ -513,6 +698,11 @@ func (c *metadataCollector) addTable(name string) {
 // addTableMarked records a table while retaining dots inside delimited parts.
 func (c *metadataCollector) addTableMarked(name string, q ast.NameQuote, d ast.NameDots) {
 	if name == "" {
+		return
+	}
+	// An unqualified, bare @name in a T-SQL routine denotes a table
+	// variable, including table-valued parameters and return variables.
+	if c.tsqlRoutine && name[0] == '@' && !q.Part(0) && strings.IndexByte(name, '.') < 0 {
 		return
 	}
 	if c.want&extractTables != 0 {
@@ -566,8 +756,8 @@ func (c *metadataCollector) addTableRef(t *ast.TableReference) {
 		}
 		return
 	}
-	if t.TableFunc != nil || t.Stage {
-		return // a table function or a Snowflake stage location is not a table
+	if t.TableFunc != nil || t.Stage || t.IsFlowResult() {
+		return // a table function, a Snowflake stage location or a flow step result is not a table
 	}
 	c.addRelationMarked(t.Name, t.NameQuote, t.NameDots())
 }
@@ -677,6 +867,12 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 		return
 	}
 	table, name := id.Table, id.Name
+	// @@ROWCOUNT, @@ERROR: a system variable. It can carry the mark for a
+	// name that must stay bare; only a delimited [@@x] is a column.
+	if strings.HasPrefix(name, "@@") && table == "" && !id.Quoted && id.QuoteStyle == 0 &&
+		!id.Quotes.HasParts() {
+		return
+	}
 	if !id.Quoted && id.Quotes == 0 && id.QuoteStyle == 0 {
 		switch {
 		case isDigits(name):
@@ -696,7 +892,13 @@ func (c *metadataCollector) addIdentifier(id *ast.Identifier, want extractKind, 
 		case len(name) == len("NEXTVAL") &&
 			(strings.EqualFold(name, "NEXTVAL") || strings.EqualFold(name, "CURRVAL")):
 			return
+		case c.plsql && plsqlCollectionMethods.has(name) &&
+			(c.routine.lookup(routineName{name: table}) >= 0 || c.sc != nil && c.sc.bound.has(table)):
+			return
 		}
+	}
+	if c.routine != nil && c.routine.hasIdentifier(id) {
+		return
 	}
 	c.addColumn(table, name, want, aliases)
 }
@@ -756,6 +958,72 @@ func (c *metadataCollector) enterWith(w *ast.WithClause) {
 	}
 }
 
+// collectPipeQuery walks a BigQuery pipe query in the order it is written.
+// Each |> step reads the columns of the step before, so a name that an earlier
+// step made (|> EXTEND a + b AS c) is not a column of a table, while the names
+// that a step defines are not in scope in the step itself.
+func (c *metadataCollector) collectPipeQuery(q *ast.PipeQuery) {
+	scope := c.mark()
+	defer func() { c.release(scope) }()
+	if q.With != nil {
+		c.enterWith(q.With)
+	} else if s, ok := q.Query.(ast.Statement); ok {
+		if w := leftmostWith(s); w != nil {
+			c.pushNames(w)
+		}
+	}
+	if q.Query != nil {
+		c.collectFromNode(q.Query, nil)
+	}
+	for i := range q.From {
+		c.addTableRef(&q.From[i])
+		c.collectFromNode(&q.From[i], nil)
+	}
+	for i := range q.Joins {
+		c.addTableRef(&q.Joins[i].Right)
+		c.collectFromNode(&q.Joins[i], nil)
+	}
+	var made nameList
+	if s, ok := q.Query.(*ast.SelectStatement); ok && s != nil {
+		made = aliasNames(made, s.Columns)
+	}
+	for i := range q.Operators {
+		op := &q.Operators[i]
+		if op.With != nil {
+			c.enterWith(op.With)
+		}
+		if op.Join != nil {
+			c.addTableRef(&op.Join.Right)
+		}
+		for _, child := range op.Children() {
+			if _, ok := child.(*ast.WithClause); ok {
+				continue
+			}
+			if _, ok := child.(ast.QueryExpression); ok {
+				c.collectFromNode(child, nil)
+				continue
+			}
+			c.collectFromNode(child, made)
+		}
+		made = aliasNames(made, op.Expressions)
+		for _, list := range [2][]ast.PipeItem{op.Aggregates, op.GroupBy} {
+			for j := range list {
+				made = aliasNames(made, []ast.Expression{list[j].Expression})
+			}
+		}
+	}
+}
+
+// aliasNames appends the aliases of the items of list to names.
+func aliasNames(names nameList, list []ast.Expression) nameList {
+	for _, e := range list {
+		if a, ok := e.(*ast.AliasedExpression); ok && a != nil && a.Alias != "" {
+			names = append(names, a.Alias)
+		}
+	}
+	return names
+}
+
 // selfReferenceMayRecurse reports whether a CTE written without RECURSIVE can
 // still refer to itself. Oracle, SQL Server and SQLite recurse without the
 // keyword, but a recursive CTE always combines an anchor and a recursive member
@@ -774,7 +1042,18 @@ func leftmostWith(s ast.Statement) *ast.WithClause {
 		switch t := s.(type) {
 		case *ast.SetOperation:
 			s = t.Left
+		case *ast.PipeQuery:
+			if t.With != nil || t.Query == nil {
+				return t.With
+			}
+			q, ok := t.Query.(ast.Statement)
+			if !ok {
+				return nil
+			}
+			s = q
 		case *ast.SelectStatement:
+			return t.With
+		case *ast.PivotStatement:
 			return t.With
 		default:
 			return nil
@@ -812,13 +1091,16 @@ var datePartFunctions = newFoldSet(
 )
 
 // dateParts are the date part keywords the functions above accept bare.
-var dateParts = newFoldSet(
-	"YEAR", "YY", "YYYY", "QUARTER", "QQ", "MONTH", "MM", "DAYOFYEAR", "DY",
-	"DAY", "DD", "WEEK", "WK", "WW", "WEEKDAY", "DW", "ISOWEEK", "ISO_WEEK",
-	"ISOYEAR", "HOUR", "HH", "MINUTE", "MI", "SECOND", "SS", "MILLISECOND", "MS",
-	"MICROSECOND", "MCS", "NANOSECOND", "NS", "EPOCH", "DOW", "DOY",
-	"TIMEZONE_HOUR", "TIMEZONE_MINUTE",
-)
+// Built on the first use, to keep it out of the start-up heap.
+var dateParts = sync.OnceValue(func() foldSet {
+	return newFoldSet(
+		"YEAR", "YY", "YYYY", "QUARTER", "QQ", "MONTH", "MM", "DAYOFYEAR", "DY",
+		"DAY", "DD", "WEEK", "WK", "WW", "WEEKDAY", "DW", "ISOWEEK", "ISO_WEEK",
+		"ISOYEAR", "HOUR", "HH", "MINUTE", "MI", "SECOND", "SS", "MILLISECOND", "MS",
+		"MICROSECOND", "MCS", "NANOSECOND", "NS", "EPOCH", "DOW", "DOY",
+		"TIMEZONE_HOUR", "TIMEZONE_MINUTE",
+	)
+})
 
 // Single-letter abbreviations (d, m, y, q, s, n) are left out: they are
 // common column names.
@@ -883,12 +1165,12 @@ func isKeywordArgument(fc *ast.FunctionCall, kind keywordArgFunc, arg ast.Expres
 		return false
 	}
 	if kind == datePartArgs {
-		return dateParts.has(id.Name)
+		return dateParts().has(id.Name)
 	}
 	// SQL Server CONVERT(INT, x) and TRY_CONVERT(INT, x) lead with a type name.
 	// The MySQL form CONVERT(x, type) leads with the value, so only a bare type
 	// keyword in first position is skipped.
-	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames.has(id.Name)
+	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames().has(id.Name)
 }
 
 // keywordArgFuncFor returns the classification of fc when the walk collects
@@ -902,12 +1184,15 @@ func keywordArgFuncFor(fc *ast.FunctionCall, want extractKind) keywordArgFunc {
 }
 
 // convertTypeNames are the data type keywords that can lead a T-SQL CONVERT.
-var convertTypeNames = newFoldSet(
-	"INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "FLOAT", "REAL",
-	"DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "DATE", "TIME", "DATETIME",
-	"DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "VARCHAR", "NCHAR",
-	"NVARCHAR", "TEXT", "NTEXT", "BINARY", "VARBINARY", "UNIQUEIDENTIFIER", "XML",
-)
+// Built on the first use, to keep it out of the start-up heap.
+var convertTypeNames = sync.OnceValue(func() foldSet {
+	return newFoldSet(
+		"INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "FLOAT", "REAL",
+		"DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "DATE", "TIME", "DATETIME",
+		"DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "VARCHAR", "NCHAR",
+		"NVARCHAR", "TEXT", "NTEXT", "BINARY", "VARBINARY", "UNIQUEIDENTIFIER", "XML",
+	)
+})
 
 // isTableKeyword reports whether a function call is the TABLE(...) collection
 // operator of Oracle and Snowflake rather than a function of that name.
@@ -956,7 +1241,7 @@ func (c *metadataCollector) collectObjectNameFunction(fc *ast.FunctionCall, alia
 	}
 }
 
-// collectLambda walks a ClickHouse lambda (x, y) -> body with its parameters
+// collectLambda walks a lambda (x, y) -> body with its parameters
 // bound, so uses of them in the body are not columns. node selects the
 // generic node walk (which also reaches subqueries inside the body) over the
 // expression walk.
@@ -1107,6 +1392,9 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 		}
 		// The children of BinaryExpression.Children, without the slice it
 		// allocates.
+		if c.plsql && n.Operator == "%" && c.collectPLSQLAttribute(n, c.want, aliases) {
+			return
+		}
 		if n.Left != nil {
 			c.collectFromNode(n.Left, aliases)
 		}
@@ -1121,6 +1409,151 @@ func (c *metadataCollector) collectFromNode(node ast.Node, aliases nameList) {
 	c.collectFromOtherNode(node, aliases)
 }
 
+func (c *metadataCollector) collectRoutineBody(n *ast.RoutineBody, aliases nameList) {
+	if c.want&(extractColumns|extractColumnsQualified) == 0 {
+		c.walkChildren(n, aliases, nil)
+		return
+	}
+	s := &routineScope{postgres: n.Language == "plpgsql" || n.Language == "sql", plpgsql: n.Language == "plpgsql"}
+	s.bindings = s.inline[:0]
+	previous, wasPLSQL := c.routine, c.plsql
+	c.routine, c.plsql = s, n.Language == "PL/SQL"
+	details := n.DetailsOrZero()
+	switch {
+	case s.plpgsql:
+		s.bind(plpgsqlNames, nil, "")
+		switch details.TriggerType {
+		case "trigger":
+			s.bind(plpgsqlTriggerNames, nil, "")
+		case "event_trigger":
+			s.bind(plpgsqlEventTriggerNames, nil, "")
+		}
+	case c.plsql:
+		s.bind(plsqlNames, nil, "")
+	}
+	names, qualifier := n.Names, ""
+	if s.postgres {
+		qualifier = pgRoutineName(details.Name, details.NameQuoted)
+		if !s.plpgsql && details.TableOutputs > 0 && details.TableOutputs <= len(names) {
+			names = names[:len(names)-details.TableOutputs]
+		}
+	}
+	s.bind(names, details.NameFlags, qualifier)
+	if n.Declarations != nil {
+		c.collectFromNode(n.Declarations, aliases)
+	}
+	for _, stmt := range n.Statements {
+		c.collectFromNode(stmt, aliases)
+	}
+	if n.Initialization != nil {
+		c.collectFromNode(n.Initialization, aliases)
+	}
+	c.routine, c.plsql = previous, wasPLSQL
+}
+
+// The bounds and the cursor arguments of a loop with an implicit local
+// variable are evaluated in the enclosing scope.
+func (c *metadataCollector) collectRoutineIteration(n *ast.ProcedureStatement, aliases nameList) {
+	s := c.routine
+	exprs := n.Exprs
+	if s.plpgsql && len(exprs) != 0 {
+		exprs = exprs[1:] // The first operand declares the loop variable.
+	}
+	for _, expr := range exprs {
+		c.collectFromNode(expr, aliases)
+	}
+	if n.Kind == "FOR" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	label := ""
+	if s.plpgsql {
+		label = pgRoutineName(n.Label, n.DetailsOrZero().NameQuoted)
+	}
+	mark := len(s.bindings)
+	s.bind(n.Names, n.DetailsOrZero().NameFlags, label)
+	if n.Kind == "FORALL" {
+		c.collectFromNode(n.Query, aliases)
+	}
+	for i := range n.Parts {
+		c.collectFromNode(&n.Parts[i], aliases)
+	}
+	s.restore(mark)
+}
+
+func (c *metadataCollector) collectProcedure(n *ast.ProcedureStatement, aliases nameList) {
+	s := c.routine
+	if c.plsql && (n.Kind == "FOR" || n.Kind == "FORALL") ||
+		s.plpgsql && n.Kind == "FOR" && len(n.Names) != 0 {
+		c.collectRoutineIteration(n, aliases)
+		return
+	}
+	label := ""
+	if s.plpgsql {
+		label = pgRoutineName(n.Label, n.DetailsOrZero().NameQuoted)
+	}
+	mark := len(s.bindings)
+	s.bind(n.Names, n.DetailsOrZero().NameFlags, label)
+	if c.plsql && n.Kind != "CASE" {
+		c.collectPLSQLParts(n, aliases)
+	} else {
+		c.walkChildren(n, aliases, nil)
+	}
+	s.restore(mark)
+}
+
+// collectPLSQLParts collects the children of n except the conditions of its
+// exception handlers, which name exceptions (WHEN NO_DATA_FOUND OR
+// TOO_MANY_ROWS), not columns.
+func (c *metadataCollector) collectPLSQLParts(n *ast.ProcedureStatement, aliases nameList) {
+	for _, expr := range n.Exprs {
+		c.collectFromNode(expr, aliases)
+	}
+	if n.Query != nil {
+		c.collectFromNode(n.Query, aliases)
+	}
+	for i := range n.Parts {
+		part := &n.Parts[i]
+		var condition ast.Node
+		if part.Word == "WHEN" && part.Condition != nil {
+			condition = part.Condition
+		}
+		c.walkChildren(part, aliases, condition)
+	}
+}
+
+// collectPLSQLAttribute reports whether n is a PL/SQL cursor attribute such as
+// SQL%ROWCOUNT, which the parser reads as a modulo (PL/SQL writes MOD(a, b)),
+// and collects what it holds besides the cursor and the attribute: arguments
+// as in SQL%BULK_ROWCOUNT(i), and x in x * SQL%ROWCOUNT, read as
+// (x * SQL) % ROWCOUNT.
+func (c *metadataCollector) collectPLSQLAttribute(n *ast.BinaryExpression, want extractKind, aliases nameList) bool {
+	right := n.Right
+	if f, ok := right.(*ast.FieldAccessExpression); ok {
+		right = f.Expr
+	}
+	var args []ast.Expression
+	switch e := right.(type) {
+	case *ast.Identifier:
+		if !plsqlCursorAttributes.has(e.Name) && !plsqlCursorAttributes.has(e.Table) {
+			return false
+		}
+	case *ast.FunctionCall:
+		if !plsqlCursorAttributes.has(e.Name) {
+			return false
+		}
+		args = e.Arguments
+	default:
+		return false
+	}
+	if left, ok := n.Left.(*ast.BinaryExpression); ok {
+		c.collectFromExpression(left.Left, want, aliases)
+	}
+	for _, arg := range args {
+		c.collectFromExpression(arg, want, aliases)
+	}
+	return true
+}
+
 // collectFromOtherNode handles the statement and clause nodes of the generic
 // walk, then visits the node's children.
 func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList) {
@@ -1132,6 +1565,23 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	scoped := false
 
 	switch n := node.(type) {
+	case *ast.CreateRoutineStatement:
+		wasTSQL := c.tsqlRoutine
+		c.tsqlRoutine = true
+		c.walkChildren(n, aliases, nil)
+		c.tsqlRoutine = wasTSQL
+		return
+	case *ast.RoutineBody:
+		c.collectRoutineBody(n, aliases)
+		return
+	case *ast.ProcedureStatement:
+		if c.routine != nil {
+			c.collectProcedure(n, aliases)
+			return
+		}
+		if c.want&(extractColumns|extractColumnsQualified) != 0 {
+			scope, scoped = c.bindRoutineNames(n.Names)
+		}
 	case *ast.TableReference:
 		if tf := n.TableFunc; tf != nil && objectNameTableFunctions.has(tf.Name) {
 			c.collectObjectNameFunction(tf, aliases)
@@ -1160,6 +1610,9 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			scope, scoped = c.mark(), true
 			c.pushNames(w)
 		}
+	case *ast.PipeQuery:
+		c.collectPipeQuery(n)
+		return
 	case *ast.SelectStatement:
 		if n.With != nil {
 			scope, scoped = c.mark(), true
@@ -1171,7 +1624,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 		if c.sc != nil {
 			aliasMark = len(c.sc.aliasBuf)
 		}
-		if c.want&(extractColumns|extractColumnsQualified) != 0 && (n.Having != nil || len(n.OrderBy) != 0) {
+		if c.want&(extractColumns|extractColumnsQualified) != 0 && (n.Having != nil || n.Qualify != nil || len(n.OrderBy) != 0) {
 			aliases = c.pushAliases(n)
 		}
 		if n.ConnectBy != nil {
@@ -1191,6 +1644,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			c.collectFromExpression(gb, c.want, nil)
 		}
 		c.collectFromExpression(n.Having, c.want, aliases)
+		c.collectFromExpression(n.Qualify, c.want, aliases)
 		for i := range n.OrderBy {
 			if !isOrderByAll(&n.OrderBy[i]) {
 				c.collectFromExpression(n.OrderBy[i].Expression, c.want, aliases)
@@ -1203,7 +1657,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 				continue
 			}
 			_, orderBy := child.(*ast.OrderByExpression)
-			if orderBy || (n.Having != nil && child == n.Having) {
+			if orderBy || child == n.Having || child == n.Qualify {
 				c.collectFromNode(child, aliases)
 			} else {
 				c.collectFromNode(child, nil)
@@ -1219,6 +1673,50 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 			c.release(scope)
 		}
 		return
+	case *ast.ObjectLiteral:
+		if n.Map || n.JSON || n.Wildcard != nil {
+			break
+		}
+		for _, entry := range n.Entries {
+			// In DuckDB's {a: b}, a names the field.
+			if _, name := entry.Key.(*ast.Identifier); !name && entry.Key != nil {
+				c.collectFromNode(entry.Key, aliases)
+			}
+			if entry.Value != nil {
+				c.collectFromNode(entry.Value, aliases)
+			}
+		}
+		return
+	case *ast.ListComprehension:
+		// [x + y FOR x IN l IF x > 1]: x is bound in the element and the
+		// condition, not in the list.
+		c.collectFromNode(n.List, aliases)
+		m := c.mark()
+		for _, v := range n.Vars {
+			c.bindLambdaParams(v)
+		}
+		c.collectFromNode(n.Element, aliases)
+		if n.If != nil {
+			c.collectFromNode(n.If, aliases)
+		}
+		c.release(m)
+		return
+	case *ast.PivotStatement:
+		if n.With != nil {
+			scope, scoped = c.mark(), true
+			c.enterWith(n.With)
+		}
+		c.addTableRef(&n.Source)
+		for i := range n.Joins {
+			c.addTableRef(&n.Joins[i].Right)
+		}
+		// INTO NAME and VALUE declare output names. Keep the input
+		// expressions and tail in the walk even when they use those names.
+		if n.NameColumn != nil {
+			input := *n
+			input.NameColumn, input.ValueColumns = nil, nil
+			node = &input
+		}
 	case *ast.InsertStatement:
 		if n.With != nil {
 			scope, scoped = c.mark(), true
@@ -1353,7 +1851,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 
 // collectFromExpression walks an expression tree collecting the kinds in want
 // (restricted to the expression-level kinds). aliases applies only within the
-// current ORDER BY or HAVING expression, never across a query-block boundary.
+// current ORDER BY, HAVING or QUALIFY expression, never across a query-block boundary.
 func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extractKind, aliases nameList) {
 	want &= extractExprKinds
 	if expr == nil || want == 0 {
@@ -1366,6 +1864,9 @@ func (c *metadataCollector) collectFromExpression(expr ast.Expression, want extr
 	case *ast.BinaryExpression:
 		if e.Lambda {
 			c.collectLambda(e, false, want, aliases)
+			return
+		}
+		if c.plsql && e.Operator == "%" && c.collectPLSQLAttribute(e, want, aliases) {
 			return
 		}
 		c.collectFromExpression(e.Left, want, aliases)

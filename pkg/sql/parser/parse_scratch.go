@@ -65,11 +65,16 @@ const maxLentCompounds = 16
 // slice's contents are unspecified after the call. The result, errors
 // included, is that of ParseFromModelTokens on the same tokens.
 func (p *Parser) parseLent(tokens []models.TokenWithSpan) (*ast.AST, error) {
-	if p.DialectTyped() == dialect.Oracle {
-		// oracleExecuteLines rewrites the stream in tokenBuf.
-		return p.ParseFromModelTokens(tokens)
-	}
+	return p.parseLentText(tokens, "")
+}
+
+// parseLentText is parseLent with the source text of the tokens, which only
+// Oracle needs, to recognise execute lines (see markOracleExecuteLines).
+func (p *Parser) parseLentText(tokens []models.TokenWithSpan, source string) (*ast.AST, error) {
 	ready, inPlace := p.prepareLent(tokens)
+	if p.DialectTyped() == dialect.Oracle {
+		markOracleExecuteLines(ready, source)
+	}
 	p.lent = inPlace
 	tree, err := p.parseTokens(ready)
 	p.lent = false
@@ -79,21 +84,20 @@ func (p *Parser) parseLent(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	return tree, err
 }
 
-// parseLentWithSource is parseWithSource for lent tokens: Oracle keeps the
-// source-aware copy path, every other dialect parses the tokens in place.
+// parseLentWithSource is parseWithSource for lent tokens.
 func (p *Parser) parseLentWithSource(tokens []models.TokenWithSpan, in sqlText) (*ast.AST, error) {
 	if p.DialectTyped() == dialect.Oracle {
-		return p.parseWithSource(tokens, in)
+		return p.parseLentText(tokens, in.source())
 	}
 	return p.parseLent(tokens)
 }
 
 // parseLentContext is parseLent for ParseContextFromModelTokens.
 func (p *Parser) parseLentContext(ctx context.Context, tokens []models.TokenWithSpan) (*ast.AST, error) {
-	if p.DialectTyped() == dialect.Oracle {
-		return p.ParseContextFromModelTokens(ctx, tokens)
-	}
 	ready, inPlace := p.prepareLent(tokens)
+	if p.DialectTyped() == dialect.Oracle {
+		markOracleExecuteLines(ready, "")
+	}
 	p.lent = inPlace
 	tree, err := p.parseContextTokens(ctx, ready)
 	p.lent = false
@@ -121,6 +125,10 @@ func (p *Parser) prepareLent(tokens []models.TokenWithSpan) (ready []models.Toke
 	compounds, size := 0, len(tokens)
 	for i := range tokens {
 		t := &tokens[i]
+		if t.Token.Type == models.TokenTypeIdentifier {
+			tokclass.NormalizeInPlace(t) // never a compound
+			continue
+		}
 		if !tokclass.Gate(t.Token.Type) {
 			continue
 		}

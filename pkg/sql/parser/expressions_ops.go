@@ -64,6 +64,14 @@ func (p *Parser) peekValueIs(offset int, upper string) bool {
 	return equalsUpper(p.peekAt(offset).Token.Value, upper)
 }
 
+// otherOperatorsEqual reports whether ||, the bitwise operators and all other
+// operators share one left-associative precedence below + and -. DuckDB
+// follows PostgreSQL; Redshift derives from it and lists the bitwise
+// operators in one group:
+// https://www.postgresql.org/docs/17/sql-syntax-lexical.html#SQL-PRECEDENCE
+// https://docs.aws.amazon.com/redshift/latest/dg/r_compound_expressions.html
+func (p *Parser) otherOperatorsEqual() bool { return p.flavor >= flavorRedshift }
+
 // bitwiseOperator reports the bitwise or "other" binary operator that starts
 // at the current token: its text, its precedence (1 loosest) and how many
 // tokens it spans. n is 0 when the current token starts no such operator.
@@ -75,10 +83,12 @@ func (p *Parser) peekValueIs(offset int, upper string) bool {
 // reported here for that dialect.
 func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 	pipePrec, shiftPrec := 1, 3
-	if p.IsPostgreSQL() {
+	if p.otherOperatorsEqual() {
 		// PostgreSQL gives these operators the same left-associative
 		// "any other operator" precedence, below arithmetic and power.
-		if p.isJSONOperator() || p.isType(models.TokenTypeStringConcat) {
+		// (DuckDB's -> binds looser than a comparison, see
+		// parseDuckDBArrowTail.)
+		if p.isJSONOperator() && !(p.duckDB() && p.isType(models.TokenTypeArrow)) || p.isType(models.TokenTypeStringConcat) {
 			return p.currentToken.Token.Value, 2, 1
 		}
 		pipePrec, shiftPrec = 2, 2
@@ -103,12 +113,25 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 		return "&&", 2, 1
 	case models.TokenTypeSharp:
+		if p.duckDB() { // #1 is a positional reference
+			return "", 0, 0
+		}
 		return "#", 2, 1
+	case models.TokenTypeCaretAt:
+		if p.duckDB() {
+			return "^@", 2, 1
+		}
+	case models.TokenTypeTilde, models.TokenTypeTildeAsterisk,
+		models.TokenTypeExclamationMarkTilde, models.TokenTypeExclamationMarkTildeAsterisk:
+		// The other dialects read the match operators as comparisons.
+		if p.duckDB() {
+			return p.currentToken.Token.Value, 2, 1
+		}
 	case models.TokenTypeLtEq:
 		// <=> is the null-safe equality operator in MySQL (a comparison, see
 		// combinedComparison) and the cosine-distance operator of pgvector in
 		// PostgreSQL.
-		if p.peekTypeAt(1) == models.TokenTypeGt && p.IsPostgreSQL() && p.nextAdjacent(1) {
+		if p.peekTypeAt(1) == models.TokenTypeGt && p.pgOperators() && p.nextAdjacent(1) {
 			return "<=>", 2, 2
 		}
 	case models.TokenTypeLt:
@@ -119,7 +142,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			}
 		case models.TokenTypeArrow:
 			// a <-> b: the distance operator of pg_trgm and pgvector.
-			if p.IsPostgreSQL() && p.nextAdjacent(1) {
+			if p.pgOperators() && p.nextAdjacent(1) {
 				return "<->", 2, 2
 			}
 		}
@@ -133,7 +156,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 	case models.TokenTypeShiftRight:
 		return ">>", shiftPrec, 1
 	case models.TokenTypeSpaceship:
-		if p.IsPostgreSQL() {
+		if p.pgOperators() {
 			return "<=>", 2, 1
 		}
 	case models.TokenTypeIdentifier:
@@ -151,10 +174,10 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			// <#>). The capability flags the split: PostgreSQL and the
 			// permissive no-dialect default accept them, the generic dialect
 			// ("parse standard SQL only") rejects them.
-			if p.Capabilities().SupportsDistanceOp {
+			if p.Capabilities().SupportsDistanceOp || p.duckDB() && v == "<->" {
 				return v, 2, 1
 			}
-		case "@?", "!~~", "!~~*", "<<=", ">>=":
+		case "@?", "!~~", "!~~*", "<<=", ">>=", "~~", "~~*", "~~~":
 			// PostgreSQL's jsonpath existence, NOT LIKE / NOT ILIKE and
 			// network containment operators. The tokenizer reads them only in
 			// the PostgreSQL dialect (and so in the no-dialect default); like
@@ -327,7 +350,7 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.atBitwiseEnd() {
+	if p.atBitwiseEnd() && !(p.duckDB() && p.isDuckDBMatchOperator()) {
 		return left, nil
 	}
 	if left, err = p.parseArithmeticTail(left); err != nil {
@@ -501,12 +524,12 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 	}
 }
 
-// isAtLocal reports whether the current tokens spell Oracle's AT LOCAL.
+// isAtLocal reports whether the current tokens spell Oracle or PostgreSQL AT LOCAL.
 func (p *Parser) isAtLocal() bool {
 	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !equalsUpper(p.currentToken.Token.Value, "AT") {
 		return false
 	}
-	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle)
+	return p.peekValueIs(1, "LOCAL") && p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
 }
 
 // isAtTimeZone reports whether the current tokens spell AT TIME ZONE.
@@ -530,6 +553,9 @@ func (p *Parser) parseCastOperand() (ast.Expression, error) {
 // -(geography::Point(1, 2, 4326).Lat), as parseJSONExpression reads it
 // without the sign.
 func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
+	if p.duckDB() {
+		return p.parseDuckDBOperand()
+	}
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
@@ -616,6 +642,9 @@ func (p *Parser) parseCollateSuffix(left ast.Expression) (ast.Expression, error)
 //	IS [NOT] DISTINCT FROM expr     IS [NOT] DISTINCT FROM
 //	IS [NOT] expr                   SQLite only: null-safe equality
 func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot bool) (ast.Expression, error) {
+	if p.IsOracle() && p.isType(models.TokenTypeOf) {
+		return p.parseOracleTypeTest(left, isPos, isNot)
+	}
 	if p.isType(models.TokenTypeNull) {
 		p.advance() // Consume NULL
 		return &ast.BinaryExpression{
@@ -693,6 +722,10 @@ func (p *Parser) parseIsSuffix(left ast.Expression, isPos models.Location, isNot
 func (p *Parser) parseIsKeywordPredicate() string {
 	oracleLike := p.IsOracle() || p.isGenericOrUnknownDialect()
 	switch {
+	case p.IsOracle() && p.takeWords("A", "SET"):
+		return "A SET"
+	case p.IsOracle() && p.takeWords("EMPTY"):
+		return "EMPTY"
 	case oracleLike && p.isUnquotedWord("NAN"):
 		p.advance()
 		return "NAN"
@@ -702,6 +735,8 @@ func (p *Parser) parseIsKeywordPredicate() string {
 	case (oracleLike || p.IsPostgreSQL()) && p.isUnquotedWord("JSON"):
 		p.advance() // Consume JSON
 		return p.parseIsJSONOptions(oracleLike)
+	case p.IsPostgreSQL():
+		return p.postgresNormalized()
 	}
 	return ""
 }
@@ -830,11 +865,11 @@ func (p *Parser) parseWordPredicate(left ast.Expression) (expr ast.Expression, o
 // parseDMLWhereCondition parses the condition after the WHERE of UPDATE and
 // DELETE: an expression, or the positioned form CURRENT OF [GLOBAL] cursor.
 // The positioned form is PostgreSQL's, SQL Server's and Oracle's (PL/SQL);
-// MySQL, MariaDB, SQLite, ClickHouse, Snowflake, BigQuery and Redshift have no
-// updatable cursors and reject it.
+// MariaDB accepts the positioned form here only inside Oracle-mode body
+// analysis. The top-level dialect gates are unchanged.
 func (p *Parser) parseDMLWhereCondition() (ast.Expression, error) {
 	if !p.isUnquotedWord("CURRENT") || !p.peekValueIs(1, "OF") ||
-		!p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle) {
+		p.scope != scopePLSQL && !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.SQLServer, dialect.Oracle) {
 		return p.parseExpression()
 	}
 	node := &ast.CurrentOfExpression{Pos: p.currentLocation()}
@@ -884,7 +919,7 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 	}
 	p.advance() // Consume (
 
-	isQuery := p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) ||
+	isQuery := p.isSubqueryStart() ||
 		(p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInQuantified))
 	if isQuery {
 		lparenPos := quantPos
@@ -1039,13 +1074,13 @@ func (p *Parser) hasNullSafeEq() bool {
 
 // hasDoubleEq reports whether the dialect spells equality == as well as =.
 func (p *Parser) hasDoubleEq() bool {
-	return p.IsSQLite() || p.IsClickHouse()
+	return p.IsSQLite() || p.IsClickHouse() || p.duckDB()
 }
 
 // postfixNullTest handles the PostgreSQL and SQLite postfix ISNULL / NOTNULL
 // operators, which mean IS NULL and IS NOT NULL.
 func (p *Parser) postfixNullTest(left ast.Expression) (ast.Expression, bool) {
-	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !(p.IsPostgreSQL() || p.IsSQLite()) {
+	if p.currentToken.Token.Type != models.TokenTypeIdentifier || !(p.pgOperators() || p.IsSQLite()) {
 		return nil, false
 	}
 	v := p.currentToken.Token.Value

@@ -234,7 +234,7 @@ func TestTranspileSQLiteModuloOperands(t *testing.T) {
 	}
 	// PostgreSQL's truncation writes the operand twice, so an operand that
 	// may give a different value each time is refused.
-	for _, in := range []string{"SELECT (random() / 3.0) % 2 FROM t", "SELECT a % (SELECT MAX(b) FROM u) FROM t"} {
+	for _, in := range []string{"SELECT (f(a) / 3.0) % 2 FROM t", "SELECT a % (SELECT MAX(b) FROM u) FROM t"} {
 		if out, err := Transpile(in, sqlite, keywords.DialectPostgreSQL); !isUnsupported(err) {
 			t.Errorf("sqlite -> postgresql %q = %q, %v; want an UnsupportedConstructError", in, out, err)
 		}
@@ -289,7 +289,7 @@ func TestTranspileOracleModZeroDivisor(t *testing.T) {
 // tree at each level) cannot be written twice and are refused.
 func TestTranspileOracleModGuardCopiesOperands(t *testing.T) {
 	in := "SELECT MOD(CAST(a + ABS(b) AS NUMBER), -(c * 2)) FROM t"
-	want := "SELECT CASE WHEN -(c * 2) = 0 THEN CAST(a + ABS(b) AS NUMBER) ELSE MOD(CAST(a + ABS(b) AS NUMBER), NULLIF(-(c * 2), 0)) END FROM t"
+	want := "SELECT CASE WHEN -(c * 2) = 0 THEN CAST(a + ABS(b) AS NUMERIC) ELSE MOD(CAST(a + ABS(b) AS NUMERIC), NULLIF(-(c * 2), 0)) END FROM t"
 	for i := 0; i < 50; i++ {
 		checkModulo(t, keywords.DialectOracle, keywords.DialectPostgreSQL, []moduloCase{{in, want}})
 	}

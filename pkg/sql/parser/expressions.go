@@ -53,7 +53,7 @@ func (p *Parser) parseExpression() (ast.Expression, error) {
 	p.depth++
 	if p.depth > MaxRecursionDepth {
 		return p.failExpression(mark, goerrors.RecursionDepthLimitError(
-			p.depth,
+			int(p.depth),
 			MaxRecursionDepth,
 			p.currentLocation(),
 			"",
@@ -170,7 +170,7 @@ func (p *Parser) enterRecursion() error {
 	p.depth++
 	if p.depth > MaxRecursionDepth {
 		return goerrors.RecursionDepthLimitError(
-			p.depth,
+			int(p.depth),
 			MaxRecursionDepth,
 			p.currentLocation(),
 			"",
@@ -191,6 +191,11 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.duckDB() && p.isType(models.TokenTypeArrow) {
+		if left, err = p.parseDuckDBArrowTail(left); err != nil {
+			return nil, err
+		}
+	}
 
 	// Handle AND operators (middle precedence, left-associative)
 	// (MySQL and MariaDB also read && as AND.) The operator is stored as the
@@ -203,6 +208,11 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 		right, err := p.parseComparisonExpression()
 		if err != nil {
 			return nil, err
+		}
+		if p.duckDB() && p.isType(models.TokenTypeArrow) {
+			if right, err = p.parseDuckDBArrowTail(right); err != nil {
+				return nil, err
+			}
 		}
 
 		left = &ast.BinaryExpression{
@@ -221,7 +231,7 @@ func (p *Parser) parseAndExpression() (ast.Expression, error) {
 // operator. When || is logical OR (p.pipesAsOr, MySQL/MariaDB default) the loop
 // does not consume it, leaving it for parseExpression at OR precedence.
 func (p *Parser) parseStringConcatExpression() (ast.Expression, error) {
-	if p.IsPostgreSQL() {
+	if p.otherOperatorsEqual() {
 		return p.parseBitwiseExpression(1)
 	}
 	// Parse the left side using additive expression
@@ -236,7 +246,7 @@ func (p *Parser) parseStringConcatExpression() (ast.Expression, error) {
 // left operand.
 func (p *Parser) parseStringConcatTail(left ast.Expression) (ast.Expression, error) {
 	// Handle || (string concatenation) operator (left-associative)
-	for !p.pipesAsOr && p.isType(models.TokenTypeStringConcat) && !p.IsPostgreSQL() {
+	for !p.pipesAsOr && p.isType(models.TokenTypeStringConcat) && !p.otherOperatorsEqual() {
 		opPos := p.currentLocation()
 		operator := p.currentToken.Token.Value
 		p.advance() // Consume ||
@@ -314,7 +324,7 @@ func (p *Parser) parseMultiplicativeTail(left ast.Expression) (ast.Expression, e
 	for {
 		wordOp, isWord := "", false
 		if !(p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) ||
-			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod)) {
+			p.isType(models.TokenTypeDiv) || p.isType(models.TokenTypeMod) || p.isType(models.TokenTypeDuckIntDiv)) {
 			if wordOp, isWord = p.wordMulOperator(); !isWord {
 				break
 			}
@@ -351,7 +361,7 @@ func (p *Parser) caretOperator() bool {
 		return false
 	}
 	return p.dialect == "" || p.dialect == string(keywords.DialectGeneric) ||
-		p.IsPostgreSQL() || p.isMySQLFamily()
+		p.pgOperators() || p.isMySQLFamily()
 }
 
 // parsePowerExpression parses the ^ operator (left-associative), which binds
@@ -369,12 +379,16 @@ func (p *Parser) parsePowerExpression() (ast.Expression, error) {
 func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 	for p.caretOperator() {
 		opPos := p.currentLocation()
+		operator := "^"
+		if len(p.currentToken.Token.Value) == 2 {
+			operator = "**" // DuckDB
+		}
 		p.advance() // Consume ^
 		right, err := p.parseJSONExpression()
 		if err != nil {
 			return nil, err
 		}
-		left = &ast.BinaryExpression{Left: left, Operator: "^", Right: right, BitwiseXor: p.isMySQLFamily(), Pos: opPos}
+		left = &ast.BinaryExpression{Left: left, Operator: operator, Right: right, BitwiseXor: p.isMySQLFamily(), Pos: opPos}
 	}
 	return left, nil
 }
@@ -382,6 +396,9 @@ func (p *Parser) parsePowerTail(left ast.Expression) (ast.Expression, error) {
 // parseJSONExpression parses JSON/JSONB operators (PostgreSQL) and type casting
 // Handles: ->, ->>, #>, #>>, @>, <@, ?, ?|, ?&, #-, ::
 func (p *Parser) parseJSONExpression() (ast.Expression, error) {
+	if p.duckDB() {
+		return p.parseDuckDBPostfixExpression()
+	}
 	// Parse the left side using primary expression. A plain identifier goes
 	// straight to parseIdentifierPrimary, as parsePrimaryExpression would
 	// send it (same two checks): skipping that frame keeps nested calls
@@ -448,6 +465,9 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 			// ->> is not an expression operator where -> is the lambda
 			// arrow (Snowflake's ->> is the statement-level flow operator).
 			if p.isType(models.TokenTypeLongArrow) {
+				if p.IsSnowflake() && p.peekTypeAt(1) == models.TokenTypeSelect {
+					return left, nil
+				}
 				return nil, goerrors.UnsupportedFeatureError(
 					"the ->> operator is not supported in "+p.dialect,
 					p.currentLocation(),

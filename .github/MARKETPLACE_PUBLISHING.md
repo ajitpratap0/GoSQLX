@@ -29,102 +29,19 @@ cat action.yml
 # (See ACTION_TESTING_GUIDE.md)
 ```
 
-### 2. Create a Release
+### 2. Release
 
-GitHub Actions are published via releases. Create a release with a version tag:
+Release tags, the GitHub release and the moving `v1` tag are part of the one
+release checklist in [CLAUDE.md](../CLAUDE.md#release-workflow). GoReleaser
+creates the GitHub release when the version tag is pushed, so do not create one
+by hand.
 
-```bash
-# Create and push version tag
-git tag -a v1.0.0 -m "v1.0.0: Initial GoSQLX GitHub Action release"
-git push origin v1.0.0
+Users can pin `@vX.Y.Z` (never changes), follow `@v1` (latest v1.x.x) or use
+`@main` (not recommended for production).
 
-# Also create/update major version tag for convenience
-git tag -fa v1 -m "v1: Latest v1.x.x release"
-git push -f origin v1
-```
+### 3. Configure Marketplace Listing
 
-**Version Tags Best Practices:**
-- Use semantic versioning (v1.0.0, v1.1.0, v2.0.0)
-- Maintain major version tags (v1, v2) for latest patch
-- Users can reference `@v1` for latest v1.x.x or `@v1.0.0` for specific version
-
-### 3. Create GitHub Release
-
-#### Via GitHub Web Interface:
-
-1. Go to your repository on GitHub
-2. Click "Releases" in the right sidebar
-3. Click "Draft a new release"
-4. Fill in the release information:
-
-**Release Form:**
-```
-Tag version: v1.0.0
-Release title: v1.0.0: GoSQLX GitHub Action - Ultra-Fast SQL Validation
-
-Description:
-## GoSQLX GitHub Action v1.0.0
-
-### Features
-
-- **Ultra-Fast Validation**: 100-1000x faster than SQLFluff
-- **Multi-Dialect Support**: PostgreSQL, MySQL, SQL Server, Oracle, SQLite
-- **Format Checking**: Ensure consistent SQL formatting
-- **Comprehensive Analysis**: Security and performance checks
-- **Zero Configuration**: Works out of the box
-
-### Performance
-
-- **Throughput**: 1.38M+ operations/second
-- **Validation Speed**: <10ms for typical queries
-- **Batch Processing**: 100+ files/second
-
-### Documentation
-
-See [ACTION_QUICK_REFERENCE.md](ACTION_QUICK_REFERENCE.md) for complete documentation and examples.
-
-### Quick Start
-
-```yaml
-- uses: ajitpratap0/GoSQLX@v1
-  with:
-    files: '**/*.sql'
-    validate: true
-```
-
-### Links
-
-- [Documentation](https://github.com/ajitpratap0/GoSQLX#readme)
-- [Examples](./workflows/examples/)
-- [Testing Guide](ACTION_TESTING_GUIDE.md)
-
-### Known Issues
-
-None at this time.
-
-### Acknowledgments
-
-Built with GitHub Actions and Go.
-```
-
-5. Check "Publish this Action to the GitHub Marketplace"
-6. Select appropriate categories:
-   - **Primary**: Continuous integration
-   - **Secondary**: Code quality
-7. Click "Publish release"
-
-#### Via GitHub CLI:
-
-```bash
-gh release create v1.0.0 \
-  --title "v1.0.0: GoSQLX GitHub Action - Ultra-Fast SQL Validation" \
-  --notes-file RELEASE_NOTES.md \
-  --verify-tag
-```
-
-### 4. Configure Marketplace Listing
-
-After creating the release, configure your Marketplace listing:
+After the release exists, configure your Marketplace listing:
 
 1. **Action Icon & Color** (in `action.yml`):
 ```yaml
@@ -141,38 +58,14 @@ branding:
    - The `ACTION_QUICK_REFERENCE.md` content should be the main documentation
    - Consider copying it to root README or having a marketplace-specific version
 
-### 5. Version Management Strategy
+### 4. Version Management Strategy
 
 **Semantic Versioning:**
 - **Major (v2.0.0)**: Breaking changes
-- **Minor (v1.1.0)**: New features, backwards compatible
-- **Patch (v1.0.1)**: Bug fixes, backwards compatible
+- **Minor (v1.1.0)**: New features
+- **Patch (v1.0.1)**: Bug fixes
 
-**Tag Strategy:**
-```bash
-# For new patch release v1.0.1
-git tag v1.0.1
-git push origin v1.0.1
-
-# Update v1 to point to latest v1.x.x
-git tag -fa v1 -m "Update v1 to v1.0.1"
-git push -f origin v1
-
-# For new minor release v1.1.0
-git tag v1.1.0
-git push origin v1.1.0
-
-# Update v1 to point to latest
-git tag -fa v1 -m "Update v1 to v1.1.0"
-git push -f origin v1
-```
-
-This allows users to use:
-- `@v1.0.0` - specific version (never changes)
-- `@v1` - latest v1.x.x (receives updates)
-- `@main` - bleeding edge (not recommended for production)
-
-### 6. Update Repository Settings
+### 5. Update Repository Settings
 
 1. **About section**:
    - Description: "Ultra-fast SQL validation, linting, and formatting - 100x faster than SQLFluff"
@@ -268,44 +161,10 @@ Add relevant badges to increase trust:
 
 ## Updating the Action
 
-### For Breaking Changes (Major Version)
-
-```bash
-# Create v2.0.0
-git tag v2.0.0 -m "v2.0.0: Major update with breaking changes"
-git push origin v2.0.0
-
-# Create v2 tracking tag
-git tag v2 -m "v2: Latest v2.x.x"
-git push origin v2
-
-# Keep v1 for existing users
-# Do NOT force-update v1 tag
-```
-
-### For New Features (Minor Version)
-
-```bash
-# Create v1.1.0
-git tag v1.1.0 -m "v1.1.0: Add new features"
-git push origin v1.1.0
-
-# Update v1 tracking tag
-git tag -fa v1 -m "Update v1 to v1.1.0"
-git push -f origin v1
-```
-
-### For Bug Fixes (Patch Version)
-
-```bash
-# Create v1.0.1
-git tag v1.0.1 -m "v1.0.1: Bug fixes"
-git push origin v1.0.1
-
-# Update v1 tracking tag
-git tag -fa v1 -m "Update v1 to v1.0.1"
-git push -f origin v1
-```
+Release tags, the GitHub release and the moving `v1` tag are part of the one
+release checklist in [CLAUDE.md](../CLAUDE.md#release-workflow). GoReleaser
+creates the GitHub release when the version tag is pushed, so do not create one
+by hand.
 
 ## Marketplace Analytics
 
@@ -449,32 +308,6 @@ Please report security vulnerabilities to security@example.com
 ### Version Tags Not Working
 
 ```bash
-# Verify tags exist
-git tag -l
-
-# Push all tags
-git push origin --tags
-
-# Force update tag
-git tag -fa v1 -m "Update v1"
-git push -f origin v1
+# Compare what v1 and the release tag point to
+git ls-remote --tags origin 'v1' 'v1^{}' 'vX.Y.Z' 'vX.Y.Z^{}'
 ```
-
-## Checklist for v1.0.0 Release
-
-- [ ] Action code is complete and tested
-- [ ] Documentation is comprehensive
-- [ ] Examples are working
-- [ ] Version tag v1.0.0 created
-- [ ] Version tag v1 created
-- [ ] Release created on GitHub
-- [ ] Marketplace checkbox enabled
-- [ ] Categories selected
-- [ ] Branding configured
-- [ ] README is polished
-- [ ] License file exists
-- [ ] Security policy created
-- [ ] Post-release testing completed
-- [ ] Announcement prepared
-
-Ready to publish!

@@ -22,7 +22,7 @@ gosqlx config show
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 100
 
 validate:
   dialect: postgresql
@@ -36,6 +36,14 @@ analyze:
   security: true
   performance: true
   complexity: true
+
+rules:
+  L005:
+    params:
+      max_length: 120
+
+ignore:
+  - "migrations/*.sql"
 ```
 
 ---
@@ -48,12 +56,14 @@ analyze:
 format:
   indent: <int>                 # Indentation size (0-8)
   uppercase_keywords: <bool>    # Convert keywords to uppercase
-  max_line_length: <int>        # Maximum line length (0-500)
+  max_line_length: <int>        # Break longer lines (0-500, 0 = no limit)
   compact: <bool>               # Use compact formatting
 
 validate:
   dialect: <string>             # SQL dialect
   strict_mode: <bool>           # Enable strict validation
+  params: <bool>                # Read ?, :name, %s and %(name)s in every dialect
+  jinja: <bool>                 # Read Jinja and dbt templates
   recursive: <bool>             # Recursively process directories
   pattern: <string>             # File pattern for recursive processing
   security:
@@ -68,19 +78,29 @@ analyze:
   performance: <bool>           # Enable performance analysis
   complexity: <bool>            # Enable complexity analysis
   all: <bool>                   # Enable all analysis features
+
+rules:                          # Lint settings per rule, L001 to L030
+  <rule ID>:
+    enabled: <bool>             # Add the rule to the profile, or remove it
+    severity: <string>          # error, warning or info
+    params: <map>               # Settings of the rule, such as max_length for L005
+
+ignore: <list of globs>         # Files that are not linted
+default_severity: <string>      # Severity of the rules that do not set one
 ```
 
 ---
 
 ## Configuration Locations & Precedence
 
-GoSQLX searches for configuration files in this order:
+GoSQLX reads one configuration file, the first one it finds:
 
-1. **CLI Flags** (highest priority)
+1. **Environment**: the file `GOSQLX_CONFIG` names. It is an error if that file is missing or invalid
 2. **Current Directory**: `.gosqlx.yml`
 3. **Home Directory**: `~/.gosqlx.yml`
 4. **System-wide**: `/etc/gosqlx.yml`
-5. **Built-in Defaults** (lowest priority)
+
+Files are not merged. CLI flags override the file, and built-in defaults fill in what the file does not set.
 
 ---
 
@@ -92,15 +112,17 @@ GoSQLX searches for configuration files in this order:
 |--------|---------|------|-------|
 | `format.indent` | `2` | int | 0-8 |
 | `format.uppercase_keywords` | `true` | bool | - |
-| `format.max_line_length` | `80` | int | 0-500 |
+| `format.max_line_length` | `0` | int | 0-500 |
 | `format.compact` | `false` | bool | - |
 
 ### Validation Configuration
 
 | Option | Default | Type | Options |
 |--------|---------|------|---------|
-| `validate.dialect` | `postgresql` | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse |
+| `validate.dialect` | none | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb |
 | `validate.strict_mode` | `false` | bool | - |
+| `validate.params` | `false` | bool | - |
+| `validate.jinja` | `false` | bool | - |
 | `validate.recursive` | `false` | bool | - |
 | `validate.pattern` | `*.sql` | string | Any glob pattern |
 | `validate.security.max_file_size` | `10485760` | int | Bytes (10 MiB maximum) |
@@ -116,10 +138,10 @@ GoSQLX searches for configuration files in this order:
 
 | Option | Default | Type | Purpose |
 |--------|---------|------|---------|
-| `analyze.security` | `true` | bool | SQL injection detection |
-| `analyze.performance` | `true` | bool | Optimization suggestions |
-| `analyze.complexity` | `true` | bool | Complexity metrics |
-| `analyze.all` | `false` | bool | Enable all features |
+| `analyze.security` | `true` | bool | Show the security part |
+| `analyze.performance` | `true` | bool | Show the performance part |
+| `analyze.complexity` | `true` | bool | Show the complexity metrics |
+| `analyze.all` | `false` | bool | Show every part, also those set to `false` |
 
 ---
 
@@ -152,10 +174,11 @@ format:
 
 #### `format.max_line_length`
 
-Maximum line length before wrapping.
+Break lines longer than this after a comma or before `AND` / `OR`. A line with
+no such place stays long. The CLI in v1.20.0 and earlier ignores this setting.
 
-- **Range**: 0-500 (0 = unlimited)
-- **Default**: 80
+- **Range**: 0-500 (0 = no limit)
+- **Default**: 0
 
 ```yaml
 format:
@@ -177,7 +200,7 @@ format:
 
 SQL dialect for validation.
 
-**Options**: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+**Options**: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
 
 ```yaml
 validate:
@@ -186,11 +209,29 @@ validate:
 
 #### `validate.strict_mode`
 
-Enable strict validation mode.
+Fail (exit 1) when a statement was accepted but not fully checked, the same as `validate --strict`. It does not reject non-standard SQL.
 
 ```yaml
 validate:
-  strict_mode: true  # Fail on any non-standard SQL
+  strict_mode: true
+```
+
+#### `validate.params`
+
+Read the parameters that applications write in their SQL (`?`, `:name`, `%s`, `%(name)s`) in every dialect and keep them as written. `validate`, `format`, `lint`, `parse`, `analyze` and `watch` apply it; `--params` and `--params=false` override it for one run. See [Application Parameters](CLI_GUIDE.md#application-parameters).
+
+```yaml
+validate:
+  params: true
+```
+
+#### `validate.jinja`
+
+Read SQL files that hold Jinja, such as dbt models, and keep every `{{ }}`, `{% %}` and `{# #}` as written. `validate`, `format`, `lint` and `watch` apply it; `--jinja` and `--jinja=false` override it for one run. See [Jinja and dbt Templates](CLI_GUIDE.md#jinja-and-dbt-templates).
+
+```yaml
+validate:
+  jinja: true
 ```
 
 #### `validate.recursive`
@@ -238,6 +279,21 @@ Enable verbose output.
 ```yaml
 output:
   verbose: true
+```
+
+### Lint Options
+
+`rules`, `ignore` and `default_severity` apply to `gosqlx lint`, `gosqlx action` and the editors. [Linting Rules](LINTING_RULES.md#configuration) describes them and lists the parameters of each rule.
+
+```yaml
+rules:
+  L007:
+    params:
+      case: lower
+  L011:
+    enabled: true     # check DELETE without WHERE in the core profile too
+ignore:
+  - "vendor/**"
 ```
 
 ### Analyze Options
@@ -381,7 +437,11 @@ analyze:
 
 ### Dialect Validation
 
-Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`
+Valid values: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb`
+
+### Lint Validation
+
+A severity must be `error`, `warning` or `info`, and a rule ID one of `L001` to `L030`. Other values have no effect and are warnings, as is an unknown parameter. A parameter value the rule cannot use is an error, for example "rules.L005.params: max_length must be a whole number of at least 1, got wide".
 
 ### Output Format Validation
 

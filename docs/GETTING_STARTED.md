@@ -13,6 +13,9 @@ Welcome! This guide will get you parsing SQL in under 5 minutes. No prior experi
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
 
+No Go toolchain? [Download the command](CLI_GUIDE.md#download-a-release) from a
+release (v1.21.0 or later).
+
 ### Option B: Library Only
 ```bash
 go get github.com/ajitpratap0/GoSQLX
@@ -58,7 +61,7 @@ echo "SELECT COUNT(*) FROM orders GROUP BY status" | gosqlx analyze
 - `analyze` - Advanced SQL analysis with complexity metrics
 - `parse` - AST structure inspection (JSON/text output)
 - `lint` - Check SQL style with L001-L010 by default. Use `gosqlx lint --profile full` for all 30 rules.
-- `transpile` - Convert SQL between dialects (MySQL ↔ PostgreSQL, PostgreSQL → SQLite)
+- `transpile` - Convert SQL between dialects (see [dialect pairs](CLI_GUIDE.md#gosqlx-transpile---convert-sql-between-dialects))
 - `optimize` - Run optimization advisor (OPT-001 through OPT-020)
 - `action` - GitHub Actions integration with annotations
 - `stats` - Object pool utilization metrics
@@ -238,6 +241,7 @@ For VS Code, install the [GoSQLX extension](https://gosqlx.dev/vscode/), which s
 - **SQL Transpilation:**
   - MySQL ↔ PostgreSQL (AUTO_INCREMENT ↔ SERIAL, TINYINT(1) ↔ BOOLEAN)
   - PostgreSQL → SQLite (SERIAL → INTEGER, arrays → TEXT)
+  - Other dialect pairs, with constructs the target rejects refused instead of copied
   - `gosqlx transpile --from <dialect> --to <dialect>` CLI subcommand
 
 - **Live Schema Introspection:**
@@ -330,7 +334,7 @@ gosqlx validate "your SQL here"
 - **Code quality** - 30 linter rules for consistent SQL style
 - **Dialect-aware transforms** - Round-trip SQL with dialect-specific syntax
 - **Live schema introspection** - Query Postgres/MySQL/SQLite metadata at runtime
-- **SQL transpilation** - Convert between MySQL, PostgreSQL, and SQLite
+- **SQL transpilation** - Convert between MySQL, MariaDB, PostgreSQL, SQLite, SQL Server, Oracle, Snowflake, ClickHouse and others
 
 ---
 

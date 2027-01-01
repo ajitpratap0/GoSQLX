@@ -190,6 +190,22 @@ func sameFoldableShape(a, b ast.Expression) bool {
 	return sa != shOther && sa == astOperandShape(b)
 }
 
+// differentColumns reports whether a and b are column references that plainly
+// name different columns, as in most join conditions. It answers without
+// building the lower-cased paths astConst compares; false means "not sure".
+func differentColumns(a, b ast.Expression) bool {
+	x, ok1 := unwrapParens(a).(*ast.Identifier)
+	y, ok2 := unwrapParens(b).(*ast.Identifier)
+	if !ok1 || !ok2 || x == nil || y == nil || (x.Table == "") != (y.Table == "") {
+		return false
+	}
+	// A dotted name could spell the same path split differently.
+	if strings.IndexByte(x.Name, '.') >= 0 || strings.IndexByte(y.Name, '.') >= 0 {
+		return false
+	}
+	return !strings.EqualFold(x.Name, y.Name) || !strings.EqualFold(x.Table, y.Table)
+}
+
 // upperOp returns strings.ToUpper(op), answering the operators the parser
 // emits in canonical form without scanning them.
 func upperOp(op string) string {
@@ -202,92 +218,109 @@ func upperOp(op string) string {
 
 // astConstTrue reports whether e is a boolean expression that is always true
 // whatever the data: a comparison of equal or ordered constants (1=1, 2>1,
-// 'a'='a'), col = col, LIKE, BETWEEN and IN over constants, and AND of such
-// terms. bare is set for a lone TRUE or nonzero number. OR is not folded: an
+// 'a'='a'), col = col, LIKE, BETWEEN and IN over constants, and AND and NOT of
+// such terms. bare is set for a lone TRUE, FALSE or number. OR is not folded: an
 // OR with a constant-true operand is reported at that OR.
 func astConstTrue(e ast.Expression) (isTrue, bare bool) {
+	value, known, bare := astConstBool(e)
+	return known && value, bare
+}
+
+// astConstBool evaluates a boolean expression whose outcome does not depend on
+// data. known is false when it does.
+func astConstBool(e ast.Expression) (value, known, bare bool) {
 	switch n := unwrapParens(e).(type) {
 	case *ast.LiteralValue:
 		c, ok := astConst(n)
-		return ok && c.kind == ckNum && c.num != 0, true
+		return c.num != 0, ok && c.kind == ckNum, true
 	case *ast.BinaryExpression:
 		if n == nil {
-			return false, false
+			return false, false, false
 		}
 		op := upperOp(n.Operator)
 		switch op {
 		case "AND", "&&":
-			if l, _ := astConstTrue(n.Left); !l {
-				return false, false
+			l, known, lb := astConstBool(n.Left)
+			if !known {
+				return false, false, false
 			}
-			r, _ := astConstTrue(n.Right)
-			return r, false
+			r, known, rb := astConstBool(n.Right)
+			return l && r, known, lb && rb
 		case "=", "==", "<=>", "<>", "!=", "<", ">", "<=", ">=":
 			if !sameFoldableShape(n.Left, n.Right) {
-				return false, false
+				return false, false, false
+			}
+			if differentColumns(n.Left, n.Right) {
+				return false, false, false
 			}
 			a, ok1 := astConst(n.Left)
 			b, ok2 := astConst(n.Right)
 			if !ok1 || !ok2 {
-				return false, false
+				return false, false, false
 			}
 			v, known := cmpConst(a, op, b)
-			return known && v, false
+			return v, known, false
 		case "LIKE", "ILIKE":
 			if astOperandShape(n.Left) != shConst || astOperandShape(n.Right) != shConst {
-				return false, false
+				return false, false, false
 			}
 			a, ok1 := astConst(n.Left)
 			b, ok2 := astConst(n.Right)
 			if !ok1 || !ok2 || b.kind != ckStr || a.kind != ckStr && a.kind != ckNum {
-				return false, false
+				return false, false, false
 			}
 			subject := a.str
 			if a.kind == ckNum {
 				subject = strconv.FormatFloat(a.num, 'f', -1, 64)
 			}
-			return likeConst(subject, b.str) != n.Not, false
+			return likeConst(subject, b.str) != n.Not, true, false
 		case "IS NULL":
 			if astOperandShape(n.Left) != shConst {
-				return false, false
+				return false, false, false
 			}
 			a, ok := astConst(n.Left)
-			return ok && a.kind != ckIdent && (a.kind == ckNull) != n.Not, false
+			return (a.kind == ckNull) != n.Not, ok && a.kind != ckIdent, false
 		}
+	case *ast.UnaryExpression:
+		if n == nil || n.Operator != ast.Not && n.Operator != ast.BangNot {
+			return false, false, false
+		}
+		v, known, _ := astConstBool(n.Expr)
+		return !v, known, false
 	case *ast.BetweenExpression:
 		if !sameFoldableShape(n.Expr, n.Lower) || !sameFoldableShape(n.Expr, n.Upper) {
-			return false, false
+			return false, false, false
 		}
 		a, ok1 := astConst(n.Expr)
 		lo, ok2 := astConst(n.Lower)
 		hi, ok3 := astConst(n.Upper)
 		if !ok1 || !ok2 || !ok3 {
-			return false, false
+			return false, false, false
 		}
 		ge, k1 := cmpConst(a, ">=", lo)
 		le, k2 := cmpConst(a, "<=", hi)
-		return k1 && k2 && (ge && le) != n.Not, false
+		return (ge && le) != n.Not, k1 && k2, false
 	case *ast.InExpression:
 		if n.Subquery != nil || len(n.List) == 0 || astOperandShape(n.Expr) != shConst {
-			return false, false
+			return false, false, false
 		}
 		a, ok := astConst(n.Expr)
 		if !ok || a.kind != ckNum && a.kind != ckStr {
-			return false, false
+			return false, false, false
 		}
 		found := false
 		for _, item := range n.List {
 			v, ok := astConst(item)
 			if !ok || v.kind != ckNum && v.kind != ckStr {
-				return false, false
+				return false, false, false
 			}
 			if eq, known := cmpConst(a, "=", v); known && eq {
 				found = true
 			}
 		}
-		return found != n.Not, false
+		return found != n.Not, true, false
 	}
-	return false, false
+	return false, false, false
 }
 
 // scanCondition checks a boolean condition for always-true predicates. Only
@@ -295,9 +328,10 @@ func astConstTrue(e ast.Expression) (isTrue, bare bool) {
 // conditions, never the assignments of SET, ON DUPLICATE KEY UPDATE, ON
 // CONFLICT DO UPDATE or ALTER .. UPDATE. A constant-true operand of an OR
 // makes the whole condition true (CRITICAL). A condition that is nothing but a
-// constant comparison selects every row (CRITICAL, WHERE and HAVING only); a
-// constant AND-ed with other terms is the 1=1 query-builder idiom and is not
-// reported. Inspect separately handles functions and nested statements.
+// constant comparison selects every row (CRITICAL, WHERE and HAVING only). A
+// constant AND-ed after other terms changes nothing by itself but is the probe
+// of a blind injection (MEDIUM); one that leads the condition is the 1=1
+// query-builder idiom and is not reported. Inspect separately handles functions and nested statements.
 func (s *Scanner) scanCondition(expr ast.Expression, at models.Location, whole bool, result *ScanResult) {
 	s.scanConditionSev(expr, at, whole, SeverityCritical, result)
 }
@@ -347,34 +381,85 @@ func (s *Scanner) scanConditionSev(expr ast.Expression, at models.Location, whol
 		return
 	}
 	if whole {
-		switch n := expr.(type) {
-		case *ast.BinaryExpression:
-			if op := upperOp(n.Operator); op != "AND" && op != "OR" && op != "&&" && op != "||" {
-				if isTrue, bare := astConstTrue(n); isTrue && !bare {
-					s.add(result, Finding{
-						Severity:    wholeSev,
-						Pattern:     PatternTautology,
-						Description: "Always-true condition detected (tautology)",
-						Risk:        "Authentication bypass via always-true condition",
-						Suggestion:  "Use parameterized queries to prevent tautology injection",
-					}, exprPos(n, at))
-					return
-				}
-			}
-		case *ast.BetweenExpression, *ast.InExpression:
-			if isTrue, bare := astConstTrue(n); isTrue && !bare {
-				s.add(result, Finding{
-					Severity:    wholeSev,
-					Pattern:     PatternTautology,
-					Description: "Always-true condition detected (tautology)",
-					Risk:        "Authentication bypass via always-true condition",
-					Suggestion:  "Use parameterized queries to prevent tautology injection",
-				}, exprPos(n, at))
-				return
-			}
+		if isTrue, bare := astConstTrue(expr); isTrue && !bare {
+			s.add(result, Finding{
+				Severity:    wholeSev,
+				Pattern:     PatternTautology,
+				Description: "Always-true condition detected (tautology)",
+				Risk:        "Authentication bypass via always-true condition",
+				Suggestion:  tautologySuggestion,
+			}, exprPos(expr, at))
+			return
 		}
 	}
-	s.scanBoolTree(expr, at, result)
+	if s.scanBoolTree(expr, at, result) || !s.shouldInclude(SeverityMedium) {
+		return
+	}
+	if term, _ := findAndConstant(expr, true, false); term != nil {
+		s.add(result, Finding{
+			Severity:    SeverityMedium,
+			Pattern:     PatternTautology,
+			Description: "Always-true AND condition detected (tautology)",
+			Risk:        andTautologyRisk,
+			Suggestion:  tautologySuggestion,
+		}, exprPos(term, at))
+	}
+}
+
+// findAndConstant returns the first constant-true operand of an AND in e that
+// does not lead its condition. lead is set while every term to the left of e
+// in the same condition or parentheses is constant-true: "WHERE 1=1 AND x" and
+// "(1=1 AND x)" are the query-builder idiom, but in "a OR 1=1 AND x" the
+// constant does not lead. isTrue reports whether e itself is constant-true; it
+// is only computed when operand is set, that is when e is an operand of AND.
+func findAndConstant(e ast.Expression, lead, operand bool) (term ast.Expression, isTrue bool) {
+	switch n := e.(type) {
+	case *ast.ParenthesizedExpression:
+		if n == nil {
+			return nil, false
+		}
+		return findAndConstant(n.Expr, true, operand)
+	case *ast.UnaryExpression:
+		if n == nil {
+			return nil, false
+		}
+		if term, _ = findAndConstant(n.Expr, true, false); term != nil {
+			return term, false
+		}
+	case *ast.BinaryExpression:
+		if n == nil {
+			return nil, false
+		}
+		switch op := upperOp(n.Operator); {
+		case op == "AND" || op == "&&":
+			term, l := findAndConstant(n.Left, lead, true)
+			if term != nil {
+				return term, false
+			}
+			if l && !lead {
+				return n.Left, false
+			}
+			lead = lead && l
+			term, r := findAndConstant(n.Right, lead, true)
+			if term != nil {
+				return term, false
+			}
+			if r && !lead {
+				return n.Right, false
+			}
+			return nil, l && r
+		case op == "OR" || op == "||" && n.PipesOr:
+			if term, _ := findAndConstant(n.Left, lead, false); term != nil {
+				return term, false
+			}
+			term, _ := findAndConstant(n.Right, false, false)
+			return term, false
+		}
+	}
+	if operand {
+		isTrue, _ = astConstTrue(e)
+	}
+	return nil, isTrue
 }
 
 // scanBoolTree finds OR nodes with a constant-true operand.
@@ -508,6 +593,26 @@ func (s *Scanner) checkUnionOperand(operand ast.Statement, inUnionRight, leftLit
 	case *ast.SelectStatement:
 		if inUnionRight {
 			s.checkUnionSelect(op, leftLiteral, at, result)
+		}
+	case *ast.PipeQuery:
+		if op == nil || !inUnionRight {
+			return
+		}
+		if q, ok := op.Query.(ast.Statement); ok {
+			s.checkUnionOperand(q, true, leftLiteral, at, result)
+		}
+		// FROM t |> ... |> SELECT a: the columns are those of the last SELECT.
+		sel := ast.SelectStatement{From: op.From, Joins: op.Joins, Pos: op.Pos}
+		if len(op.From) > 0 {
+			sel.TableName = op.From[0].Name
+		}
+		for i := range op.Operators {
+			if op.Operators[i].Kind == ast.PipeSelect {
+				sel.Columns = op.Operators[i].Expressions
+			}
+		}
+		if len(sel.From) > 0 || len(sel.Columns) > 0 {
+			s.checkUnionSelect(&sel, leftLiteral, at, result)
 		}
 	}
 }

@@ -34,7 +34,7 @@ import (
 // isUnquotedWord reports whether the current token is an unquoted
 // identifier or keyword whose text equals upper (case-insensitively).
 func (p *Parser) isUnquotedWord(upper string) bool {
-	t := p.currentToken.Token
+	t := &p.currentToken.Token
 	switch t.Type {
 	case models.TokenTypeDoubleQuotedString, models.TokenTypeString,
 		models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString:
@@ -59,8 +59,10 @@ func (p *Parser) isSelectExtClauseStartAt() bool {
 	}
 	switch p.dialect {
 	case string(keywords.DialectClickHouse):
-		return p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
+		return p.isPasteJoin() || p.isFormatClauseStart() || p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("GLOBAL") && p.peekStartsJoin())
+	case string(keywords.DialectDuckDB):
+		return p.isJoinStrictnessStart()
 	case string(keywords.DialectSnowflake):
 		return p.isJoinStrictnessStart() ||
 			(p.isUnquotedWord("MATCH_CONDITION") && p.peekToken().Token.Type == models.TokenTypeLParen)
@@ -110,6 +112,14 @@ func (p *Parser) isJoinStrictnessStart() bool {
 		return p.peekStartsJoin()
 	case string(keywords.DialectSnowflake):
 		return equalsUpper(v, "ASOF") && p.peekToken().Token.Type == models.TokenTypeJoin
+	case string(keywords.DialectDuckDB):
+		// ASOF [LEFT | RIGHT | FULL | INNER] JOIN; POSITIONAL, SEMI and ANTI
+		// come directly before JOIN.
+		if equalsUpper(v, "ASOF") {
+			return p.peekStartsJoin()
+		}
+		return (equalsUpper(v, "SEMI") || equalsUpper(v, "ANTI") || equalsUpper(v, "POSITIONAL")) &&
+			p.peekToken().Token.Type == models.TokenTypeJoin
 	}
 	return false
 }
@@ -146,7 +156,8 @@ func (p *Parser) parseSelectModifiers() []string {
 func (p *Parser) supportsStarModifiers() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
-		string(keywords.DialectBigQuery):
+		string(keywords.DialectBigQuery), string(keywords.DialectRedshift),
+		string(keywords.DialectDuckDB):
 		return true
 	}
 	return false
@@ -160,6 +171,23 @@ func (p *Parser) isStarModifierStart() bool {
 		return false
 	}
 	next := p.peekToken().Token.Type
+	if p.duckDB() {
+		// The patterns (* LIKE 'a%', * GLOB 'a*') are ordinary operators.
+		switch {
+		case p.isType(models.TokenTypeExclude), p.isUnquotedWord("EXCLUDE"), p.isType(models.TokenTypeReplace),
+			p.isUnquotedWord("REPLACE"), p.isUnquotedWord("RENAME"):
+			return true // never an alias of the star
+		case p.isType(models.TokenTypeExcept):
+			return next == models.TokenTypeLParen && !p.isQueryStartAt(2)
+		}
+		return false
+	}
+	if p.dialect == string(keywords.DialectRedshift) {
+		// Redshift has EXCLUDE only:
+		// https://docs.aws.amazon.com/redshift/latest/dg/r_EXCLUDE_list.html
+		return (p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE")) &&
+			next != models.TokenTypeFrom && next != models.TokenTypeComma && next != models.TokenTypeEOF
+	}
 	switch {
 	case p.isType(models.TokenTypeExclude) || p.isUnquotedWord("EXCLUDE"):
 		return p.dialect == string(keywords.DialectSnowflake) &&
@@ -212,8 +240,18 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	if !p.isStarModifierStart() {
 		return star, nil
 	}
+	if p.duckDB() {
+		return p.parseDuckDBStarModifiers(star)
+	}
 	se := &ast.StarExpression{Star: star}
+	stages := 0
 	for p.isStarModifierStart() {
+		if p.newStarStage(se) {
+			if stages++; stages > MaxRecursionDepth {
+				return nil, goerrors.RecursionDepthLimitError(stages, MaxRecursionDepth, p.currentLocation(), "")
+			}
+			se = &ast.StarExpression{Star: se}
+		}
 		switch {
 		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
 			se.Like = p.isType(models.TokenTypeLike)
@@ -245,11 +283,24 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 					continue
 				}
 			}
-			cols, err := p.parseStarColumnList()
-			if err != nil {
+			parenthesized := p.isType(models.TokenTypeLParen)
+			if err := p.parseStarColumnList(se); err != nil {
 				return nil, err
 			}
-			se.Exclude = append(se.Exclude, cols...)
+
+			if p.dialect == string(keywords.DialectRedshift) {
+				// The list may be bare (EXCLUDE a, b) and ends the whole
+				// select list.
+				for p.isType(models.TokenTypeComma) {
+					if parenthesized {
+						return nil, p.expectedError("FROM after the EXCLUDE column list")
+					}
+					p.advance()
+					if err := p.parseStarColumnList(se); err != nil {
+						return nil, err
+					}
+				}
+			}
 		case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
 			p.advance() // REPLACE
 			se.ReplaceStrict = p.parseStrictWord() || se.ReplaceStrict
@@ -310,8 +361,10 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("column name in RENAME")
 				}
+				from := p.currentPos
 				col := p.currentToken.Token.Value
 				p.advance()
+				dots := p.starColumnDots(from, col)
 				if !p.isType(models.TokenTypeAs) {
 					return nil, p.expectedError("AS in RENAME item")
 				}
@@ -319,7 +372,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("new column name in RENAME")
 				}
-				se.Rename = append(se.Rename, ast.StarRename{Column: col, Alias: p.currentToken.Token.Value})
+				se.Rename = append(se.Rename, ast.StarRename{Column: col, ColumnDots: dots, Alias: p.currentToken.Token.Value})
 				p.advance()
 				if !paren || !p.isType(models.TokenTypeComma) {
 					break
@@ -337,44 +390,144 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	return se, nil
 }
 
+// newStarStage reports whether the ClickHouse wildcard modifier at the current
+// token must start a new StarExpression around s. ClickHouse applies the
+// modifiers in the order written (* APPLY (sum) REPLACE (1 AS a) is not
+// * REPLACE (1 AS a) APPLY (sum)), and one node writes each of them once, in
+// the order LIKE, EXCEPT ('regexp'), EXCEPT (list), REPLACE, APPLY.
+// https://clickhouse.com/docs/sql-reference/statements/select#select-modifiers
+func (p *Parser) newStarStage(s *ast.StarExpression) bool {
+	if p.dialectTyped != dialect.ClickHouse || p.names == namesStable || p.isUnquotedWord("APPLY") {
+		return false
+	}
+	if len(s.Apply) != 0 {
+		return true
+	}
+	// Lists can share a node only if they share the STRICT flag.
+	open := 1
+	strict := p.peekValueIs(1, "STRICT") && p.peekToken().Token.Quote == 0 && p.peekTypeAt(2) == models.TokenTypeLParen
+	if strict {
+		open++
+	}
+	switch {
+	case p.isType(models.TokenTypeExcept):
+		if p.peekTypeAt(open) == models.TokenTypeLParen && p.isStringLiteralAt(open+1) {
+			return len(s.Exclude) != 0 || s.ExceptPattern != nil || len(s.Replace) != 0
+		}
+		if len(s.Exclude) == 0 && s.ExceptPattern != nil && s.ExcludeStrict || len(s.Exclude) != 0 && strict != s.ExcludeStrict {
+			return true
+		}
+		// An EXCEPT list can move before REPLACE unless it removes a target.
+		if len(s.Replace) == 0 {
+			return false
+		}
+		if p.peekTypeAt(open) != models.TokenTypeLParen {
+			return replacesColumn(s, p.peekAt(open).Token.Value)
+		}
+		for i := open + 1; ; i += 2 {
+			if replacesColumn(s, p.peekAt(i).Token.Value) || p.peekTypeAt(i+1) == models.TokenTypePeriod {
+				return true
+			}
+			if p.peekTypeAt(i+1) != models.TokenTypeComma {
+				return false
+			}
+		}
+	case p.isType(models.TokenTypeReplace) || p.isUnquotedWord("REPLACE"):
+		if len(s.Replace) == 0 {
+			return false
+		}
+		if strict != s.ReplaceStrict {
+			return true
+		}
+		// Look only at top-level AS targets, skipping e.g. CAST(x AS Int32).
+		for i := open + 1; i < len(p.tokens)-p.currentPos; i++ {
+			switch p.peekTypeAt(i) {
+			case models.TokenTypeLParen:
+				if i = p.skipParenGroupAt(i) - 1; i < 0 {
+					return false
+				}
+			case models.TokenTypeRParen:
+				return false
+			case models.TokenTypeAs:
+				if replacesColumn(s, p.peekAt(i+1).Token.Value) {
+					return true
+				}
+			}
+		}
+		return false
+	default: // LIKE, ILIKE
+		return s.Ilike != nil || s.ExceptPattern != nil || len(s.Exclude) > 0 || len(s.Replace) > 0
+	}
+}
+
+func replacesColumn(s *ast.StarExpression, name string) bool {
+	for _, item := range s.Replace {
+		if item.Alias == name {
+			return true
+		}
+	}
+	return false
+}
+
+// starColumnDots treats each name token (including DuckDB string aliases)
+// as one part. Only periods between tokens separate parts.
+func (p *Parser) starColumnDots(from int, name string) ast.NameDots {
+	if !strings.Contains(name, ".") {
+		return 0
+	}
+	var d ast.NameDots
+	for i := from; i < p.currentPos; i += 2 {
+		var ok bool
+		d, ok = d.AppendPart(strings.Count(p.tokens[i].Token.Value, "."), true)
+		if !ok {
+			p.noteLostDelimiterAt(p.tokens[from].Start)
+			return 0
+		}
+	}
+	return d
+}
+
 // parseStarColumnList parses "col" or "(col, ...)" after EXCLUDE / EXCEPT.
-func (p *Parser) parseStarColumnList() ([]string, error) {
+func (p *Parser) parseStarColumnList(se *ast.StarExpression) error {
 	if !p.isType(models.TokenTypeLParen) {
 		if !p.isIdentifier() {
-			return nil, p.expectedError("column name")
+			return p.expectedError("column name")
 		}
+		from := p.currentPos
 		name := p.currentToken.Token.Value
 		p.advance()
-		return []string{name}, nil
+		se.AddExclude(name, p.starColumnDots(from, name))
+		return nil
 	}
 	p.advance() // (
-	var cols []string
+
 	for {
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
-			return nil, p.expectedError("column name")
+			return p.expectedError("column name")
 		}
+		from := p.currentPos
 		name := p.currentToken.Token.Value
 		p.advance()
 		// Qualified names (t.col) are kept whole.
 		for p.isType(models.TokenTypePeriod) {
 			p.advance()
 			if !p.isIdentifier() && !p.isNonReservedKeyword() {
-				return nil, p.expectedError("column name after .")
+				return p.expectedError("column name after .")
 			}
 			name += "." + p.currentToken.Token.Value
 			p.advance()
 		}
-		cols = append(cols, name)
+		se.AddExclude(name, p.starColumnDots(from, name))
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}
 		p.advance()
 	}
 	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(")")
+		return p.expectedError(")")
 	}
 	p.advance()
-	return cols, nil
+	return nil
 }
 
 // supportsSelectInto reports whether SELECT ... INTO is accepted.
@@ -693,7 +846,7 @@ func (p *Parser) parseLimitOffsetInto(s *ast.SelectStatement) error {
 			if err := p.parseOffsetValue(s); err != nil {
 				return err
 			}
-		case (s.Extras == nil || s.Extras.RowsExamined == nil) && sawLimit && p.isRowsExamined():
+		case (s.Extras == nil || s.Extras.MySQL == nil || s.Extras.MySQL.RowsExamined == nil) && sawLimit && p.isRowsExamined():
 			if err := p.parseRowsExamined(s); err != nil {
 				return err
 			}
@@ -736,7 +889,7 @@ func (p *Parser) parseSelectProcedure(s *ast.SelectStatement) error {
 	if err != nil {
 		return err
 	}
-	s.EnsureExtras().Procedure = call
+	s.EnsureMySQL().Procedure = call
 	return nil
 }
 
@@ -772,6 +925,21 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 	if p.isType(models.TokenTypeEOF) || p.isType(models.TokenTypeSemicolon) {
 		return p.expectedError("value for LIMIT")
 	}
+	if p.duckDB() && p.isNumericLiteral() && p.peekTypeAt(1) == models.TokenTypeMod {
+		// DuckDB: LIMIT 10%
+		switch p.peekTypeAt(2) {
+		case models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen, models.TokenTypeOffset:
+			n, err := p.parsePrimaryExpression()
+			if err != nil {
+				return err
+			}
+			p.advance() // Consume %
+			s.Limit, s.EnsureExtras().LimitExpr = nil, n
+			d := s.EnsureDuckDB()
+			d.LimitPercent, d.PercentSign = true, true
+			return nil
+		}
+	}
 	n, e, err := p.parseRowCountValue()
 	if err != nil {
 		return err
@@ -792,6 +960,10 @@ func (p *Parser) parseLimitValue(s *ast.SelectStatement) error {
 	if e != nil || s.Extras != nil {
 		x := s.EnsureExtras()
 		x.LimitExpr, x.LimitAll = e, false
+	}
+	if p.duckDB() && p.isTokenMatch("PERCENT") {
+		p.advance() // Consume PERCENT
+		s.EnsureDuckDB().LimitPercent = true
 	}
 	if p.dialect == string(keywords.DialectClickHouse) && p.isType(models.TokenTypeWith) &&
 		p.peekToken().Token.Type == models.TokenTypeTies {
@@ -869,7 +1041,7 @@ func (p *Parser) parseRowsExamined(s *ast.SelectStatement) error {
 	if err != nil {
 		return err
 	}
-	s.EnsureExtras().RowsExamined = n
+	s.EnsureMySQL().RowsExamined = n
 	return nil
 }
 
@@ -1169,8 +1341,10 @@ func (p *Parser) parseFormatClause() string {
 // may follow the select list of a SELECT without FROM.
 func (p *Parser) isSelectTailStart() bool {
 	switch p.currentToken.Token.Type {
-	case models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving:
+	case models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving, models.TokenTypePipeInput:
 		return true
+	case models.TokenTypeInner, models.TokenTypeFull, models.TokenTypeLeft:
+		return p.dialectTyped == dialect.BigQuery && p.setOperationPrefix() > 0
 	case models.TokenTypeInto:
 		return p.supportsSelectInto()
 	case models.TokenTypeFor:

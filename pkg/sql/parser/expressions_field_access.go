@@ -21,6 +21,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -57,7 +58,7 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			}
 			expr = property
 		case p.isType(models.TokenTypePeriod):
-			if !p.compositeFieldAccessAllowed(expr) {
+			if !p.compositeFieldAccessAllowed(expr) && !(p.IsRedshift() && isSuperPath(expr)) {
 				return nil, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("composite field access (expr).field is not supported in %s", p.dialect),
 					p.currentLocation(), "",
@@ -223,8 +224,8 @@ func (p *Parser) isDelimitedNameAt(i int) bool {
 // deep to walk or render.
 func (p *Parser) countField(fields *int) error {
 	*fields++
-	if p.depth+*fields > MaxRecursionDepth {
-		return goerrors.RecursionDepthLimitError(p.depth+*fields, MaxRecursionDepth, p.currentLocation(), "")
+	if int(p.depth)+*fields > MaxRecursionDepth {
+		return goerrors.RecursionDepthLimitError(int(p.depth)+*fields, MaxRecursionDepth, p.currentLocation(), "")
 	}
 	return nil
 }
@@ -315,6 +316,13 @@ func (p *Parser) parseMemberArgs(trailingComma bool) ([]ast.Expression, error) {
 // does (error 102, "Incorrect syntax near '*'"), in @g.STDistance(*) and
 // geography::Point(*) alike. A bracketed name ([*]) is a column and stays.
 func (p *Parser) parseMemberArg() (ast.Expression, error) {
+	if p.duckDB() {
+		arg, err := p.parseDuckDBArg()
+		if err == nil {
+			markDuckDBLambda(arg)
+		}
+		return arg, err
+	}
 	start := p.currentPos
 	arg, err := p.parseExpression()
 	if err != nil {
@@ -341,6 +349,7 @@ func isStarArg(arg ast.Expression) bool {
 //
 //	ClickHouse   tuple(1, 2).1                  element by position
 //	Oracle       value(p).name, f(x).a.b        attribute of an object value
+//	BigQuery     STRUCT(1 AS a).a, f(x)[0].b.*  field of a STRUCT value
 //	Oracle       XMLAGG(..).getclobval()        method of an object value
 //	SQL Server   @x.value('(/a)[1]', 'int')     method of an xml / CLR value
 //	             geography::Point(1, 2, 4326).STDistance(g)
@@ -379,11 +388,49 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 				Quoted: p.isType(models.TokenTypeDoubleQuotedString), Bare: true, Pos: pos,
 			}
 			p.advance() // Consume the attribute name
+		case p.dialectTyped == dialect.BigQuery && isStructValue(expr), p.IsRedshift() && isSuperPath(expr):
+			access, err := p.parseCompositeIndirection(expr)
+			if err != nil {
+				return nil, err
+			}
+			markBareAccess(access, expr)
+			return access, nil
 		default:
 			return expr, nil
 		}
 	}
 	return expr, nil
+}
+
+// isStructValue reports whether expr is a BigQuery value whose fields a '.'
+// selects without parentheses: a call, a cast, an array element, an array or
+// a prior access.
+func isStructValue(expr ast.Expression) bool {
+	switch x := expr.(type) {
+	case *ast.FunctionCall, *ast.FieldAccessExpression, *ast.ArraySubscriptExpression:
+		return true
+	case *ast.CastExpression:
+		return !x.DoubleColon // BigQuery has no :: operator
+	}
+	return false
+}
+
+// markBareAccess sets Bare on the field accesses of expr above base, which
+// was written without parentheses.
+func markBareAccess(expr, base ast.Expression) {
+	for expr != base {
+		switch x := expr.(type) {
+		case *ast.FieldAccessExpression:
+			x.Bare = true
+			expr = x.Expr
+		case *ast.ArraySubscriptExpression:
+			expr = x.Array
+		case *ast.ArraySliceExpression:
+			expr = x.Array
+		default:
+			return
+		}
+	}
 }
 
 // isOracleObjectValue reports whether expr is a value an Oracle attribute or

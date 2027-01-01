@@ -1,1 +1,0 @@
-- SQL Server linting reuses the AST walker's buffer for blocks, `TRY...CATCH`, `IF` branches and `WHILE` loops, avoiding temporary child slices (#1151).

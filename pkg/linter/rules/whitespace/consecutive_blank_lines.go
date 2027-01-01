@@ -15,10 +15,12 @@
 package whitespace
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // ConsecutiveBlankLinesRule (L003) detects and fixes excessive consecutive blank lines.
@@ -47,6 +49,8 @@ import (
 // The rule also removes excessive blank lines at the end of files.
 type ConsecutiveBlankLinesRule struct {
 	linter.BaseRule
+	dialect        sqlkeywords.SQLDialect
+	host           models.HostSyntax
 	maxConsecutive int
 }
 
@@ -87,10 +91,15 @@ func (r *ConsecutiveBlankLinesRule) Check(ctx *linter.Context) ([]linter.Violati
 	consecutiveCount := 0
 	startLine := 0
 
+	if !r.hasLongRun(ctx.Lines) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect, r.host)
+	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
-		trimmed := strings.TrimSpace(line)
-
-		if trimmed == "" {
+		lineStart, next = next, next+len(line)+1
+		// A blank line of a string is content.
+		if strings.TrimSpace(line) == "" && !kept.inside(lineStart) {
 			if consecutiveCount == 0 {
 				startLine = lineNum + 1 // 1-indexed
 			}
@@ -146,38 +155,86 @@ func (r *ConsecutiveBlankLinesRule) Check(ctx *linter.Context) ([]linter.Violati
 // any sequence. Additional blank lines beyond the limit are removed. Also trims
 // excess trailing blank lines at file end.
 //
+// Violations limit the fix to the runs that start on their lines. Without any,
+// every run is shortened.
+//
 // Returns the fixed content with consecutive blank lines reduced to maximum, and nil error.
 func (r *ConsecutiveBlankLinesRule) Fix(content string, violations []linter.Violation) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect, r.host)
+	if !ok {
+		return content, nil
+	}
 	lines := strings.Split(content, "\n")
 	result := make([]string, 0, len(lines))
 
+	// Blank lines past the limit are dropped, also at the end of the file.
+	// A blank line inside a string is part of its value and stays.
 	consecutiveCount := 0
-	for _, line := range lines {
-		trimmed := strings.TrimSpace(line)
-
-		if trimmed == "" {
+	next := 0
+	shorten := false
+	for i, line := range lines {
+		lineStart := next
+		next += len(line) + 1
+		if strings.TrimSpace(line) == "" && !kept.inside(lineStart) {
+			if consecutiveCount == 0 {
+				shorten = len(violations) == 0 || slices.ContainsFunc(violations, func(v linter.Violation) bool {
+					return v.Location.Line == i+1
+				})
+			}
 			consecutiveCount++
-			if consecutiveCount <= r.maxConsecutive {
-				result = append(result, line)
+			if shorten && consecutiveCount > r.maxConsecutive {
+				continue
 			}
 		} else {
 			consecutiveCount = 0
-			result = append(result, line)
 		}
-	}
-
-	// Trim trailing blank lines at end of file to at most maxConsecutive
-	for len(result) > 0 && strings.TrimSpace(result[len(result)-1]) == "" {
-		blankCount := 0
-		for i := len(result) - 1; i >= 0 && strings.TrimSpace(result[i]) == ""; i-- {
-			blankCount++
-		}
-		if blankCount > r.maxConsecutive {
-			result = result[:len(result)-1]
-		} else {
-			break
-		}
+		result = append(result, line)
 	}
 
 	return strings.Join(result, "\n"), nil
+}
+
+// hasLongRun reports whether more than the allowed number of blank lines follow
+// each other, inside a string or not. Few texts have such a run, and only
+// those need their strings found.
+func (r *ConsecutiveBlankLinesRule) hasLongRun(lines []string) bool {
+	run := 0
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			run = 0
+			continue
+		}
+		if run++; run > r.maxConsecutive {
+			return true
+		}
+	}
+	return false
+}
+
+// WithDialect implements linter.DialectAware: the dialect decides where
+// string literals and quoted identifiers start and end.
+func (r *ConsecutiveBlankLinesRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = dialect
+	return &c
+}
+
+// ParamNames implements linter.Configurable.
+func (r *ConsecutiveBlankLinesRule) ParamNames() []string { return []string{"max_consecutive"} }
+
+// WithParams implements linter.Configurable.
+func (r *ConsecutiveBlankLinesRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.IntParam(params, "max_consecutive", &c.maxConsecutive); err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *ConsecutiveBlankLinesRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
 }

@@ -28,16 +28,19 @@ import (
 // engine is invalid SQL; no rewrite exists for them, so the conversion fails
 // rather than emit it. Converting a dialect to itself changes nothing and is
 // not checked.
-func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect) error {
-	var err error
+// The return value tells the call stage to rewrite PostgreSQL array comparisons.
+func checkEnginePredicates(stmt ast.Statement, from, to keywords.SQLDialect, index int, refused *refusals) bool {
+	var array bool
 	ast.Inspect(stmt, func(n ast.Node) bool {
-		if err != nil {
-			return false
+		if _, ok := n.(*ast.AnyAllExpression); ok && from == dPostgres {
+			array = true
 		}
-		err = enginePredicateError(n, from, to)
-		return err == nil
+		if err := enginePredicateError(n, from, to); err != nil {
+			refused.add(index, err)
+		}
+		return true
 	})
-	return err
+	return array
 }
 
 // predicateCheckNeeded is the cheap source-byte screen in front of
@@ -72,7 +75,7 @@ func predicateCheckNeeded(sql string, from, to keywords.SQLDialect) bool {
 
 // predicateWords are the words of the constructs enginePredicateError refuses.
 var predicateWords = [...]string{
-	"SYMMETRIC", "ASYMMETRIC", "NAN", "INFINITE", "JSON", "CURRENT", "MEMBER",
+	"NORMALIZED", "SYMMETRIC", "ASYMMETRIC", "NAN", "INFINITE", "JSON", "CURRENT", "MEMBER",
 	"OVERLAPS", "OPERATOR", "ANY", "SOME", "ALL", "GLOBAL",
 }
 
@@ -110,10 +113,7 @@ func enginePredicateError(n ast.Node, from, to keywords.SQLDialect) error {
 			return unsupportedPredicate(e.TokenLiteral()+" (expression list)", to)
 		}
 	case *ast.InExpression:
-		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse && (e.Bare || e.Global) {
-			if e.Global {
-				return unsupportedPredicate("GLOBAL IN", to)
-			}
+		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse && e.Bare {
 			return unsupportedPredicate("IN without parentheses", to)
 		}
 	case *ast.BinaryExpression:
@@ -131,6 +131,8 @@ func enginePredicateError(n ast.Node, from, to keywords.SQLDialect) error {
 
 func isPredicateError(e *ast.IsPredicateExpression, to keywords.SQLDialect) error {
 	switch {
+	case strings.HasSuffix(e.Predicate, "NORMALIZED") && to != dPostgres:
+		return unsupportedPredicate("IS "+e.Predicate, to)
 	case e.Predicate == "NAN" || e.Predicate == "INFINITE":
 		if to != keywords.DialectOracle {
 			return unsupportedPredicate("IS "+e.Predicate, to)

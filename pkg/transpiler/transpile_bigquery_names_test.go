@@ -79,15 +79,12 @@ func TestTranspile_BigQueryNames(t *testing.T) {
 		{"postgresql comment markers in strings", pg, `SELECT 'c#d', '--x', '/*y*/', '"id"' AS "Id" FROM t`,
 			"SELECT 'c#d', '--x', '/*y*/', '\"id\"' AS `Id` FROM t", ""},
 		{"comment markers in names", pg, `SELECT "a#b", "c--d", "e/*f", 'g' FROM t`, "SELECT `a#b`, `c--d`, `e/*f`, 'g' FROM t", ""},
-		{"source comments", my, "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", "SELECT `a b`, 'c' FROM t", ""},
+		{"source comments", my, "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", "SELECT `a b` -- it's \"x\"\n, 'c' /* `y.z` */ FROM t # `p.q`", ""},
 		// Paths keep one pair of backticks per part; a part is quoted on its own.
 		{"qualified paths", pg, `SELECT "o i"."n x", s."f y"."g h" FROM "p-1"."ds"."my tab" AS "o i", "ds"."s" AS s`,
 			"SELECT `o i`.`n x`, s.`f y`.`g h` FROM `p-1`.ds.`my tab` `o i`, ds.s s", ""},
 		{"struct fields", pg, `SELECT (s)."f y", (s."r t")."g", (s).h FROM t`, "SELECT (s).`f y`, (s.`r t`).`g`, (s).h FROM t", ""},
 		{"unicode name", pg, `SELECT "–é日本 x" FROM t`, "SELECT `–é日本 x` FROM t", ""},
-		// Names that differ only in letter case keep their spelling. BigQuery may
-		// match them to the same column; telling them apart needs the schema.
-		{"case-only difference", pg, `SELECT "Id", id, x AS "N", y AS "n" FROM t`, "SELECT `Id`, id, x AS `N`, y AS n FROM t", ""},
 		// String text with name, escape and quote characters before a name.
 		{"backslash ends a string", pg, `SELECT 'C:\', '` + "`a.b`" + `', "x y" FROM t`, "SELECT 'C:\\\\', '`a.b`', `x y` FROM t", ""},
 		{"escape string", pg, `SELECT E'a\'` + "`b.c`" + `', "x y" FROM t`, "SELECT 'a\\'`b.c`', `x y` FROM t", ""},
@@ -124,7 +121,7 @@ func TestTranspile_BigQueryRefusals(t *testing.T) {
 		in, want string
 	}{
 		{"path as text", pg, `SELECT data->'user'->>'name' AS name, data #>> '{address,city}' AS city FROM events`, "operator #>> has no equivalent"},
-		{"path", pg, `SELECT * FROM events WHERE data #> '{a,b}' = '1'::jsonb`, "operator #> has no equivalent"},
+		{"path", pg, `SELECT * FROM events WHERE data #> '{a,b}' = '1'`, "operator #> has no equivalent"},
 		{"delete path", pg, `SELECT data #- '{a,b}' AS removed FROM users`, "operator #- has no equivalent"},
 		{"path in order by before limit", pg, `SELECT a FROM t ORDER BY data #>> '{x}' LIMIT 1`, "operator #>> has no equivalent"},
 		{"path in subquery", pg, `SELECT * FROM (SELECT data #> '{a}' AS x FROM t) q WHERE EXISTS (SELECT 1)`, "operator #> has no equivalent"},
@@ -171,7 +168,7 @@ func TestTranspile_BigQueryNameRulesStayLocal(t *testing.T) {
 		{pg, keywords.DialectMySQL, `SELECT "a.b" FROM t`, "SELECT `a.b` FROM t"},
 		{pg, keywords.DialectGeneric, `SELECT data #> '{a}' FROM t`, `SELECT data #> '{a}' FROM t`},
 		{pg, pg, `SELECT data #>> '{a}', "a.b" FROM t`, `SELECT data #>> '{a}', "a.b" FROM t`},
-		{bq, bq, "SELECT `a b`, \"x\" FROM `p.d.t` # c", "SELECT `a b`, 'x' FROM `p.d.t`"},
+		{bq, bq, "SELECT `a b`, \"x\" FROM `p.d.t` # c", "SELECT `a b`, 'x' FROM `p.d.t` # c"},
 	}
 	for _, tt := range tests {
 		got, err := transpiler.Transpile(tt.in, tt.from, tt.to)

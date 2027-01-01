@@ -26,6 +26,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -93,6 +94,13 @@ func (p *Parser) dmlModifierAt(verb dmlVerb) string {
 				p.advance()
 				return m
 			}
+		}
+	case p.duckDB():
+		if next := p.peekToken().Token.Value; verb == dmlInsert && p.isType(models.TokenTypeOr) &&
+			(equalsUpper(next, "REPLACE") || equalsUpper(next, "IGNORE")) {
+			p.advance() // OR
+			p.advance() // REPLACE / IGNORE
+			return "OR " + strings.ToUpper(next)
 		}
 	case p.dialect == string(keywords.DialectSQLite):
 		if verb == dmlDelete || !p.isType(models.TokenTypeOr) {
@@ -165,6 +173,9 @@ func (p *Parser) isDMLTargetAlias() bool {
 
 // isDMLTargetAliasAt is isDMLTargetAlias past its inline screen (an alias is an identifier).
 func (p *Parser) isDMLTargetAliasAt() bool {
+	if p.IsSQLite() && p.isWord("INDEXED") && p.peekValueIs(1, "BY") {
+		return false
+	}
 	if !p.isIdentifier() {
 		return false
 	}
@@ -395,8 +406,9 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 	if p.nameQuoteRelevant(q) {
 		ident.Quotes = p.appendNamePartQuoted(0, q)
 	}
+	bareReserved := q == 0 && p.isBareReservedWord()
 	p.advance()
-	for p.isType(models.TokenTypePeriod) {
+	for p.isType(models.TokenTypePeriod) && !p.isWriteSuffix() {
 		p.advance() // Consume .
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name after .")
@@ -415,10 +427,17 @@ func (p *Parser) parseAssignmentColumn() (ast.Expression, error) {
 		if ident.Quotes != 0 || p.nameQuoteRelevant(q) {
 			ident.Quotes = p.appendNamePartQuoted(ident.Quotes, q)
 		}
+		bareReserved = q == 0 && p.isBareReservedWord()
 		p.advance()
+	}
+	if bareReserved {
+		ident.Quotes = ident.Quotes.WithBareHash(true)
 	}
 	if ident.Quotes != 0 && strings.IndexByte(ident.Table, '.') >= 0 {
 		p.identifierNameDots(ident, start) // SET "a.b".c = 1
+	}
+	if p.IsPostgreSQL() && p.isType(models.TokenTypeLBracket) {
+		return p.postgresSubscriptTarget(ident)
 	}
 	return ident, nil
 }
@@ -448,10 +467,21 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 		if err != nil {
 			return nil, err
 		}
-		if !p.isType(models.TokenTypeEq) {
-			return nil, p.expectedError("=")
+		if p.isType(models.TokenTypePeriod) && context == "SET" && p.isWriteSuffix() {
+			write, err := p.parseSQLServerWrite(col)
+			if err != nil {
+				return nil, err
+			}
+			updates = append(updates, write)
+			if !p.matchType(models.TokenTypeComma) {
+				return updates, nil
+			}
+			continue
 		}
-		p.advance() // Consume =
+		compound, err := p.parseAssignmentOperator()
+		if err != nil {
+			return nil, err
+		}
 		value, err := p.parseDMLValue()
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
@@ -460,12 +490,43 @@ func (p *Parser) parseAssignments(context string) ([]ast.UpdateExpression, error
 				"",
 			).WithCause(err)
 		}
+		if compound != "" {
+			column, ok := col.(*ast.Identifier)
+			if !ok {
+				return nil, p.expectedError("a column before " + compound + "=")
+			}
+			read := *column // the pools must not get one node twice
+			value = ast.NewCompoundAssignment(&read, compound, value, column.Pos)
+		}
 		updates = append(updates, ast.UpdateExpression{Column: col, Value: value})
 		if !p.isType(models.TokenTypeComma) {
 			return updates, nil
 		}
 		p.advance() // Consume ,
+		if p.duckDB() && p.isDuckDBListEnd() {
+			return updates, nil // SET a = 1, WHERE ...
+		}
 	}
+}
+
+// parseAssignmentOperator consumes the = of a SET assignment or, for SQL
+// Server, a compound operator such as += and returns the + of it. The
+// tokenizer reads += as + and =, which must touch.
+func (p *Parser) parseAssignmentOperator() (string, error) {
+	if p.isType(models.TokenTypeEq) {
+		p.advance() // Consume =
+		return "", nil
+	}
+	if p.dialectTyped == dialect.SQLServer {
+		op, next := p.currentToken, p.peekToken()
+		if v := op.Token.Value; ast.IsCompoundAssignmentOperator(v) &&
+			next.Token.Type == models.TokenTypeEq && next.Start == op.End {
+			p.advance() // Consume the operator
+			p.advance() // Consume =
+			return v, nil
+		}
+	}
+	return "", p.expectedError("=")
 }
 
 // parseDMLOutputClause parses the SQL Server OUTPUT clause; the current token
@@ -504,9 +565,23 @@ func (p *Parser) parseDMLOutputClause() ([]ast.Expression, *ast.OutputInto, erro
 
 // parseReturningClause parses "RETURNING items [INTO targets]"; the current
 // token must be RETURNING. Items may carry aliases (RETURNING id AS new_id).
-func (p *Parser) parseReturningClause() ([]ast.Expression, []ast.Expression, error) {
+func (p *Parser) parseReturningClause(aliases *[]ast.ReturningAlias) ([]ast.Expression, []ast.Expression, error) {
 	p.advance() // Consume RETURNING
-	items, err := p.parseSelectColumnList()
+	if aliases != nil && p.IsPostgreSQL() && p.isWord("WITH") {
+		var err error
+		*aliases, err = p.postgresReturningAliases()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	plsql := p.scope == scopePLSQL && p.IsOracle()
+	var items []ast.Expression
+	var err error
+	if plsql {
+		items, err = p.plsqlReturningItems()
+	} else {
+		items, err = p.parseSelectColumnList()
+	}
 	if err != nil {
 		return nil, nil, goerrors.InvalidSyntaxError(
 			fmt.Sprintf("failed to parse RETURNING column: %v", err),
@@ -514,12 +589,23 @@ func (p *Parser) parseReturningClause() ([]ast.Expression, []ast.Expression, err
 			"",
 		).WithCause(err)
 	}
+	bulk := plsql && p.oracleBulkCollect()
+	if bulk {
+		p.advance() // BULK
+		p.advance() // COLLECT
+	}
 	if !p.isType(models.TokenTypeInto) {
+		if plsql {
+			return nil, nil, p.expectedError("INTO or BULK COLLECT INTO")
+		}
 		return items, nil, nil
 	}
 	p.advance() // Consume INTO
 	var into []ast.Expression
 	for {
+		if bulk && !p.isIdentifier() && !p.isType(models.TokenTypePlaceholder) {
+			return nil, nil, p.expectedError("collection target")
+		}
 		target, err := p.parsePrimaryExpression()
 		if err != nil {
 			return nil, nil, err

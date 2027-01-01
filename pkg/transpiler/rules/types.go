@@ -15,7 +15,6 @@
 package rules
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -168,8 +167,6 @@ func sqlServerType(base, arg string) (string, bool) {
 		return "bool", arg == ""
 	case "tinyint":
 		return "uint1", arg == ""
-	case "datetime", "datetime2", "smalldatetime":
-		return "datetime", true
 	case "uniqueidentifier":
 		return "uuid", arg == ""
 	}
@@ -242,7 +239,7 @@ func MapColumnTypes(from, to keywords.SQLDialect) func(ast.Statement) error {
 	}
 }
 
-// typeSteps holds the two halves of MapColumnTypes: the CREATE TABLE columns
+// typeSteps holds the two halves of MapColumnTypes: the defined columns
 // (found by statement type, no traversal) and the CAST targets (a gated step).
 type typeSteps struct {
 	create func(ast.Statement) error
@@ -264,13 +261,11 @@ func columnTypeSteps(from, to keywords.SQLDialect) (typeSteps, bool) {
 	}
 	return typeSteps{
 		create: func(stmt ast.Statement) error {
-			if ct, isCreate := stmt.(*ast.CreateTableStatement); isCreate && ct != nil {
-				for i := range ct.Columns {
-					if t, mapped := mapType(src, unwrap, fam, ct.Columns[i].Type); mapped {
-						ct.Columns[i].Type = t
-					}
+			eachColumn(stmt, func(col *ast.ColumnDef) {
+				if t, mapped := mapType(src, unwrap, fam, col.Type); mapped {
+					col.Type = t
 				}
-			}
+			})
 			return nil
 		},
 		cast: exprStep(isCast, func(e ast.Expression) (ast.Expression, error) {
@@ -301,48 +296,16 @@ func isMySQLIntegerWidthType(upper string) bool {
 	return false
 }
 
-// StripMySQLDisplayWidth removes the display width from MySQL / MariaDB integer
-// column types for targets that reject it, and spells MySQL's boolean
-// TINYINT(1) as BIT for SQL Server and NUMBER(1) for Oracle. Types with a modifier (INT(11) UNSIGNED)
-// are left as written.
-//
-// MySQL:      CREATE TABLE t (n INT(11), f TINYINT(1))
-// SQL Server: CREATE TABLE t (n INT, f BIT)
+// StripMySQLDisplayWidth removes integer display widths from dump columns.
 func StripMySQLDisplayWidth(to keywords.SQLDialect) func(ast.Statement) error {
-	switch to {
-	case keywords.DialectSQLServer, keywords.DialectOracle, keywords.DialectSnowflake:
-	default:
+	if mysqlFamily(to) {
 		return nil
 	}
 	return func(stmt ast.Statement) error {
-		ct, ok := stmt.(*ast.CreateTableStatement)
-		if !ok || ct == nil {
-			return nil
-		}
-		for i := range ct.Columns {
-			col := &ct.Columns[i]
-			base, arg, ok := splitType(col.Type)
-			if !ok || arg == "" {
-				continue
-			}
-			upper := strings.ToUpper(base)
-			if !isMySQLIntegerWidthType(upper) {
-				continue
-			}
-			if _, err := strconv.Atoi(arg); err != nil {
-				continue
-			}
-			switch {
-			case upper == "TINYINT" && arg == "1" && to == keywords.DialectSQLServer:
-				col.Type = "BIT"
-			case upper == "TINYINT" && arg == "1" && to == keywords.DialectOracle:
-				col.Type = "NUMBER(1)"
-			case to == keywords.DialectOracle && upper != "INT" && upper != "INTEGER" && upper != "SMALLINT":
-				// Oracle has no TINYINT, MEDIUMINT or BIGINT to strip the width from.
-			default:
-				col.Type = base
-			}
-		}
+		eachColumn(stmt, func(col *ast.ColumnDef) {
+			word, arg, _ := typeWords(col.Type)
+			col.Type = dumpInteger(col.Type, word, arg, to)
+		})
 		return nil
 	}
 }

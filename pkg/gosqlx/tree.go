@@ -20,6 +20,7 @@ import (
 	"fmt"
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
@@ -302,17 +303,41 @@ func ParseTree(ctx context.Context, sql string, opts ...Option) (*Tree, error) {
 		return nil, wrapContextErr(err)
 	}
 
-	astNode, err := parseWithConfig(ctx, sql, cfg)
+	astNode, err := parseWithConfig(ctx, sql, &cfg)
 	if err != nil {
 		return nil, err
 	}
 	return &Tree{ast: astNode, sql: sql}, nil
 }
 
+// parseJinja is parseWithConfig for a template: it parses the SQL with
+// stand-ins for the Jinja constructs, whose text goes back into the tokens.
+//
+//go:noinline
+func parseJinja(ctx context.Context, sql string, cfg *parseOptions) (*ast.AST, error) {
+	t, err := jinja.Parse(sql)
+	if err != nil {
+		return nil, newWrap(ErrSyntax, err)
+	}
+	cfg.template = t
+	var tree *ast.AST
+	err = t.Resolve(func(masked string) error {
+		var parseErr error
+		tree, parseErr = parseWithConfig(ctx, masked, cfg)
+		if parseErr != nil && tree != nil {
+			ast.ReleaseAST(tree)
+			tree = nil
+		}
+		return parseErr
+	})
+	return tree, err
+}
+
 // parseWithConfig is the shared implementation used by ParseTree and
 // ParseReader. It resolves dialect, strict mode, and recovery, then drives
-// the tokenizer and parser with the supplied context.
-func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AST, error) {
+// the tokenizer and parser with the supplied context. It takes the options by
+// pointer to keep the stack frames small (see TestStackReserve_CoversPortableCorpus).
+func parseWithConfig(ctx context.Context, sql string, cfg *parseOptions) (*ast.AST, error) {
 	// Validate the dialect up front so we return a well-typed sentinel rather
 	// than a free-form error from deeper layers.
 	d, err := keywords.ResolveDialect(cfg.dialect)
@@ -320,6 +345,11 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return nil, fmt.Errorf("%w: %q", ErrUnsupportedDialect, cfg.dialect)
 	}
 	cfg.dialect = string(d)
+	// The branch is out of line so that a plain parse keeps its stack depth
+	// (see TestStackReserve_CoversPortableCorpus).
+	if cfg.jinja && cfg.template == nil {
+		return parseJinja(ctx, sql, cfg)
+	}
 
 	// PutTokenizer restores the default dialect, so a dialect configured here
 	// never leaks to a later pool user.
@@ -328,6 +358,7 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 	if cfg.dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(cfg.dialect))
 	}
+	tkz.SetHostSyntax(cfg.host)
 	tokens, tokErr := tokscratch.StringContext(ctx, tkz, sql)
 	if tokErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -336,6 +367,9 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		return nil, newWrap(ErrTokenize, tokErr)
 	}
 
+	if cfg.template != nil {
+		tkz.Comments = cfg.template.RestoreTokens(tokens, tkz.Comments)
+	}
 	p := parser.GetParser()
 	defer parser.PutParser(p)
 	if cfg.strict {
@@ -349,18 +383,7 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 	}
 
 	if cfg.recover {
-		stmts, errs := p.ParseWithRecoveryFromModelTokens(tokens)
-		if len(errs) > 0 {
-			// Join all diagnostics but surface them under ErrSyntax so
-			// errors.Is(err, ErrSyntax) still matches.
-			joined := errors.Join(errs...)
-			return &ast.AST{Statements: stmts}, newWrap(ErrSyntax, joined)
-		}
-		recovered := &ast.AST{Statements: stmts}
-		if cfg.comments {
-			attachComments(recovered, tkz.Comments)
-		}
-		return recovered, nil
+		return recoverTree(p, tkz, tokens, cfg.comments)
 	}
 
 	astNode, err := scratchparse.ParseContext(ctx, p, tokens)
@@ -381,6 +404,25 @@ func parseWithConfig(ctx context.Context, sql string, cfg parseOptions) (*ast.AS
 		attachComments(astNode, tkz.Comments)
 	}
 	return astNode, nil
+}
+
+// recoverTree parses tokens with error recovery. It is out of line for the
+// same reason as parseJinja.
+//
+//go:noinline
+func recoverTree(p *parser.Parser, tkz *tokenizer.Tokenizer, tokens []models.TokenWithSpan, comments bool) (*ast.AST, error) {
+	stmts, errs := p.ParseWithRecoveryFromModelTokens(tokens)
+	if len(errs) > 0 {
+		// Join all diagnostics but surface them under ErrSyntax so
+		// errors.Is(err, ErrSyntax) still matches.
+		joined := errors.Join(errs...)
+		return &ast.AST{Statements: stmts}, newWrap(ErrSyntax, joined)
+	}
+	recovered := &ast.AST{Statements: stmts}
+	if comments {
+		attachComments(recovered, tkz.Comments)
+	}
+	return recovered, nil
 }
 
 // attachComments copies the tokenizer's comments onto a. The tokenizer reuses

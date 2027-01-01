@@ -1,1 +1,0 @@
-- Rendering SQL Server `DECLARE` variables, `EXEC` arguments and `PRINT` string literals reuses the statement buffer, saving intermediate strings without changing the SQL (#1151).

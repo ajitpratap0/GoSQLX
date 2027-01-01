@@ -20,7 +20,8 @@
 // references to non-existent tables or columns, ambiguous cross-schema column references,
 // and INSERT column-count mismatches. Schemas can be built programmatically or loaded
 // from DDL (CREATE TABLE) statements using GoSQLX's own parser via LoadFromDDL.
-// All table and column lookups are case-insensitive to match SQL standard behaviour.
+// All schema, table and column lookups are case-insensitive, for quoted names too: of
+// two names that differ only in case, the later one replaces the earlier one.
 // For multi-schema environments the Catalog type resolves table references across schemas
 // and returns a clear error when the same table name exists in more than one schema.
 //
@@ -49,6 +50,7 @@ package schema
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -68,6 +70,10 @@ type Catalog struct {
 	Name          string
 	DefaultSchema string
 	Schemas       map[string]*Schema
+
+	// clashes has the keys of schemas that the DDL wrote in two ways, of
+	// which at least one was quoted.
+	clashes map[string]bool
 }
 
 // NewCatalog creates a new empty Catalog.
@@ -172,6 +178,11 @@ func (c *Catalog) SchemaNames() []string {
 type Schema struct {
 	Name   string
 	Tables map[string]*Table
+
+	// clashes has the keys of tables that the loader replaced by one whose
+	// name differs only in case. quoted records how the DDL wrote Name.
+	clashes map[string]bool
+	quoted  bool
 }
 
 // Table represents a database table.
@@ -181,6 +192,17 @@ type Table struct {
 	PrimaryKey  []string
 	ForeignKeys []ForeignKey
 	Indexes     []Index
+
+	// order holds the keys of Columns as AddColumn saw them. It can list a
+	// column that was deleted from the map since, and misses one that was
+	// written to the map directly. A copy of the table shares the slice until
+	// it first changes it, which orderOwner detects.
+	order      []string
+	orderOwner *Table
+
+	// clashes has the keys of columns that the loader replaced by one whose
+	// name differs only in case.
+	clashes map[string]bool
 }
 
 // Column represents a table column.
@@ -190,6 +212,8 @@ type Column struct {
 	Nullable   bool
 	Default    string
 	References *ForeignKeyRef // if this column references another table
+
+	quoted bool // how the DDL wrote Name
 }
 
 // ForeignKey represents a foreign key constraint.
@@ -256,9 +280,50 @@ func NewTable(name string) *Table {
 
 // AddColumn adds a column to the table. If a column with the same name
 // already exists, it is replaced. Columns are stored with their original
-// name but lookups are case-insensitive.
+// name but lookups are case-insensitive. The order of the calls is the column
+// order of the table (see OrderedColumns); a replaced column keeps its place.
 func (t *Table) AddColumn(col *Column) {
-	t.Columns[strings.ToLower(col.Name)] = col
+	key := strings.ToLower(col.Name)
+	if _, exists := t.Columns[key]; !exists {
+		t.ownOrder()
+		if len(t.order) != len(t.Columns) {
+			// Columns were deleted from the map. Forget their places, so
+			// that adding one again puts it at the end.
+			t.order = slices.DeleteFunc(t.order, func(k string) bool {
+				_, ok := t.Columns[k]
+				return !ok
+			})
+		}
+		t.order = append(t.order, key)
+	}
+	t.Columns[key] = col
+}
+
+// ownOrder gives t its own order slice before a change, so that a shallow
+// copy of a table never writes to the original's.
+func (t *Table) ownOrder() {
+	if t.orderOwner != t {
+		t.order, t.orderOwner = slices.Clone(t.order), t
+	}
+}
+
+// OrderedColumns returns the columns in table order, which is the order in
+// which AddColumn, LoadFromDDL or LoadCatalogFromDDL added them. It returns
+// false when the order is unknown because a column was written to the Columns
+// map directly.
+func (t *Table) OrderedColumns() ([]*Column, bool) {
+	cols := make([]*Column, 0, len(t.Columns))
+	seen := make(map[string]bool, len(t.Columns))
+	for _, key := range t.order {
+		if col, ok := t.Columns[key]; ok && !seen[key] {
+			seen[key] = true
+			cols = append(cols, col)
+		}
+	}
+	if len(cols) != len(t.Columns) {
+		return nil, false
+	}
+	return cols, true
 }
 
 // GetColumn looks up a column by name. Returns the column and true if found,

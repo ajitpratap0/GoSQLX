@@ -31,6 +31,12 @@ import (
 // of out is never changed. Words the renderer added keep their spelling. out
 // is returned unchanged when nothing differs, without tokenizing it.
 func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) string {
+	return RestoreSourceCaseWithSyntax(out, src, dialect, 0)
+}
+
+// RestoreSourceCaseWithSyntax is RestoreSourceCase for a source that was
+// tokenized with host besides dialect.
+func RestoreSourceCaseWithSyntax(out string, src []models.TokenWithSpan, dialect string, host models.HostSyntax) string {
 	// Usual case: few source words, all already spelled as in out. Check
 	// that without building the word map, so formatting allocates nothing
 	// here.
@@ -39,14 +45,14 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 		if few.n == 0 || !few.mayDiffer(out) {
 			return out
 		}
-		return few.restore(out, src, dialect)
+		return few.restore(out, src, dialect, host)
 	}
 	words := sourceWords(src)
 	if len(words) == 0 || !caseMayDiffer(out, words) {
 		return out
 	}
 	next := make(map[string]int, len(words))
-	return restoreSpellings(out, dialect, func(v string) (string, bool) {
+	return restoreSpellings(out, dialect, host, func(v string) (string, bool) {
 		key := strings.ToUpper(v)
 		spellings := words[key]
 		n := next[key]
@@ -62,13 +68,14 @@ func RestoreSourceCase(out string, src []models.TokenWithSpan, dialect string) s
 // spelling spelling returns for it, in order: the n-th call for a word
 // equal to it ignoring case returns the n-th source spelling of that word,
 // and false once there is none.
-func restoreSpellings(out, dialect string, spelling func(v string) (string, bool)) string {
+func restoreSpellings(out, dialect string, host models.HostSyntax, spelling func(v string) (string, bool)) string {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.KeepExecutableComments(true)
 	if d, err := keywords.ResolveDialect(dialect); err == nil && d != "" {
 		tkz.SetDialect(d)
 	}
+	tkz.SetHostSyntax(host)
 	toks, err := tokscratch.String(tkz, out)
 	if err != nil {
 		return out
@@ -221,7 +228,7 @@ type occurrence struct {
 
 // restore is RestoreSourceCase once mayDiffer has found a word that may
 // differ: the decisions of the map path, from the set already built.
-func (f *fewWords) restore(out string, src []models.TokenWithSpan, dialect string) string {
+func (f *fewWords) restore(out string, src []models.TokenWithSpan, dialect string, host models.HostSyntax) string {
 	wc := getWordClasses()
 	defer wc.release()
 	wc.classify(f)
@@ -229,7 +236,7 @@ func (f *fewWords) restore(out string, src []models.TokenWithSpan, dialect strin
 		return out
 	}
 	wc.order(f, src)
-	return restoreSpellings(out, dialect, func(v string) (string, bool) { return wc.next(f, v) })
+	return restoreSpellings(out, dialect, host, func(v string) (string, bool) { return wc.next(f, v) })
 }
 
 // maxPooledOccurrences is the largest occ capacity a wordClasses keeps when
@@ -546,6 +553,21 @@ var wordFold = func() (t [256]byte) {
 // in more than one way. It scans words
 // lexically, strings and comments included, so it can only over-report.
 func caseMayDiffer(out string, words map[string][]string) bool {
+	// The words the source spells more than one way, found in one pass: a
+	// word repeated n times in both texts would otherwise cost n*n compares.
+	// Nil, so free, in the usual case.
+	var mixed map[string]bool
+	for k, spellings := range words {
+		for _, s := range spellings[1:] {
+			if s != spellings[0] {
+				if mixed == nil {
+					mixed = make(map[string]bool)
+				}
+				mixed[k] = true
+				break
+			}
+		}
+	}
 	var buf [64]byte
 	for i := 0; i < len(out); {
 		if !wordByte(out[i]) {
@@ -559,6 +581,7 @@ func caseMayDiffer(out string, words map[string][]string) bool {
 		w := out[i:j]
 		i = j
 		var spellings []string
+		var several bool
 		if len(w) <= len(buf) && isASCII(w) {
 			k := buf[:len(w)]
 			for n := 0; n < len(w); n++ {
@@ -568,19 +591,15 @@ func caseMayDiffer(out string, words map[string][]string) bool {
 				}
 				k[n] = c
 			}
-			spellings = words[string(k)]
+			spellings, several = words[string(k)], mixed[string(k)]
 		} else {
-			spellings = words[strings.ToUpper(w)]
-		}
-		if len(spellings) == 0 {
-			continue
+			key := strings.ToUpper(w)
+			spellings, several = words[key], mixed[key]
 		}
 		// A word spelled more than one way in the source needs the
 		// positional pairing of the full pass.
-		for _, s := range spellings {
-			if s != w {
-				return true
-			}
+		if len(spellings) != 0 && (several || spellings[0] != w) {
+			return true
 		}
 	}
 	return false

@@ -37,9 +37,21 @@ func compareRedundantWhitespace(t *testing.T, sql string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := oldRedundantWhitespaceCheck(rule, ctx)
+	old, err := oldRedundantWhitespaceCheck(rule, ctx)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The one intended difference: the frozen implementation also reported
+	// spaces that the tokenizer reads as part of a string.
+	want := []linter.Violation{}
+	for _, v := range old {
+		off := v.Location.Column - 1
+		for _, line := range ctx.Lines[:v.Location.Line-1] {
+			off += len(line) + 1
+		}
+		if !whitespace.InLiteral(sql, off) {
+			want = append(want, v)
+		}
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("SQL %q:\n got %#v\nwant %#v", sql, got, want)

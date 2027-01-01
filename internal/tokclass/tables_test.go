@@ -440,3 +440,27 @@ func TestRemapAndCompoundAllocs(t *testing.T) {
 		t.Errorf("AppendCompound allocs = %v, want 0", n)
 	}
 }
+
+// TestIdentifierScreen derives the screen of IdentifierKeywordType from the
+// keywords, so a keyword added without its bits fails here.
+func TestIdentifierScreen(t *testing.T) {
+	var first, last [MaxKeywordLen + 1]uint32
+	shortest := MaxKeywordLen
+	for _, kw := range goldenIdentifierKeywords {
+		n := len(kw)
+		first[n] |= 1 << (kw[0] & 31)
+		last[n] |= 1 << (kw[n-1] & 31)
+	}
+	if first != identifierFirst || last != identifierLast {
+		t.Errorf("want first %#x\nlast %#x", first, last)
+	}
+	if got := IdentifierKeywordType(""); got != models.TokenTypeUnknown {
+		t.Errorf(`IdentifierKeywordType("") = %v`, got)
+	}
+	for i := range compoundByValue {
+		shortest = min(shortest, len(compoundByValue[i].value))
+	}
+	if shortest != len("ORDER BY") {
+		t.Errorf("the shortest compound has %d bytes; update CompoundParts", shortest)
+	}
+}

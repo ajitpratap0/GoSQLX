@@ -31,15 +31,20 @@ func (p *Parser) isMariaDB() bool {
 }
 
 // isMariaDBClauseStart returns true when the current token is the start of a
-// MariaDB or Oracle hierarchical-query clause (CONNECT BY or START WITH) rather
+// MariaDB, Oracle, Snowflake or Redshift hierarchical-query clause (CONNECT BY or START WITH) rather
 // than a table alias. Used to guard alias parsing in FROM and JOIN table references.
 func (p *Parser) isMariaDBClauseStart() bool {
-	return (p.isMariaDB() || p.dialect == string(keywords.DialectOracle)) && p.isMariaDBClauseStartAt()
+	return p.hasHierarchicalClauses() && p.isMariaDBClauseStartAt()
 }
 
-// isMariaDBClauseStartAt is isMariaDBClauseStart past its inline screen (MariaDB and Oracle only).
+// hasHierarchicalClauses reports whether the dialect takes CONNECT BY.
+func (p *Parser) hasHierarchicalClauses() bool {
+	return p.Capabilities().SupportsConnectBy
+}
+
+// isMariaDBClauseStartAt is isMariaDBClauseStart past its inline screen.
 func (p *Parser) isMariaDBClauseStartAt() bool {
-	if !p.isMariaDB() && p.dialect != string(keywords.DialectOracle) {
+	if !p.hasHierarchicalClauses() {
 		return false
 	}
 	val := p.currentToken.Token.Value

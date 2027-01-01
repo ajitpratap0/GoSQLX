@@ -41,11 +41,17 @@ type UtilityStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Body exposes executable SQL for analysis. Text remains authoritative for rendering.
+	Body *RoutineBody
+	// Unchecked is set by the parser when Text matched none of the statement
+	// forms it knows, so the statement may be invalid. See
+	// AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (u *UtilityStatement) statementNode()      {}
 func (u UtilityStatement) TokenLiteral() string { return u.Kind }
-func (u UtilityStatement) Children() []Node     { return nil }
+func (u UtilityStatement) Children() []Node     { return appendTSQLChild(nil, u.Body) }
 
 // SQL returns the statement text as written.
 func (u *UtilityStatement) SQL() string {
@@ -112,6 +118,9 @@ type SetStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Unchecked is set by the parser when Text matched none of the SET forms
+	// it knows. See AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (s *SetStatement) statementNode()      {}
@@ -140,6 +149,7 @@ func (s *SetStatement) SQL() string {
 // USE app (MySQL, SQL Server, ClickHouse), USE [Northwind] (SQL Server),
 // USE WAREHOUSE compute_wh / USE SCHEMA db.s (Snowflake).
 type UseStatement struct {
+	NameQuote NameQuote // database delimiter for structured USE
 	// ObjectKind is the Snowflake object kind, upper-cased: WAREHOUSE,
 	// DATABASE, SCHEMA, ROLE or SECONDARY ROLES; empty for a plain USE.
 	ObjectKind string
@@ -148,6 +158,9 @@ type UseStatement struct {
 	// Text is the full statement text as written.
 	Text string
 	Pos  models.Location
+	// Unchecked is set by the parser when Text matched none of the USE forms
+	// it knows. See AST.UncheckedStatements.
+	Unchecked bool
 }
 
 func (u *UseStatement) statementNode()      {}
@@ -167,7 +180,7 @@ func (u *UseStatement) SQL() string {
 	if u.ObjectKind != "" {
 		out += u.ObjectKind + " "
 	}
-	return out + QuoteQualifiedName(u.Name)
+	return out + QuoteQualifiedNameWith(u.Name, u.NameQuote)
 }
 
 // CallStatement invokes a stored procedure: CALL name(arg, ...).

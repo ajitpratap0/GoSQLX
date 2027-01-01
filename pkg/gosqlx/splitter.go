@@ -92,6 +92,11 @@ func SplitScript(sql, dialect string) []ScriptPart {
 	}
 	var dirs []scriptDirective
 	segs, open := splitCore(sql, p, &dirs)
+	if open && p.beginSemi {
+		p.beginSemi = false
+		dirs = dirs[:0]
+		segs, open = splitCore(sql, p, &dirs)
+	}
 	if open {
 		p.noBlocks = true
 		p.noParens = true
@@ -152,10 +157,13 @@ type dialectProfile struct {
 	// dashNeedsSpace is MySQL and MariaDB: "--" starts a comment only when
 	// whitespace, a control character or the end of the input follows.
 	dashNeedsSpace bool
+	crEndsLine     bool // a lone carriage return terminates a line comment
 
 	// Procedural-script features (see splitter_proc.go).
-	tsql   bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
-	oracle bool // DECLARE / IS|AS sections; "/" line terminator
+	// beginSemi: BEGIN; opens a block. T-SQL transactions need TRAN.
+	beginSemi bool
+	tsql      bool // GO batches; IF/WHILE/LOOP are not delimited by END IF etc.
+	oracle    bool // DECLARE / IS|AS sections; "/" line terminator
 	// topDeclare: a top-level DECLARE opens an anonymous block (MariaDB
 	// sql_mode=ORACLE).
 	topDeclare bool
@@ -173,17 +181,20 @@ type dialectProfile struct {
 // lookup is case-insensitive and tolerant of the common aliases users pass
 // through WithDialect.
 func profileForDialect(dialect string) dialectProfile {
-	switch sqldialect.Parse(dialect) {
+	switch d := sqldialect.Parse(dialect); d {
 	case sqldialect.PostgreSQL:
 		return dialectProfile{
 			supportsDollarQuoting:       true,
 			supportsEStrings:            true,
 			supportsNestedBlockComments: true,
+			crEndsLine:                  true,
 		}
+	case sqldialect.DuckDB:
+		return dialectProfile{supportsDollarQuoting: true, supportsEStrings: true, crEndsLine: true}
 	case sqldialect.Snowflake, sqldialect.Redshift:
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
-		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
+		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true, crEndsLine: d == sqldialect.Redshift}
 	case sqldialect.MySQL:
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
 	case sqldialect.MariaDB:
@@ -198,7 +209,7 @@ func profileForDialect(dialect string) dialectProfile {
 	case sqldialect.ClickHouse:
 		return dialectProfile{supportsBackticks: true}
 	case sqldialect.SQLServer:
-		return dialectProfile{supportsBrackets: true, tsql: true, supportsNestedBlockComments: true}
+		return dialectProfile{supportsBrackets: true, tsql: true, beginSemi: true, supportsNestedBlockComments: true}
 	case sqldialect.Oracle:
 		return dialectProfile{oracle: true}
 	default:
@@ -221,10 +232,15 @@ func profileForDialect(dialect string) dialectProfile {
 // reconstruct the logic from a stack trace.
 func splitWithProfile(src string, p dialectProfile) []string {
 	out, open := splitCore(src, p, nil)
+	if open && p.beginSemi {
+		// BEGIN; may have no END: retry with it as a statement of its own.
+		p.beginSemi = false
+		out, open = splitCore(src, p, nil)
+	}
 	if open {
 		// Retry unbalanced blocks or parentheses once, ignoring nesting.
 		// Each malformed fragment can then reach the parser for an error
-		// without hiding later statements. Two linear passes bound the work.
+		// without hiding later statements. At most three linear passes bound the work.
 		p.noBlocks = true
 		p.noParens = true
 		out, _ = splitCore(src, p, nil)
@@ -279,6 +295,7 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 	// delim is the active MySQL client delimiter ("" means the default ';').
 	var st procState
 	st.init(p)
+	firstInner := 0 // first ';' in a single MySQL compound body
 	delim := ""
 	// qMiss memoises failed Oracle q-quote searches so unterminated literals
 	// cost O(n) in total instead of O(n) each (see oracleQuoteEnd).
@@ -294,7 +311,7 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		// ─── Inside a context: consume until we exit ──────────────────────
 		switch {
 		case inLine:
-			if c == '\n' {
+			if c == '\n' || c == '\r' && p.crEndsLine {
 				inLine = false
 			}
 			i++
@@ -461,10 +478,16 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		case c == ')' && !p.noParens:
 			if parens > 0 {
 				parens--
+				if parens == 0 && st.mysql == mysqlParams {
+					st.mysql = mysqlOptions
+				}
 			}
 			i++
 
 		case c == ';':
+			if st.mysql == mysqlCompound && st.depth > 0 && firstInner <= start {
+				firstInner = i
+			}
 			if delim != "" || parens > 0 || st.depth > 0 || (p.tsql && elseFollows(src, i+1)) {
 				// Inside a custom-delimiter statement or an open block, or
 				// T-SQL IF ... stmt; ELSE stmt.
@@ -472,9 +495,15 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				i++
 				continue
 			}
+			if next, ok := st.inOpenBody(src, i); ok {
+				st.semicolon()
+				i = next
+				continue
+			}
 			out = append(out, src[start:i])
 			i++
 			start = i
+			st.routine = routineNone
 			st.semicolon()
 
 		case isWordByte(c):
@@ -483,6 +512,9 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				j++
 			}
 			if c >= '0' && c <= '9' || prevIsQualifier(src, i) {
+				if i > 0 && src[i-1] == '@' {
+					st.variable(j)
+				}
 				i = j
 				continue
 			}
@@ -519,6 +551,19 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 				}
 			}
 			if st.on && delim == "" {
+				if p.delimiter && parens == 0 {
+					if st.depth == 0 {
+						st.mysqlWord(src, i, j)
+					} else if st.mysql == mysqlCompound && firstInner > start && st.stmtStart &&
+						equalFoldASCII(word, "create") && mysqlRoutineFollows(src, j) {
+						// The previous routine never closed. Resume after its
+						// first ';' so the new routine keeps its own boundaries.
+						out = append(out, src[start:firstInner])
+						start, i = firstInner+1, firstInner+1
+						st.reset()
+						continue
+					}
+				}
 				j = st.word(src, i, j)
 			}
 			i = j

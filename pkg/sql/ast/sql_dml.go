@@ -132,11 +132,26 @@ func (d *DMLTargetFields) writeDMLOrderLimit(buf *bytes.Buffer) {
 }
 
 // writeReturning writes " RETURNING items [INTO targets]".
-func writeReturning(buf *bytes.Buffer, returning, into []Expression) {
+func writeReturning(buf *bytes.Buffer, returning, into []Expression, aliases []ReturningAlias) {
 	if len(returning) == 0 {
 		return
 	}
 	buf.WriteString(" RETURNING ")
+	if len(aliases) > 0 {
+		buf.WriteString("WITH (")
+		for i, a := range aliases {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			if a.Old {
+				buf.WriteString("OLD AS ")
+			} else {
+				buf.WriteString("NEW AS ")
+			}
+			writeTableAliasQ(buf, a.Name, a.Quote)
+		}
+		buf.WriteString(") ")
+	}
 	writeExprList(buf, returning)
 	if len(into) > 0 {
 		buf.WriteString(" INTO ")
@@ -147,6 +162,11 @@ func writeReturning(buf *bytes.Buffer, returning, into []Expression) {
 // writeInsertHead writes "INSERT [modifiers] INTO target" for an INSERT
 // statement, including the ClickHouse FUNCTION target.
 func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
+	defer func() {
+		if by := i.extrasRO().By.clause(); by != "" {
+			buf.WriteString(by)
+		}
+	}()
 	buf.WriteString("INSERT ")
 	writeDMLModifiers(buf, i.extrasRO().Modifiers)
 	writeDMLTop(buf, i.extrasRO().Top)
@@ -160,6 +180,7 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 		return
 	}
 	writeQualifiedNameDots(buf, i.TableName, i.extrasRO().TableNameQuote, i.TableNameDots())
+	writeTableHints(buf, i.extrasRO().TableHints, false)
 	if x := i.extrasRO(); x.TableAlias != "" {
 		if x.TableAliasBare {
 			buf.WriteByte(' ')
@@ -210,6 +231,14 @@ func (i *InsertStatement) writeInsertRowAlias(buf *bytes.Buffer) {
 
 // writeInsertFormat writes the ClickHouse " FORMAT name" suffix.
 func (i *InsertStatement) writeInsertFormat(buf *bytes.Buffer) {
+	if path := i.extrasRO().Infile; path != nil {
+		buf.WriteString(" FROM INFILE ")
+		writeExpr(buf, path)
+		if method := i.extrasRO().Compression; method != nil {
+			buf.WriteString(" COMPRESSION ")
+			writeExpr(buf, method)
+		}
+	}
 	if i.extrasRO().DataFormat != "" {
 		buf.WriteString(" FORMAT ")
 		writeSafeIdentifier(buf, i.extrasRO().DataFormat)
@@ -260,7 +289,7 @@ func (i *InsertStatement) writeMultiTableInsert(buf *bytes.Buffer) {
 // writeMergeTail writes the MERGE OUTPUT and RETURNING clauses.
 func (m *MergeStatement) writeMergeTail(buf *bytes.Buffer) {
 	writeDMLOutput(buf, m.Output, m.OutputInto)
-	writeReturning(buf, m.Returning, nil)
+	writeReturning(buf, m.Returning, nil, m.ReturningAliases)
 }
 
 // mergeActionWhereSQL returns the Oracle " WHERE c" and " DELETE WHERE c"
@@ -323,7 +352,7 @@ func (r *ReplaceStatement) writeReplaceSQL(buf *bytes.Buffer) {
 			writeValueRows(buf, r.Values)
 		}
 	}
-	writeReturning(buf, r.Returning, nil)
+	writeReturning(buf, r.Returning, nil, nil)
 }
 
 // LogErrorsRejectLimitText returns s when it is a REJECT LIMIT value the

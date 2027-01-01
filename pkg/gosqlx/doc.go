@@ -48,7 +48,7 @@
 //   - Memory Efficient: 60-80% reduction through intelligent object pooling
 //   - Thread-Safe: Race-free, validated with comprehensive concurrent testing
 //   - Zero-Copy: Direct byte slice operations with <1μs latency
-//   - Multi-Dialect: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse
+//   - Multi-Dialect: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB
 //   - Production-Ready: ~80-85% SQL-99 compliance, battle-tested
 //
 // # Supported SQL Features
@@ -416,6 +416,7 @@
 //   - Intelligent autocomplete with 100+ keywords and 22 snippets
 //   - SQL code formatting with customizable options
 //   - Document symbols for SQL statement navigation
+//   - Go to definition, find references and rename in the open file
 //   - Function signature help for 20+ SQL functions
 //   - Quick fixes (add semicolon, uppercase keywords)
 //

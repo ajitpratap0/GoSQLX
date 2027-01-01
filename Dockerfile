@@ -9,7 +9,7 @@
 # target (TARGETOS/TARGETARCH from buildx), so multi-arch builds need no
 # emulation; the runtime stage only copies files. Requires BuildKit (the
 # default `docker build` since Docker 23; Render builds with BuildKit).
-FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
@@ -18,7 +18,7 @@ ARG TARGETOS=linux TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /gosqlx-mcp ./cmd/gosqlx-mcp
 
 # Stage 2: Runtime
-FROM gcr.io/distroless/static:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3
+FROM gcr.io/distroless/static:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 COPY --from=builder /gosqlx-mcp /gosqlx-mcp
 USER nonroot:nonroot
 EXPOSE 8080

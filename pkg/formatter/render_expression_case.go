@@ -83,6 +83,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
 		copy.Format = c.expr(v.Format)
+		copy.ConversionDefault = c.expr(v.ConversionDefault)
 		if !v.TypeAsString {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
@@ -132,6 +133,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			}
 			x.Having = c.expr(x.Having)
 			x.Limit = c.expr(x.Limit)
+			x.Offset = c.expr(x.Offset)
 			copy.Extras = &x
 		}
 		if v.Over != nil {
@@ -190,7 +192,16 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Array = c.expr(v.Array)
 		copy.Start = c.expr(v.Start)
 		copy.End = c.expr(v.End)
+		copy.Step = c.expr(v.Step)
 		return c.result(&copy)
+	case *ast.ListComprehension:
+		copy := *v
+		copy.Element = c.expr(v.Element)
+		copy.List = c.expr(v.List)
+		copy.If = c.expr(v.If)
+		return c.result(&copy)
+	case *ast.PositionalReference:
+		return v.SQL()
 	case *ast.ExtractExpression:
 		copy := *v
 		copy.Source = c.expr(v.Source)
@@ -247,12 +258,19 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
 	case *ast.FieldAccessExpression:
+		if v.DynamicType || v.Subobject {
+			return v.SQL()
+		}
 		copy := *v
 		copy.Args = c.exprs(v.Args)
 		marker := c.slot("")
 		copy.Expr = &ast.Identifier{Name: marker}
+		copy.Bare = false // the marker stands in parentheses
 		suffix := strings.TrimPrefix(copy.SQL(), "("+marker+")")
 		root := exprSQL(c.expr(v.Expr))
+		if v.Bare && ast.IsBareAccessBase(v.Expr) {
+			return root + suffix
+		}
 		switch v.Expr.(type) {
 		case *ast.ParenthesizedExpression, *ast.SubqueryExpression, *ast.TupleExpression,
 			*ast.FieldAccessExpression, *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:
@@ -345,6 +363,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return copy.SQL()
 	case *ast.ObjectLiteral:
 		copy := *v
+		copy.Wildcard = c.expr(v.Wildcard)
 		copy.Entries = append([]ast.ObjectEntry(nil), v.Entries...)
 		for i := range copy.Entries {
 			copy.Entries[i].Key = c.expr(copy.Entries[i].Key)
@@ -370,18 +389,19 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
 		copy.Exclude = make([]string, len(v.Exclude))
-		for i, name := range v.Exclude {
-			copy.Exclude[i] = c.slot(ast.QuoteQualifiedName(name))
+		for i := range v.Exclude {
+			copy.Exclude[i] = c.slot(v.ExcludeSQL(i))
 		}
+		copy.ReplaceQualifiers = nil
 		copy.Replace = make([]*ast.AliasedExpression, len(v.Replace))
 		for i, item := range v.Replace {
 			if item != nil {
-				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(ast.QuoteName(item.Alias))}
+				copy.Replace[i] = &ast.AliasedExpression{Expr: c.expr(item.Expr), Alias: c.slot(v.ReplaceNameSQL(i))}
 			}
 		}
 		copy.Rename = append([]ast.StarRename(nil), v.Rename...)
 		for i := range copy.Rename {
-			copy.Rename[i].Column = c.slot(ast.QuoteName(copy.Rename[i].Column))
+			copy.Rename[i].Column = c.slot(v.Rename[i].ColumnSQL())
 			copy.Rename[i].Alias = c.slot(ast.QuoteName(copy.Rename[i].Alias))
 		}
 		return c.result(&copy)

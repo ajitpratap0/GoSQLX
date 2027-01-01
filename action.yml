@@ -8,7 +8,7 @@ branding:
 
 inputs:
   files:
-    description: 'Glob pattern for SQL files to process (e.g., "**/*.sql", "queries/*.sql")'
+    description: 'SQL files to process: paths or glob patterns separated by spaces or newlines (e.g., "**/*.sql", "{migrations,queries}/**/*.sql")'
     required: true
     default: '**/*.sql'
 
@@ -53,7 +53,7 @@ inputs:
     default: ''
 
   dialect:
-    description: 'SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse (default: auto-detect)'
+    description: 'SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb (default: auto-detect)'
     required: false
     default: ''
 
@@ -184,7 +184,6 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         INPUT_FILES: ${{ inputs.files }}
-        INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
       run: bash "${{ github.action_path }}/action/scripts/find-files.sh"
 
     - name: Validate SQL files
@@ -227,7 +226,7 @@ runs:
 
         # Add dialect if provided
         DIALECT="$INPUT_DIALECT"
-        if [ -n "$DIALECT" ] && [[ "$DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+        if [ -n "$DIALECT" ] && [[ "$DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
           CMD+=(--dialect "$DIALECT")
         fi
 
@@ -424,16 +423,21 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_DIALECT: ${{ inputs.dialect }}
       run: |
         echo "::group::SQL Format Check"
+
+        if [ -n "${INPUT_CONFIG:-}" ] && [ -f "$INPUT_CONFIG" ]; then
+          export GOSQLX_CONFIG="$INPUT_CONFIG"
+        fi
 
         NEEDS_FORMATTING=0
 
         # Pass the dialect input like the validate step does (same allow-list)
         DIALECT_ARGS=()
         if [ -n "$INPUT_DIALECT" ]; then
-          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
             DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
             echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
@@ -474,6 +478,7 @@ runs:
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
+        INPUT_CONFIG: ${{ inputs.config }}
         INPUT_DIALECT: ${{ inputs.dialect }}
         INPUT_LINT_PROFILE: ${{ inputs.lint-profile }}
         INPUT_SEVERITY: ${{ inputs.severity }}
@@ -481,6 +486,10 @@ runs:
         INPUT_FAIL_ON_ERROR: ${{ inputs.fail-on-error }}
       run: |
         echo "::group::SQL Linting"
+
+        if [ -n "${INPUT_CONFIG:-}" ] && [ -f "$INPUT_CONFIG" ]; then
+          export GOSQLX_CONFIG="$INPUT_CONFIG"
+        fi
 
         if [ -n "$INPUT_RULES" ]; then
           echo "::warning::The rules input is not used. Select a rule set with lint-profile."
@@ -521,7 +530,7 @@ runs:
         # Pass the dialect input like the validate step does (same allow-list)
         DIALECT_ARGS=()
         if [ -n "$INPUT_DIALECT" ]; then
-          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
             DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
             echo "::warning::Invalid dialect, skipping dialect flag"

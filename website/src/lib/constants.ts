@@ -17,9 +17,8 @@ export interface Feature {
   icon: string;
   title: string;
   description: string;
-  color: string;
-  /** Spans the full row from md up, so an odd card count still fills every row. */
-  wide?: boolean;
+  /** Page that explains the feature. */
+  href: string;
 }
 
 export const FEATURES: Feature[] = [
@@ -27,23 +26,22 @@ export const FEATURES: Feature[] = [
     icon: 'globe',
     title: 'Multi-Dialect',
     description: `PostgreSQL, MySQL, MariaDB, SQLite, SQL Server, Oracle, Snowflake, ClickHouse. ${unreleased(
-      `All ${REALWORLD_CORPUS.total.toLocaleString('en-US')} statements of a production-style corpus (hand-written to imitate ORM and application SQL) across the ${PROJECT.dialectCount} dialects parse, format and round-trip`,
+      `All ${REALWORLD_CORPUS.total.toLocaleString('en-US')} statements of a production-style corpus (hand-written to imitate ORM and application SQL) across ${Object.keys(REALWORLD_CORPUS.perDialect).length} dialects parse, format and round-trip`,
     )}.`,
-    color: 'accent',
+    href: '/docs/reference/sql-compatibility/',
   },
-  { icon: 'lock', title: 'Thread-Safe', description: 'Race-detector clean in CI.', color: 'brand' },
-  { icon: 'bolt', title: 'Zero-Copy', description: 'Direct byte slice operations. No unnecessary allocations.', color: 'accent-warm' },
-  { icon: 'recycle', title: 'Object Pooling', description: 'sync.Pool recycling for ASTs, tokenizers, expressions.', color: 'accent' },
-  { icon: 'shield', title: 'Security Scanner', description: 'SQL injection detection with severity classification.', color: 'danger' },
-  { icon: 'cpu', title: 'MCP Server', description: `${PROJECT.mcpToolCount} SQL tools for Claude, Cursor, and any MCP client.`, color: 'cyan' },
+  { icon: 'lock', title: 'Thread-Safe', description: 'Race-detector clean in CI.', href: '/docs/guides/production/' },
+  { icon: 'bolt', title: 'Zero-Copy', description: 'Direct byte slice operations. No unnecessary allocations.', href: '/blog/zero-copy-sql-tokenizer-in-go/' },
+  { icon: 'recycle', title: 'Object Pooling', description: 'sync.Pool recycling for ASTs, tokenizers, expressions.', href: '/blog/sync-pool-ast-nodes-without-races/' },
+  { icon: 'shield', title: 'Security Scanner', description: 'SQL injection detection with severity classification.', href: '/docs/guides/detect-sql-injection-in-go/' },
+  { icon: 'cpu', title: 'MCP Server', description: `${PROJECT.mcpToolCount} SQL tools for Claude, Cursor, and any MCP client.`, href: '/docs/integrations/mcp/' },
   {
     icon: 'code',
     title: 'Format & Transpile',
     description: `Dialect-aware formatting and SQL transpilation between dialects, since v1.14. ${unreleased(
       'gosqlx.Format and gosqlx format keep comments and optimizer hints',
     )}.`,
-    color: 'brand',
-    wide: true,
+    href: '/blog/transpiling-sql-between-dialects-in-go/',
   },
 ];
 

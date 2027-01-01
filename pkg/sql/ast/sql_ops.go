@@ -190,6 +190,17 @@ func (i *IsPredicateExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString(" IS ")
 	}
 	buf.WriteString(i.Predicate)
+	if len(i.TypeNames) > 0 {
+		if i.TypeBeforeList {
+			buf.WriteString(" TYPE")
+		}
+		buf.WriteString(" (")
+		if i.TypeKeyword && !i.TypeBeforeList {
+			buf.WriteString("TYPE ")
+		}
+		writeExprList(buf, i.TypeNames)
+		buf.WriteByte(')')
+	}
 }
 
 // SQL returns "CURRENT OF [GLOBAL] cursor".

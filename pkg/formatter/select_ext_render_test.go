@@ -193,12 +193,11 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 			s.Limit = n(7)
 			s.EnsureExtras().LimitWithTies = true
 		},
-		"Procedure": func(s *ast.SelectStatement) {
-			s.EnsureExtras().Procedure = &ast.FunctionCall{Name: "ANALYSE"}
-		},
-		"RowsExamined": func(s *ast.SelectStatement) {
+		"DuckDB": func(s *ast.SelectStatement) { s.EnsureDuckDB().NoSelect = true },
+		"MySQL": func(s *ast.SelectStatement) {
 			s.Limit = n(7)
-			s.EnsureExtras().RowsExamined = &ast.LiteralValue{Value: "1000", Type: "int"}
+			s.EnsureMySQL().RowsExamined = &ast.LiteralValue{Value: "1000", Type: "int"}
+			s.EnsureMySQL().Procedure = &ast.FunctionCall{Name: "ANALYSE"}
 		},
 		"LimitBy": func(s *ast.SelectStatement) {
 			s.EnsureExtras().LimitBy = &ast.LimitByClause{Count: &ast.LiteralValue{Value: "1", Type: "int"}, Exprs: []ast.Expression{ident("lb")}}
@@ -210,6 +209,8 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		"OutputFormat": func(s *ast.SelectStatement) { s.EnsureExtras().OutputFormat = "JSONEachRow" },
 		"LimitComma":   func(s *ast.SelectStatement) { s.EnsureExtras().LimitComma = true },
 		"OffsetFirst":  func(s *ast.SelectStatement) { s.EnsureExtras().OffsetFirst = true },
+		"Privacy":      func(s *ast.SelectStatement) { s.Privacy = ast.DifferentialPrivacy },
+		"FromFirst":    func(s *ast.SelectStatement) { s.FromFirst = true },
 		"DistinctWord": func(s *ast.SelectStatement) { s.EnsureExtras().DistinctWord = ast.DistinctRow },
 		"Parens":       func(s *ast.SelectStatement) { s.EnsureExtras().Parens = 1 },
 		"OuterParens":  func(s *ast.SelectStatement) { s.EnsureExtras().OuterParens = 1 },
@@ -241,6 +242,9 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 	// Some samples need a companion field set in the baseline too, so that
 	// only the field under test differs.
 	baseFor := map[string]func(*ast.SelectStatement){
+		"Privacy": func(s *ast.SelectStatement) {
+			s.Settings = []ast.QuerySetting{{Name: "epsilon", Value: &ast.LiteralValue{Type: "int", Value: "1"}}}
+		},
 		"GroupByModifiers": func(s *ast.SelectStatement) { s.GroupBy = []ast.Expression{&ast.Identifier{Name: "g"}} },
 		"OrderSiblings": func(s *ast.SelectStatement) {
 			s.OrderBy = []ast.OrderByExpression{{Expression: &ast.Identifier{Name: "o"}, Ascending: true}}
@@ -250,7 +254,7 @@ func TestRender_SelectRendersEveryField(t *testing.T) {
 		},
 		"OffsetRows":    func(s *ast.SelectStatement) { v := 8; s.Offset = &v },
 		"LimitWithTies": func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
-		"RowsExamined":  func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
+		"MySQL":         func(s *ast.SelectStatement) { v := 7; s.Limit = &v },
 		"LimitComma":    func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
 		"OffsetFirst":   func(s *ast.SelectStatement) { v, w := 7, 8; s.Limit, s.Offset = &v, &w },
 		"DistinctWord":  func(s *ast.SelectStatement) { s.Distinct = true },

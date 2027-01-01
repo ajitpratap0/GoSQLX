@@ -198,6 +198,16 @@ type DialectAware interface {
 	WithDialect(dialect keywords.SQLDialect) Rule
 }
 
+// HostSyntaxAware is implemented by rules that tokenize the text themselves.
+// Linter.SetHostSyntax replaces each such rule with the copy WithHostSyntax
+// returns, which must not modify the receiver.
+type HostSyntaxAware interface {
+	Rule
+	// WithHostSyntax returns a copy of the rule that reads host besides the
+	// dialect.
+	WithHostSyntax(host models.HostSyntax) Rule
+}
+
 // BaseRule provides common functionality for implementing rules.
 //
 // Embedding BaseRule in custom rule types eliminates the need to implement

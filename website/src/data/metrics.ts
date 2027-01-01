@@ -16,7 +16,7 @@
  * Competitor numbers come only from the reproducible benchmark harness
  * (issue #673, benchmarks/compare). They live in ./competitor-metrics.ts, which
  * must only be imported by server code: this file is reachable from client
- * components (Navbar, Sidebar, ParseChart) and would otherwise ship the whole
+ * components (Navbar, Sidebar) and would otherwise ship the whole
  * harness JSON in a shared client chunk.
  */
 
@@ -30,13 +30,14 @@ export const DIALECT_NAMES = [
   'SQLite',
   'Snowflake',
   'ClickHouse',
+  'DuckDB',
 ] as const;
 
 /** Project facts (not performance). */
 export const PROJECT = {
   /** Latest released tag. */
   version: 'v1.20.0',
-  /** Dialects supported (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse). */
+  /** Dialects supported (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB). */
   dialectCount: DIALECT_NAMES.length,
   /** Built-in linter rules L001-L030. */
   lintRuleCount: 30,

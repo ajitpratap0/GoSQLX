@@ -17,8 +17,12 @@ package style
 import (
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
+	"github.com/ajitpratap0/GoSQLX/pkg/linter/rules/internal/fix"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
 // CommaStyle represents the preferred comma placement style in multi-line lists.
@@ -52,7 +56,6 @@ const (
 //
 // Rule ID: L008
 // Severity: Info
-// Auto-fix: Not supported (requires multi-line restructuring)
 //
 // Example violation (CommaTrailing style):
 //
@@ -74,6 +77,8 @@ const (
 // comma-separated contexts.
 type CommaPlacementRule struct {
 	linter.BaseRule
+	dialect        keywords.SQLDialect
+	host           models.HostSyntax
 	preferredStyle CommaStyle
 }
 
@@ -93,83 +98,96 @@ func NewCommaPlacementRule(preferredStyle CommaStyle) *CommaPlacementRule {
 			"Comma Placement",
 			"Commas should be placed consistently (trailing or leading)",
 			linter.SeverityInfo,
-			false, // No auto-fix - requires careful restructuring
+			true,
 		),
 		preferredStyle: preferredStyle,
 	}
 }
 
-// Check performs the comma placement check on SQL content.
-//
-// Scans each line for leading or trailing commas and reports violations when they
-// don't match the preferred style. Lines starting with SQL keywords (FROM, WHERE,
-// etc.) are skipped as they indicate new clauses rather than continuation lines.
-//
-// Returns a slice of violations (one per misplaced comma) and nil error.
+// WithDialect selects the tokenizer used by Fix.
+func (r *CommaPlacementRule) WithDialect(d keywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = d
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware, so Fix reads what Check does.
+func (r *CommaPlacementRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
+}
+
+// Check looks only at comma tokens, including those beside comments.
 func (r *CommaPlacementRule) Check(ctx *linter.Context) ([]linter.Violation, error) {
-	violations := []linter.Violation{}
+	if ctx.Tokens != nil {
+		return r.checkTokens(ctx, nil), nil
+	}
+	// A caller may supply just the source.
+	if !strings.Contains(ctx.SQL, ",") || len(ctx.Lines) < 2 {
+		return nil, nil
+	}
+	tkz := tokenizer.GetTokenizer()
+	defer tokenizer.PutTokenizer(tkz)
+	tkz.KeepExecutableComments(true)
+	if r.dialect != "" && r.dialect != keywords.DialectUnknown {
+		tkz.SetDialect(r.dialect)
+	}
+	tkz.SetHostSyntax(r.host)
+	tokens, err := tokscratch.String(tkz, ctx.SQL)
+	if err != nil {
+		return nil, nil
+	}
+	return r.checkTokens(&linter.Context{SQL: ctx.SQL, Lines: ctx.Lines, Tokens: tokens}, nil), nil
+}
 
-	// Enforce the user's preferred style
-	enforceStyle := r.preferredStyle
-
-	// Scan lines for comma placement violations
-	for lineNum, line := range ctx.Lines {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" {
+func (r *CommaPlacementRule) checkTokens(ctx *linter.Context, edits *fix.Edits) []linter.Violation {
+	var vs []linter.Violation
+	ts := ctx.Tokens
+	for i := 1; i+1 < len(ts); i++ {
+		comma := &ts[i]
+		if comma.Token.Type != models.TokenTypeComma {
 			continue
 		}
-
-		// Skip lines that are only commas or don't contain commas
-		if !strings.Contains(trimmed, ",") || trimmed == "," {
+		prev, next := &ts[i-1], &ts[i+1]
+		pos := comma.Start
+		line := ctx.GetLine(pos.Line)
+		if pos.Column < 1 || pos.Column > len(line) || line[pos.Column-1] != ',' || next.Token.Type == models.TokenTypeEOF {
 			continue
 		}
-
-		hasLeading := strings.HasPrefix(trimmed, ",")
-		hasTrailing := strings.HasSuffix(trimmed, ",")
-
-		if enforceStyle == CommaTrailing && hasLeading {
-			// Find column of leading comma
-			col := strings.Index(line, ",") + 1
-			violations = append(violations, linter.Violation{
-				Rule:       r.ID(),
-				RuleName:   r.Name(),
-				Severity:   r.Severity(),
-				Message:    "Leading comma found, but trailing comma style is preferred",
-				Location:   models.Location{Line: lineNum + 1, Column: col},
-				Line:       line,
-				Suggestion: "Move comma to end of previous line",
-				CanAutoFix: false,
-			})
-		}
-
-		if enforceStyle == CommaLeading && hasTrailing && lineNum < len(ctx.Lines)-1 {
-			// Only flag trailing commas if there's a next line
-			nextLine := ""
-			if lineNum+1 < len(ctx.Lines) {
-				nextLine = strings.TrimSpace(ctx.Lines[lineNum+1])
-			}
-
-			// Don't flag if next line starts with a keyword (new clause)
-			if isNewClause(nextLine) {
+		var message, suggestion, insert string
+		var dest models.Location
+		remove := 1
+		switch r.preferredStyle {
+		case CommaTrailing:
+			if prev.End.Line >= pos.Line || strings.TrimSpace(line[:pos.Column-1]) != "" || strings.TrimSpace(line[pos.Column:]) == "" {
 				continue
 			}
-
-			// Find column of trailing comma
-			col := strings.LastIndex(line, ",") + 1
-			violations = append(violations, linter.Violation{
-				Rule:       r.ID(),
-				RuleName:   r.Name(),
-				Severity:   r.Severity(),
-				Message:    "Trailing comma found, but leading comma style is preferred",
-				Location:   models.Location{Line: lineNum + 1, Column: col},
-				Line:       line,
-				Suggestion: "Move comma to start of next line",
-				CanAutoFix: false,
-			})
+			dest, insert = prev.End, ","
+			remove += leadingWhitespaceBytes(line[pos.Column:])
+			message = "Leading comma found, but trailing comma style is preferred"
+			suggestion = "Move comma to end of previous line"
+		case CommaLeading:
+			if prev.End.Line != pos.Line || next.Start.Line <= pos.Line || (next.Token.Type.IsKeyword() && isNewClause(next.Token.Value)) {
+				continue
+			}
+			dest, insert = next.Start, ", "
+			message = "Trailing comma found, but leading comma style is preferred"
+			suggestion = "Move comma to start of next line"
+		default:
+			continue
 		}
+		if edits.Wants(pos) {
+			start, at := edits.Offset(pos), edits.Offset(dest)
+			edits.Replace(start, start+remove, "")
+			edits.Replace(at, at, insert)
+		}
+		vs = append(vs, linter.Violation{
+			Rule: r.ID(), RuleName: r.Name(), Severity: r.Severity(),
+			Message: message, Location: pos, Line: line, Suggestion: suggestion, CanAutoFix: true,
+		})
 	}
-
-	return violations, nil
+	return vs
 }
 
 // isNewClause checks if a line starts with a SQL clause keyword.
@@ -180,32 +198,35 @@ func (r *CommaPlacementRule) Check(ctx *linter.Context) ([]linter.Violation, err
 //
 // Returns true if the line starts with a clause keyword, false otherwise.
 func isNewClause(line string) bool {
-	line = strings.ToUpper(strings.TrimSpace(line))
+	line = strings.TrimSpace(line)
+	if i := strings.IndexAny(line, " \t\r\n"); i >= 0 {
+		line = line[:i]
+	}
 	clauses := []string{"SELECT", "FROM", "WHERE", "AND", "OR", "JOIN", "LEFT", "RIGHT",
 		"INNER", "OUTER", "CROSS", "ON", "ORDER", "GROUP", "HAVING", "LIMIT", "OFFSET",
 		"UNION", "EXCEPT", "INTERSECT", "VALUES", "SET", "RETURNING"}
 
 	for _, clause := range clauses {
-		if strings.HasPrefix(line, clause) {
+		if strings.EqualFold(line, clause) {
 			return true
 		}
 	}
 	return false
 }
 
-// Fix is not supported for this rule as it requires multi-line restructuring.
-//
-// Auto-fixing comma placement would require:
-//   - Moving commas between lines while preserving formatting
-//   - Handling comments that may appear before/after commas
-//   - Understanding list context (SELECT columns vs INSERT values vs function args)
-//   - Adjusting whitespace appropriately
-//
-// These transformations are complex and best performed by developers or dedicated
-// SQL formatters that understand full query structure.
-//
-// Returns the content unchanged with nil error.
+// Fix moves each selected comma across the intervening whitespace and comments.
 func (r *CommaPlacementRule) Fix(content string, violations []linter.Violation) (string, error) {
-	// No auto-fix available
-	return content, nil
+	return fix.Apply(r, r.dialect, r.host, content, violations, r.checkTokens)
+}
+
+// ParamNames implements linter.Configurable.
+func (r *CommaPlacementRule) ParamNames() []string { return []string{"style"} }
+
+// WithParams implements linter.Configurable.
+func (r *CommaPlacementRule) WithParams(params map[string]any) (linter.Rule, error) {
+	c := *r
+	if err := linter.EnumParam(params, "style", &c.preferredStyle, CommaTrailing, CommaLeading); err != nil {
+		return nil, err
+	}
+	return &c, nil
 }

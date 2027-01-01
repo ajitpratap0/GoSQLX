@@ -84,6 +84,14 @@ type ValidationSchema struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
 	} `yaml:"strict_mode"`
+	Jinja struct {
+		Default bool   `yaml:"default"`
+		Desc    string `yaml:"description"`
+	} `yaml:"jinja"`
+	Params struct {
+		Default bool   `yaml:"default"`
+		Desc    string `yaml:"description"`
+	} `yaml:"params"`
 	Recursive struct {
 		Default bool   `yaml:"default"`
 		Desc    string `yaml:"description"`
@@ -157,8 +165,8 @@ func GetSchema() *ConfigSchema {
 			}{
 				Min:     0,
 				Max:     500,
-				Default: 80,
-				Desc:    "Maximum line length for formatting (0-500, 0 = unlimited)",
+				Default: 0,
+				Desc:    "Break longer lines when formatting (0-500, 0 = no limit)",
 			},
 			Compact: struct {
 				Default bool   `yaml:"default"`
@@ -184,6 +192,17 @@ func GetSchema() *ConfigSchema {
 			}{
 				Default: false,
 				Desc:    "Enable strict validation mode",
+			},
+			Jinja: struct {
+				Default bool   `yaml:"default"`
+				Desc    string `yaml:"description"`
+			}{Desc: "Read Jinja and dbt templates"},
+			Params: struct {
+				Default bool   `yaml:"default"`
+				Desc    string `yaml:"description"`
+			}{
+				Default: false,
+				Desc:    "Read application parameters (?, :name, %s, %(name)s) in every dialect",
 			},
 			Recursive: struct {
 				Default bool   `yaml:"default"`

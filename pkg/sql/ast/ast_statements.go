@@ -57,6 +57,16 @@ type SetOperation struct {
 	LeftWithHoisted bool
 	// RightParenthesized reports that Right was written as "(query)".
 	RightParenthesized bool
+	// WithBeforeParens belongs to Parens below. It and the two flags after
+	// it sit here so that they share a word with the ones above.
+	WithBeforeParens bool `astjson:"after=OuterParens"`
+	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
+	// INTERSECT DISTINCT). It means the same as no quantifier.
+	Distinct bool `astjson:"after=WithBeforeParens"`
+	// Minus reports that an EXCEPT was written with the Oracle / Snowflake
+	// synonym MINUS. Operator is still EXCEPT; renderers write MINUS unless
+	// the target dialect is known not to accept it.
+	Minus bool `astjson:"after=Distinct"`
 	// Pos is the source position of the set operator keyword (UNION, EXCEPT,
 	// INTERSECT, MINUS), 1-based line and column.
 	Pos models.Location
@@ -75,14 +85,10 @@ type SetOperation struct {
 	// enclosing operation instead. The counts are int32 so that they share
 	// a word and SetOperation keeps its size class.
 	Parens, OuterParens int32
-	WithBeforeParens    bool
-	// Distinct reports an explicit DISTINCT quantifier (UNION DISTINCT,
-	// INTERSECT DISTINCT). It means the same as no quantifier.
-	Distinct bool
-	// Minus reports that an EXCEPT was written with the Oracle / Snowflake
-	// synonym MINUS. Operator is still EXCEPT; renderers write MINUS unless
-	// the target dialect is known not to accept it.
-	Minus bool
+	// ColumnMatch says that the operands' columns are matched by name
+	// (BY NAME, CORRESPONDING) and how; nil when they are matched by
+	// position.
+	ColumnMatch *SetColumnMatch
 }
 
 func (s *SetOperation) statementNode()       {}
@@ -95,6 +101,9 @@ func (s SetOperation) Children() []Node {
 	}
 	if s.Right != nil {
 		nodes = append(nodes, s.Right)
+	}
+	if s.ColumnMatch != nil {
+		nodes = append(nodes, s.ColumnMatch)
 	}
 	if s.Tail != nil {
 		nodes = append(nodes, s.Tail)
@@ -170,8 +179,13 @@ func (s SetOperation) Children() []Node {
 //   - Enhanced LATERAL JOIN support via TableReference.Lateral
 //   - FILTER clause support via FunctionCall.Filter
 type SelectStatement struct {
-	With              *WithClause
-	Distinct          bool
+	With     *WithClause
+	Distinct bool
+	// FromFirst reports a FROM clause written before SELECT (ClickHouse
+	// FROM t SELECT a). Renderers write it there for the source dialect;
+	// ClearSourceSpellings resets it. It takes the padding after Distinct.
+	FromFirst         bool         `astjson:"after=TableName"`
+	Privacy           PrivacyMode  `astjson:"after=FromFirst"` // BigQuery SELECT WITH mode, in padding
 	DistinctOnColumns []Expression // PostgreSQL DISTINCT ON (expr, ...) clause
 	Top               *TopClause   // SQL Server TOP N [PERCENT] clause
 	Columns           []Expression
@@ -197,7 +211,7 @@ type SelectStatement struct {
 	Offset    *int
 	Fetch     *FetchClause   // SQL-99 FETCH FIRST/NEXT clause (F861, F862)
 	For       *ForClause     // Row-level locking clause (SQL:2003, PostgreSQL, MySQL)
-	Settings  []QuerySetting // ClickHouse trailing SETTINGS name = value, ... (query-level settings)
+	Settings  []QuerySetting // ClickHouse SETTINGS or BigQuery privacy OPTIONS
 	// Pos is the 1-based source position of the SELECT keyword, also when
 	// the query is parenthesised or nested (a subquery, CTE body, set
 	// operation operand, INSERT ... (SELECT ...), CREATE VIEW ... AS
@@ -264,6 +278,9 @@ func (s SelectStatement) Children() []Node {
 	if s.With != nil {
 		children = append(children, s.With)
 	}
+	if s.Privacy != NoPrivacyMode {
+		children = appendSettingValues(children, s.Settings)
+	}
 	if s.Top != nil {
 		children = append(children, s.Top)
 	}
@@ -295,6 +312,12 @@ func (s SelectStatement) Children() []Node {
 	if s.Where != nil {
 		children = append(children, s.Where)
 	}
+	if s.StartWith != nil {
+		children = append(children, s.StartWith)
+	}
+	if s.ConnectBy != nil {
+		children = append(children, s.ConnectBy)
+	}
 	for _, e := range s.GroupBy {
 		children = append(children, e)
 	}
@@ -316,18 +339,17 @@ func (s SelectStatement) Children() []Node {
 	if s.For != nil {
 		children = append(children, s.For)
 	}
-	if s.StartWith != nil {
-		children = append(children, s.StartWith)
-	}
-	if s.ConnectBy != nil {
-		children = append(children, s.ConnectBy)
-	}
-	for i := range s.Settings {
-		if v := s.Settings[i].Value; v != nil {
-			children = append(children, v)
-		}
+	if s.Privacy == NoPrivacyMode {
+		children = appendSettingValues(children, s.Settings)
 	}
 	return s.appendSelectExtChildren(children)
+}
+
+func appendSettingValues(nodes []Node, settings []QuerySetting) []Node {
+	for i := range settings {
+		nodes = appendExprChild(nodes, settings[i].Value)
+	}
+	return nodes
 }
 
 // InsertStatement represents an INSERT SQL statement
@@ -546,6 +568,12 @@ func (c CreateTableStatement) Children() []Node {
 		}
 	}
 	children = appendTableOptionChildren(children, c.Options)
+	if c.RowAccess != nil {
+		children = append(children, c.RowAccess)
+	}
+	if c.Tags != nil {
+		children = append(children, c.Tags)
+	}
 	return c.CreateTableExtras.appendChildren(children)
 }
 
@@ -692,9 +720,27 @@ func (c *CreateIndexStatement) statementNode()      {}
 func (c CreateIndexStatement) TokenLiteral() string { return "CREATE INDEX" }
 func (c CreateIndexStatement) Children() []Node {
 	children := make([]Node, 0)
+	if c.IndexType != nil {
+		children = append(children, c.IndexType)
+	}
+	if c.IndexParameters != nil {
+		children = append(children, c.IndexParameters)
+	}
+	if x := c.Fulltext; x != nil {
+		if x.Key != nil {
+			children = append(children, x.Key)
+		}
+		if x.Catalog != nil {
+			children = append(children, x.Catalog)
+		}
+	}
+	if c.Vector != nil && c.Vector.Accuracy != nil {
+		children = append(children, c.Vector.Accuracy)
+	}
 	for i := range c.Columns {
 		children = append(children, &c.Columns[i])
 	}
+	children = appendTableOptionChildren(children, c.Options)
 	if c.Where != nil {
 		children = append(children, c.Where)
 	}
@@ -708,14 +754,19 @@ func (c CreateIndexStatement) Children() []Node {
 //	WHEN NOT MATCHED THEN INSERT
 //	WHEN NOT MATCHED BY SOURCE THEN UPDATE/DELETE
 type MergeStatement struct {
+	ReturningAliases []ReturningAlias
+	Top              *TopClause
 	// With is the WITH clause in front of the MERGE (PostgreSQL 15+, SQL
 	// Server); nil when there is none.
 	With        *WithClause
-	TargetTable TableReference     // The table being merged into
-	TargetAlias string             // Optional alias for target
-	SourceTable TableReference     // The source table or subquery
-	SourceAlias string             // Optional alias for source
-	OnCondition Expression         // The join/match condition
+	TargetTable TableReference // The table being merged into
+	TargetAlias string         // Optional alias for target
+	SourceTable TableReference // The source table or subquery
+	SourceAlias string         // Optional alias for source
+	OnCondition Expression     // The join/match condition
+	// Using is DuckDB's USING (a, b), written in place of ON; OnCondition is
+	// then nil.
+	Using       *MergeUsing
 	WhenClauses []*MergeWhenClause // List of WHEN clauses
 	Output      []Expression       // SQL Server OUTPUT clause columns
 	OutputInto  *OutputInto        // SQL Server OUTPUT ... INTO target
@@ -727,6 +778,7 @@ type MergeStatement struct {
 	// TargetAliasAS and SourceAliasAS record an AS the source wrote before
 	// an alias that keeps it (see TableReference.AliasAS).
 	TargetAliasAS, SourceAliasAS bool
+	RemoveDuplicates             bool // Redshift simplified MERGE
 }
 
 func (m *MergeStatement) statementNode()      {}
@@ -755,9 +807,15 @@ func (m *MergeStatement) childrenInPlace() []Node {
 	if m.With != nil {
 		children = append(children, m.With)
 	}
+	if m.Top != nil {
+		children = append(children, m.Top)
+	}
 	children = append(children, &m.TargetTable, &m.SourceTable)
 	if m.OnCondition != nil {
 		children = append(children, m.OnCondition)
+	}
+	if m.Using != nil {
+		children = append(children, m.Using)
 	}
 	for _, when := range m.WhenClauses {
 		children = append(children, when)
@@ -802,7 +860,9 @@ type MergeAction struct {
 	DefaultValues bool         // For INSERT: use DEFAULT VALUES
 	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
 	// the source row (no Columns or Values).
-	InsertRow bool
+	InsertRow  bool
+	AllColumns bool   // Snowflake UPDATE or INSERT ALL
+	By         string // NAME for ALL BY NAME
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression
@@ -811,6 +871,8 @@ type MergeAction struct {
 	// ColumnQuotes records the delimiters of each Columns entry by index
 	// (nil when no column keeps delimiters); see NameQuote.
 	ColumnQuotes []NameQuote
+	// DuckDB holds the parts of an action that only DuckDB has.
+	DuckDB *DuckDBMergeAction
 }
 
 func (a *MergeAction) expressionNode()     {}
@@ -828,6 +890,9 @@ func (a MergeAction) Children() []Node {
 	}
 	if a.DeleteWhere != nil {
 		children = append(children, a.DeleteWhere)
+	}
+	if a.DuckDB != nil && a.DuckDB.ErrorMessage != nil {
+		children = append(children, a.DuckDB.ErrorMessage)
 	}
 	return children
 }
@@ -892,13 +957,18 @@ func (s SetClause) Children() []Node {
 // CreateViewStatement represents a CREATE VIEW statement
 // Syntax: CREATE [OR REPLACE] [TEMP|TEMPORARY] VIEW [IF NOT EXISTS] name [(columns)] AS select
 type CreateViewStatement struct {
-	OrReplace   bool
-	Temporary   bool
-	IfNotExists bool
-	Name        string
-	Columns     []string  // Optional column list
-	Query       Statement // The SELECT statement
-	WithOption  string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
+	ColumnOptions  [][]TableOption            // BigQuery OPTIONS by column index
+	Tags           *ColumnConstraint          // Snowflake [WITH] TAG
+	ColumnPolicies map[int][]ColumnConstraint // Snowflake masking and tag clauses by column
+	RowAccess      *PolicyBinding
+	ColumnComments map[int]string // Snowflake comments by column index
+	OrReplace      bool
+	Temporary      bool
+	IfNotExists    bool
+	Name           string
+	Columns        []string  // Optional column list
+	Query          Statement // The SELECT statement
+	WithOption     string    // PostgreSQL: WITH (CHECK OPTION | CASCADED | LOCAL)
 
 	// ViewExtras holds OR ALTER, SECURE / FORCE modifiers and WITH READ
 	// ONLY (see ddl_objects.go).
@@ -914,7 +984,25 @@ type CreateViewStatement struct {
 func (c *CreateViewStatement) statementNode()      {}
 func (c CreateViewStatement) TokenLiteral() string { return "CREATE VIEW" }
 func (c CreateViewStatement) Children() []Node {
-	children := appendTableOptionChildren(nil, c.Options)
+	var children []Node
+	for _, o := range c.ColumnOptions {
+		children = appendTableOptionChildren(children, o)
+	}
+	children = appendTableOptionChildren(children, c.Options)
+	if c.RowAccess != nil {
+		children = append(children, c.RowAccess)
+	}
+	if c.Tags != nil {
+		children = append(children, c.Tags)
+	}
+	if len(c.ColumnPolicies) > 0 {
+		for i := range c.Columns {
+			policies := c.ColumnPolicies[i]
+			for j := range policies {
+				children = append(children, &policies[j])
+			}
+		}
+	}
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
@@ -924,12 +1012,15 @@ func (c CreateViewStatement) Children() []Node {
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
 // Syntax: CREATE MATERIALIZED VIEW [IF NOT EXISTS] name [(columns)] AS select [WITH [NO] DATA]
 type CreateMaterializedViewStatement struct {
-	IfNotExists bool
-	Name        string
-	Columns     []string  // Optional column list
-	Query       Statement // The SELECT statement
-	WithData    *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
-	Tablespace  string    // Optional tablespace (PostgreSQL)
+	PartitionExpr Expression       // BigQuery PARTITION BY
+	ClusterBy     []Expression     // BigQuery CLUSTER BY
+	RefreshEvery  *RefreshInterval // ClickHouse REFRESH EVERY
+	IfNotExists   bool
+	Name          string
+	Columns       []string  // Optional column list
+	Query         Statement // The SELECT statement
+	WithData      *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
+	Tablespace    string    // Optional tablespace (PostgreSQL)
 
 	// ViewExtras holds OR REPLACE, the ClickHouse TO target, column
 	// definitions, ENGINE clauses and POPULATE, and the Oracle BUILD /
@@ -949,6 +1040,11 @@ func (c *CreateMaterializedViewStatement) statementNode()      {}
 func (c CreateMaterializedViewStatement) TokenLiteral() string { return "CREATE MATERIALIZED VIEW" }
 func (c CreateMaterializedViewStatement) Children() []Node {
 	var children []Node
+	if c.RefreshEvery != nil {
+		children = appendExprChild(children, c.RefreshEvery.Count)
+	}
+	children = appendExprChild(children, c.PartitionExpr)
+	children = appendExprChildren(children, c.ClusterBy)
 	for i := range c.ColumnDefs {
 		children = append(children, &c.ColumnDefs[i])
 	}
@@ -1002,6 +1098,7 @@ func (d DropStatement) Children() []Node     { return nil }
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 type TruncateStatement struct {
+	Partitions       []PartitionRange
 	Pos              models.Location // Source position of the TRUNCATE keyword (1-based line and column)
 	Tables           []string        // Table names to truncate
 	RestartIdentity  bool            // RESTART IDENTITY - reset sequences
@@ -1023,7 +1120,18 @@ type TruncateStatement struct {
 
 func (t *TruncateStatement) statementNode()      {}
 func (t TruncateStatement) TokenLiteral() string { return "TRUNCATE TABLE" }
-func (t TruncateStatement) Children() []Node     { return nil }
+func (t TruncateStatement) Children() []Node {
+	var out []Node
+	for _, r := range t.Partitions {
+		if r.Start != nil {
+			out = append(out, r.Start)
+		}
+		if r.End != nil {
+			out = append(out, r.End)
+		}
+	}
+	return out
+}
 
 // PragmaStatement represents a SQLite PRAGMA statement.
 // Examples: PRAGMA table_info(users), PRAGMA journal_mode = WAL, PRAGMA integrity_check
@@ -1058,6 +1166,10 @@ func (s ShowStatement) Children() []Node     { return nil }
 
 // DescribeStatement represents MySQL DESCRIBE/DESC/EXPLAIN table commands
 type DescribeStatement struct {
+	// Source is what DESCRIBE reads when that is not a named object: a
+	// ClickHouse subquery or table function, or the query id of Snowflake
+	// DESC RESULT (ObjectKind is RESULT).
+	Source    Expression
 	TableName string
 
 	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
@@ -1067,7 +1179,7 @@ type DescribeStatement struct {
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return nil }
+func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d.Source) }
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",

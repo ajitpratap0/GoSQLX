@@ -42,14 +42,21 @@ import (
 //
 // A value the target cannot spell in a plain literal is refused rather than
 // written with a different value (see unrepresentable).
-func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
+func retargetStringLiterals(node ast.Node, from, to keywords.SQLDialect) error {
 	target := dialect.Parse(string(to))
 	esc := target.StringEscape()
+	// Only Oracle and SQL Server have a second character set.
+	national := from == to || mysqlFamily(from) && mysqlFamily(to) || to == dOracle || to == dSQLServer || to == dGeneric || to == ""
 	var err error
 	seen := getSeen()
 	defer putSeen(seen)
 	forEachLiteral(reflect.ValueOf(node), seen, func(lit *ast.LiteralValue) {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
+			return
+		}
+		if lit.DialectExtras().Prefix == "B" && (target == dialect.SQLite || target == dialect.SQLServer) && from != to {
+			// They read B'101' as a column B with the alias 101.
+			err = &UnsupportedConstructError{Construct: "bit literal B'...'", Pos: lit.SourcePos(), Target: to, Hint: "write its value as a whole number"}
 			return
 		}
 		if p := lit.DialectExtras().Prefix; (p == "b" || p == "rb") && target != dialect.BigQuery {
@@ -59,7 +66,7 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			err = fmt.Errorf("BigQuery bytes literal %s'...' has no equivalent in %s", lit.DialectExtras().Prefix, to)
 			return
 		}
-		retargetPrefix(lit, target)
+		retargetPrefix(lit, national, target)
 		if target != dialect.MySQL && target != dialect.MariaDB {
 			lit.SetRawControl(false)
 		}
@@ -123,10 +130,10 @@ func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text strin
 
 // retargetPrefix drops a string introducer the target dialect lacks. Only
 // introducers that are pure spelling are dropped (the decoded value already
-// holds the text): PostgreSQL E'..', Oracle q'[..]' and a MySQL character-set
-// introducer outside the MySQL family. N, X and B change the literal's type
-// and are kept.
-func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
+// holds the text): PostgreSQL E'..', Oracle q'[..]', N'..' and a MySQL
+// character-set introducer outside the MySQL family. X and B change the
+// literal's type and are kept.
+func retargetPrefix(lit *ast.LiteralValue, national bool, target dialect.Dialect) {
 	switch p := lit.DialectExtras().Prefix; {
 	case p == "":
 	case p == "E" || p == "e":
@@ -141,6 +148,17 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 		// Oracle nq'[..]' is a national string: N'..' elsewhere.
 		if target != dialect.Oracle {
 			lit.EnsureExtras().Prefix = "N"
+			retargetPrefix(lit, national, target)
+		}
+	case p == "N" || p == "n":
+		// Without a second character set a plain literal holds the same text. PostgreSQL reads N'a ' as
+		// character, whose trailing blanks do not count, and MySQL reads N'..'
+		// as utf8mb3, which has no characters of four bytes.
+		// https://www.postgresql.org/docs/current/datatype-character.html
+		// https://dev.mysql.com/doc/refman/8.4/en/charset-national.html
+		// https://learn.microsoft.com/en-us/sql/t-sql/data-types/constants-transact-sql#unicode-strings
+		if !national {
+			lit.EnsureExtras().Prefix = ""
 		}
 	case p == "r" || p == "R":
 		// BigQuery raw string: the value is the text between the quotes.
@@ -167,28 +185,92 @@ type seenPtr struct {
 // it on an unusually large tree is left to the GC rather than pinned.
 const maxPooledSeen = 8192
 
+// seenSet is a set of visited pointers: a hash table with linear probing. A
+// slot is in use only while its gen is the set's, so emptying a set that a
+// large tree made grow costs a short statement nothing. The zero value is an
+// empty set.
+type seenSet struct {
+	slots []seenSlot // length zero or a power of two, at most half in use
+	n     int
+	gen   uint32
+}
+
+type seenSlot struct {
+	key seenPtr
+	gen uint32
+}
+
+// add adds key and reports whether it was new.
+func (s *seenSet) add(key seenPtr) bool {
+	if 2*(s.n+1) > len(s.slots) {
+		s.grow()
+	}
+	sl := s.slot(key)
+	if sl.gen == s.gen {
+		return false
+	}
+	*sl = seenSlot{key, s.gen}
+	s.n++
+	return true
+}
+
+// slot returns the slot that holds key, or the free one where it belongs.
+func (s *seenSet) slot(key seenPtr) *seenSlot {
+	mask := uint64(len(s.slots) - 1)
+	// Fibonacci hashing: the low bits of a pointer are mostly alike, and the
+	// high half of the product depends on all of them.
+	for i := uint64(key.p) * 0x9E3779B97F4A7C15 >> 32; ; i++ {
+		sl := &s.slots[i&mask]
+		if sl.gen != s.gen || sl.key == key {
+			return sl
+		}
+	}
+}
+
+// grow doubles the table. It also starts a set's first generation, because a
+// new slot has generation zero.
+func (s *seenSet) grow() {
+	old, gen := s.slots, s.gen
+	s.slots, s.gen = make([]seenSlot, max(128, 2*len(old))), 1
+	for i := range old {
+		if old[i].gen == gen {
+			*s.slot(old[i].key) = seenSlot{old[i].key, 1}
+		}
+	}
+}
+
+// reset empties s.
+func (s *seenSet) reset() {
+	s.n = 0
+	s.gen++
+	if s.gen == 0 { // wrapped around: old generations would come back
+		clear(s.slots)
+		s.gen = 1
+	}
+}
+
 // seenPool recycles the visited sets of the reflective walks (hazardWalk.run,
 // retargetStringLiterals, paramStage.bind): each pass used to allocate one
 // and grow it to an entry per pointer node of the tree.
-var seenPool = sync.Pool{New: func() any { return make(map[seenPtr]bool, 64) }}
+var seenPool = sync.Pool{New: func() any { return new(seenSet) }}
 
 // getSeen returns an empty visited set. Return it with putSeen (deferred), and
 // do not keep a reference after that.
-func getSeen() map[seenPtr]bool {
-	if m, ok := seenPool.Get().(map[seenPtr]bool); ok {
-		return m
+func getSeen() *seenSet {
+	if s, ok := seenPool.Get().(*seenSet); ok {
+		return s
 	}
-	return make(map[seenPtr]bool, 64)
+	return new(seenSet)
 }
 
-// putSeen empties m and returns it to the pool, unless it is nil or larger
-// than maxPooledSeen.
-func putSeen(m map[seenPtr]bool) {
-	if m == nil || len(m) > maxPooledSeen {
+// putSeen empties s and returns it to the pool, unless it is nil or holds more
+// than maxPooledSeen entries.
+func putSeen(s *seenSet) {
+	if s == nil || s.n > maxPooledSeen {
 		return
 	}
-	clear(m)
-	seenPool.Put(m)
+	s.reset()
+	seenPool.Put(s)
 }
 
 // forEachLiteral calls f for every *ast.LiteralValue reachable from v through
@@ -197,7 +279,7 @@ func putSeen(m map[seenPtr]bool) {
 // Children list is incomplete is still retargeted: one missed literal would
 // keep the source escaping. seen guards against shared or cyclic pointers.
 // An explicit stack preserves pre-order without consuming the goroutine stack.
-func forEachLiteral(v reflect.Value, seen map[seenPtr]bool, f func(*ast.LiteralValue)) {
+func forEachLiteral(v reflect.Value, seen *seenSet, f func(*ast.LiteralValue)) {
 	type item struct {
 		v reflect.Value
 		p *reflplan.Plan
@@ -221,11 +303,9 @@ func forEachLiteral(v reflect.Value, seen map[seenPtr]bool, f func(*ast.LiteralV
 			if v.IsNil() {
 				continue
 			}
-			key := seenPtr{p.Type, v.Pointer()}
-			if seen[key] {
+			if !seen.add(seenPtr{p.Type, v.Pointer()}) {
 				continue
 			}
-			seen[key] = true
 			if p.Elem.Type == literalType {
 				if lit, ok := v.Interface().(*ast.LiteralValue); ok {
 					f(lit)

@@ -96,7 +96,7 @@ func legacyValidateError(sql string) error {
 func legacyLintError(sql string, dialect keywords.SQLDialect) error {
 	l := defaultLinter()
 	if dialect != "" {
-		l = linterForDialect(dialect)
+		l = linterFor(linterKey{dialect: dialect})
 	}
 	r := l.LintString(sql, "<input>")
 	if r.Error != nil {

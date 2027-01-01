@@ -102,7 +102,7 @@ The output is a stream of annotations followed by a summary:
 
 ## Going further in a Go project
 
-The CLI applies the style rules (L001 to L010). The Go library exposes all 30 built-in rules through `gosqlx.Lint`, including safety rules such as a `DELETE` without a `WHERE` clause and performance rules such as `SELECT *`. If your project is written in Go, the simplest way to apply them is a test, because CI already runs `go test`:
+By default the CLI applies the style rules (L001 to L010). From v1.21.0 (not yet released when this was updated), `gosqlx lint --profile full` applies all 30 built-in rules, including safety rules such as a `DELETE` without a `WHERE` clause and performance rules such as `SELECT *`; with v1.20.0, the CLI has no such flag. The Go library exposes all 30 through `gosqlx.Lint`. If your project is written in Go, the simplest way to apply them is a test, because CI already runs `go test`:
 
 ```go
 func TestSQLFiles(t *testing.T) {
@@ -138,8 +138,8 @@ The [Lint SQL in CI guide](/docs/guides/lint-sql-in-ci/) has a complete version 
 Turning every rule on at once over a large SQL directory produces hundreds of findings and a pull request nobody wants to review. A gradual path works better:
 
 1. **Start with `validate`.** Broken SQL is never intentional, so this check has no false positives worth arguing about.
-2. **Format once, then enforce.** Run `gosqlx format -i` over the tree in one dedicated pull request, then add `format --check`. Note that the formatter drops SQL comments, so review that pull request with care.
-3. **Add lint rules a few at a time** with `gosqlx action --rules L001,L007`, fixing existing findings as you go. `gosqlx lint --auto-fix` fixes the whitespace and keyword-case rules automatically.
+2. **Format once, then enforce.** Run `gosqlx format -i` over the tree in one dedicated pull request, then add `format --check`. The formatter keeps comments, but it changes layout across many files, so review that pull request with care.
+3. **Add lint rules a few at a time** with `gosqlx action --rules L001,L007`, fixing existing findings as you go. `gosqlx lint --auto-fix` fixes whitespace, keyword case, column alignment and comma placement automatically.
 4. **Add the security scanner** with `gosqlx lint --security` once the style noise is gone. The [next article](/blog/blocking-sql-injection-with-ast-analysis/) explains what it detects.
 
 Further reading:

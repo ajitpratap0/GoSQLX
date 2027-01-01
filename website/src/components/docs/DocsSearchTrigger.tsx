@@ -16,10 +16,10 @@ export function DocsSearchTrigger() {
     <button
       type="button"
       onClick={openSearch}
-      className="mx-auto mb-12 flex w-full max-w-md items-center gap-3 rounded-xl border border-fg/[0.08] bg-fg/[0.03] px-4 py-3 text-sm text-fg-subtle transition-colors hover:border-fg/[0.12] hover:bg-fg/[0.06] hover:text-fg-muted"
-      aria-label="Search documentation"
+      className="mt-8 flex min-h-12 w-full max-w-xl items-center gap-3 rounded-lg border border-border-strong bg-bg-raised px-4 text-base text-fg-muted transition-colors hover:border-fg-subtle hover:text-fg"
     >
       <svg
+        aria-hidden="true"
         className="h-4 w-4 shrink-0"
         fill="none"
         viewBox="0 0 24 24"
@@ -32,8 +32,8 @@ export function DocsSearchTrigger() {
           d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"
         />
       </svg>
-      <span className="flex-1 text-left">Search documentation...</span>
-      <kbd className="font-mono text-[10px] text-fg-subtle border border-fg/[0.08] rounded px-1.5 py-0.5 bg-fg/[0.03]">
+      <span className="flex-1 text-left">Search documentation</span>
+      <kbd aria-hidden="true" className="rounded border border-border px-1.5 py-0.5 font-mono text-xs text-fg-muted max-lg:hidden">
         &#8984;K
       </kbd>
     </button>

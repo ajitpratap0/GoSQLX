@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/namequote"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -339,12 +340,23 @@ func ValidateWithDialect(sql string, dialect keywords.SQLDialect) error {
 	return validateWithDialect(sqlText{s: sql, isString: true}, dialect)
 }
 
+// ValidateWithSyntax is ValidateWithDialect for SQL that also holds notations
+// of the surrounding program, such as the parameters :id and %s (see
+// models.HostSyntax).
+func ValidateWithSyntax(sql string, dialect keywords.SQLDialect, host models.HostSyntax) error {
+	return validateWithSyntax(sqlText{s: sql, isString: true}, dialect, host)
+}
+
 // ValidateBytesWithDialect is like ValidateWithDialect but accepts []byte.
 func ValidateBytesWithDialect(input []byte, dialect keywords.SQLDialect) error {
 	return validateWithDialect(sqlText{b: input}, dialect)
 }
 
 func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
+	return validateWithSyntax(in, dialect, 0)
+}
+
+func validateWithSyntax(in sqlText, dialect keywords.SQLDialect, host models.HostSyntax) error {
 	if in.blank() {
 		return in.noStatementsError(nil)
 	}
@@ -364,6 +376,7 @@ func validateWithDialect(in sqlText, dialect keywords.SQLDialect) error {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.SetDialect(dialect)
+	tkz.SetHostSyntax(host)
 
 	tokens, err := in.tokenize(tkz)
 	if err != nil {
@@ -410,25 +423,25 @@ func ParseBytesWithDialect(input []byte, dialect keywords.SQLDialect) (*ast.AST,
 }
 
 func init() {
-	parsehook.ParseForRetarget = func(sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
-		return parseWithDialectFor(sqlText{s: sql, isString: true}, dialect, true, true)
+	parsehook.ParseForRetarget = func(sql string, dialect, target keywords.SQLDialect) (*ast.AST, error) {
+		return parseWithDialectFor(sqlText{s: sql, isString: true}, dialect, target, true)
 	}
 	parsehook.ParseTokensWithSource = func(tokens []models.TokenWithSpan, sql string, dialect keywords.SQLDialect) (*ast.AST, error) {
 		resolved, err := keywords.ResolveDialect(string(dialect))
 		if err != nil {
 			return ParseWithDialect(sql, dialect)
 		}
-		return parseTokensWithSource(tokens, sqlText{s: sql, isString: true}, resolved, false, false)
+		return parseTokensWithSource(tokens, sqlText{s: sql, isString: true}, resolved, "", false)
 	}
 }
 
 func parseWithDialect(in sqlText, dialect keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
-	return parseWithDialectFor(in, dialect, keepExecComments, false)
+	return parseWithDialectFor(in, dialect, "", keepExecComments)
 }
 
-// parseWithDialectFor is parseWithDialect; retarget marks a tree rendered for
-// another dialect (internal/parsehook.ParseForRetarget).
-func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecComments, retarget bool) (*ast.AST, error) {
+// parseWithDialectFor is parseWithDialect; target, when not empty, is the other
+// dialect the tree is rendered for (internal/parsehook.ParseForRetarget).
+func parseWithDialectFor(in sqlText, dialect, target keywords.SQLDialect, keepExecComments bool) (*ast.AST, error) {
 	resolved, rerr := keywords.ResolveDialect(string(dialect))
 	if rerr != nil {
 		return nil, goerrors.InvalidSyntaxError(
@@ -449,7 +462,7 @@ func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecCommen
 		return nil, validateTokenizeError(in, tkz, err, func(p *Parser) { p.ApplyOptions(WithDialect(string(dialect))) })
 	}
 
-	return parseTokensWithSource(tokens, in, dialect, retarget, true)
+	return parseTokensWithSource(tokens, in, dialect, target, true)
 }
 
 // parseTokensWithSource parses tokens, the tokenization of in by a tokenizer
@@ -457,7 +470,7 @@ func parseWithDialectFor(in sqlText, dialect keywords.SQLDialect, keepExecCommen
 // Oracle execute-line check. tokens must stay valid until it returns. When
 // lent is true the caller lends tokens to the parser (see parseLent) and must
 // not read them afterwards.
-func parseTokensWithSource(tokens []models.TokenWithSpan, in sqlText, dialect keywords.SQLDialect, retarget, lent bool) (*ast.AST, error) {
+func parseTokensWithSource(tokens []models.TokenWithSpan, in sqlText, dialect, target keywords.SQLDialect, lent bool) (*ast.AST, error) {
 	if len(tokens) == 0 {
 		return nil, in.noStatementsError(tokens)
 	}
@@ -467,8 +480,8 @@ func parseTokensWithSource(tokens []models.TokenWithSpan, in sqlText, dialect ke
 	p := GetParser()
 	defer PutParser(p)
 	p.ApplyOptions(WithDialect(string(dialect)))
-	if retarget {
-		p.names = namesRetarget
+	if target != "" {
+		p.names, p.target = namesRetarget, namequote.EngineOf(target)
 	}
 
 	if lent {

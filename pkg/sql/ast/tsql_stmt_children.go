@@ -90,6 +90,7 @@ func (n ReturnStatement) TokenLiteral() string { return "RETURN" }
 func (n ReturnStatement) Children() []Node {
 	var nodes []Node
 	nodes = appendTSQLChild(nodes, n.Value)
+	nodes = appendTSQLChild(nodes, n.Query)
 	return nodes
 }
 

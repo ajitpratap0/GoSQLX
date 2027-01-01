@@ -55,7 +55,7 @@ func freshLint(t *testing.T, sql, filename string, d keywords.SQLDialect, rules 
 		t.Fatal(err)
 	}
 	tkz.KeepExecutableComments(true)
-	var opts []parser.ParserOption
+	opts := []parser.ParserOption{parser.WithoutStatementChecks()} // as LintString
 	if d != "" && d != keywords.DialectUnknown {
 		opts = append(opts, parser.WithDialect(string(d)))
 	}
@@ -188,7 +188,7 @@ func TestLintPoolContamination(t *testing.T) {
 				_, _ = tkz.TokenizeString("SELECT 'a\\'b'")
 				tokenizer.PutTokenizer(tkz)
 				p := parser.GetParser()
-				p.ApplyOptions(parser.WithDialect("mysql"), parser.WithStrictMode(), parser.WithPipesAsConcat())
+				p.ApplyOptions(parser.WithDialect("mysql"), parser.WithStrictMode(), parser.WithPipesAsConcat(), parser.WithoutStatementChecks())
 				parser.PutParser(p)
 				tree, _ := gosqlx.ParseWithDialect("SELECT TOP 1 [id] FROM [users]", keywords.DialectSQLServer)
 				ast.ReleaseAST(tree)

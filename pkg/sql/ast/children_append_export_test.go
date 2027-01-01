@@ -65,19 +65,38 @@ func UncheckedStatementsReference(a *AST) []UncheckedStatement {
 			}
 			seen[key] = true
 		}
-		if u, ok := current.node.(*UtilityStatement); ok {
+		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
-			if (current.typed || (topLevel && uncheckedProceduralKinds[u.Kind])) && !reported[u] {
+			procedural := current.typed || (topLevel && uncheckedProceduralKinds[u.Kind]) || isProceduralDo(u)
+			if (procedural || u.Unchecked) && !reported[u] {
 				reported[u] = true
-				out = append(out, UncheckedStatement{Index: current.index, Kind: stableUncheckedKind(u.Kind), Pos: u.Pos})
+				kind := u.Kind
+				if current.typed {
+					kind = stableUncheckedKind(kind)
+				}
+				out = append(out, UncheckedStatement{Index: current.index, Kind: kind, Pos: u.Pos, Procedural: procedural})
 			}
 			continue
 		}
+		switch n := current.node.(type) {
+		case *SetStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "SET", Pos: n.Pos})
+			}
+		case *UseStatement:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "USE", Pos: n.Pos})
+			}
+		case *AlterTableOperation:
+			if n.Unchecked {
+				out = append(out, UncheckedStatement{Index: current.index, Kind: "ALTER TABLE", Pos: n.Pos})
+			}
+		}
 		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
-			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos})
+			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
 		switch current.node.(type) {
-		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
+		case *RoutineBody, *ProcedureStatement, *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,

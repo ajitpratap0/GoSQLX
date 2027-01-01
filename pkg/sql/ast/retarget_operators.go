@@ -430,6 +430,12 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 			return nil, fmt.Errorf("the ODBC escape sequence {%s ...} has no equivalent in %s", x.Kind, r.target())
 		}
 	case *ObjectLiteral:
+		if x != nil && x.JSON {
+			if r.to != "oracle" {
+				return nil, fmt.Errorf("the Oracle JSON constructor {...} has no equivalent in %s", r.target())
+			}
+			return nil, nil
+		}
 		if x != nil && r.to != "snowflake" {
 			return nil, fmt.Errorf("the Snowflake object constant {...} has no equivalent in %s", r.target())
 		}
@@ -932,10 +938,10 @@ func targetExpressionPrecedence(e Expression, target string) int {
 	return retargetExpressionPrecedence(e) * 10
 }
 
-// lambdaTarget reports whether -> is the lambda operator in target, as the
-// parser reads it (see Parser.arrowIsLambda).
+// lambdaTarget reports whether target supports arrow lambdas. In DuckDB
+// only direct arguments of calls are eligible, as marked by the parser.
 func lambdaTarget(target string) bool {
-	return target == "clickhouse" || target == "snowflake"
+	return target == "clickhouse" || target == "snowflake" || target == "duckdb"
 }
 
 // rewriteXor handles ^ as bitwise XOR (MySQL, MariaDB, SQL Server).
@@ -958,7 +964,8 @@ func (r *operatorRetargeter) rewriteXor(x *BinaryExpression, inOperator bool) (E
 	case "snowflake":
 		return &FunctionCall{Name: "BITXOR", Arguments: []Expression{x.Left, x.Right}}, nil
 	case "clickhouse":
-		return &FunctionCall{Name: "bitXor", Arguments: []Expression{x.Left, x.Right}}, nil
+		left, right := r.clickHouseBits("^", x.Left, x.Right)
+		return &FunctionCall{Name: "bitXor", Arguments: []Expression{left, right}}, nil
 	}
 	return nil, fmt.Errorf("the bitwise XOR operator ^ has no equivalent in %s", r.target())
 }
@@ -1019,7 +1026,8 @@ func (r *operatorRetargeter) rewritePGPrefix(x *UnaryExpression) (Expression, er
 		case "snowflake":
 			return call("BITNOT"), nil
 		case "clickhouse":
-			return call("bitNot"), nil
+			operand, _ := r.clickHouseBits("~", x.Expr, nil)
+			return &FunctionCall{Name: "bitNot", Arguments: []Expression{operand}}, nil
 		case "oracle":
 			return nil, fmt.Errorf("the bitwise NOT operator ~ has no equivalent in %s", r.target())
 		}

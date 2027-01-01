@@ -22,6 +22,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -113,13 +114,13 @@ func (p *Parser) pivotDialectAllowed() bool {
 // It also gates the multi-column UNPIVOT form, which the same two dialects
 // support.
 func (p *Parser) pivotMultiAggregateAllowed() bool {
-	return p.IsOracle() || p.IsBigQuery()
+	return p.IsOracle() || p.IsBigQuery() || p.duckDB()
 }
 
 // unpivotNullHandlingAllowed reports whether the dialect accepts
 // UNPIVOT { INCLUDE | EXCLUDE } NULLS (Oracle, Snowflake, BigQuery).
 func (p *Parser) unpivotNullHandlingAllowed() bool {
-	return p.IsOracle() || p.IsSnowflake() || p.IsBigQuery()
+	return p.IsOracle() || p.IsSnowflake() || p.IsBigQuery() || p.duckDB()
 }
 
 // isQualifyKeyword returns true if the current token is the Snowflake /
@@ -136,10 +137,26 @@ func (p *Parser) isQualifyKeyword() bool {
 
 // isQualifyKeywordAt is isQualifyKeyword past its inline screen (a matching word is at least as long as QUALIFY).
 func (p *Parser) isQualifyKeywordAt() bool {
-	if !p.Capabilities().SupportsQualify {
+	if !p.Capabilities().SupportsQualify || !p.isUnquotedWord("QUALIFY") {
 		return false
 	}
-	return strings.EqualFold(p.currentToken.Token.Value, "QUALIFY")
+	return p.dialectTyped != dialect.Redshift || !p.nextEndsName()
+}
+
+// nextEndsName reports whether the token after the current one can follow a
+// name but cannot start a condition. QUALIFY is not reserved in Redshift, so
+// there it is then an ordinary alias.
+func (p *Parser) nextEndsName() bool {
+	next := p.peekToken().Token.Type
+	switch next {
+	case models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeComma,
+		models.TokenTypeRParen, models.TokenTypeFrom, models.TokenTypeWhere,
+		models.TokenTypeGroup, models.TokenTypeHaving, models.TokenTypeOrder,
+		models.TokenTypeLimit, models.TokenTypeOn, models.TokenTypeUsing,
+		models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect:
+		return true
+	}
+	return next.IsJoinKeyword()
 }
 
 // isPivotKeyword returns true if the current token is the contextual PIVOT
@@ -203,6 +220,9 @@ func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 		return nil, p.expectedError("FOR in PIVOT clause")
 	}
 	p.advance() // consume FOR
+	if p.duckDB() {
+		return clause, p.parseDuckDBPivotColumns(clause)
+	}
 
 	// Parse pivot column name
 	if !p.isIdentifier() {
@@ -373,6 +393,19 @@ func (p *Parser) parseUnpivotClause() (*ast.UnpivotClause, error) {
 		return nil, p.expectedError("( after IN in UNPIVOT")
 	}
 	p.advance() // consume (
+
+	if p.duckDB() {
+		u := &ast.UnpivotClause{NullHandling: nullHandling, ValueColumn: valueCol, ValueColumns: valueCols, NameColumn: nameCol, Pos: pos}
+		var err error
+		if u.InExpressions, u.InColumns, err = p.parseDuckDBPivotItems(); err != nil {
+			return nil, err
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return nil, p.expectedError(") to close UNPIVOT clause")
+		}
+		p.advance() // Consume )
+		return u, nil
+	}
 
 	// Parse IN columns (or column sets in the multi-column form) — each may
 	// have an optional alias: Oracle north_sales AS 'North'; BigQuery also
@@ -615,6 +648,9 @@ func (p *Parser) isSampleKeywordAt() bool {
 	v := p.currentToken.Token.Value
 	if !equalsUpper(v, "SAMPLE") && !equalsUpper(v, "TABLESAMPLE") {
 		return false
+	}
+	if p.duckDB() {
+		return equalsUpper(v, "TABLESAMPLE") // reserved in DuckDB
 	}
 	// Require '(' or a method keyword as lookahead to disambiguate from
 	// a table actually named "sample".

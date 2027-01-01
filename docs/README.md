@@ -8,7 +8,7 @@ GoSQLX is a production-ready, high-performance SQL parsing SDK for Go with compr
 
 ### Core Capabilities
 - **High-Performance Parsing** - Zero-copy tokenization, with measured figures on the [benchmarks page](https://gosqlx.dev/benchmarks/)
-- **Multi-Dialect Support** - PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake and ClickHouse (plus `generic`, `bigquery` and `redshift` as accepted dialect names) with ~80-85% SQL-99 compliance
+- **Multi-Dialect Support** - PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse and DuckDB (plus `generic`, `bigquery` and `redshift` as accepted dialect names) with ~80-85% SQL-99 compliance
 - **Thread-Safe Operations** - Race-free concurrent processing validated with 20,000+ concurrent operations
 - **Memory Efficient** - Object pooling reduces allocations and garbage collection
 - **Production Ready** - Comprehensive error handling, position tracking, and recovery
@@ -320,7 +320,7 @@ If you can't find what you need:
 - **Aggregate ORDER BY** - ORDER BY within aggregate functions
 - **RETURNING Clause** - Return modified rows from DML statements
 - **LSP Server** - Language Server Protocol for IDE integration
-- **Linter** - 30 built-in linting rules (L001-L030), with auto-fix on five style rules
+- **Linter** - 30 built-in linting rules (L001-L030), with auto-fix on nine rules
 - **Configuration** - YAML-based project configuration (.gosqlx.yml)
 - **Enhanced CLI** - Improved format, analyze, and parse commands
 
@@ -389,7 +389,7 @@ The command-line tool now includes:
 
 ### Comprehensive SQL Support
 - **80-85% SQL-99 Compliance**: Window functions, CTEs, set operations
-- **Multi-Dialect**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse
+- **Multi-Dialect**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB
 - **Advanced Features**: MERGE, GROUPING SETS, materialized views
 - **Modern SQL**: Full window function and CTE support
 

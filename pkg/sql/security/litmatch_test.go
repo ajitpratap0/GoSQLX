@@ -38,7 +38,7 @@ func naiveLiteralPresence(m *litMatcher, s string) litSet {
 
 func checkLiteralPresence(t testing.TB, m *litMatcher, s string) {
 	t.Helper()
-	if got, want := m.scan(s), naiveLiteralPresence(m, s); got != want {
+	if got, want := m.scan(s, &wordEnds{}), naiveLiteralPresence(m, s); got != want {
 		t.Fatalf("scan(%q) = %x, want %x", s, got, want)
 	}
 }
@@ -92,13 +92,13 @@ func TestLitMatcher_FoldOrbit(t *testing.T) {
 			}
 			var want litSet
 			want.add(i)
-			if got := m.scan(string(r)); got != want {
+			if got := m.scan(string(r), &wordEnds{}); got != want {
 				t.Errorf("scan(U+%04X)=%x, want %x", r, got, want)
 			}
 		}
 	}
 	for _, s := range []string{"\xc5", "\xe2", "\xe2\x84", "\xbf", "\x84\xaa", "\xff", "\xc5\x00", "\xe2\x84\x00"} {
-		if got := m.scan(s); got != (litSet{}) {
+		if got := m.scan(s, &wordEnds{}); got != (litSet{}) {
 			t.Errorf("scan(%q)=%x, want no letters", s, got)
 		}
 	}
@@ -205,7 +205,7 @@ func TestRequiredLiterals_SoundOnGeneratedMatches(t *testing.T) {
 			accepted++
 			context := generatedRegexMatch(rng, &syntax.Regexp{Op: syntax.OpStar, Sub: []*syntax.Regexp{{Op: syntax.OpAnyChar}}})
 			for _, s := range []string{sample, context + sample + context} {
-				if !p.filter.pass(m.scan(s)) {
+				if !p.filter.pass(m.scan(s, &wordEnds{})) {
 					t.Fatalf("%s rejects generated match %q (sample %q)", p.re, s, sample)
 				}
 			}

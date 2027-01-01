@@ -96,10 +96,9 @@ func TestTranspileDateIntegerArithmetic(t *testing.T) {
 			sql: "SELECT COALESCE(CURRENT_DATE, DATE '2026-01-01') - 1", refusal: "date or time operand"},
 		{name: "operands proven not dates unchanged", from: dPostgres, to: dMySQL,
 			sql:  "SELECT COUNT(*) + 1, a * 2 - 1, -a + 1, CAST(a AS INT) + 1, LENGTH(s) - 1, 1 + 2, 1.5 - 0.5, ROW_NUMBER() OVER (ORDER BY 1) - 1 FROM t",
-			want: "SELECT COUNT(*) + 1, a * 2 - 1, -a + 1, CAST(a AS SIGNED) + 1, LENGTH(s) - 1, 1 + 2, 1.5 - 0.5, ROW_NUMBER() OVER (ORDER BY 1) - 1 FROM t"},
-		// ROWNUM is a number: the refusal is the one for ROWNUM itself.
+			want: "SELECT COUNT(*) + 1, a * 2 - 1, -a + 1, CAST(a AS SIGNED) + 1, CHAR_LENGTH(s) - 1, 1 + 2, 1.5 - 0.5, ROW_NUMBER() OVER (ORDER BY 1) - 1 FROM t"},
 		{name: "oracle ROWNUM is a number", from: dOracle, to: dMySQL,
-			sql: "SELECT ROWNUM + 1 FROM dual", refusal: "Oracle ROWNUM"},
+			sql: "SELECT ROWNUM + 1 FROM dual", want: "SELECT ROW_NUMBER() OVER () + 1 FROM dual"},
 		{name: "column + 1 between agreeing dialects unchanged", from: dPostgres, to: dOracle,
 			sql: "SELECT d + 1 FROM t", want: "SELECT d + 1 FROM t"},
 		{name: "column + 1 from a numeric source unchanged", from: dMySQL, to: dPostgres,

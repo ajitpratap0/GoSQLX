@@ -38,6 +38,7 @@ const (
 	dialectSQLite
 	dialectRedshift
 	dialectBigQuery
+	dialectDuckDB
 
 	dialectMySQLFamily = dialectMySQL | dialectMariaDB
 	// dialectAll is the set of a parser without a dialect.
@@ -68,6 +69,8 @@ func (p *Parser) alterMask() alterDialects {
 		return dialectRedshift
 	case string(keywords.DialectBigQuery):
 		return dialectBigQuery
+	case string(keywords.DialectDuckDB):
+		return dialectDuckDB
 	}
 	return dialectAll
 }
@@ -225,23 +228,29 @@ func alterObjectKind(w string) (m alterDialects, ok bool) {
 	case "VIEW":
 		return dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery, true
 	case "MATERIALIZED":
-		return dialectPostgres | dialectOracle | dialectBigQuery, true
+		return dialectPostgres | dialectOracle | dialectBigQuery | dialectRedshift | dialectSnowflake, true
 	case "SEQUENCE":
 		return dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake, true
 	case "TABLESPACE":
 		return dialectPostgres | dialectOracle | dialectMySQLFamily, true
 	case "FUNCTION", "PROCEDURE":
 		return dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake, true
+	case "PROC":
+		return dialectSQLServer, true
 	case "TRIGGER":
 		return dialectPostgres | dialectOracle | dialectSQLServer, true
-	case "EVENT":
-		return dialectMySQLFamily, true
+	case "EVENT": // a MySQL event, or a PostgreSQL EVENT TRIGGER
+		return dialectMySQLFamily | dialectPostgres, true
 	case "SERVER":
 		return dialectPostgres | dialectMySQLFamily, true
 	case "TYPE":
 		return dialectPostgres | dialectOracle, true
-	case "DOMAIN", "EXTENSION":
+	case "DOMAIN", "EXTENSION", "PUBLICATION", "SUBSCRIPTION", "FOREIGN", "COLLATION", "CONVERSION",
+		"TEXT", "OPERATOR", "AGGREGATE", "LARGE", "STATISTICS", "LANGUAGE", "RULE", "ROUTINE":
+		// pg_dump writes ALTER ... OWNER TO for all but RULE.
 		return dialectPostgres, true
+	case "GROUP":
+		return dialectPostgres | dialectRedshift, true
 	case "WAREHOUSE", "TASK", "ACCOUNT", "PIPE", "STREAM", "STAGE", "INTEGRATION", "SHARE",
 		"DYNAMIC", "EXTERNAL", "NETWORK":
 		return dialectSnowflake, true
@@ -267,6 +276,9 @@ func (p *Parser) alterObjectWord() (string, bool) {
 	m, ok := alterObjectKind(w)
 	if !ok || p.alterMask()&m == 0 {
 		return "", false
+	}
+	if w == "EVENT" && p.IsPostgreSQL() && !p.peekValueIs(1, "TRIGGER") {
+		return "", false // ALTER EVENT name is MySQL's
 	}
 	return w, true
 }
@@ -302,5 +314,6 @@ func (p *Parser) parseAlterVerbatim(word string) (ast.Statement, error) {
 	if typed != nil {
 		return typed, nil
 	}
+	u.Unchecked = p.unchecked(u.Kind, start, end)
 	return u, nil
 }

@@ -27,7 +27,7 @@ if err := gosqlx.Validate("SELECT * FROM users"); err != nil {
 - **Automatic Resource Management**: Object pools handled internally
 - **Batch Processing**: Efficient parsing of multiple queries
 - **Validation**: Syntax checking that parses SQL and releases the AST
-- **Format Support**: Basic SQL formatting (with plans for advanced formatting)
+- **Format Support**: AST-based SQL formatting that keeps comments
 - **Production Ready**: Built on top of GoSQLX's production-tested parser
 
 ## Installation
@@ -170,7 +170,7 @@ opts.AddSemicolon = true
 opts.UppercaseKeywords = true
 
 formatted, err := gosqlx.Format("select * from users", opts)
-// Returns validated SQL with semicolon added
+// Returns the formatted SQL
 ```
 
 #### FormatOptions
@@ -182,11 +182,11 @@ type FormatOptions struct {
     IndentSize        int  // Number of spaces for indentation (default: 2)
     UppercaseKeywords bool // Uppercase SQL keywords (default: false)
     AddSemicolon      bool // Add semicolon if missing (default: false)
-    SingleLineLimit   int  // Max line length before breaking (default: 80)
+    SingleLineLimit   int  // Break longer lines (default: 0, no limit)
 }
 ```
 
-**Note:** Full AST-based formatting is planned for a future release. Current implementation validates SQL and applies basic formatting options.
+`Format` parses the SQL and renders it from the AST. Comments are kept.
 
 ## Use Cases
 
@@ -304,18 +304,11 @@ func parseSQL(sql string) (*ast.AST, error) {
         return nil, err
     }
 
-    // Convert tokens
-    converter := parser.NewTokenConverter()
-    result, err := converter.Convert(tokens)
-    if err != nil {
-        return nil, err
-    }
-
     // Parse
-    p := parser.NewParser()
-    defer p.Release()
+    p := parser.GetParser()
+    defer parser.PutParser(p)
 
-    return p.Parse(result.Tokens)
+    return p.ParseFromModelTokens(tokens)
 }
 ```
 
@@ -429,15 +422,7 @@ The `gosqlx` package supports all SQL features provided by GoSQLX:
 
 ## Performance
 
-The high-level API has minimal overhead compared to the low-level API:
-
-```
-BenchmarkParse-8              50000    ~30-50 μs/op    ~15 KB/op
-BenchmarkParseMultiple-8      10000   ~150-200 μs/op   ~75 KB/op (5 queries)
-BenchmarkFormat-8             45000    ~35-55 μs/op    ~16 KB/op
-```
-
-Object pooling keeps allocations low and performance high.
+The high-level API adds pool handling on top of the tokenizer and parser. Measured numbers are on the [benchmarks page](https://gosqlx.dev/benchmarks/).
 
 ## Examples
 

@@ -15,6 +15,7 @@
 package security
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -67,10 +68,8 @@ func lineCol(sql string, offset int) (line, col int) {
 }
 
 func (k *findingSink) add(offset int, sev Severity, pat PatternType, key, desc, risk, sugg string) {
-	for _, have := range k.keys {
-		if have == key {
-			return
-		}
+	if slices.Contains(k.keys, key) {
+		return
 	}
 	k.keys = append(k.keys, key)
 	line, col := lineCol(k.sql, offset)
@@ -431,7 +430,7 @@ func (t *textScan) aloneOnLine(i int) bool {
 	tk := l.toks[i]
 	before := 0
 	if i > 0 {
-		before = l.toks[i-1].end
+		before = int(l.toks[i-1].end)
 	}
 	if i > 0 && !strings.ContainsAny(s[before:tk.start], "\r\n") {
 		return false
@@ -574,7 +573,7 @@ func (t *textScan) findStacked(ranges []stmtRange) {
 		if semi := r.lo - 1; semi >= 0 && l.punct(s, semi, ';') {
 			off = l.toks[semi].start
 		}
-		t.sink.add(off, SeverityCritical, PatternStackedQuery, "stacked"+string(SeverityCritical),
+		t.sink.add(int(off), SeverityCritical, PatternStackedQuery, "stacked"+string(SeverityCritical),
 			"Stacked statement detected: "+clip(snippet, 60),
 			"Stacked query injection: an additional statement follows the first",
 			"Block semicolons in user input or use parameterized queries")
@@ -709,7 +708,7 @@ func (t *textScan) findUnions(lo, hi int) {
 			continue
 		}
 		key := "union" + string(pat)
-		t.sink.add(l.toks[i].start, sev, pat, key,
+		t.sink.add(int(l.toks[i].start), sev, pat, key,
 			"UNION SELECT with injection fingerprint ("+why+"): "+clip(s[l.toks[i].start:l.toks[min(end, hi)-1].end], 60),
 			unionRisk(pat),
 			"Use parameterized queries and block system table access")
@@ -922,13 +921,13 @@ func (t *textScan) findComments(ranges []stmtRange) {
 		body := s[c.start:c.end]
 		code := strings.TrimLeft(strings.TrimPrefix(strings.TrimPrefix(body, "--"), "#"), " \t")
 		switch {
-		case !c.block && c.before > 0 && l.toks[c.before-1].kind == tkStr && l.toks[c.before-1].end == c.start && !t.frag,
+		case !c.block && c.before > 0 && l.toks[c.before-1].kind == tkStr && int(l.toks[c.before-1].end) == c.start && !t.frag,
 			!c.block && len(code) > 0 && strings.IndexByte("'\")]", code[0]) >= 0:
 			t.sink.add(c.start, SeverityHigh, PatternComment, "commentquote",
 				"Comment after quote/bracket (potential bypass)",
 				"SQL injection via comment-based bypass", "Sanitize input to remove SQL comments")
 			continue
-		case c.block && c.closed && c.before > 0 && !t.frag && l.toks[c.before-1].kind == tkStr && l.toks[c.before-1].end == c.start &&
+		case c.block && c.closed && c.before > 0 && !t.frag && l.toks[c.before-1].kind == tkStr && int(l.toks[c.before-1].end) == c.start &&
 			!(len(body) > 2 && body[2] == '!'):
 			t.sink.add(c.start, SeverityMedium, PatternComment, "commentblockquote",
 				"Block comment directly after a quote (potential bypass)",

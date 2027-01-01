@@ -135,6 +135,16 @@ tasks:
     vars:
       BASE: '{{default "origin/main" .BASE}}'
 
+  engines:
+    desc: Run translated SQL on PostgreSQL, MySQL, MariaDB, SQLite and ClickHouse and compare with scripts/enginecheck/baseline.tsv (needs Docker)
+    cmds:
+      - go run ./scripts/enginecheck {{.CLI_ARGS}}
+
+  engines:update:
+    desc: Rewrite scripts/enginecheck/baseline.tsv; explain each changed result in the PR (needs Docker)
+    cmds:
+      - go run ./scripts/enginecheck -update
+
   # =============================================================================
   # COVERAGE TASKS
   # =============================================================================
@@ -276,10 +286,10 @@ tasks:
       - echo "Running fuzz tests for {{.FUZZ_TIME}}..."
       - |
         if [ -f "./scripts/run_fuzz_tests.sh" ]; then
-          ./scripts/run_fuzz_tests.sh
+          ./scripts/run_fuzz_tests.sh "{{.FUZZ_TIME}}"
         else
           echo "Error: scripts/run_fuzz_tests.sh not found"
-          echo "You can run fuzz tests directly with: go test -fuzz=FuzzTokenizer -fuzztime={{.FUZZ_TIME}} ./pkg/sql/tokenizer"
+          echo "You can run fuzz tests directly with: go test -fuzz='^FuzzTokenizer$' -fuzztime={{.FUZZ_TIME}} ./pkg/sql/tokenizer"
           exit 1
         fi
     vars:
@@ -289,7 +299,7 @@ tasks:
     desc: Run tokenizer fuzz tests
     cmds:
       - echo "Fuzzing tokenizer..."
-      - go test -fuzz=FuzzTokenizer -fuzztime={{.FUZZ_TIME}} ./pkg/sql/tokenizer
+      - go test -fuzz='^FuzzTokenizer$' -fuzztime={{.FUZZ_TIME}} ./pkg/sql/tokenizer
     vars:
       FUZZ_TIME: '{{default "30s" .FUZZ_TIME}}'
 

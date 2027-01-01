@@ -78,7 +78,9 @@ func (p *Parser) notOperatorFollows() bool {
 		return true
 	case equalsUpper(nv, "SIMILAR"):
 		return p.peekValueIs(2, "TO")
-	case equalsUpper(nv, "GLOB"), equalsUpper(nv, "MATCH"):
+	case equalsUpper(nv, "GLOB"):
+		return p.IsSQLite() || p.duckDB()
+	case equalsUpper(nv, "MATCH"):
 		return p.IsSQLite()
 	}
 	return false
@@ -96,6 +98,14 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		return p.parseComparisonOperatorSuffix(left, afterComparison)
 	}
 
+	if p.isType(models.TokenTypeNot) && p.IsSQLite() && p.peekTypeAt(1) == models.TokenTypeNull && p.depth != p.sqliteDefaultDepth {
+		return p.sqliteNotNull(left), suffixPredicate, nil
+	}
+	if p.IsOracle() {
+		if next, ok, err := p.oracleCollectionSuffix(left); ok {
+			return next, suffixPredicate, err
+		}
+	}
 	// Check for NOT prefix for BETWEEN, LIKE, IN operators
 	notPrefix := false
 	if p.isType(models.TokenTypeNot) && p.notOperatorFollows() {
@@ -184,8 +194,8 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 			quantifier := strings.ToUpper(p.currentToken.Token.Value)
 			operator = strings.ToUpper(operator) + " " + quantifier
 			p.advance() // Consume ANY/ALL
-			// Expect a tuple: (pattern, pattern, ...)
-			if !p.isType(models.TokenTypeLParen) {
+			// BigQuery also accepts an array via UNNEST.
+			if !p.isType(models.TokenTypeLParen) && !p.isBigQueryUnnest() {
 				return nil, suffixNone, p.expectedError("( after " + quantifier)
 			}
 			tuple, err := p.parsePrimaryExpression()
@@ -229,13 +239,13 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	}
 
 	// SQLite GLOB and MATCH pattern operators.
-	if p.currentToken.Token.Type == models.TokenTypeIdentifier && p.IsSQLite() {
+	if p.currentToken.Token.Type == models.TokenTypeIdentifier && (p.IsSQLite() || p.duckDB()) {
 		opPos := p.currentLocation()
 		switch {
 		case equalsUpper(p.currentToken.Token.Value, "GLOB"):
 			p.advance()
 			return p.parsePatternMatch(left, "GLOB", notPrefix, false, opPos)
-		case equalsUpper(p.currentToken.Token.Value, "MATCH"):
+		case equalsUpper(p.currentToken.Token.Value, "MATCH") && !p.duckDB():
 			p.advance()
 			return p.parsePatternMatch(left, "MATCH", notPrefix, false, opPos)
 		}
@@ -413,6 +423,20 @@ func (p *Parser) parsePatternMatch(left ast.Expression, operator string, not, al
 	return node, suffixPredicate, nil
 }
 
+// isHostListParam reports whether the current token is an application
+// parameter (models.HostParameters) that its driver can replace by more than
+// one value: %s, %(name)s and :name, but not ? and :1.
+func (p *Parser) isHostListParam() bool {
+	return p.isType(models.TokenTypePlaceholder) && isHostTextParam(p.currentToken.Token)
+}
+
+// isHostTextParam reports whether the placeholder t is an application
+// parameter that drivers replace in the SQL text: %s, %(name)s and :name.
+func isHostTextParam(t models.Token) bool {
+	v := t.Value
+	return t.Long && len(v) > 1 && (v[0] == '%' || v[0] == ':' && (v[1] < '0' || v[1] > '9'))
+}
+
 // parseInTail parses the right side of IN once left (and any NOT / GLOBAL)
 // has been consumed. The current token is IN.
 func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.Expression, error) {
@@ -452,6 +476,19 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 				Pos:    inPos,
 			}, nil
 		}
+		// An application parameter that the driver expands to the whole
+		// list: IN %s with a tuple, IN :ids.
+		if p.isHostListParam() {
+			ref, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			return &ast.InExpression{Expr: left, List: []ast.Expression{ref}, Not: notPrefix, Bare: true, Pos: inPos}, nil
+		}
+		if p.duckDB() {
+			// DuckDB: x IN list_expression, contains(list, x).
+			return p.parseDuckDBBareIn(left, notPrefix, inPos)
+		}
 		return nil, p.expectedError("(")
 	}
 	p.advance() // Consume (
@@ -463,7 +500,7 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isType(models.TokenTypeSelect) || p.isType(models.TokenTypeWith) {
+	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() {
 		// Parse subquery
 		var subquery ast.Statement
 		var err error
@@ -510,6 +547,9 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				break // IN (1, 2,)
+			}
 		} else if p.isType(models.TokenTypeRParen) {
 			break
 		} else {
@@ -546,6 +586,9 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 //	arr[:5]              -> ArraySliceExpression with end only
 //	(SELECT arr)[1]      -> Array access on subquery result
 func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expression, error) {
+	if p.duckDB() {
+		return p.parseDuckDBSubscripts(arrayExpr)
+	}
 	// arrayExpr is the expression before the first '['
 	// We need to parse one or more '[...]' subscripts/slices
 
@@ -604,7 +647,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 		if p.isBigQuerySubscriptOffset() {
 			// BigQuery arr[OFFSET(i)], arr[ORDINAL(i)]: OFFSET is a
 			// reserved word, so it needs its own call parse.
-			firstExpr, err = p.parseBigQuerySubscriptOffset()
+			firstExpr, err = p.parseBigQueryBareCall()
 		} else {
 			firstExpr, err = p.parseExpression()
 		}

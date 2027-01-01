@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -107,80 +108,87 @@ func TestFormatSQL_CorpusRoundTrip(t *testing.T) {
 		{"readable-lower", CLIFormatterOptions{IndentSize: 4, Uppercase: false}},
 	}
 
-	parsed := 0
-	for _, path := range files {
-		relPath, err := filepath.Rel(root, path)
-		if err != nil {
-			t.Fatalf("relative path for %s: %v", path, err)
-		}
-		rel := filepath.ToSlash(relPath)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("reading %s: %v", rel, err)
-		}
-		input := strings.ReplaceAll(string(data), "\r\n", "\n")
-		dialect := corpusDialect(rel)
-
-		orig, err := parseWithDialect(t, input, dialect)
-		if err != nil || len(orig.Statements) == 0 {
-			if orig != nil {
-				ast.ReleaseAST(orig)
-			}
-			continue // the corpus also holds inputs the parser does not support yet
-		}
-		parsed++
-		origSQL := orig.SQL()
-		origCount := len(orig.Statements)
-		ast.ReleaseAST(orig)
-
-		for _, m := range modes {
-			opts := m.opts
-			opts.Dialect = dialect
-			out, err := formatWith(input, opts)
+	// The files are checked in parallel: one by one they are slow under the
+	// race detector, whose CI runs have a 120s package limit.
+	var parsed atomic.Int64
+	t.Run("files", func(t *testing.T) {
+		for _, path := range files {
+			relPath, err := filepath.Rel(root, path)
 			if err != nil {
-				if reason, ok := corpusFormatKnownGaps[rel]; ok {
-					t.Logf("%s [%s]: known gap (%s): %v", rel, m.name, reason, err)
-					continue
-				}
-				t.Errorf("%s [%s]: format failed: %v", rel, m.name, err)
-				continue
+				t.Fatalf("relative path for %s: %v", path, err)
 			}
-			if reason, ok := corpusFormatKnownGaps[rel]; ok {
-				t.Errorf("%s [%s]: listed as a known gap (%s) but now formats; remove it from corpusFormatKnownGaps", rel, m.name, reason)
-			}
-			// The parser does not yet accept every lowercase keyword sequence
-			// (e.g. "returning", "cross join lateral"), so lowercase output is
-			// checked through its uppercase-keyword twin, mirroring the CLI's
-			// own verification: the two must differ only in case.
-			checkText, checkOpts := out, opts
-			if !opts.Uppercase {
-				checkOpts.Uppercase = true
-				twin, err := formatWith(input, checkOpts)
+			rel := filepath.ToSlash(relPath)
+			t.Run(rel, func(t *testing.T) {
+				t.Parallel()
+				data, err := os.ReadFile(path)
 				if err != nil {
-					t.Errorf("%s [%s]: uppercase twin failed: %v", rel, m.name, err)
-					continue
+					t.Fatalf("reading %s: %v", rel, err)
 				}
-				if !strings.EqualFold(out, twin) {
-					t.Errorf("%s [%s]: output differs from its uppercase twin beyond keyword case\nlower:\n%s\nupper:\n%s", rel, m.name, out, twin)
-					continue
+				input := strings.ReplaceAll(string(data), "\r\n", "\n")
+				dialect := corpusDialect(rel)
+
+				orig, err := parseWithDialect(t, input, dialect)
+				if err != nil || len(orig.Statements) == 0 {
+					if orig != nil {
+						ast.ReleaseAST(orig)
+					}
+					return // the corpus also holds inputs the parser does not support yet
 				}
-				checkText = twin
-			}
-			checkCorpusOutput(t, rel, m.name, checkText, dialect, origSQL, origCount)
-			again, err := formatWith(checkText, checkOpts)
-			if err != nil {
-				t.Errorf("%s [%s]: re-formatting output failed: %v", rel, m.name, err)
-				continue
-			}
-			if again != checkText {
-				t.Errorf("%s [%s]: formatting is not idempotent\nfirst:\n%s\nsecond:\n%s", rel, m.name, checkText, again)
-			}
+				parsed.Add(1)
+				origSQL := orig.SQL()
+				origCount := len(orig.Statements)
+				ast.ReleaseAST(orig)
+
+				for _, m := range modes {
+					opts := m.opts
+					opts.Dialect = dialect
+					out, err := formatWith(input, opts)
+					if err != nil {
+						if reason, ok := corpusFormatKnownGaps[rel]; ok {
+							t.Logf("%s [%s]: known gap (%s): %v", rel, m.name, reason, err)
+							continue
+						}
+						t.Errorf("%s [%s]: format failed: %v", rel, m.name, err)
+						continue
+					}
+					if reason, ok := corpusFormatKnownGaps[rel]; ok {
+						t.Errorf("%s [%s]: listed as a known gap (%s) but now formats; remove it from corpusFormatKnownGaps", rel, m.name, reason)
+					}
+					// The parser does not yet accept every lowercase keyword sequence
+					// (e.g. "returning", "cross join lateral"), so lowercase output is
+					// checked through its uppercase-keyword twin, mirroring the CLI's
+					// own verification: the two must differ only in case.
+					checkText, checkOpts := out, opts
+					if !opts.Uppercase {
+						checkOpts.Uppercase = true
+						twin, err := formatWith(input, checkOpts)
+						if err != nil {
+							t.Errorf("%s [%s]: uppercase twin failed: %v", rel, m.name, err)
+							continue
+						}
+						if !strings.EqualFold(out, twin) {
+							t.Errorf("%s [%s]: output differs from its uppercase twin beyond keyword case\nlower:\n%s\nupper:\n%s", rel, m.name, out, twin)
+							continue
+						}
+						checkText = twin
+					}
+					checkCorpusOutput(t, rel, m.name, checkText, dialect, origSQL, origCount)
+					again, err := formatWith(checkText, checkOpts)
+					if err != nil {
+						t.Errorf("%s [%s]: re-formatting output failed: %v", rel, m.name, err)
+						continue
+					}
+					if again != checkText {
+						t.Errorf("%s [%s]: formatting is not idempotent\nfirst:\n%s\nsecond:\n%s", rel, m.name, checkText, again)
+					}
+				}
+			})
 		}
+	})
+	if parsed.Load() < 100 {
+		t.Fatalf("only %d corpus files parsed; expected at least 100 (is testdata missing?)", parsed.Load())
 	}
-	if parsed < 100 {
-		t.Fatalf("only %d corpus files parsed; expected at least 100 (is testdata missing?)", parsed)
-	}
-	t.Logf("formatted %d parseable corpus files in %d modes", parsed, len(modes))
+	t.Logf("formatted %d parseable corpus files in %d modes", parsed.Load(), len(modes))
 }
 
 // checkCorpusOutput independently re-parses out and compares it with the

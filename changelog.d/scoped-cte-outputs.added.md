@@ -1,1 +1,0 @@
-- Check nonrecursive CTE bodies and their projected columns in the opt-in scoped catalog validator. Resolve earlier CTEs and correlated references, and warn when output names cannot be determined safely.

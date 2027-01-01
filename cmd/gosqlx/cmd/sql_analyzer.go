@@ -43,6 +43,10 @@ type SQLAnalyzer struct {
 	hasCartesian      bool
 	hasSelectStar     bool
 	hasLiteralInWhere bool
+
+	// focus limits the issues, recommendations and overall score to some
+	// parts of the report; the zero value means all of them.
+	focus analysisFocus
 }
 
 // NewSQLAnalyzer creates a new AST-based SQL analyzer
@@ -64,6 +68,9 @@ func (a *SQLAnalyzer) Analyze(astObj *ast.AST, sqlArgs ...string) (*AnalysisRepo
 
 	// Reset analyzer state
 	a.reset()
+	if a.focus == (analysisFocus{}) {
+		a.focus = fullAnalysis
+	}
 
 	// Traverse AST using visitor pattern
 	for _, stmt := range astObj.Statements {
@@ -80,6 +87,8 @@ func (a *SQLAnalyzer) Analyze(astObj *ast.AST, sqlArgs ...string) (*AnalysisRepo
 	// Calculate final metrics and scores
 	a.calculateComplexityMetrics()
 	a.calculateScores()
+
+	a.Issues = a.focus.keep(a.Issues)
 
 	// Generate recommendations
 	recommendations := a.generateRecommendations()
@@ -491,7 +500,18 @@ func (a *SQLAnalyzer) calculateOverallScore() int {
 	complexityPenalty := int(a.ComplexityMetrics.ComplexityScore * 2)
 	complexityScore := max(100-complexityPenalty, 0)
 
-	return (securityScore*40 + performanceScore*40 + complexityScore*20) / 100
+	// The weights of the parts in focus are scaled up to 100.
+	total, weights := 0, 0
+	add := func(inFocus bool, score, weight int) {
+		if inFocus {
+			total += score * weight
+			weights += weight
+		}
+	}
+	add(a.focus.security, securityScore, 40)
+	add(a.focus.performance, performanceScore, 40)
+	add(a.focus.complexity, complexityScore, 20)
+	return total / weights
 }
 
 // generateRecommendations generates actionable recommendations
@@ -516,29 +536,33 @@ func (a *SQLAnalyzer) generateRecommendations() []string {
 	}
 
 	// Performance recommendations
-	if a.PerformanceScore < 70 {
+	if a.focus.performance && a.PerformanceScore < 70 {
 		recommendations = append(recommendations, "Consider query optimization techniques to improve performance")
 	}
 
-	if a.hasSelectStar {
+	if a.focus.performance && a.hasSelectStar {
 		recommendations = append(recommendations, "Replace SELECT * with explicit column lists")
 	}
 
-	if a.hasCartesian {
+	if a.focus.performance && a.hasCartesian {
 		recommendations = append(recommendations, "Review JOIN conditions to avoid cartesian products")
 	}
 
-	if a.joinCount > 3 {
+	if a.focus.performance && a.joinCount > 3 {
 		recommendations = append(recommendations, "Consider denormalization or materialized views for complex JOINs")
 	}
 
 	// Complexity recommendations
-	if a.ComplexityMetrics.OverallComplexity == "HIGH" || a.ComplexityMetrics.OverallComplexity == "VERY_HIGH" {
+	if a.focus.complexity && (a.ComplexityMetrics.OverallComplexity == "HIGH" || a.ComplexityMetrics.OverallComplexity == "VERY_HIGH") {
 		recommendations = append(recommendations, "Break down complex queries into simpler components")
 	}
 
 	if len(recommendations) == 0 {
-		recommendations = append(recommendations, "Query follows good SQL practices")
+		if a.focus == fullAnalysis {
+			recommendations = append(recommendations, "Query follows good SQL practices")
+		} else {
+			recommendations = append(recommendations, "Nothing to improve in the selected parts of the analysis")
+		}
 	}
 
 	return recommendations

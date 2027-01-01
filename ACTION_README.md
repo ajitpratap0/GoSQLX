@@ -9,7 +9,7 @@ Ultra-fast SQL validation, linting, and formatting for your CI/CD pipelines. **1
 ## Features
 
 - **Ultra-Fast Performance**: 1.5M+ operations/second, validate 100+ files in milliseconds
-- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse and generic SQL
+- **Multi-Dialect Support**: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB and generic SQL
 - **Comprehensive Validation**: Syntax checking with detailed error reporting
 - **Format Checking**: Ensure consistent SQL formatting across your codebase
 - **Linting**: Choose the `core` or `full` rule set and the `severity` that fails the build
@@ -101,7 +101,7 @@ jobs:
 
 | Input | Description | Required | Default |
 |-------|-------------|----------|---------|
-| `files` | Glob pattern for SQL files | Yes | `**/*.sql` |
+| `files` | SQL files to process: paths or glob patterns separated by spaces or newlines (see [File Patterns](#file-patterns)) | Yes | `**/*.sql` |
 | `validate` | Enable SQL validation | No | `true` |
 | `lint` | Run `gosqlx lint` on each file | No | `false` |
 | `lint-profile` | Select `core` (L001-L010) or `full` (L001-L030) when linting | No | `core` |
@@ -109,12 +109,12 @@ jobs:
 | `rules` | Ignored for compatibility. A non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
-| `config` | Path to config file | No | `` |
+| `config` | Path to a `.gosqlx.yml` file, relative to `working-directory`. Needs a CLI that reads `GOSQLX_CONFIG`; releases through v1.20.0 ignore it | No | `` |
 | `dialect` | SQL dialect to use | No | `` (auto-detect) |
 | `strict` | Enable strict mode | No | `false` |
 | `show-stats` | Show performance stats | No | `false` |
 | `gosqlx-version` | GoSQLX version | No | `latest` |
-| `working-directory` | Working directory | No | `.` |
+| `working-directory` | Directory inside the repository that `files` and `config` are relative to | No | `.` |
 
 ### Outputs
 
@@ -165,7 +165,7 @@ Pinning `gosqlx-version` to v1.18.2 or earlier changes the result: those CLIs' `
 
 ### File Patterns
 
-The `files` input supports glob patterns:
+The `files` input takes paths and glob patterns, separated by spaces or newlines. `{a,b}` lists alternatives and `**/` stands for any number of directories, including none. `*` also matches `/`, except in `*.sql` on its own, which matches the working directory only. An entry that matches no file is reported as a warning annotation and does not fail the step.
 
 ```yaml
 # All SQL files recursively
@@ -174,8 +174,13 @@ files: '**/*.sql'
 # Specific directory
 files: 'queries/*.sql'
 
-# Multiple patterns (use matrix)
+# Several directories
 files: '{migrations,queries}/**/*.sql'
+
+# A list of files or patterns
+files: |
+  schema.sql
+  migrations/**/up/*.sql
 
 # Single directory only
 files: '*.sql'
@@ -297,20 +302,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Get changed SQL files
-        id: changed-files
-        uses: tj-actions/changed-files@v40
+      - uses: actions/setup-go@v5
         with:
-          files: '**.sql'
+          go-version: '1.27'
+
+      - name: Install the GoSQLX CLI
+        run: go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 
       - name: Validate changed SQL files
-        if: steps.changed-files.outputs.any_changed == 'true'
-        uses: ajitpratap0/GoSQLX@v1
-        with:
-          files: ${{ steps.changed-files.outputs.all_changed_files }}
-          validate: true
-          format-check: true
-          strict: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git diff --name-only -z --diff-filter=ACMR "$BASE_SHA"...HEAD -- '*.sql' |
+            xargs -0 -r gosqlx validate --strict
 ```
 
 ### Scheduled SQL Audit
@@ -371,6 +375,14 @@ analyze:
   security: true
   performance: true
   complexity: true
+
+# Lint settings. Releases through v1.20.0 ignore them.
+rules:
+  L005:
+    params:
+      max_length: 120
+ignore:
+  - "migrations/*.sql"
 ```
 
 Then reference it in your workflow:
@@ -422,7 +434,7 @@ If the action reports no files found:
 1. Use specific file patterns instead of `**/*.sql` for large repos
 2. Consider matrix strategy to parallelize validation
 3. Cache GoSQLX binary (done automatically)
-4. Use `changed-files` action to validate only modified files
+4. Validate only modified files with the CLI (see [Pre-commit Hook Alternative](#pre-commit-hook-alternative))
 
 ## Local Testing
 

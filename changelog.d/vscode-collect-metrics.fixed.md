@@ -1,1 +1,0 @@
-- The VS Code extension honours `gosqlx.performance.collectMetrics`. When it is off, no timings are recorded and earlier ones are discarded.

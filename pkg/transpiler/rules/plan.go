@@ -15,6 +15,8 @@
 package rules
 
 import (
+	"errors"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -60,13 +62,22 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			entries = append(entries, gated(clickHouseLagLeadStep(to)))
 		}
 	}
+	// Types that mean something else in the target, read before the type
+	// rewrites below rename them (meaning_types.go).
+	if s, ok := charCastStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := integerCastStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if s, ok := meaningTypeStep(from, to); ok {
+		entries = append(entries, gated(s))
+	}
+	if to == keywords.DialectBigQuery && from != to {
+		entries = append(entries, gated(bigQueryCastStep()))
+	}
 	if ts, ok := columnTypeSteps(from, to); ok {
 		entries = append(entries, plain(ts.create), gated(ts.cast))
-	}
-	if from == keywords.DialectMySQL || from == keywords.DialectMariaDB {
-		if f := StripMySQLDisplayWidth(to); f != nil {
-			entries = append(entries, plain(f))
-		}
 	}
 	if from == keywords.DialectMySQL && to != keywords.DialectMySQL {
 		entries = append(entries, plain(ValuesRowsPlain))
@@ -88,18 +99,13 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		entries = append(entries, gated(s))
 	}
 
-	// String aggregate ordering and separator spelling (string_agg.go), and
-	// Oracle TRUNC(CURRENT_DATE) for targets without a support table (the
-	// hazard walk rewrites it for the others).
-	if s, ok := stringAggStep(from, to); ok {
-		entries = append(entries, gated(s))
-	}
+	// The hazard walk handles Oracle TRUNC(CURRENT_DATE) for other targets.
 	if from == keywords.DialectOracle && (to == keywords.DialectRedshift || to == keywords.DialectBigQuery) {
 		entries = append(entries, gated(oracleTodayStep(to)))
 	}
 
 	// Target-keyed rewrites.
-	entries = append(entries, gated(portableStep(to)), plain(AutoIncrementTo(to)))
+	entries = append(entries, gated(portableStep(from, to)), plain(AutoIncrementTo(to)))
 	if from != to {
 		// Before bareDateTimeStep, which drops the renamed call's parentheses.
 		if s, ok := localTimeStep(from, to); ok {
@@ -141,6 +147,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 		}
 	case keywords.DialectSQLite:
 		entries = append(entries, gated(iLikeStepFor(to)), plain(StartTransactionToBegin(to)), gated(typedFuncStep))
+		if from != to {
+			entries = append(entries, gated(sqliteDateCastStep(from)))
+		}
 	case keywords.DialectOracle:
 		entries = append(entries, gated(iLikeStepFor(to)), gated(boolStep(to)), gated(oracleCurrentDateStep))
 	case keywords.DialectClickHouse:
@@ -157,6 +166,9 @@ func NewPlan(from, to keywords.SQLDialect) *Plan {
 			gated(intervalStep),
 			gated(boolStep(to)),
 		)
+	}
+	if f := columnDefaults(from, to); f != nil {
+		entries = append(entries, plain(f))
 	}
 	p := &Plan{entries: entries}
 	for _, e := range entries {
@@ -210,12 +222,14 @@ func (s *Scanner) Observe(n ast.Node) {
 }
 
 // Apply runs the plan on stmt: the rewrites whose construct was observed, and
-// the ones that look at the statement type alone, in plan order.
+// the ones that look at the statement type alone, in plan order. A refused type
+// does not stop it: the error is then a TypeErrors.
 func (s *Scanner) Apply(stmt ast.Statement) error {
 	if stmt == nil {
 		return nil
 	}
 	gi := 0
+	var refused TypeErrors
 	for _, e := range s.plan.entries {
 		if e.gated != nil {
 			present := *s.slot(gi)
@@ -223,16 +237,23 @@ func (s *Scanner) Apply(stmt ast.Statement) error {
 			if !present {
 				continue
 			}
-			if err := e.gated.apply(stmt); err != nil {
+			if err := e.gated.apply(stmt); err != nil && !refused.take(err) {
 				return err
 			}
 			continue
 		}
-		if err := e.plain(stmt); err != nil {
+		if err := e.plain(stmt); err != nil && !refused.take(err) {
 			return err
 		}
 	}
-	return nil
+	return refused.orNil()
+}
+
+// take adds the types err refuses, and reports whether it refuses any.
+func (e *TypeErrors) take(err error) bool {
+	more, ok := errors.AsType[TypeErrors](err)
+	*e = append(*e, more...)
+	return ok
 }
 
 // Run observes every node of stmt in a traversal of its own and applies the

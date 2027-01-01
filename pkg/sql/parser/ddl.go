@@ -47,6 +47,17 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.duckDB() {
+		if kind := p.duckDBObjectKind(); kind != "" {
+			return p.parseVerbatimFrom(createIdx, "CREATE "+kind)
+		}
+	}
+	if p.isUnquotedWord("MASKING") && p.peekValueIs(1, "POLICY") && p.peekValueIs(3, "WITH") {
+		return nil, p.expectedError("Redshift for CREATE MASKING POLICY ... WITH")
+	}
+	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
+		return p.parseSymmetricKey("CREATE")
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
@@ -107,6 +118,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsOracle() && !orAlter && modText == "" && p.takeWords("JSON", "RELATIONAL", "DUALITY", "VIEW") {
+		return p.parseCreateView(orReplace, false, true)
+	}
 	// Determine object type
 	switch {
 	case p.isType(models.TokenTypeMaterialized):
@@ -140,7 +154,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		return stmt, nil
 	case p.isType(models.TokenTypeView):
 		p.advance() // Consume VIEW
-		stmt, err := p.parseCreateView(orReplace, temporary)
+		stmt, err := p.parseCreateView(orReplace, temporary, false)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +165,10 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 		return stmt, nil
 	case p.isType(models.TokenTypeTable):
 		p.advance() // Consume TABLE
-		if orAlter || (modText != "" && ast.TableKindText(modText) == "") {
+		if p.IsBigQuery() && !orAlter && modText == "" && p.isUnquotedWord("FUNCTION") && p.peekTypeAt(1) != models.TokenTypeLParen {
+			return p.parseBigQueryTableFunction(orReplace)
+		}
+		if (orAlter && (!p.IsSnowflake() || orReplace)) || (modText != "" && ast.TableKindText(modText) == "") {
 			return nil, p.expectedError("TABLE kind")
 		}
 		stmt, err := p.parseCreateTable(temporary)
@@ -159,6 +176,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.OrReplace = orReplace
+		stmt.OrAlter = orAlter
 		if modText != "TEMPORARY" {
 			stmt.Kind = modText
 		}
@@ -190,7 +208,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	}
 	indexKind := ""
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
-		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) {
+		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) &&
+		(k != "SEARCH" || p.IsBigQuery() && !unique) &&
+		(k != "VECTOR" || p.IsBigQuery() && !unique || p.IsSQLServer() || p.IsOracle()) {
 		indexKind = k
 		p.advance()
 	} else if k != "" && p.wordAt(1) == "COLUMNSTORE" && p.wordAt(2) == "INDEX" &&
@@ -264,6 +284,9 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		stmt.Options = append(stmt.Options, ast.TableOption{Name: "COPY GRANTS", Form: ast.TableOptionFlag, Pos: pos})
 	}
 
+	if p.IsSnowflake() && p.isUnquotedWord("USING") && p.peekValueIs(1, "TEMPLATE") {
+		return p.parseSnowflakeTemplate(stmt)
+	}
 	hasSource, err := p.parseCreateTableSource(stmt)
 	if err != nil {
 		return nil, err
@@ -285,7 +308,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		} else if err := p.parseCreateTableElements(stmt); err != nil {
 			return nil, err
 		}
-	} else if !hasSource && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
+	} else if !hasSource && !p.mysqlCTASConflict() && !p.mysqlBareQuery() && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
 		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
 		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
@@ -293,6 +316,14 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 
 	if err := p.parseCreateTableTail(stmt); err != nil {
 		return nil, err
+	}
+	if p.IsSnowflake() {
+		if stmt.RowAccess, err = p.snowflakeRowAccess(); err != nil {
+			return nil, err
+		}
+		if stmt.Tags, err = p.snowflakeObjectTags(); err != nil {
+			return nil, err
+		}
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
@@ -353,7 +384,7 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 			models.TokenTypeValues, models.TokenTypeLParen:
 			return true
 		}
-		return false
+		return p.duckDB() && p.isQueryWordAt(1)
 	}
 	return false
 }
@@ -362,6 +393,7 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 // table constraints and MariaDB PERIOD FOR clauses of CREATE TABLE.
 func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error {
 	p.advance() // Consume (
+	columns := p.columnDefsCap()
 
 	// Parse column definitions and constraints
 	likeSeen := false
@@ -397,8 +429,17 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			// Parse column definition into a local value (no heap
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
-			if err := p.parseColumnDefInto(&colDef); err != nil {
+			var err error
+			if stmt.OfType != "" && p.IsPostgreSQL() {
+				err = p.postgresTypedColumn(&colDef)
+			} else {
+				err = p.parseColumnOrAttribute(&colDef, stmt.OfType != "")
+			}
+			if err != nil {
 				return err
+			}
+			if cap(stmt.Columns) == 0 {
+				stmt.Columns = make([]ast.ColumnDef, 0, columns)
 			}
 			stmt.Columns = append(stmt.Columns, colDef)
 		}
@@ -417,6 +458,37 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 	}
 	p.advance() // Consume )
 	return nil
+}
+
+// columnDefsCap estimates how many column definitions the CREATE TABLE list
+// that starts at the current token has: its elements up to the closing
+// parenthesis, without those that start with a constraint keyword. It is a
+// capacity hint, so it looks at a bounded number of tokens and elements.
+func (p *Parser) columnDefsCap() int {
+	const window, most = 512, 64
+	end := min(p.currentPos+window, len(p.tokens)-1)
+	n, depth := 1, 0
+	for i := p.currentPos; i < end && n < most; i++ {
+		switch p.tokens[i].Token.Type {
+		case models.TokenTypeLParen:
+			depth++
+		case models.TokenTypeRParen:
+			if depth == 0 {
+				return n
+			}
+			depth--
+		case models.TokenTypeComma:
+			if depth == 0 {
+				switch p.tokens[i+1].Token.Type {
+				case models.TokenTypeConstraint, models.TokenTypePrimary, models.TokenTypeForeign,
+					models.TokenTypeUnique, models.TokenTypeCheck:
+				default:
+					n++
+				}
+			}
+		}
+	}
+	return n
 }
 
 // parsePartitionByClause parses the partitioning method and key after
@@ -593,6 +665,11 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 		}
 	}
 
+	if p.isMySQLFamily() && (p.isWord("ENGINE") || p.isWord("STORAGE") && p.peekValueIs(1, "ENGINE")) {
+		if err := p.mysqlPartitionEngine(partDef); err != nil {
+			return nil, err
+		}
+	}
 	// Parse optional TABLESPACE
 	if p.isTokenMatch("TABLESPACE") {
 		p.advance() // Consume TABLESPACE
@@ -707,6 +784,11 @@ func (p *Parser) parsePartitionValues(partDef *ast.PartitionDefinition) error {
 // DROP of any other object (SCHEMA, FUNCTION, USER, ...) is kept verbatim.
 func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	dropIdx := p.currentPos - 1 // the DROP token
+	if p.duckDB() {
+		if kind := p.duckDBObjectKind(); kind != "" {
+			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
+		}
+	}
 	if kind := p.dropVerbatimKind(); kind != "" {
 		return p.parseVerbatimFrom(dropIdx, kind)
 	}
@@ -719,7 +801,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	}
 
 	// Determine object type
-	if p.isType(models.TokenTypeMaterialized) {
+	if p.IsBigQuery() && p.bigQueryDropStart() {
+		return p.parseBigQueryDrop(stmt)
+	} else if p.isType(models.TokenTypeMaterialized) {
 		p.advance() // Consume MATERIALIZED
 		if !p.isType(models.TokenTypeView) {
 			return nil, p.expectedError("VIEW after MATERIALIZED")
@@ -878,6 +962,9 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 		break
 	}
 
+	if p.IsSQLServer() && len(stmt.Tables) == 1 && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		return stmt, p.parseSQLServerPartitions(stmt)
+	}
 	// Parse optional RESTART IDENTITY / CONTINUE IDENTITY
 	if p.isTokenMatch("RESTART") {
 		p.advance() // Consume RESTART

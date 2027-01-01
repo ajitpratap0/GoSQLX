@@ -46,8 +46,12 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t != nil {
 			return dst
 		}
+
 	case *UtilityStatement:
 		if t != nil {
+			if t.Body != nil {
+				dst = append(dst, t.Body)
+			}
 			return dst
 		}
 
@@ -154,11 +158,7 @@ func appendChildren(dst []Node, n Node) []Node {
 		return dst
 
 	case *WithClause:
-		for _, cte := range t.CTEs {
-			dst = append(dst, cte)
-		}
-		return dst
-
+		return t.appendChildren(dst)
 	case *CommonTableExpr:
 		if t.Statement != nil {
 			dst = append(dst, t.Statement)
@@ -169,6 +169,11 @@ func appendChildren(dst []Node, n Node) []Node {
 		if t.Cycle != nil {
 			dst = append(dst, t.Cycle)
 		}
+		if t.UsingKey != nil {
+			for _, k := range t.UsingKey.Keys {
+				dst = append(dst, k)
+			}
+		}
 		return dst
 
 	case *SetOperation:
@@ -177,6 +182,9 @@ func appendChildren(dst []Node, n Node) []Node {
 		}
 		if t.Right != nil {
 			dst = append(dst, t.Right)
+		}
+		if t.ColumnMatch != nil {
+			dst = append(dst, t.ColumnMatch)
 		}
 		if t.Tail != nil {
 			dst = append(dst, t.Tail)
@@ -245,6 +253,9 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
+		if t.ConversionDefault != nil {
+			dst = append(dst, t.ConversionDefault)
+		}
 		if t.Format != nil {
 			dst = append(dst, t.Format)
 		}
@@ -484,6 +495,9 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.With != nil {
 		dst = append(dst, s.With)
 	}
+	if s.Privacy != NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
+	}
 	if s.Top != nil {
 		dst = append(dst, s.Top)
 	}
@@ -515,6 +529,12 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.Where != nil {
 		dst = append(dst, s.Where)
 	}
+	if s.StartWith != nil {
+		dst = append(dst, s.StartWith)
+	}
+	if s.ConnectBy != nil {
+		dst = append(dst, s.ConnectBy)
+	}
 	for _, e := range s.GroupBy {
 		dst = append(dst, e)
 	}
@@ -536,16 +556,8 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	if s.For != nil {
 		dst = append(dst, s.For)
 	}
-	if s.StartWith != nil {
-		dst = append(dst, s.StartWith)
-	}
-	if s.ConnectBy != nil {
-		dst = append(dst, s.ConnectBy)
-	}
-	for i := range s.Settings {
-		if v := s.Settings[i].Value; v != nil {
-			dst = append(dst, v)
-		}
+	if s.Privacy == NoPrivacyMode {
+		dst = appendSettingValues(dst, s.Settings)
 	}
 	return s.appendSelectExtChildren(dst)
 }
@@ -600,6 +612,11 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 	}
 	if t.modifiersRO().Values != nil {
 		dst = append(dst, t.modifiersRO().Values)
+	}
+	if d := t.modifiersRO().dialectTable(); d.Pipe != nil {
+		dst = append(dst, d.Pipe)
+	} else if d.Query != nil {
+		dst = append(dst, d.Query)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)

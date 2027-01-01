@@ -17,6 +17,7 @@ package transpiler
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"unicode"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -110,14 +111,14 @@ func oracleBindName(name string) bool {
 	if c := name[0]; c >= '0' && c <= '9' {
 		return false
 	}
-	_, reserved := oracleReservedBindWords[strings.ToUpper(name)]
+	_, reserved := oracleReservedBindWords()[strings.ToUpper(name)]
 	return !reserved
 }
 
 // oracleReservedBindWords are the words Oracle refuses as a bare bind
 // variable name (ORA-01745). Checked against Oracle 23ai with DBMS_SQL.PARSE
 // over every keyword in V$RESERVED_WORDS: these 109 fail, all others parse.
-var oracleReservedBindWords = func() map[string]struct{} {
+var oracleReservedBindWords = sync.OnceValue(func() map[string]struct{} {
 	words := strings.Fields(`ACCESS ADD ALL ALTER AND ANY AS ASC AUDIT
 		BETWEEN BY CHAR CHECK CLUSTER COLUMN COMMENT COMPRESS CONNECT CREATE
 		CURRENT DATE DECIMAL DEFAULT DELETE DESC DISTINCT DROP ELSE EXCEPT
@@ -134,4 +135,4 @@ var oracleReservedBindWords = func() map[string]struct{} {
 		m[w] = struct{}{}
 	}
 	return m
-}()
+})

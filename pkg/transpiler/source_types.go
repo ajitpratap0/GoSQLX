@@ -18,9 +18,9 @@ import (
 //   - Snowflake ARRAY and ClickHouse nested types (Array(T), Nullable(T),
 //     LowCardinality(T), Map(K, V), Tuple(..), DateTime64(p, 'tz'), Enum8(..));
 //   - SQLite free-form column type names (a INTEGER name TEXT).
-func checkSourceTypes(tree *ast.AST, sql string, from, to keywords.SQLDialect) error {
+func checkSourceTypes(tree *ast.AST, sql string, from, to keywords.SQLDialect, refused *refusals) {
 	if from == to {
-		return nil
+		return
 	}
 	var cast, column bool
 	switch from {
@@ -29,37 +29,26 @@ func checkSourceTypes(tree *ast.AST, sql string, from, to keywords.SQLDialect) e
 	case keywords.DialectSQLite:
 		column = true
 	default:
-		return nil
+		return
 	}
 	if !cast && !column {
-		return nil
+		return
 	}
-	var err error
-	for _, stmt := range tree.Statements {
+	for i, stmt := range tree.Statements {
 		ast.Inspect(stmt, func(n ast.Node) bool {
-			if err != nil {
-				return false
-			}
 			switch x := n.(type) {
 			case *ast.CastExpression:
-				if !cast || x.TypeAsString {
-					return true
-				}
-				if sourceOnlyType(x.Type) {
-					err = fmt.Errorf("the %s data type %s has no equivalent in %s", from, x.Type, to)
+				if cast && !x.TypeAsString && sourceOnlyType(x.Type) {
+					refused.add(i, fmt.Errorf("the %s data type %s has no equivalent in %s", from, x.Type, to))
 				}
 			case *ast.ColumnDef:
 				if column && x.FreeFormType {
-					err = fmt.Errorf("the SQLite free-form column type %q has no equivalent in %s", x.Type, to)
+					refused.add(i, fmt.Errorf("the SQLite free-form column type %q has no equivalent in %s", x.Type, to))
 				}
 			}
-			return err == nil
+			return true
 		})
-		if err != nil {
-			return err
-		}
 	}
-	return nil
 }
 
 // sourceOnlyType reports whether a cast target type uses a constructor that is
@@ -83,6 +72,11 @@ func sourceOnlyType(t string) bool {
 // containsFold reports whether s contains the lower-case ASCII word w,
 // ignoring case, without allocating.
 func containsFold(s, w string) bool {
+	return indexFold(s, w) >= 0
+}
+
+// indexFold is strings.Index for a lower-case word w, ignoring letter case.
+func indexFold(s, w string) int {
 	for i := 0; i+len(w) <= len(s); i++ {
 		j := 0
 		for ; j < len(w); j++ {
@@ -91,8 +85,8 @@ func containsFold(s, w string) bool {
 			}
 		}
 		if j == len(w) {
-			return true
+			return i
 		}
 	}
-	return false
+	return -1
 }

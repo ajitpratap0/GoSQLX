@@ -64,6 +64,12 @@ func (p *Parser) parseColumnDef() (*ast.ColumnDef, error) {
 // caller owns, so CREATE TABLE can parse straight into its column list
 // without a heap object per column.
 func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
+	return p.parseColumnOrAttribute(colDef, false)
+}
+
+// In an Oracle object table the type already defines its attributes.
+// The optional list following OF type supplies constraints on those names.
+func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) error {
 	name := p.parseColumnName()
 	if name == nil {
 		return goerrors.ExpectedTokenError(
@@ -78,7 +84,7 @@ func (p *Parser) parseColumnDefInto(colDef *ast.ColumnDef) error {
 	// arguments and array suffixes; see parseColumnType. SQLite, ClickHouse and
 	// SQL Server columns may omit it.
 	dataTypeStr := ""
-	if !p.columnTypeOmitted() {
+	if !attribute && !p.columnTypeOmitted() && !p.isDuckDBUntypedColumn() {
 		var err error
 		dataTypeStr, err = p.parseColumnType()
 		if err != nil {
@@ -205,6 +211,9 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 // parseColumnConstraintKind parses the constraint itself into constraint,
 // without its characteristics (see parseConstraintTail).
 func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
+	if p.IsSnowflake() && p.snowflakeColumnPolicyStart() {
+		return true, p.snowflakeColumnPolicy(constraint)
+	}
 	// PRIMARY KEY
 	if p.isType(models.TokenTypePrimary) {
 		p.advance() // Consume PRIMARY
@@ -229,7 +238,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		case p.isType(models.TokenTypeNull):
 			p.advance() // Consume NULL
 			constraint.Type = "NOT NULL"
-		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Generic):
+		case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 			p.advance() // Consume DEFERRABLE
 			constraint.Type = "NOT DEFERRABLE"
 		case p.isType(models.TokenTypeFor) && p.peekValueIs(1, "REPLICATION") && p.dialectAllows(dialect.SQLServer):
@@ -253,6 +262,10 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
+		if kw := p.postgresNullTreatment(); kw != "" {
+			constraint.Keyword = kw
+			return true, nil
+		}
 		constraint.Keyword = p.parseClusterKeyword()
 		return true, nil
 	}
@@ -283,8 +296,7 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 			}
 		}
 
-		// Parse default value - can be a literal, function call, or expression in parentheses
-		expr, err := p.parseExpression()
+		expr, err := p.parseColumnDefault()
 		if err != nil {
 			return false, err
 		}
@@ -399,12 +411,23 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeDelete:
 			p.advance() // Consume ON
 			p.advance() // Consume DELETE
-			r.OnDelete = p.parseReferentialAction()
+			if r.OnDelete = p.parseReferentialAction(); r.OnDelete == "" {
+				return p.expectedError(referentialActions)
+			}
+			if p.IsPostgreSQL() && (r.OnDelete == "SET NULL" || r.OnDelete == "SET DEFAULT") && p.isType(models.TokenTypeLParen) {
+				var err error
+				r.DeleteColumns, r.DeleteColumnQuotes, err = p.parseConstraintColumnListQuoted()
+				if err != nil {
+					return err
+				}
+			}
 		case p.isType(models.TokenTypeOn) && p.peekToken().Token.Type == models.TokenTypeUpdate:
 			p.advance() // Consume ON
 			p.advance() // Consume UPDATE
 			r.UpdateFirst = r.OnDelete == ""
-			r.OnUpdate = p.parseReferentialAction()
+			if r.OnUpdate = p.parseReferentialAction(); r.OnUpdate == "" {
+				return p.expectedError(referentialActions)
+			}
 		case p.isUnquotedWord("MATCH") && p.peekAt(1).Token.Quote == 0 && isBareWordValue(p.peekAt(1).Token.Value) &&
 			p.alterDialect(dialectPostgres, dialectMySQLFamily, dialectSQLite, dialectSnowflake):
 			// MATCH FULL | PARTIAL | SIMPLE: Oracle, SQL Server, Redshift,
@@ -420,6 +443,8 @@ func (p *Parser) parseReferenceTail(r *ast.ReferenceDefinition) error {
 		}
 	}
 }
+
+const referentialActions = "CASCADE, RESTRICT, SET NULL, SET DEFAULT or NO ACTION"
 
 // parseReferentialAction parses a single referential action (CASCADE, SET NULL, etc.)
 func (p *Parser) parseReferentialAction() string {

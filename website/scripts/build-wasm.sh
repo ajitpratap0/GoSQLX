@@ -73,3 +73,16 @@ echo "build-wasm: wrote $OUT_DIR/gosqlx.wasm ($(wc -c <"$OUT_DIR/gosqlx.wasm" | 
 (cd "$REPO_ROOT" && go run ./website/scripts/gen-sample-ast \
   website/src/components/home/sample.sql website/src/generated/sample-ast.json)
 echo "build-wasm: regenerated src/generated/sample-ast.json"
+
+# Tokens, AST and translations behind the homepage's animated demos.
+# Captured first, so a failed run stops the build and leaves the file as it was.
+home_demos="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-home-demos)"
+printf '%s\n' "$home_demos" >"$WEBSITE_DIR/src/generated/home-demos.json"
+echo "build-wasm: regenerated src/generated/home-demos.json"
+
+# What the extension's language server answers in the VS Code page's editor.
+vscode_demo="$(cd "$REPO_ROOT" && go run ./website/scripts/gen-vscode-demo)"
+printf '%s\n' "$vscode_demo" >"$WEBSITE_DIR/src/generated/vscode-demo.json"
+echo "build-wasm: regenerated src/generated/vscode-demo.json"
+# The answers to the playground's first query, from the build just made.
+(cd "$WEBSITE_DIR" && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/gen-playground-sample.mjs)

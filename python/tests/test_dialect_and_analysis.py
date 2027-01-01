@@ -58,6 +58,7 @@ EXPECTED_DIALECTS = [
     "bigquery",
     "redshift",
     "clickhouse",
+    "duckdb",
 ]
 
 SQLSERVER_SQL = "SELECT TOP 5 [id] FROM [dbo].[users]"
@@ -164,6 +165,11 @@ class TestArgumentValidation:
     def test_lint_rejects_bad_max_line_length(self, value):
         with pytest.raises(ValueError):
             pygosqlx.lint("SELECT 1", max_line_length=value)
+
+    @pytest.mark.parametrize("value", ["", "Full", "all", 1])
+    def test_lint_rejects_bad_profile(self, value):
+        with pytest.raises(ValueError):
+            pygosqlx.lint("SELECT 1", profile=value)
 
     @pytest.mark.parametrize("name,call", DIALECT_CALLS)
     def test_non_string_dialect_rejected(self, name, call):
@@ -372,6 +378,14 @@ class TestLint:
         result = pygosqlx.lint("select * from  ")
         assert any(v.rule == "L001" for v in result.violations)
 
+    def test_lint_full_profile(self):
+        sql = "DELETE FROM users"
+        for core_profile in (None, "core"):
+            assert pygosqlx.lint(sql, profile=core_profile).violations == []
+        result = pygosqlx.lint(sql, profile="full")
+        assert [v.rule for v in result.violations] == ["L011"]
+        assert not result.passed
+
     def test_lint_max_line_length(self):
         sql = "SELECT " + "a" * 60 + " FROM t"
         assert not any(v.rule == "L005" for v in pygosqlx.lint(sql).violations)
@@ -492,7 +506,11 @@ class TestNewFunctionsThreadSafety:
                     pygosqlx.parse(PORTABLE_SQL, dialect=dialect)
                     pygosqlx.lint("select a from t", dialect=dialect)
                     pygosqlx.security_scan("SELECT * FROM t WHERE 1=1 OR 'a'='a'")
-                    pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
+                    if dialect == "duckdb":  # not a translation target yet
+                        with pytest.raises(TranspileError):
+                            pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
+                    else:
+                        pygosqlx.transpile("SELECT a FROM t", "mysql", dialect)
                     pygosqlx.dialects()
             except Exception as exc:  # pragma: no cover - reported below
                 errors.append(exc)

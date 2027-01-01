@@ -21,6 +21,8 @@ The GoSQLX Command Line Interface (CLI) provides high-performance SQL parsing, v
   - [config](#gosqlx-config---configuration-management)
   - [completion](#gosqlx-completion---shell-autocompletion)
 - [Global Flags](#global-flags)
+- [Application Parameters](#application-parameters)
+- [Jinja and dbt Templates](#jinja-and-dbt-templates)
 - [Dialect Names and Aliases](#dialect-names-and-aliases)
 - [Configuration](#configuration)
 - [Input Methods](#input-methods)
@@ -48,6 +50,35 @@ task build:cli  # or: go build -o gosqlx ./cmd/gosqlx
 ```bash
 go install github.com/ajitpratap0/GoSQLX/cmd/gosqlx@latest
 ```
+
+### Download a Release
+
+From v1.21.0, every [GitHub release](https://github.com/ajitpratap0/GoSQLX/releases)
+has the `gosqlx` command ready to run, so you do not need Go:
+
+| Platform | Archive |
+|----------|---------|
+| Linux | `gosqlx_<version>_linux_x86_64.tar.gz`, `gosqlx_<version>_linux_arm64.tar.gz` |
+| macOS 13 or later | `gosqlx_<version>_darwin_x86_64.tar.gz` (Intel), `gosqlx_<version>_darwin_arm64.tar.gz` (Apple silicon) |
+| Windows | `gosqlx_<version>_windows_x86_64.zip`, `gosqlx_<version>_windows_arm64.zip` |
+
+On Linux, for example:
+
+```bash
+VERSION=1.21.0
+BASE=https://github.com/ajitpratap0/GoSQLX/releases/download/v$VERSION
+curl -fLO "$BASE/gosqlx_${VERSION}_linux_x86_64.tar.gz"
+curl -fL "$BASE/checksums.txt" | sha256sum --check --ignore-missing
+tar -xzf "gosqlx_${VERSION}_linux_x86_64.tar.gz" gosqlx
+sudo install gosqlx /usr/local/bin/
+```
+
+On macOS, use `shasum -a 256 --check --ignore-missing` for the checksum. The
+binaries are not signed by Apple: macOS blocks one that a browser downloaded
+until you run `xattr -d com.apple.quarantine gosqlx`. Files fetched with `curl`
+are not blocked.
+
+The `gosqlx_tools_*` archives hold two small example programs, not the CLI.
 
 ### Install Globally (from project)
 
@@ -92,7 +123,7 @@ gosqlx config init
 
 ### `gosqlx validate` - Ultra-Fast SQL Validation
 
-Validate SQL syntax for one or more files, a SQL string or stdin. Measured parse and validation numbers are on the [benchmarks page](/benchmarks/).
+Validate SQL syntax for one or more files, a SQL string or stdin. Measured parse and validation numbers are on the [benchmarks page](https://gosqlx.dev/benchmarks/).
 
 #### Syntax
 
@@ -104,13 +135,15 @@ gosqlx validate [file...] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse) |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb) |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
 | `-q, --quiet` | bool | false | Quiet mode: print nothing, report the result through the exit code only |
 | `--check` | bool | false | Alias for `--quiet` |
 | `-s, --stats` | bool | false | Show performance statistics |
-| `--strict` | bool | false | Exit 1 when procedural code was accepted but not fully checked (see below) |
+| `--strict` | bool | false | Exit 1 when a statement was accepted but not fully checked (see below) |
 | `--output-format` | string | text | Output format (text, json, sarif) |
 | `--output-file` | string | stdout | Output file path |
 | `--list-dialects` | bool | false | Print all valid SQL dialects and exit |
@@ -131,6 +164,9 @@ gosqlx validate query1.sql query2.sql query3.sql
 gosqlx validate "*.sql"
 gosqlx validate "queries/*.sql"
 
+# Validate the .sql files in a directory (not its subdirectories)
+gosqlx validate ./queries/
+
 # Recursively validate directory
 gosqlx validate -r ./queries/
 
@@ -144,7 +180,7 @@ if [ $? -eq 0 ]; then echo "Valid!"; fi
 # Show performance statistics
 gosqlx validate --stats ./queries/
 
-# Fail when procedural code was accepted but not fully checked
+# Fail when a statement was accepted but not fully checked
 gosqlx validate --strict query.sql
 
 # SARIF output for GitHub Code Scanning
@@ -154,13 +190,14 @@ gosqlx validate --output-format sarif --output-file results.sarif queries/
 gosqlx validate --output-format json query.sql > results.json
 ```
 
-#### Procedural code that is not fully checked
+#### Statements that are not fully checked
 
-BEGIN...END blocks, stored routines (`CREATE PROCEDURE/FUNCTION/TRIGGER/EVENT`),
-PL/SQL blocks and packages, Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
-(reported at the `WITH` keyword; the query after them is checked), and the statements GoSQLX cannot parse inside T-SQL
-blocks are accepted as verbatim text, so syntax errors inside them are not
-reported. `validate` keeps exit code 0 but says so:
+The statements of procedures, functions, triggers, events and procedural blocks are parsed
+(T-SQL, PL/SQL, PL/pgSQL, MySQL and MariaDB). One that GoSQLX cannot parse is accepted as verbatim
+text and reported at its own line. BigQuery `BEGIN...END` blocks, PL/SQL package specifications and type bodies,
+routines in other languages and Oracle `WITH FUNCTION` / `WITH PROCEDURE` declarations
+(reported at the `WITH` keyword; the query after them is checked) are accepted as a whole.
+Syntax errors inside such text are not reported. `validate` keeps exit code 0 but says so:
 
 ```
 ✅ proc.sql: Valid SQL (1 statement(s) contain procedural code that was not fully checked: line 1)
@@ -170,6 +207,20 @@ JSON output adds `unchecked_statements` (`count` and `statements` with `file`,
 `line`, `column`, `kind`), and SARIF adds a note-level result with rule
 `sql-unchecked-procedural-code`. With `--strict` (or `validate.strict_mode`) such
 input fails with exit code 1. Validate the bodies with your database engine.
+
+Other statements that GoSQLX keeps as written (`LOAD DATA`, `UNLOAD`, `BULK INSERT`,
+`EXPORT DATA`, `SET`, `SHOW`, `CREATE ROLE`, the less common `ALTER TABLE` actions, ...)
+are compared with the forms of the dialect that GoSQLX knows. `LOAD DATA INFILE 'f' INTO
+TABLE t` matches one and is plain "Valid SQL"; `LOAD DATA nonsense` matches none, so it is
+reported in the same way, with the SARIF rule `sql-unchecked-statement`:
+
+```
+✅ load.sql: Valid SQL (1 statement(s) were not fully checked: line 1)
+```
+
+A statement reported like this can still be right: a newer or rarer option may be
+missing from the list. The check covers the shape of the statement, not whether option
+names and values exist: Snowflake `CREATE WAREHOUSE w FOO = 1` is not reported.
 
 #### Pipeline/Stdin Examples
 
@@ -237,16 +288,38 @@ gosqlx format [file...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `-i, --in-place` | bool | false | Edit files in place (not supported with stdin) |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--indent` | int | 2 | Indentation size in spaces (0-8) |
 | `--uppercase` | bool | true | Uppercase SQL keywords |
 | `--no-uppercase` | bool | false | Write all keywords, including keyword operators and built-in function keywords, in lower case (cannot be combined with `--uppercase`) |
 | `--compact` | bool | false | Compact format (minimal whitespace) |
 | `--check` | bool | false | Check if formatting is needed (CI mode) |
-| `--max-line` | int | 80 | Maximum line length (0-500) |
+| `--max-line` | int | 0 | Break lines longer than this after a comma or before `AND` / `OR` (0-500, 0 = no limit) |
 
 Dialect clauses stored verbatim inside `JSON_TABLE` and `XMLTABLE` retain their
 source case, including their `COLUMNS` definitions, to preserve names and literals.
+
+#### Long lines
+
+With `--max-line N` (or `format.max_line_length`), a line longer than `N`
+characters is broken at its outermost commas, or before every `AND` and `OR`
+when it has no comma at that level. The parts that are still too long are broken
+the same way inside their parentheses. For example, with `--max-line 30`:
+
+```sql
+SELECT id, name, email,
+  created_at
+FROM users
+WHERE active = 1
+  AND country IN ('DE', 'FR',
+    'IT', 'ES')
+```
+
+A line with no such place, such as a long string, stays long. Procedure and
+trigger bodies, T-SQL control flow and `--compact` output are not wrapped. Use
+the same limit for `format` and `format --check`.
 
 #### Comments, hints and keyword case
 
@@ -391,6 +464,10 @@ gosqlx format --check query.sql
 # Exit code 0: already formatted
 # Exit code 1: needs formatting
 
+# The same check works on stdin and inline SQL
+cat query.sql | gosqlx format --check
+gosqlx format --check "SELECT 1"
+
 # Format all SQL files with glob
 gosqlx format "*.sql"
 gosqlx format "queries/*.sql"
@@ -431,8 +508,8 @@ cat query.sql | gosqlx format | gosqlx validate
 
 | Code | Meaning |
 |------|---------|
-| 0 | File is already formatted correctly |
-| 1 | File needs formatting |
+| 0 | Input is already formatted correctly (a missing or present final newline does not matter) |
+| 1 | Input needs formatting |
 
 ---
 
@@ -450,22 +527,28 @@ gosqlx parse [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
-| `--ast` | bool | false | Show detailed AST structure |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--ast` | bool | false | Print the full AST after the statement summary |
 | `--tokens` | bool | false | Show tokenization output |
 | `--tree` | bool | false | Show tree visualization |
+
+Use one of `--ast`, `--tokens` and `--tree` at a time.
 
 #### Examples
 
 ```bash
-# Parse file and display AST
+# Parse file and list its statements
 gosqlx parse query.sql
 
 # Parse direct SQL string
 gosqlx parse "SELECT * FROM users WHERE age > 18"
 
-# Show detailed AST structure
+# Print the full AST as well
 gosqlx parse --ast query.sql
+
+# Get the full AST as JSON
+gosqlx parse --ast -f json query.sql | jq '.results.ast.tree'
 
 # Show tokenization output
 gosqlx parse --tokens query.sql
@@ -510,8 +593,8 @@ gosqlx parse < query.sql
 
 #### Output Formats
 
-- **json**: JSON output for programmatic consumption (`results.ast.statements[]`)
-- **yaml**: YAML output for human-readable structure
+- **json**: JSON output for programmatic consumption (`results.ast.statements[]`; `--ast` adds `results.ast.tree`)
+- **yaml**: YAML output for human-readable structure (`--ast` adds `tree`)
 - **table**, **tree**: the plain-text AST summary (same output); use `--tree` for the drawn tree
 
 ---
@@ -530,11 +613,18 @@ gosqlx analyze [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
-| `--security` | bool | false | Focus on security vulnerability analysis |
-| `--performance` | bool | false | Focus on performance optimization analysis |
-| `--complexity` | bool | false | Focus on complexity metrics |
-| `--all` | bool | false | Comprehensive analysis (all features) |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--security` | bool | false | Show only the security part |
+| `--performance` | bool | false | Show only the performance part |
+| `--complexity` | bool | false | Show only the complexity metrics |
+| `--all` | bool | false | Show every part, whatever the configuration file says |
+
+Without these flags the report has every part that `analyze.*` in the
+configuration file leaves on, which by default is all three. `--security`,
+`--performance` and `--complexity` can be combined, and `--security=false`
+removes a part. The overall score, issue counts and recommendations cover only
+the parts shown, and JSON and YAML leave out the scores of the others.
 
 `analyze --security` runs both the AST scanner (`Scan`) and the full-input text
 scanner (`ScanSQL`). It merges their findings and removes duplicate reports
@@ -543,22 +633,22 @@ with the same pattern, severity and description.
 #### Examples
 
 ```bash
-# Basic analysis
+# Whole report
 gosqlx analyze query.sql
 
 # Analyze direct SQL string
 gosqlx analyze "SELECT u.name, COUNT(o.id) FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.name"
 
-# Security vulnerability scan
+# Only the security part
 gosqlx analyze --security query.sql
 
-# Performance optimization hints
+# Only the performance part
 gosqlx analyze --performance query.sql
 
-# Complexity scoring
+# Only the complexity metrics
 gosqlx analyze --complexity query.sql
 
-# Comprehensive analysis (all features)
+# Whole report, whatever the configuration file says
 gosqlx analyze --all query.sql
 
 # Analyze with JSON output
@@ -614,7 +704,7 @@ gosqlx analyze < query.sql
 
 ### `gosqlx lint` - Style and Quality Checking
 
-By default, `gosqlx lint` runs ten style rules (L001-L010). Choose `--profile full` to include safety, performance and naming checks (L011-L030). Both profiles use the same exit policy and line length limit. See [Linting Rules](LINTING_RULES.md).
+By default, `gosqlx lint` runs ten style rules (L001-L010). Choose `--profile full` to include safety, performance and naming checks (L011-L030). Both profiles use the same exit policy and line length limit. The `rules`, `ignore` and `default_severity` settings of `.gosqlx.yml` change the rules that run, their severity and parameters, and the files to skip. A `-- gosqlx:ignore L016` comment silences one finding. See [Linting Rules](LINTING_RULES.md#configuration).
 
 #### Syntax
 
@@ -628,17 +718,20 @@ gosqlx lint [file...] [flags]
 |------|------|---------|-------------|
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
 | `--profile` | string | `core` | `core` (L001-L010) or `full` (L001-L030) |
-| `--max-length` | int | 100 | Maximum line length for L005 rule |
+| `--max-length` | int | 100 | Maximum line length for L005 rule; wins over `rules.L005.params.max_length` |
 | `--fail-on-warn` | bool | false | Also exit 1 on warning-severity violations (info never fails the run) |
 | `--security` | bool | false | Also run the SQL security scanner |
 
 For files that parse successfully, `lint --security` merges findings from the
 AST scanner (`Scan`) and the full-input text scanner (`ScanSQL`), removing
 duplicates with the same pattern, severity and description. Security findings
-cause a non-zero exit status.
+cause a non-zero exit status. Known limit: with `-o file`, the file does not hold
+the security findings. Redirect the output instead: `gosqlx lint --security query.sql > file`.
 
 #### Core Lint Rules
 
@@ -649,10 +742,10 @@ cause a non-zero exit status.
 | L003 | Consecutive Blank Lines | Yes | Detects multiple blank lines |
 | L004 | Indentation Depth | No | Warns on excessive nesting (>4 levels) |
 | L005 | Line Length | No | Warns on long lines |
-| L006 | Column Alignment | No | Checks SELECT column alignment |
+| L006 | Column Alignment | Yes | Checks SELECT column alignment |
 | L007 | Keyword Case | Yes | Enforces uppercase/lowercase keywords |
-| L008 | Comma Placement | No | Trailing vs leading comma style |
-| L009 | Aliasing Consistency | No | Detects mixed table aliasing |
+| L008 | Comma Placement | Yes | Trailing vs leading comma style |
+| L009 | Aliasing Consistency | With `as: explicit` | Detects mixed table aliasing |
 | L010 | Redundant Whitespace | Yes | Finds multiple consecutive spaces |
 
 See [Linting Rules](LINTING_RULES.md) for complete rule documentation.
@@ -713,7 +806,7 @@ gosqlx lint -
 
 > The exit code is the same whether the SQL comes from a file, an inline argument or stdin.
 > Info violations (L005, L006, L008, L010) never fail the run, with or without `--fail-on-warn`.
-> From v1.9.0 until this release, files exited 1 on any violation while stdin and inline SQL
+> From v1.9.0 until v1.19.0, files exited 1 on any violation while stdin and inline SQL
 > did not; use `--fail-on-warn` to keep failing CI on warnings.
 >
 > SQL that does not tokenize or parse is reported as a syntax error and exits 1; the style
@@ -754,6 +847,7 @@ gosqlx lsp [flags]
 - **Hover Documentation**: Keyword and function documentation (60+ keywords)
 - **Code Completion**: SQL autocomplete (100+ keywords, 22 snippets)
 - **Document Symbols**: SQL statement outline navigation
+- **Definition, References and Rename**: Tables, views, aliases and common table expressions in the open file
 - **Signature Help**: Function signatures (20+ SQL functions)
 - **Code Actions**: Quick fixes (add semicolon, uppercase keywords)
 
@@ -833,7 +927,7 @@ Pass a file, an inline query, or `-` (or pipe SQL on stdin) to read from stdin. 
 |------|------|---------|-------------|
 | `-f, --format` | string | `ansi` | Output format: `ansi`, `html`, `json`, `css` |
 | `--theme` | string | `dark` | Color theme: `dark`, `light`, `mono` |
-| `--dialect` | string | generic keyword set | SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `--dialect` | string | generic keyword set | SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 | `--color` | string | `auto` | ANSI coloring: `auto`, `always`, `never` (ANSI format only) |
 | `--standalone` | bool | false | Emit a complete HTML document with an inline stylesheet (HTML format only) |
 | `-o, --output` | string | stdout | Write output to a file (global flag) |
@@ -906,6 +1000,23 @@ Redshift and `generic` the check is partial or missing, so success there does
 not mean that the engine accepts the output.
 Review the output of a migration before you run it.
 
+When a query or script holds several constructs the target cannot express, the
+error lists them together with their statement and position, so they can be
+fixed in one pass. The list can still be incomplete: a rewrite that fails ends the
+checks of its statement, a script with parameters is not checked statement by
+statement with the target's parser, and SQL that does not parse in the source dialect is
+reported before any of these checks.
+
+Comments are kept, next to the code they were written against where the output
+still has it, and otherwise in front of their statement. They are written in a form the
+target reads as a comment: MySQL `# note` becomes `-- note`, and a nested
+`/* */` is unnested for targets that do not nest. Optimizer hints (`/*+ */`)
+and MySQL and MariaDB executable comments (`/*! */`) address the source
+engine, so another dialect gets them as plain comments (`/* + */`, `/* ! */`)
+that do nothing; translate their content yourself if the target needs it. With
+the same source and target dialect they are kept as written, and a hint that
+cannot be put back at its place is an error, as in `gosqlx format`.
+
 #### Syntax
 
 ```bash
@@ -922,8 +1033,9 @@ from every source.
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` (case-insensitive) |
+| `--from` | string | `mysql` | Source dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` (case-insensitive). `duckdb` is parsed and formatted but not translated yet: with any other dialect it is an error |
 | `--to` | string | `postgres` | Target dialect, same names as `--from` |
+| `--schema` | string | none | File with the `CREATE TABLE` statements of the source, read for column types and unique keys (see [Translating with a schema](#translating-with-a-schema)) |
 | `-o, --output` | string | stdout | Write the result to a file (global flag) |
 
 Both flags also accept the aliases listed under
@@ -1058,13 +1170,15 @@ Translated, because the target has an exact equivalent:
 | Oracle | `WHERE ROWNUM <= n` or `ROWNUM < n` as an `AND` term of a query with no `ORDER BY`, `GROUP BY`, `HAVING`, `DISTINCT`, aggregate or window function, row limit, `FOR UPDATE` or ordered derived table | `LIMIT n` (MySQL, MariaDB, SQLite), `FETCH FIRST n ROWS ONLY` (PostgreSQL, Snowflake, ClickHouse), `ORDER BY (SELECT NULL) OFFSET 0 ROWS FETCH FIRST n ROWS ONLY` (SQL Server) |
 
 Refused with an error (exit code 1), unless the target dialect has the
-construct:
+construct. The error names the construct, its line and column in your SQL, and
+what to write instead. A statement that the target's parser rejects for a
+reason `transpile` cannot name is quoted from your SQL at the place where the
+parser stopped:
 
-- ClickHouse `FINAL`, `PREWHERE`, `SAMPLE`, `LIMIT .. BY`, `ARRAY JOIN`,
-  `SETTINGS`, `FORMAT`, `WITH FILL`.
-- MySQL and MariaDB `ON DUPLICATE KEY UPDATE`, `REPLACE`, `INSERT IGNORE`,
-  `UPDATE`/`DELETE` with `ORDER BY` or `LIMIT`, `UNSIGNED`, `FOR SYSTEM_TIME`,
-  sequences.
+- ClickHouse `FINAL`, `SAMPLE`, `ARRAY JOIN`, `WITH FILL`, `ORDER BY ALL` and
+  lambdas.
+- MySQL and MariaDB `REPLACE`, `INSERT IGNORE`, `UNSIGNED`, `FOR SYSTEM_TIME`
+  and `SQL_CALC_FOUND_ROWS`.
 - Table, index and `ALTER TABLE` options and storage clauses that the target
   engine rejects or reads differently; see [DDL options](#ddl-options). For ClickHouse, integer
   columns with `UNSIGNED` or `SIGNED` (`TINYINT` to `BIGINT`, not `MEDIUMINT`
@@ -1075,34 +1189,34 @@ construct:
   never equals a `BLOB`. Plain `TRIM(v)` is copied unchanged and has the same
   limit. SQLite's collation applies to the result, so letter case, trailing
   spaces and sort order can differ.
-- `RETURNING`, `ON CONFLICT`, `DISTINCT ON` (kept for ClickHouse),
-  `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do not have them.
-- Snowflake `DIV0`, `DIV0NULL`, `TRY_TO_*`, `DATEADD`/`DATEDIFF` (except for SQL
-  Server), `PARSE_JSON`, `OBJECT_CONSTRUCT`, `ARRAY_CONSTRUCT`, `QUALIFY`
-  (kept for ClickHouse; refused for Oracle, whose supported target is 19c).
-- Oracle `seq.NEXTVAL` / `seq.CURRVAL` and ClickHouse `ENGINE=` clauses
+- `ON CONFLICT` and `ON DUPLICATE KEY UPDATE` where the target would store
+  other rows, and always for Redshift and ClickHouse; see [Upserts](#upserts).
+- `RETURNING`, `ARRAY[...]`, `FOR UPDATE` and sequence DDL for targets that do
+  not have them. `RETURNING` and SQL Server `OUTPUT` are written as each other
+  where both read the same row version.
+- Snowflake `TRY_TO_*`, `PARSE_JSON`, `OBJECT_CONSTRUCT` and `ARRAY_CONSTRUCT`.
+- `NEXTVAL` and `CURRVAL` for MySQL, SQLite, ClickHouse, BigQuery and Redshift,
+  which have no sequences, and ClickHouse `ENGINE=` clauses
   (a lone `ENGINE = Memory` is kept for MySQL and MariaDB, which have the same
   in-memory engine).
-- Oracle `(+)`, `ROWNUM` (other than the row-limit form above), `CONNECT BY`,
-  `DECODE`, `NVL2`, materialized view logs, `ALTER ... COMPILE` (views and
+- Oracle `CONNECT BY`, `ROWNUM` outside the forms in [Common forms](#common-forms),
+  materialized view logs, `ALTER ... COMPILE` (views and
   materialized views included) and the other Oracle-only `ALTER VIEW` actions
   (`READ ONLY`, `READ WRITE`, `EDITIONABLE`, `NONEDITIONABLE` and view
   constraints).
 - Snowflake `COPY INTO` and `CREATE TASK`.
-- A derived table without an alias, for MySQL, MariaDB and SQL Server.
 - Bind parameters and engine variables that the target cannot bind the same
   way (see [Bind parameters and engine variables](#bind-parameters-and-engine-variables)).
-- SQL Server table hints (`WITH (NOLOCK)`), `OPTION (...)`, `OUTPUT`,
-  `DATEADD`, `DATEDIFF`, `CHARINDEX`, `LEN` and other T-SQL
-  functions.
+- SQL Server `READPAST` and the locking hints for a target without `FOR UPDATE`,
+  `OPTION (MAXRECURSION n)` with a bound, `FOR JSON`, `FOR XML`, `LEN` (it does
+  not count trailing blanks) and other T-SQL functions.
 - Functions that other dialects lack or read differently: MySQL and MariaDB
-  `DATE_FORMAT`, `STR_TO_DATE`, `GROUP_CONCAT` (SQLite has it), `UNIX_TIMESTAMP`,
-  `FROM_UNIXTIME`, `DATE_ADD`, `DATE_SUB`, `ADDDATE`, `SUBDATE`, two-argument
-  `DATEDIFF`, `FIND_IN_SET`, `LAST_INSERT_ID`; PostgreSQL `DATE_TRUNC`,
-  `STRING_AGG`, `GENERATE_SERIES`, `ARRAY_AGG`, `TO_CHAR`, `AGE`; Oracle
-  `MONTHS_BETWEEN`, `ADD_MONTHS`, `NEXT_DAY`, `LAST_DAY`, `LISTAGG`; SQL Server
-  `CONVERT`; plus the ones named above. Each is refused only for targets that
-  do not spell it the same way. For ClickHouse, two forms checked against the
+  `STR_TO_DATE`, `UNIX_TIMESTAMP`, `FROM_UNIXTIME`, `FIND_IN_SET`,
+  `LAST_INSERT_ID`; PostgreSQL `ARRAY_AGG` and `AGE`; Oracle `MONTHS_BETWEEN`,
+  `NEXT_DAY`, `LAST_DAY`, and `ADD_MONTHS` of a date that may be the last day of
+  its month; plus the ones named above. Each is refused only for targets that
+  do not spell it the same way. Date and text functions with an exact form are
+  written in it, see [Common forms](#common-forms). For ClickHouse, two forms checked against the
   source engine are kept: `DATE_FORMAT(d, '...')` with a literal format that
   uses only `%Y %y %m %d %e %H %h %i %s %S %M %W %a %b %p %j %T %w %%`, and
   PostgreSQL `STRING_AGG(x, 'sep')` without `ORDER BY` or `OVER`.
@@ -1158,6 +1272,15 @@ construct:
   target without them, `ALTER TABLE` actions the target spells differently,
   and names with more parts than the target reads (two for MySQL, MariaDB,
   SQLite, Oracle and ClickHouse, three for PostgreSQL).
+- Other forms the target rejects: `JOIN ... USING`, `NATURAL JOIN` and
+  row-value `IN` (SQL Server); `FULL OUTER JOIN` (MySQL, MariaDB); `->` and
+  `->>` where the target has no operator; table functions; partial and
+  expression indexes; `ON UPDATE` actions (Oracle); `WITH` before `UPDATE` or
+  `DELETE`; and a bare column name that is reserved in Oracle (quote it in the
+  source). Where an exact form exists it is written instead: aggregate
+  `FILTER`, `IF` and `countIf` as `CASE`, `IS [NOT] DISTINCT FROM`, boolean
+  values and conditions for SQL Server and Oracle, inline named windows,
+  `SUBSTR` for Oracle, and quoted reserved words used as names or aliases.
 - For Oracle: `SELECT ... INTO new_table` (use `CREATE TABLE ... AS SELECT`)
   and a bare `OFFSET n` without `ROWS` or a limit (Oracle requires
   `OFFSET n ROWS`).
@@ -1359,7 +1482,7 @@ gosqlx transpile --from sqlite --to postgres "SELECT * FROM t WHERE a = ? AND b 
 # SELECT * FROM t WHERE a = $1 AND b = $2
 
 gosqlx transpile --from mysql --to postgres "SELECT id FROM t ORDER BY id LIMIT ?, ?"
-# SELECT id FROM t ORDER BY id LIMIT $2 OFFSET $1
+# SELECT id FROM t ORDER BY id NULLS FIRST LIMIT $2 OFFSET $1
 
 gosqlx transpile --from postgres --to snowflake "SELECT * FROM t WHERE a = \$2 OR b = \$1"
 # SELECT * FROM t WHERE a = :2 OR b = :1
@@ -1382,6 +1505,12 @@ gosqlx transpile --from sqlserver --to postgres "SELECT 'a' + 'b'"
 
 gosqlx transpile --from clickhouse --to postgres "SELECT user_id FROM events FINAL LIMIT 3"
 # Error: transpile: rewrite: ClickHouse FINAL is not supported in postgresql and has no safe equivalent (line 1, column 1)
+
+# Several constructs are reported together
+gosqlx transpile --from sqlserver --to oracle "SELECT LEN(a) FROM t; SELECT NEWID()"
+# Error: transpile: rewrite: 2 constructs cannot be translated to oracle:
+#   - statement 1: LEN() (sqlserver function) is not supported in oracle and has no safe equivalent (line 1, column 8)
+#   - statement 2: NEWID() (sqlserver function) is not supported in oracle and has no safe equivalent (line 1, column 30)
 ```
 
 Rewrites are chosen by the construct and the target dialect, whatever the
@@ -1395,7 +1524,7 @@ source dialect is (MariaDB uses the MySQL rules). Covered today:
 | `||` to `CONCAT()`; `||` as OR to `OR` | MySQL, MariaDB; other targets |
 | `START TRANSACTION` to `BEGIN TRANSACTION` | SQL Server, SQLite |
 | `DATE '...'` / `TIMESTAMP '...'` to `CAST(... AS DATE / DATETIME2)` | SQL Server |
-| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` | SQLite |
+| `DATE '...'` / `TIMESTAMP '...'` to `DATE('...')` / `DATETIME('...')` (refused with fractional seconds, a UTC offset or a value that is not ISO 8601) | SQLite |
 | `EXTRACT`, `SUBSTRING ... FROM ... FOR`, `CURRENT_DATE`, `+ INTERVAL`, `TRUE` / `FALSE` | SQL Server (`TRUE` / `FALSE` also Oracle) |
 | bare `VALUES (...)` to `VALUES ROW(...)` | MySQL |
 | `GROUP BY a, b WITH ROLLUP` / `WITH CUBE` to `GROUP BY ROLLUP(a, b)` / `CUBE(a, b)` | PostgreSQL, Oracle, Snowflake, BigQuery, Redshift |
@@ -1474,8 +1603,104 @@ Snowflake, Redshift and BigQuery defaults follow their documentation.
 | MySQL, MariaDB, ClickHouse `a DIV b` | Truncating division; the others lack `DIV` | PostgreSQL, BigQuery `DIV(a, b)`; SQL Server `a / b` for whole numbers, else `CAST(a / b AS BIGINT)`; Oracle, Snowflake, Redshift `TRUNC(a / b)`; SQLite `CAST(a / b AS INTEGER)` |
 | `7 / 2` with whole-number operands (literals, integer casts) from PostgreSQL, SQL Server, SQLite, Redshift | `3` there, `3.5` on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | MySQL, MariaDB, ClickHouse `7 DIV 2`; Oracle, Snowflake `TRUNC(7 / 2)`; BigQuery `DIV(7, 2)` |
 | `7 / 2` with whole-number operands from MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery | `3.5` there, `3` on PostgreSQL, SQL Server, SQLite, Redshift | PostgreSQL, SQL Server, SQLite, Redshift `7 * 1.0 / 2` (the result has the target's number of decimal places) |
-| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
+| `CAST(x AS type)` to MySQL, MariaDB | MySQL 8.4 rejects `INT`, `BIGINT`, `VARCHAR(n)`, `TEXT`, `NUMERIC`, `TIMESTAMP`, `BOOLEAN`; MariaDB 11.8 accepts `INT` and `VARCHAR(n)` but not the others | `SIGNED` / `UNSIGNED`, `CHAR(n)` / `CHAR`, `DECIMAL(p,s)`, `FLOAT` / `DOUBLE` by the source's width, `DATETIME(6)`. A bare `NUMERIC` / `DECIMAL` gets the source's default precision (MySQL, MariaDB `(10,0)`; SQL Server, Redshift `(18,0)`; Oracle, Snowflake `(38,0)`; BigQuery `(38,9)`; ClickHouse `(10,0)`). Refused: `BOOLEAN`, time-zone-aware types, `JSON` to MariaDB, SQL Server `TIMESTAMP` (a row version), a bare `NUMERIC` / `DECIMAL` / `NUMBER` that keeps every digit (PostgreSQL `NUMERIC`, Oracle `NUMBER`, a generic `DECIMAL`), and SQLite `NUMERIC` / `DECIMAL` with or without a precision, which SQLite ignores (`CAST(1.555 AS DECIMAL(10,2))` is `1.555`) |
 | `CAST(3.7 AS INT)` from SQL Server, ClickHouse, SQLite; ClickHouse `CAST(1.555 AS Decimal(10, 2))` | These truncate (`3`, `-3` for `-3.5`, `1.55`); MySQL and MariaDB round (`4`, `-4`, `1.56`) | `CAST(TRUNCATE(x, 0) AS SIGNED)`, `CAST(TRUNCATE(x, 2) AS DECIMAL(10,2))`; an integer literal or integer cast operand is left as is |
+| `ISNULL(a OR b)` (MySQL, MariaDB, ClickHouse) to SQLite | `a OR b IS NULL` tests `b` alone | `(a OR b) IS NULL`: an argument with `AND`, `OR`, `NOT`, a comparison or a predicate is parenthesized, as is a ClickHouse alias substituted under an operator |
+| `UPDATE t ... FROM t o` between SQL Server and another engine, and SQL Server `DELETE t FROM ...` | SQL Server reads the single `FROM` reference to the target as the row being updated; the others join a second copy and update every row | Refused (`DELETE t FROM ...` is kept for MySQL and MariaDB, which read it the same way). Name the target once, or use `WHERE EXISTS (...)` |
+| `UPDATE t SET a = b, b = a` between MySQL or MariaDB and another engine | MySQL and MariaDB assign from left to right (without MariaDB's `SIMULTANEOUS_ASSIGNMENT` mode); the others read the old row | Refused when a value reads a column assigned earlier in the list |
+| `REGEXP_REPLACE(s, p, r)` | PostgreSQL replaces the first match, MySQL, MariaDB, Oracle, Snowflake, Redshift, BigQuery, SQL Server and ClickHouse every match | To PostgreSQL the `g` flag. From PostgreSQL without `g`: occurrence `1, 1` for MySQL, Oracle, Snowflake, SQL Server, `replaceRegexpOne` for ClickHouse, refused for MariaDB, Redshift, BigQuery. To MySQL, `'c'` is added when the source matches case, because MySQL's default collations ignore it; MariaDB takes no such argument, so a case-insensitive collation there still ignores case. Only the flags `g`, `i`, `c` and position 1 with occurrence 0 or 1 are translated; a replacement string whose group references read differently is refused |
+| `GREATEST` / `LEAST` | PostgreSQL, Redshift, SQL Server 2022 and ClickHouse 24.12+ skip NULL arguments; MySQL, MariaDB, Oracle, Snowflake, BigQuery return NULL. SQLite has `MAX(a, b)` and `MIN(a, b)`, which return NULL | Copied, or renamed for SQLite, when every argument is shown not to be NULL (a literal, `COALESCE` with one). Else to a NULL-skipping target `CASE WHEN a IS NULL OR b IS NULL THEN NULL ELSE GREATEST(a, b) END`; to a NULL-returning one `GREATEST(COALESCE(a, b), COALESCE(b, a))`. Refused above 8 arguments, or when an argument is not a column, literal, cast, arithmetic or `COALESCE` of those |
+| `CONCAT(a, b)` with a NULL | PostgreSQL, SQL Server, SQLite and Oracle read NULL as `''`; MySQL, MariaDB, Snowflake, BigQuery, Redshift and ClickHouse return NULL | To an engine that returns NULL, `CONCAT(COALESCE(a, ''), COALESCE(b, ''))`. The other way `a \|\| b`, with a cast to text when neither of the first two values is a string literal; `+` with casts for SQL Server; a `CASE` for Oracle, refused when an argument cannot be repeated |
+| `CONCAT_WS` between ClickHouse or Snowflake and another engine | ClickHouse and Snowflake return NULL when a value is NULL; the others skip the value | Refused unless every value is shown not to be NULL |
+| `STDDEV(x)`, `VARIANCE(x)` to MySQL, MariaDB and ClickHouse | Sample values in the other engines, population values in MySQL and MariaDB; ClickHouse has no `VARIANCE` | `STDDEV_SAMP(x)`, `VAR_SAMP(x)`. For one row Oracle's `STDDEV` returns 0 and `STDDEV_SAMP` NULL |
+| `LOG` | `LOG(x)` is base 10 in PostgreSQL, Redshift and SQLite, base e in MySQL, MariaDB, SQL Server, BigQuery and ClickHouse; SQL Server and BigQuery take the base last | `LOG10(x)`, `LN(x)` or `LOG(10, x)`, with the arguments in the target's order; `LN(x) / LN(base)` for ClickHouse |
+| `SUBSTR(s, n)` with a literal `n` below 1 | PostgreSQL, Redshift and SQL Server count positions before the string; the others count a negative start from the end; 0 is 1 in Oracle, Snowflake and BigQuery and gives `''` in MySQL and MariaDB | To PostgreSQL and Redshift `RIGHT(s, n)`, inside a `CASE` for a source that returns `''` when `s` is shorter; refused for SQL Server. From them, start 1 and a shorter length. A start of 0 from MySQL or MariaDB is refused |
+| `SUBSTR(s, n)` with a computed `n`; a negative start further from the end than `s` is long | The same differences on the rows where `n` is below 1. For a negative start past the beginning, MySQL, MariaDB and Snowflake return `''`, Oracle NULL, BigQuery the text from position 1, SQLite and ClickHouse what is left of it | The start, and the length where it matters, inside a `CASE`: `SUBSTR(s, CASE WHEN n < 1 THEN 1 ELSE n END)`. A start that is never below 1, such as `INSTR(s, 'x') + 1`, `GREATEST(n, 1)` or a literal, is kept. Refused when the start or the string cannot be written twice (`f(n)`, `RAND()`), and from the engines that count from the end to SQL Server. A bound parameter is copied: pass a start of at least 1 |
+| `SUBSTR(s, p, n)` with `n` below 0 | MySQL, MariaDB and Snowflake return `''`, Oracle NULL, SQLite the `-n` characters before `p`, ClickHouse the text without its last `-n` characters; PostgreSQL, Redshift, SQL Server and BigQuery report an error | A `CASE` around the length (and the start from SQLite) when `n` can be below 0: `SUBSTR(s, 2, CASE WHEN n < 0 THEN 0 ELSE n END)`. Kept when it never is, for example `LENGTH(s)`. Refused when `n` cannot be written twice, and from SQLite and ClickHouse when `p` can be below 1. A bound parameter is copied |
+| `LEFT(s, n)`, `RIGHT(s, n)` with `n` below 0 | PostgreSQL, Redshift and ClickHouse leave out `-n` characters at the other end; MySQL, MariaDB and Snowflake return `''`; SQL Server and BigQuery report an error | A `CASE` around the length. `SUBSTR` for SQLite and Oracle, which have neither function |
+| `LIKE` with a backslash in a literal pattern | The default escape character in PostgreSQL, Redshift, MySQL, MariaDB, BigQuery and ClickHouse; text in SQLite, Oracle, SQL Server and Snowflake | `ESCAPE '\'` is added, or the backslash doubled |
+| Oracle and Snowflake `TRUNC(x)` to SQLite | SQLite's `TRUNC` of a date is NULL | Refused unless `x` is a number by its form, such as `a * 1.5` |
+| `MD5(x)`, `SHA1(x)` between ClickHouse or BigQuery and another engine | ClickHouse and BigQuery return the bytes, the others lower-case hexadecimal text | `lower(hex(MD5(x)))`, `TO_HEX(MD5(x))`; from them `UNHEX(MD5(x))` (MySQL, MariaDB), `DECODE(MD5(x), 'hex')` (PostgreSQL), and `hex(MD5(x))` as `UPPER(MD5(x))` |
+| `LENGTH(s)` between MySQL, MariaDB or ClickHouse and another engine | These three count bytes, the others characters | `OCTET_LENGTH(s)`, `LENGTHB(s)` for Oracle and `LENGTH(CAST(s AS BLOB))` for SQLite; `CHAR_LENGTH(s)` to the three. `CHAR_LENGTH` and `OCTET_LENGTH` get the target's name too |
+| `SUBSTR`, `LEFT`, `RIGHT`, `LPAD`, `RPAD`, `REVERSE` and `POSITION` to ClickHouse | Count bytes there | `substringUTF8`, `leftUTF8`, `rightUTF8`, `leftPadUTF8`, `rightPadUTF8`, `reverseUTF8` and `positionUTF8`. From ClickHouse the call is kept, so a text with non-ASCII letters is cut in another place |
+| `GROUP_CONCAT(DISTINCT n ORDER BY n)` to PostgreSQL | `STRING_AGG` takes text and must sort by it, so 10 comes before 2 | `ARRAY_TO_STRING(ARRAY_AGG(DISTINCT n ORDER BY n) FILTER (WHERE n IS NOT NULL), ',')`, unless the value is text by its form |
+| `INSTR(s, x)` between ClickHouse and Oracle, SQLite, BigQuery | ClickHouse's ignores letter case | `position(s, x)`, refused with a start position; from ClickHouse `INSTR(LOWER(s), LOWER(x))` |
+| A correlated `(SELECT COUNT(*) FROM o WHERE o.user_id = u.id)` to ClickHouse | NULL there when no row matches, 0 elsewhere | `ifNull((SELECT COUNT(*) ...), 0)`, also for `COALESCE(SUM(x), 0)`. A computation with the count is refused |
+| `LEFT JOIN r ... WHERE r.col IS NULL` to ClickHouse | ClickHouse fills unmatched rows with type defaults unless `join_use_nulls = 1` | Refused: write the ClickHouse query with `SETTINGS join_use_nulls = 1` |
+
+#### Common forms
+
+These have an exact form in the other engines and are written in it. A use
+without one is refused, and the error's `Hint` says what to change.
+
+| Source | Written as |
+|---|---|
+| Date shifts: `DATE_ADD`, `DATEADD`, `d + INTERVAL ...`, `addDays()`, `date(d, '+1 day')`, `ADD_MONTHS` from the start of a month | The target's own shift. A month shift to SQLite, Oracle or from Oracle is written only from the start of a month, because the engines treat its last days differently |
+| `DATEDIFF`, `dateDiff` | The target's difference with the source's rule: SQL Server, Snowflake and ClickHouse count the boundaries passed, MySQL and MariaDB calendar days |
+| `DATE_TRUNC`, `TRUNC(d, 'MM')`, `toStartOfMonth()`, `toMonday()`, `date(d, 'start of month')` | The target's truncation, or an equal expression for MySQL, MariaDB, SQLite and SQL Server |
+| `DATE_FORMAT`, `TO_CHAR`, `strftime`, `formatDateTime`, `CONVERT` with styles 23, 112, 120, 121 and 126 | The target's format codes. A code without an equal one is refused |
+| `EXTRACT`, `DATEPART`, `YEAR()`, `DAYOFWEEK()`, `WEEKDAY()`, `toYear()` | The target's field, with the source's first day of the week and rule for week numbers. MySQL `WEEK(d)` without a mode and `EXTRACT(WEEK ...)` are refused outside MySQL and MariaDB; `WEEK(d, 3)` is the ISO week. PostgreSQL fields such as `CENTURY`, `JULIAN` and `TIMEZONE` are refused |
+| `UTC_TIMESTAMP()`, `UTC_DATE()`, `UTC_TIME()`, `GETUTCDATE()`, `SYSUTCDATETIME()`, `SYS_EXTRACT_UTC(SYSTIMESTAMP)`, `NOW(n)` | The target's current time in UTC, or current time with that precision |
+| `STRING_AGG`, `GROUP_CONCAT`, `LISTAGG`, `groupConcat` | The target's text aggregate with its order, separator and window |
+| `MEDIAN(x)` to PostgreSQL | `PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY x)`, a `DOUBLE PRECISION` value. Refused with `OVER` or `DISTINCT`, and for MySQL, SQLite, SQL Server and BigQuery |
+| `LAST_DAY(d)` of MySQL, MariaDB, Snowflake, Redshift and ClickHouse | `CAST(DATE_TRUNC('month', d) + INTERVAL '1 month' - INTERVAL '1 day' AS DATE)` (PostgreSQL), `DATE(d, 'start of month', '+1 month', '-1 day')` (SQLite), `EOMONTH(d)` (SQL Server), `TRUNC(LAST_DAY(d))` (Oracle, which keeps the time) |
+| `QUALIFY`, `DISTINCT ON`, `LIMIT n BY` | A window function in a subquery for a target without the clause. `SELECT *` is refused, because the subquery would show the helper column |
+| `TOP n WITH TIES`, `FETCH ... WITH TIES`, `TOP n PERCENT`, `FETCH ... PERCENT` | The target's clause, else a filter on `RANK()` or `ROW_NUMBER()`. The columns must be listed and the query sorted |
+| `ROWNUM <= n`, the three-level Oracle paging query | `LIMIT`, `TOP` or `FETCH`, or `ROW_NUMBER()` |
+| `CROSS APPLY`, `OUTER APPLY`, `LATERAL` | Each other, where the target has either |
+| Oracle `(+)` | `LEFT JOIN` or `RIGHT JOIN` |
+| `generate_series(1, n)`, `numbers(n)`, `TABLE(GENERATOR(ROWCOUNT => n))` | The target's row generator, or a recursive query |
+| `1 << n`, `~1` and other bit operators to ClickHouse | `bitShiftLeft(toInt32(1), n)`: ClickHouse computes in the width of the operand, 8 bits for a small literal. `toInt64` or, from MySQL and MariaDB, `toUInt64` for sources that compute in 64 bits |
+| `a <=> b`, `IS NOT DISTINCT FROM`, SQLite `a IS b`, `XOR`, `==`, `!a` | The target's operator or an equal condition |
+| `= ANY(ARRAY[...])` and `<> ALL(ARRAY[...])` | `IN (...)` and `NOT IN (...)` |
+| `NEXTVAL('s')`, `s.NEXTVAL`, `NEXT VALUE FOR s` | Each other, for the targets with sequences |
+| `UPDATE` and `DELETE` with a join, `ORDER BY`, `LIMIT` or `TOP` | The target's joined write, or a condition on the table's row identifier (`tableoid` and `ctid` for PostgreSQL, `_rowid_` for SQLite, `ROWID` for Oracle) |
+| `SELECT ... INTO t` | `CREATE TABLE t AS SELECT ...`, except for Oracle |
+| `DECODE`, `NVL2`, `DIV0`, `CHARINDEX`, `NEWID()`, SQLite `max(a, b)`, `countIf` | `CASE` or the target's function |
+| MySQL, MariaDB `CAST(x AS CHAR)` | `TEXT`, `NVARCHAR(MAX)` or, for Oracle, `VARCHAR2(4000)`, which does not hold a longer text |
+| `N'...'` | `'...'`, except between SQL Server and Oracle |
+| ClickHouse `FORMAT`, `GLOBAL`, `PREWHERE` and settings that only steer execution, such as `max_threads` | Left out, `PREWHERE` as a `WHERE` condition. A setting that can change the rows is refused |
+| ClickHouse `WITH 3 AS k`, `LEFT SEMI JOIN`, `LEFT ANTI JOIN`, `any()` in a grouped query | The value itself, `EXISTS`, `NOT EXISTS`, `MIN()` or `ANY_VALUE()` |
+| Hints that only steer the plan: `NOLOCK`, `RECOMPILE`, `STRAIGHT_JOIN`, `USE INDEX` | Left out |
+
+The forms were compared on PostgreSQL 17, MySQL 8.4, MariaDB 11, ClickHouse 26.12
+and SQLite. Output for SQL Server, Oracle, Snowflake, BigQuery and Redshift
+follows the vendors' documentation and was not run.
+
+#### Data types that change meaning
+
+Column types (`CREATE TABLE`, `ALTER TABLE`) and `CAST` / `::` targets whose
+name means something else in the target are rewritten or refused.
+
+| Source type | Difference | `transpile` writes |
+|---|---|---|
+| A `CAST` to a date or time type to SQLite | `CAST('2024-01-01' AS date)` is the number `2024` there | `DATE(x)`; `TIME(x)` / `DATETIME(x)` for an ISO 8601 literal without fractional seconds or offset, `CURRENT_DATE` / `CURRENT_TIMESTAMP`, an Oracle `DATE` cast or a ClickHouse `DateTime` cast. `DATE(x)` of a column assumes ISO 8601 text without a UTC offset ([SQLite converts an offset to UTC](https://www.sqlite.org/lang_datefunc.html)). Refused: any other `TIME` / `TIMESTAMP` / `DATETIME` operand (`datetime()` drops fractional seconds), time-zone-aware types, a literal that is not ISO 8601 |
+| `TIMESTAMP` to SQL Server | It is [`rowversion`](https://learn.microsoft.com/en-us/sql/t-sql/data-types/rowversion-transact-sql) there | `DATETIME2(p)`; without a precision `(6)` from PostgreSQL, Oracle, Redshift and generic, `(0)` from MySQL, MariaDB and ClickHouse, `DATETIME2` from SQLite. `TIMESTAMP WITH TIME ZONE` (and BigQuery `TIMESTAMP`) columns become `DATETIMEOFFSET(p)`; a cast to it only of a literal that ends in an offset. Refused: a precision above 7, and Snowflake `TIMESTAMP` without one ([default 9](https://docs.snowflake.com/en/sql-reference/data-types-datetime)) |
+| `BOOLEAN`, MySQL `TINYINT(1)`, SQL Server `BIT` | SQL Server has `BIT`, Oracle before 23ai no boolean; PostgreSQL, Redshift and Snowflake do not read a default of `0` or `1` | `BIT`, `NUMBER(1)`, `BOOLEAN DEFAULT TRUE`. A cast to `BOOLEAN` to Oracle is refused. MySQL `TINYINT` without `(1)` is a number: `SMALLINT` for PostgreSQL. Queries are not adapted to the type: PostgreSQL rejects `WHERE ok = 1` and `INSERT ... VALUES (1)` for a `BOOLEAN` column, so write `TRUE` there |
+| PostgreSQL `SERIAL`, `BIGSERIAL`, `SMALLSERIAL` | The others have identity columns | `INT IDENTITY(1,1)` (SQL Server, Snowflake), `INT GENERATED BY DEFAULT AS IDENTITY (1,1)` (Redshift, which rejects explicit values for a plain `IDENTITY` column), `NUMBER(10) GENERATED BY DEFAULT AS IDENTITY` (Oracle), `AUTO_INCREMENT` (MySQL, MariaDB), `INTEGER` (SQLite); refused for ClickHouse and BigQuery |
+| MySQL and MariaDB `SERIAL` | It is `BIGINT UNSIGNED NOT NULL AUTO_INCREMENT UNIQUE`; in PostgreSQL it holds 2^31 - 1 keys and is not unique | `BIGSERIAL UNIQUE` (PostgreSQL), `INTEGER PRIMARY KEY AUTOINCREMENT` for a primary key (SQLite); refused for the others, with the form to write |
+| An auto-increment column of more than 32 bits to PostgreSQL: `BIGINT`, `INT UNSIGNED`, `DECIMAL(18,0) IDENTITY`, Oracle `NUMBER ... AS IDENTITY` | `SERIAL` holds 2^31 - 1 keys, and an identity column must have an integer type | `BIGSERIAL`; `BIGINT GENERATED ... AS IDENTITY` from Oracle. MySQL `BIGINT UNSIGNED` has twice that range |
+| A fraction as the default of a whole-number column: `n INT DEFAULT (5/2)` from MySQL or MariaDB | They store 3; SQLite stores 2.5, SQL Server and ClickHouse 2 | `ROUND(...)` around the value; refused for ClickHouse |
+| Types BigQuery, Redshift or Snowflake lacks: MySQL `UNSIGNED` and `AUTO_INCREMENT`, SQL Server `DATETIME2`, and the rest | Each has its own short list: [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-types), [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/c_Supported_data_types.html), [Snowflake](https://docs.snowflake.com/en/sql-reference/intro-summary-data-types) | See [Types for BigQuery, Redshift and Snowflake](#types-for-bigquery-redshift-and-snowflake) |
+| `MONEY`, `SMALLMONEY` | Only SQL Server and PostgreSQL have it | `DECIMAL(19,4)` and `DECIMAL(10,4)` from SQL Server, `DECIMAL(19,2)` from PostgreSQL; kept for SQLite |
+| SQL Server `DATETIME2`, `DATETIME`; PostgreSQL and Oracle `TIMESTAMP` columns to MySQL, MariaDB, ClickHouse | Without a precision these keep whole seconds | `DATETIME(6)`, `DATETIME(3)`; `DateTime64(7)`, `DateTime64(3)`, `DateTime64(6)`. A default of the current time gets the same precision for MySQL and MariaDB |
+| SQL Server `TIMESTAMP` / `ROWVERSION` | A row version, not a date | Refused for every other target |
+| Oracle `DATE` | [Holds a time to the second](https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/Data-Types.html) | See the table below. `+` / `-` on a cast to it is refused (Oracle counts days). PostgreSQL `DATE` to Oracle stays `DATE` |
+| `NUMERIC` / `DECIMAL` / `NUMBER` without a precision | [PostgreSQL](https://www.postgresql.org/docs/17/datatype-numeric.html) `NUMERIC`, Oracle `NUMBER`, SQLite and generic keep every digit; [MySQL](https://dev.mysql.com/doc/refman/8.4/en/fixed-point-types.html) and [ClickHouse](https://clickhouse.com/docs/sql-reference/data-types/decimal) default to `(10,0)`, [SQL Server](https://learn.microsoft.com/en-us/sql/t-sql/data-types/decimal-and-numeric-transact-sql) and [Redshift](https://docs.aws.amazon.com/redshift/latest/dg/r_Numeric_types201.html) to `(18,0)`, [Snowflake](https://docs.snowflake.com/en/sql-reference/data-types-numeric) and Oracle `NUMERIC` / `DECIMAL` to `(38,0)`, [BigQuery](https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/data-types) to `(38,9)` | See the table below. A cast of a whole number (a literal or an integer cast) gets `(38,0)` |
+
+| Target | Oracle `DATE` | Bare type that keeps every digit | Bare type with a source default, e.g. MySQL `DECIMAL` |
+|---|---|---|---|
+| PostgreSQL | `TIMESTAMP(0)` | kept (`NUMBER` becomes `NUMERIC`) | `DECIMAL(10,0)` |
+| MySQL | `DATETIME` | refused | `DECIMAL(10,0)`, kept from MariaDB and ClickHouse |
+| MariaDB | `DATETIME` | refused | `DECIMAL(10,0)`, kept from MySQL and ClickHouse |
+| SQLite | `DATETIME` | kept | kept (SQLite ignores the precision) |
+| SQL Server | `DATETIME2(0)` | refused | `DECIMAL(10,0)`, kept from Redshift |
+| Oracle | unchanged | `NUMBER` | `NUMBER(10,0)` |
+| Snowflake | `TIMESTAMP_NTZ(0)` | refused | `DECIMAL(10,0)`, kept from Oracle |
+| ClickHouse | `DateTime64(0)` | refused | `DECIMAL(10,0)`, kept from MySQL and MariaDB |
+| BigQuery | `DATETIME` | refused | `DECIMAL(10,0)`; `(38,0)` as `BIGNUMERIC(38,0)` |
+| Redshift | `TIMESTAMP` | refused | `DECIMAL(10,0)`, kept from SQL Server |
+| generic | `TIMESTAMP(0)` | kept | kept |
 
 ```bash
 gosqlx transpile --from postgres --to sqlserver "SELECT a FROM t ORDER BY a LIMIT 5"
@@ -1485,12 +1710,116 @@ gosqlx transpile --from postgres --to mysql "SELECT CURRENT_DATE + 1, CAST(n AS 
 # SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY), CAST(n AS SIGNED) FROM t
 ```
 
+##### Upserts
+
+| Source | Target | `transpile` writes |
+|---|---|---|
+| `ON CONFLICT (k) DO UPDATE SET a = EXCLUDED.a` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE a = VALUES(a)`, in an order where no value reads a column assigned before it; `WHERE c` as `a = CASE WHEN c THEN VALUES(a) ELSE a END` |
+| `ON CONFLICT DO NOTHING` | MySQL, MariaDB | `ON DUPLICATE KEY UPDATE k = t.k`, which leaves the row as it is |
+| `ON CONFLICT (k) ...` | SQL Server, Oracle, Snowflake, BigQuery | `MERGE INTO t USING (SELECT 1 AS k, 2 AS a) excluded ON t.k = excluded.k WHEN MATCHED THEN UPDATE ... WHEN NOT MATCHED THEN INSERT ...`, with `WITH (HOLDLOCK)` for SQL Server |
+| `ON DUPLICATE KEY UPDATE` | SQLite | `ON CONFLICT DO UPDATE`, which also reacts to every unique key (SQLite 3.35 and later) |
+| `ON DUPLICATE KEY UPDATE` | PostgreSQL, SQL Server, Oracle, Snowflake, BigQuery | `ON CONFLICT (k) DO UPDATE` or `MERGE`, when the script's `CREATE TABLE` shows one unique key that the insert can meet; otherwise refused |
+
+- `ON DUPLICATE KEY UPDATE` updates the row for a clash with any unique key,
+  where `ON CONFLICT (k)` reports an error for the other keys. It is refused
+  when the script's `CREATE TABLE` shows another key the insert can meet.
+- An insert whose rows may repeat a key is refused where the engines store
+  different rows. Distinct literal keys and a `SELECT` grouped by the key are
+  accepted. PostgreSQL reports an error for a repeated key, and so do SQL Server
+  and Oracle.
+- In Oracle and Snowflake, two sessions that insert the same new key at the same
+  time can both take the `NOT MATCHED` branch. Oracle then reports the unique
+  key; Snowflake does not enforce one.
+- The statements were run on PostgreSQL 17, MySQL 8.4, MariaDB 11.8 and SQLite;
+  the `MERGE` form ran on PostgreSQL 17 only.
+
+##### Types for BigQuery, Redshift and Snowflake
+
+The target type holds every value of the source type. These outputs follow the
+vendors' type lists; they were not run on the three warehouses.
+
+| Source type | BigQuery | Redshift | Snowflake |
+|---|---|---|---|
+| MySQL `TINYINT`, `SMALLINT`, `INT` `UNSIGNED` | `INT64` | the next wider type: `SMALLINT`, `INT`, `BIGINT` | as Redshift |
+| MySQL `BIGINT UNSIGNED`, ClickHouse `UInt64` | `NUMERIC(20,0)` | `DECIMAL(20,0)` | `DECIMAL(20,0)` |
+| `AUTO_INCREMENT`, `IDENTITY`, `GENERATED ... AS IDENTITY` | refused | `GENERATED BY DEFAULT AS IDENTITY (1,1)` on `INT` or `BIGINT` | `IDENTITY(1,1)` |
+| SQL Server `DATETIME2(n)`, `DATETIME`, MySQL `DATETIME(n)` | `DATETIME` | `TIMESTAMP` | `TIMESTAMP_NTZ` |
+| `TIMESTAMPTZ`, `DATETIMEOFFSET` | `TIMESTAMP` | `TIMESTAMPTZ` | `TIMESTAMPTZ`, `TIMESTAMP_TZ` |
+| Text without a length (`TEXT`, `LONGTEXT`, `CLOB`, `NVARCHAR(MAX)`) | `STRING` | `VARCHAR(MAX)`: `TEXT` is `VARCHAR(256)` there | `VARCHAR` |
+| `BLOB`, `BYTEA`, `RAW`, `IMAGE` | `BYTES` | `VARBYTE(16777216)` | `BINARY` |
+| `JSON`, `JSONB` columns | `JSON` | `SUPER` | `VARIANT` |
+| `UUID`, `UNIQUEIDENTIFIER` | `STRING(36)` | `VARCHAR(36)` | `UUID` |
+| `DECIMAL(p,s)` | `NUMERIC`, or `BIGNUMERIC` past 29 integer or 9 decimal digits | refused above 38 digits | refused above 38 digits |
+| `ENUM`, `SET`, `ZEROFILL`, arrays, `INET`, `XML`, a cast to `UNSIGNED` or `JSON` | refused with a hint | refused | refused |
+
+- An unsigned column no longer rejects negative numbers: none of the three
+  enforces a `CHECK`.
+- Redshift counts the length of `VARCHAR(n)` in bytes, so a text with non-ASCII
+  characters may need a larger `n`.
+- BigQuery takes a length or scale on a column only. `CAST(x AS VARCHAR(10))`
+  becomes `LEFT(CAST(x AS STRING), 10)` and `CAST(x AS NUMERIC(10,2))` becomes
+  `ROUND(CAST(x AS NUMERIC), 2)`.
+- `TIMESTAMP` from PostgreSQL and Oracle keeps its name for BigQuery, where it
+  is a point in time read as UTC. Write `DATETIME` for a wall-clock time.
+
 A sort key that cannot be resolved is refused rather than guessed: a position
 over `*`; an unnamed or repeated column of a set operation that needs a `CASE`
 key; a `SELECT DISTINCT` sorted as a derived table (SQL Server, or an
 expression key for MySQL) whose select list has an unnamed expression, such as
 `SELECT DISTINCT a + 1 FROM t ORDER BY a + 1` (name it: `a + 1 AS b`); and a
 key that names no column of the derived table.
+
+#### Translating with a schema
+
+`a / b` drops the fraction in PostgreSQL and keeps it in MySQL when both columns
+are integers. Without column types `transpile` can only rewrite a division whose
+operands show their type, so `a / b` is copied. `--schema` gives it the types:
+a SQL file in the source dialect with the `CREATE TABLE` statements, for example
+a schema dump. `ALTER TABLE`, `DROP TABLE`, renames, `CREATE VIEW` and
+`CREATE UNIQUE INDEX` in the file are read too. The output of `pg_dump`, with or
+without its data, works as it is. `public.nums` and `nums` are the same table, as
+are `dbo.nums` in SQL Server and `main.nums` in SQLite. A table of any other
+schema matches only a query that names the schema, such as `sales.nums`. A file without a
+`CREATE TABLE` or `CREATE VIEW` statement is an error.
+With the flag, so are the tables that the translated script creates itself.
+
+```bash
+echo "CREATE TABLE nums (a INT, b INT)" > schema.sql
+
+gosqlx transpile --schema schema.sql --from postgres --to mysql "SELECT a / b FROM nums"
+# SELECT a DIV b FROM nums
+
+gosqlx transpile --schema schema.sql --from mysql --to postgres "SELECT a / b FROM nums"
+# SELECT a * 1.0 / b FROM nums
+```
+
+In Go, pass the same text to `gosqlx.TranspileWithOptions` as
+`gosqlx.TranspileOptions{Schema: schema}`. The schema changes these translations:
+
+- **Division of integers**, also through joins, derived tables, CTEs and
+  aggregates such as `SUM(qty) / COUNT(*)`.
+- **Division of decimals.** ClickHouse cuts the result to the scale of the
+  dividend, and SQLite stores `10.00` in a `NUMERIC` column as an integer, so
+  `10.00 / 4` is 2 there. Both targets get `amount * 1.0 / n`. The same division
+  from ClickHouse or SQLite to another engine is refused.
+- **Dates**: `d + 7`, `d - 1` and `d1 - d2` on `DATE` columns become
+  `DATE_ADD`, `DATEADD`, `DATEDIFF` and the like. MySQL and MariaDB read a date
+  in arithmetic as a number, so that is refused for other targets. The
+  difference of two timestamps is an interval in PostgreSQL, Redshift and Oracle,
+  and is refused for the engines that would return a number.
+- **Casts to an integer.** SQL Server, SQLite and ClickHouse cut the fraction off
+  and the others round, so `CAST(price AS INT)` gets a `TRUNC` or a `ROUND`.
+- **Upserts**: `ON DUPLICATE KEY UPDATE` and `ON CONFLICT` without a target use
+  the primary and unique keys of the table.
+
+A column that the schema does not list, or whose type is not known, is treated
+as it is without a schema. The declared type is trusted: a SQLite `INT` column can
+hold `7.5`, and such a row then gives a different result. In SQLite the same
+holds for a value that mixes whole numbers and floats, such as
+`CASE WHEN a > 1 THEN qty ELSE weight END`.
+Division was compared on PostgreSQL 17, MySQL 8.4, MariaDB 11, ClickHouse and
+SQLite. SQL Server, Oracle, Snowflake, BigQuery and Redshift output follows
+their documentation and was not run.
 
 #### Semantic differences transpile does not translate
 
@@ -1538,15 +1867,17 @@ function.
 | Construct | Results by engine | Portable form |
 |---|---|---|
 | Division `a / b` of columns | Truncates for integer columns on PostgreSQL, SQL Server, SQLite, Redshift (`3`); divides exactly on MySQL, MariaDB, Oracle, ClickHouse, Snowflake, BigQuery (`3.5`). The tree does not know a column's type, so only whole-number literals and casts are rewritten | `CAST(a AS INT) / CAST(b AS INT)` for truncation, `a * 1.0 / b` for exact division |
-| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). Only casts to MySQL and MariaDB are rewritten, because PostgreSQL's rounding depends on the operand's type | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
+| `CAST(x AS INT)` of a fraction between other pairs | Rounds on PostgreSQL (half away from zero for `numeric`, half to even for `float8`: `2.5` gives `2`), Oracle, MySQL, MariaDB (`3.7` gives `4`); truncates on SQL Server, ClickHouse, SQLite (`3`). A cast whose operand shows a fraction (a literal, a decimal cast, an exact division), or whose column type comes from `--schema`, is rewritten with `TRUNC(x)` or `ROUND(x, 0)` (`ROUND(toDecimal128(x, 10), 0)` for ClickHouse, which reports an error for a value outside that type); any other is copied, except to MySQL and MariaDB | `ROUND(x)` or `TRUNC(x)` / `FLOOR(x)` before the cast |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, `a << n` with a negative number, to or from MySQL and MariaDB | Every result is an unsigned 64-bit number there: `7 ^ -1` is `18446744073709551608`, and `-8` elsewhere. The bits are the same. A right shift of a negative number and a shift by a negative count differ too | `CAST(a ^ b AS SIGNED)` on MySQL and MariaDB |
 | `GROUP_CONCAT` result length | MySQL cuts the result at `group_concat_max_len` bytes (1024 by default) and MariaDB at 1 MB, with a warning; SQLite, PostgreSQL `STRING_AGG` and Oracle `LISTAGG` do not cut it (SQL Server and Oracle raise an error past 8000 / 4000 bytes for non-`MAX` types) | `SET SESSION group_concat_max_len = ...` before the query on MySQL and MariaDB |
 | Division by zero `1 / 0`, `1 DIV 0` | NULL: MySQL, MariaDB, SQLite. Error: PostgreSQL, SQL Server, Oracle. `inf`: ClickHouse | `1 / NULLIF(d, 0)` gives NULL everywhere |
-| `CONCAT('a', NULL)` | `'a'`: PostgreSQL, SQL Server, Oracle, SQLite. NULL: MySQL, MariaDB, ClickHouse | `CONCAT(COALESCE(a, ''), COALESCE(b, ''))` |
+| `LEFT JOIN` and `NOT IN` with NULL to and from ClickHouse | ClickHouse fills the columns of a row without a match with `0` or `''`, unless `join_use_nulls = 1` is set, and `NOT IN` ignores a NULL from a column or a subquery (a `NULL` written in the list is translated) | Set `join_use_nulls = 1`; add `IS NOT NULL` to the subquery of a `NOT IN` |
 | `'a' \|\| NULL` (written as `CONCAT` for MySQL and MariaDB, as `+` for SQL Server) | NULL on every engine except Oracle, which returns `'a'` | `COALESCE(a, '') \|\| COALESCE(b, '')`; when every operand is NULL this is `''` elsewhere and NULL on Oracle, which stores `''` as NULL (see the next row) |
 | Empty string `''` | Oracle stores and compares `''` as NULL: `'' IS NULL` is true and `'' = ''` is not true. Every other engine keeps `''` | Do not use `''` as a value distinct from NULL when Oracle is a target |
 | `'a' = 'A'` | Equal: MySQL, MariaDB, SQL Server (case-insensitive default collations). Different: PostgreSQL, Oracle, SQLite, ClickHouse | `LOWER(a) = LOWER(b)` for a case-insensitive match (ASCII letters only on SQLite without ICU) |
 | `'ABC' LIKE 'a%'` | Match: MySQL, MariaDB, SQL Server, SQLite. No match: PostgreSQL, Oracle, ClickHouse | `LOWER(a) LIKE LOWER(b)`, or `ILIKE`, which `transpile` rewrites to that form for targets without it. For non-ASCII text this holds only where the target folds case beyond ASCII: SQLite's built-in `LOWER` and `LIKE` fold only ASCII letters (`LOWER('É')` stays `'É'`) unless it is built with ICU, and the other engines fold by their collation or locale |
 | `'abc' = 0` | True: MySQL, MariaDB (the string converts to `0`). False: SQLite. Error: PostgreSQL, SQL Server, Oracle, ClickHouse | Compare a string with a string (`code = '0'`) and a number with a number |
+| `LOCATE('a', 'Ada')`, `INSTR('Ada', 'a')` | 1: MySQL, MariaDB, SQL Server `CHARINDEX`. 3: PostgreSQL, Oracle, SQLite, ClickHouse | `LOCATE('a', LOWER(s))` with a lower-case search text gives 1 on every engine |
 
 The case-sensitivity rows depend on the collation of the database or column;
 the results above are the engines' defaults.
@@ -1637,6 +1968,10 @@ created, until you press Ctrl+C.
 - `format` mode rewrites each file in place through the same checked path as
   `gosqlx format -i`, printing `Formatted` or `No changes needed`.
 
+Both modes take the dialect from `validate.dialect` and the format style from
+`format.*` in the [configuration file](#configuration-file-locations).
+`--dialect` overrides the dialect.
+
 #### Syntax
 
 ```bash
@@ -1648,7 +1983,9 @@ gosqlx watch [file|dir...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--mode` | string | validate | `validate` or `format`; any other value is an error |
-| `--dialect` | string | postgresql | SQL dialect used to parse (and format) files |
+| `--dialect` | string | `validate.dialect`, else none | SQL dialect used to parse (and format) files |
+| `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
+| `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--debounce` | int | 300 | Delay in milliseconds before a change event is handled |
 | `--clear` | bool | false | Clear the screen when a change is handled |
 | `--watch-verbose` | bool | false | List the watched files and print watcher errors |
@@ -1705,6 +2042,9 @@ gosqlx config init
 # Create in specific location
 gosqlx config init --path ~/.gosqlx.yml
 
+# Replace an existing file
+gosqlx config init --force
+
 # Validate configuration file
 gosqlx config validate
 
@@ -1725,13 +2065,13 @@ gosqlx config show --format json
 format:
   indent: 2                    # Indentation size (0-8 spaces)
   uppercase_keywords: true     # Convert keywords to uppercase
-  max_line_length: 80          # Maximum line length (0-500, 0=unlimited)
+  max_line_length: 0           # Break longer lines (0-500, 0 = no limit)
   compact: false               # Minimal whitespace format
 
 # Validation settings - controls SQL validation behavior
 validate:
-  dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
-  strict_mode: false           # Fail validate when procedural code is not fully checked
+  dialect: postgresql          # SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb)
+  strict_mode: false           # Fail validate when a statement is not fully checked
   recursive: false             # Recursively process directories
   pattern: "*.sql"             # File pattern for recursive processing
   security:
@@ -1807,6 +2147,81 @@ that cannot honour them reject them instead of ignoring them.
 
 ---
 
+## Application Parameters
+
+SQL in application code holds parameters that a driver fills in later. No
+database accepts all of the notations, so by default each dialect reads only its
+own (`?` in MySQL and SQLite, `:name` in Oracle, `$1` everywhere).
+
+`--params` makes `validate`, `format`, `lint`, `parse`, `analyze` and `watch` read
+the common notations in every dialect, next to the dialect's own:
+
+| Notation | Used by |
+|----------|---------|
+| `?`, `?1` | JDBC, ODBC, `database/sql` with MySQL and SQLite, `mysql2` |
+| `:name`, `:1` | SQLAlchemy, JPA, Rails, PDO, Dapper with Oracle |
+| `%s` (also `%b`, `%t`) | psycopg, MySQLdb, PyMySQL |
+| `%(name)s` | psycopg, MySQLdb, PyMySQL |
+
+```bash
+gosqlx format --params --dialect postgresql query.sql
+gosqlx lint --params "SELECT id FROM users WHERE id = %(id)s"
+```
+
+Set `validate.params: true` in `.gosqlx.yml` to make it the default.
+
+- Formatting keeps every parameter as written.
+- A character that already has a meaning where it stands keeps it: `a % b`,
+  `data ? 'key'`, `a[1:n]` and `x::int` read as before.
+- A parameter can stand for a list (`IN %s`, `IN :ids`), for all rows
+  (`VALUES %s`), for an interval (`INTERVAL %s`) and for the string of a typed
+  literal (`DATE %s`).
+- `%%` is the modulo operator, as the drivers that use `%s` require it.
+- A parameter stands for a value. One in the place of a table or column name
+  (`FROM %s`) is still a syntax error.
+- `transpile` has no `--params`: it reads only the parameters of the source
+  dialect.
+
+In Go, use `gosqlx.WithParameters()` with `ParseTree` and `LintWithOptions`, and
+`FormatOptions.Parameters` with `Format` and `FormatWithDialect`.
+
+## Jinja and dbt Templates
+
+`--jinja` makes `validate`, `format`, `lint` and `watch` read SQL files that hold
+Jinja, such as dbt models. Every `{{ }}`, `{% %}` and `{# #}` is written back as it
+was.
+
+```bash
+gosqlx format --jinja --dialect snowflake -i models/orders.sql
+gosqlx lint --jinja --dialect bigquery -r models/
+```
+
+Set `validate.jinja: true` in `.gosqlx.yml` to make it the default. It works
+together with `--params`.
+
+GoSQLX does not run the template. It reads the SQL around the constructs and takes
+each `{{ }}` for what fits its place: a name or value, a whole query, or nothing.
+
+- Formatting changes only the case and the spacing of the SQL. It adds no `AS` or
+  `INNER` next to a construct, because what the construct stands for is unknown.
+- Some parts are kept as written and are neither formatted nor linted: macros,
+  `{% set x %}…{% endset %}`, `{% raw %}`, every `{% elif %}` and `{% else %}`
+  branch, and an `{% if loop.… %}`. A file that holds only macros stays unchanged.
+- A construct inside an SQL comment is part of the comment.
+- `lint --auto-fix` leaves out a correction that would move SQL across a construct,
+  such as that of a leading comma after `{% for … %}`. It makes the others.
+- An [ignore comment](LINTING_RULES.md#ignore-comments) has to be an SQL comment
+  (`-- gosqlx:ignore L016`), not a `{# #}`.
+- When GoSQLX cannot put every construct back in its place, it reports an error and
+  writes nothing.
+- A block tag without its partner, such as an `{% if %}` with no `{% endif %}`, is a
+  syntax error.
+- A `{{ }}` in the place of an operator (`WHERE a {{ op }} 1`) or of a whole assignment
+  (`SET {{ assignments }}`) is a syntax error.
+
+In Go, use `gosqlx.WithJinja()` with `ParseTree` and `LintWithOptions`, and
+`FormatOptions.Jinja` with `Format` and `FormatWithDialect`.
+
 ## Dialect Names and Aliases
 
 Every `--dialect` flag takes a canonical dialect name in any casing (`gosqlx validate
@@ -1835,22 +2250,19 @@ Unknown names are rejected with an error that lists the valid names.
 
 ### Configuration File Locations
 
-GoSQLX searches for configuration files in this order:
+GoSQLX reads one configuration file, the first one it finds:
 
-1. CLI flags (highest priority)
+1. The file the `GOSQLX_CONFIG` environment variable names. It is an error if that file is missing or invalid
 2. Current directory: `.gosqlx.yml`
 3. Home directory: `~/.gosqlx.yml`
 4. System-wide: `/etc/gosqlx.yml`
-5. Built-in defaults (lowest priority)
 
 ### Configuration Precedence
 
-Settings are merged in priority order:
+Files are not merged. For each setting, the first of these that sets it applies:
 1. CLI flags
-2. Current directory `.gosqlx.yml`
-3. Home directory `~/.gosqlx.yml`
-4. System-wide `/etc/gosqlx.yml`
-5. Built-in defaults
+2. The configuration file that was found
+3. Built-in defaults
 
 ### Example Configuration
 
@@ -2203,7 +2615,7 @@ Run with: `task sql:validate`, `task sql:format`, or `task sql:check`
 ## Performance
 
 Measured numbers for parsing, formatting and validation, with the hardware and
-method behind them, are published on the [benchmarks page](/benchmarks/). For
+method behind them, are published on the [benchmarks page](https://gosqlx.dev/benchmarks/). For
 faster runs:
 
 1. **Use batch processing** for multiple files with glob patterns
@@ -2424,9 +2836,10 @@ GoSQLX supports multiple SQL dialects with dialect-specific features:
 | BigQuery | `bigquery` | Keyword set and composite field access |
 | Redshift | `redshift` | Keyword set |
 | ClickHouse | `clickhouse` | PREWHERE, FINAL, SETTINGS, table functions, parametric aggregates |
+| DuckDB | `duckdb` | FROM-first queries, `EXCLUDE`/`REPLACE`/`RENAME`, `COLUMNS()`, lists, structs and lambdas, `PIVOT`/`UNPIVOT`, `ASOF`/`SEMI`/`ANTI`/`POSITIONAL` joins, `USING SAMPLE`, macros. Parsed, formatted and linted; not translated yet |
 | Generic | `generic` | Standard SQL only |
 
-Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 11 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
+Dialect names are case-insensitive; an unknown name is an error that lists the valid names. The aliases `mssql`, `sql-server`, `sql_server` and `tsql` (SQL Server), `pg` and `postgres` (PostgreSQL), `sqlite3` (SQLite), `plsql` and `pl/sql` (Oracle), `ch` (ClickHouse), `bq` (BigQuery) and `ansi` and `standard` (generic) are accepted everywhere the canonical names are (CLI, WASM, C/Python bindings, MCP, LSP). The same 12 names are accepted by every command's `--dialect` flag, the config file, the LSP server and the MCP `validate_sql` tool (see `keywords.DialectNames()`).
 
 ### Advanced SQL Features Supported
 

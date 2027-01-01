@@ -123,12 +123,14 @@ func TestWholePredicateBySelectKind(t *testing.T) {
 	}
 }
 
-// AND binds tighter than OR: the constant belongs to the AND group.
+// AND binds tighter than OR: the constant belongs to the AND group, so the
+// condition as a whole is not always true (CRITICAL). The constant after the OR
+// still bypasses a=1 and is MEDIUM.
 func TestOrAndPrecedence(t *testing.T) {
 	s := NewScanner()
 	sql := "SELECT * FROM u WHERE a=1 OR 1=1 AND z=2"
-	if r := s.ScanSQL(sql); hasPat(r.Findings, PatternTautology, SeverityLow) {
-		t.Errorf("ScanSQL(%q): unexpected tautology %+v", sql, r.Findings)
+	if r := s.ScanSQL(sql); hasPat(r.Findings, PatternTautology, SeverityHigh) || !hasPat(r.Findings, PatternTautology, SeverityMedium) {
+		t.Errorf("ScanSQL(%q): want a MEDIUM tautology, got %+v", sql, r.Findings)
 	}
 	if r := s.ScanSQL("SELECT * FROM u WHERE a=1 AND z=2 OR 1=1"); !hasPat(r.Findings, PatternTautology, SeverityCritical) {
 		t.Errorf("trailing OR 1=1 not flagged: %+v", r.Findings)

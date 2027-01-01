@@ -27,12 +27,13 @@ import (
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/internal/batch"
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
+	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	pkgformatter "github.com/ajitpratap0/GoSQLX/pkg/formatter"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/tokenizer"
 )
 
@@ -47,6 +48,9 @@ type CLIFormatterOptions struct {
 	Verbose    bool
 	Output     string // Output file path
 	Dialect    string
+	Jinja      bool
+	// HostSyntax is read besides Dialect (--params).
+	HostSyntax models.HostSyntax
 	// MaxFileSize is the largest file to read, in bytes; 0 means 10MB.
 	MaxFileSize int64
 }
@@ -156,11 +160,7 @@ func (f *Formatter) Format(args []string) (*FormatterResult, error) {
 			}
 			result.FormattedFiles++
 		} else {
-			output := fileResult.Formatted
-			if output != "" && !strings.HasSuffix(output, "\n") {
-				output += "\n"
-			}
-			fmt.Fprint(f.Out, output)
+			fmt.Fprint(f.Out, fileResult.Formatted)
 			result.FormattedFiles++
 		}
 	}
@@ -213,16 +213,33 @@ func (f *Formatter) formatFile(filename string) FileFormatterResult {
 
 	// Formatted text ends with a newline, so -i and -o write a complete last
 	// line like the stdout path does.
-	// A file that differs from the formatted text only in its final newline
-	// is not reported as needing formatting.
-	bare := strings.TrimSuffix(formatted, "\n")
+	result.Changed = needsFormatting(original, formatted)
+	formatted = f.finishOutput(original, formatted)
+	result.Formatted = formatted
+	result.Differs = original != formatted
+	return result
+}
+
+// Keep a template-only file verbatim, including the absence of a final
+// newline. Otherwise finish the last line for every CLI output destination.
+func (f *Formatter) finishOutput(original, formatted string) string {
+	if formatted == "" || strings.HasSuffix(formatted, "\n") {
+		return formatted
+	}
+	if f.Opts.Jinja && formatted == original && strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(original, utf8BOM)), "{") {
+		return formatted
+	}
+	return formatted + "\n"
+}
+
+// needsFormatting is the --check verdict for files, stdin and inline SQL:
+// input that differs from its formatted text only in the final newline is
+// already formatted.
+func needsFormatting(original, formatted string) bool {
 	if formatted != "" && !strings.HasSuffix(formatted, "\n") {
 		formatted += "\n"
 	}
-	result.Formatted = formatted
-	result.Changed = original != formatted && original != bare
-	result.Differs = original != formatted
-	return result
+	return original != formatted && original+"\n" != formatted
 }
 
 // utf8BOM is the byte order mark some editors put at the start of a file.
@@ -244,6 +261,11 @@ func (f *Formatter) formatSQL(sql string) (string, error) {
 
 // formatSQLText formats SQL text without a byte order mark.
 func (f *Formatter) formatSQLText(sql string) (string, error) {
+	if f.Opts.Jinja {
+		plain := *f
+		plain.Opts.Jinja = false
+		return jinja.Format(sql, plain.formatSQLText)
+	}
 	if isDelimiterDialect(f.Opts.Dialect) {
 		if out, ok, err := f.formatDelimiterScript(sql); ok || err != nil {
 			return out, err
@@ -306,7 +328,7 @@ func (f *Formatter) formatDelimiterScript(sql string) (out string, ok bool, err 
 			formatted = strings.TrimSuffix(formatted, ";")
 		}
 		sb.WriteString(formatted)
-		if endsInLineComment(formatted, f.Opts.Dialect) {
+		if endsInLineComment(formatted, f.Opts.Dialect, f.Opts.HostSyntax) {
 			// A terminator on the same line would be swallowed by the comment.
 			sb.WriteString("\n")
 		}
@@ -341,6 +363,7 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 		return "", true, fmt.Errorf("tokenizer setup failed: %w", err)
 	}
 	defer releaseTkz()
+	tkz.SetHostSyntax(f.Opts.HostSyntax)
 	// Executable comments (/*! .. */) stay comments: format reproduces the source
 	// text and must not unwrap them.
 	tkz.KeepExecutableComments(true)
@@ -375,7 +398,7 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 	p := parserForDialect(f.Opts.Dialect)
 	var parsedAST *ast.AST
 	if strings.EqualFold(f.Opts.Dialect, "oracle") {
-		parsedAST, err = parser.ParseWithDialect(sql, keywords.DialectOracle)
+		parsedAST, err = parsehook.ParseTokensWithSource(tokens, sql, keywords.DialectOracle)
 	} else {
 		parsedAST, err = p.ParseFromModelTokens(tokens)
 	}
@@ -402,16 +425,20 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 	if err := checkIndentSize(f.Opts.IndentSize); err != nil {
 		return "", true, err
 	}
+	if err := config.ValidateMaxLineLength(f.Opts.MaxLine); err != nil {
+		return "", true, err
+	}
 	indentStr := strings.Repeat(" ", f.Opts.IndentSize)
 	formatterOpts := FormatterOptions{
-		Indent:       indentStr,
-		Compact:      f.Opts.Compact,
-		UppercaseKw:  f.Opts.Uppercase,
-		AlignColumns: !f.Opts.Compact, // Align columns unless in compact mode
-		Dialect:      f.Opts.Dialect,
+		Indent:      indentStr,
+		Compact:     f.Opts.Compact,
+		UppercaseKw: f.Opts.Uppercase,
+		LineWidth:   f.Opts.MaxLine,
+		Dialect:     f.Opts.Dialect,
 		// The SQL was parsed in the dialect it is rendered for, so it is
 		// formatted as written rather than rewritten for the dialect.
 		SourceDialect: f.Opts.Dialect,
+		HostSyntax:    f.Opts.HostSyntax,
 	}
 
 	// Create formatter and format the AST. Comments are put back around the
@@ -430,7 +457,7 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 		return "", true, fmt.Errorf("render: %w (input left unchanged)", err)
 	}
 	// Keyword case applies to keywords; names keep their source spelling.
-	formatted = pkgformatter.RestoreSourceCase(formatted, tokens, f.Opts.Dialect)
+	formatted = pkgformatter.RestoreSourceCaseWithSyntax(formatted, tokens, f.Opts.Dialect, f.Opts.HostSyntax)
 
 	// Refuse output that fails verifyFormattedSQL, so format, format -i and
 	// format -o do not emit or write SQL the renderer got wrong (#599). The
@@ -453,11 +480,11 @@ func (f *Formatter) formatSQLUnitMasked(sql string, masked bool) (string, bool, 
 	}
 	// verifyFormattedSQL errors are self-describing; callers add the
 	// "formatting failed" prefix.
-	if err := verifyFormattedSQL(parsedAST, tokens, verifyText, f.Opts.Dialect); err != nil {
+	if err := verifyFormattedSQL(parsedAST, tokens, verifyText, f.Opts.Dialect, f.Opts.HostSyntax); err != nil {
 		return "", true, err
 	}
 	// Comments are not part of the AST, so verify them on the real output.
-	if err := verifyComments(comments, formatted, f.Opts.Dialect); err != nil {
+	if err := verifyComments(comments, formatted, f.Opts.Dialect, f.Opts.HostSyntax); err != nil {
 		return "", true, err
 	}
 
@@ -483,12 +510,13 @@ func (f *Formatter) formatSQLUnit(sql string) (string, error) {
 
 // endsInLineComment reports whether the last line of s ends in a -- or #
 // comment, which would swallow anything written after it on that line.
-func endsInLineComment(s, dialect string) bool {
+func endsInLineComment(s, dialect string, host models.HostSyntax) bool {
 	tkz, release, err := tokenizerForDialect(dialect)
 	if err != nil {
 		return false
 	}
 	defer release()
+	tkz.SetHostSyntax(host)
 	if _, err := tkz.TokenizeString(s); err != nil || len(tkz.Comments) == 0 {
 		return false
 	}
@@ -525,7 +553,7 @@ func normalizedComment(text string) string {
 
 // verifyComments requires the formatted output to contain exactly the
 // comments of the input, so format -i can never delete or invent one.
-func verifyComments(input []models.Comment, formatted, dialect string) error {
+func verifyComments(input []models.Comment, formatted, dialect string, host models.HostSyntax) error {
 	tkz, release, err := tokenizerForDialect(dialect)
 	if err != nil {
 		return fmt.Errorf("tokenizer setup failed: %w", err)
@@ -534,6 +562,7 @@ func verifyComments(input []models.Comment, formatted, dialect string) error {
 	// Executable comments (/*! .. */) stay comments: format reproduces the source
 	// text and must not unwrap them.
 	tkz.KeepExecutableComments(true)
+	tkz.SetHostSyntax(host)
 	if _, err := tkz.TokenizeString(formatted); err != nil {
 		return fmt.Errorf("formatted output does not re-tokenize (formatter bug; input left unchanged): %w", err)
 	}
@@ -569,7 +598,7 @@ func verifyComments(input []models.Comment, formatted, dialect string) error {
 // This is a consistency check between the input's parse and the output's
 // parse. Anything the parser itself drops (comments, clauses it skips) is
 // absent from both and is not detected.
-func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, formatted, dialect string) error {
+func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, formatted, dialect string, host models.HostSyntax) error {
 	tkz, release, err := tokenizerForDialect(dialect)
 	if err != nil {
 		return fmt.Errorf("tokenizer setup failed: %w", err)
@@ -578,6 +607,7 @@ func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, f
 	// Executable comments (/*! .. */) stay comments: format reproduces the source
 	// text and must not unwrap them.
 	tkz.KeepExecutableComments(true)
+	tkz.SetHostSyntax(host)
 
 	tokens, err := tkz.TokenizeString(formatted)
 	if err != nil {
@@ -601,7 +631,7 @@ func verifyFormattedSQL(original *ast.AST, inputTokens []models.TokenWithSpan, f
 	if !strings.EqualFold(original.SQL(), reparsed.SQL()) {
 		return errors.New("formatted output changes the query (formatter bug; input left unchanged)")
 	}
-	canonical := NewSQLFormatter(FormatterOptions{Compact: true, UppercaseKw: true, Dialect: dialect, SourceDialect: dialect}).style
+	canonical := NewSQLFormatter(FormatterOptions{Compact: true, UppercaseKw: true, Dialect: dialect, SourceDialect: dialect, HostSyntax: host}).style
 	for i, stmt := range original.Statements {
 		want, err := pkgformatter.FormatStatementChecked(stmt, canonical)
 		if err != nil {

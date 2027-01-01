@@ -52,7 +52,12 @@ type TableSampleClause struct {
 	// (SQL standard, PostgreSQL, SQL Server, Snowflake) rather than before
 	// it (Oracle).
 	AfterAlias bool
-	Pos        models.Location
+	// SizeFirst records DuckDB's order with the size first and no
+	// parentheses around it: 10 PERCENT (bernoulli, 42).
+	SizeFirst bool
+	// PercentSign records a PERCENT unit written %.
+	PercentSign bool
+	Pos         models.Location
 }
 
 func (s *TableSampleClause) expressionNode()     {}
@@ -114,6 +119,33 @@ type IndexHint struct {
 	Names []string
 }
 
+// DialectTable holds the forms of a FROM entry that a single dialect has. At
+// most one field is set.
+type DialectTable struct {
+	// Pipe is a derived table whose body is a BigQuery pipe query:
+	// FROM (FROM t |> WHERE a > 1) AS s.
+	Pipe *PipeQuery
+	// Query is a DuckDB derived table whose body is neither a SELECT, a set
+	// operation nor VALUES: FROM (PIVOT t ON a), FROM (DESCRIBE t).
+	Query Statement
+	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
+	// table's name is the text of the string literal.
+	File bool
+	// SourceColumns belongs to the table alias before a DuckDB PIVOT or
+	// UNPIVOT. TableReference.ColumnAliases belongs to the result.
+	SourceColumns *ColumnAliasList
+}
+
+var noDialectTable DialectTable
+
+// dialectTable returns the single-dialect forms of m for reading.
+func (m *TableModifiers) dialectTable() *DialectTable {
+	if m.Dialect != nil {
+		return m.Dialect
+	}
+	return &noDialectTable
+}
+
 // TableModifiers holds the less common table-factor modifiers. It is a
 // pointer on TableReference so the many references without any of them pay
 // one word.
@@ -123,6 +155,8 @@ type TableModifiers struct {
 	// Values is a derived table whose body is a VALUES table constructor:
 	// FROM (VALUES (1, 'a'), (2, 'b')) AS v(id, name).
 	Values *Values
+	// Dialect holds the forms of a table that a single dialect has.
+	Dialect *DialectTable
 	// TableSample is a row-sampling clause: TABLESAMPLE / SAMPLE.
 	TableSample *TableSampleClause
 	// Sample is the ClickHouse SAMPLE k [OFFSET m] of a table expression in
@@ -154,15 +188,17 @@ type TableModifiers struct {
 	// HintsNoWith reports SQL Server table hints written without WITH
 	// (dbo.t (NOLOCK)); they are rendered that way.
 	HintsNoWith bool `astjson:"after=ValuesBare"`
-	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
-	WithSchema []OpenJSONColumn
 	// InheritStar is the PostgreSQL descendant marker after a table name
 	// (FROM parent *): the table and all its inheritance children.
-	InheritStar bool
+	InheritStar bool `astjson:"after=WithSchema"`
 	// ForPath is the SQL Server graph FOR PATH modifier (FROM Person FOR
 	// PATH AS p) that marks a table as a path variable of an arbitrary
 	// length pattern.
-	ForPath bool
+	ForPath       bool `astjson:"after=InheritStar"`
+	FlowResult    bool // Snowflake result reference ($1, $2, ...) in a flow
+	UnpivotObject bool // Redshift PartiQL UNPIVOT before the object path
+	// WithSchema is the column schema of SQL Server OPENJSON(...) WITH (...).
+	WithSchema []OpenJSONColumn
 	// QueryPartition is the Oracle query partition clause of a partitioned
 	// outer join, written after the table (and its alias): t1 PARTITION BY
 	// (c) RIGHT OUTER JOIN t2 ON ....
@@ -176,9 +212,10 @@ type TableModifiers struct {
 	Group *JoinGroup
 }
 
-// WithOffsetClause is the BigQuery WITH OFFSET [AS alias] modifier of an
-// UNNEST table function.
+// WithOffsetClause names the index or key produced by expanding a collection
+// (BigQuery WITH OFFSET [AS alias] or Redshift AT alias).
 type WithOffsetClause struct {
+	At bool // Redshift AT alias for the element index or object key
 	// Alias is the name of the offset column ("" when it keeps the default,
 	// offset), with the delimiters the source gave it in AliasQuote.
 	Alias      string
@@ -212,6 +249,7 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
+	ODBC bool // MySQL and MariaDB { OJ ... } escape
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -271,7 +309,11 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 // writeJoinGroup writes g in parentheses: its tables separated by ", ", then
 // its joins.
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
-	buf.WriteByte('(')
+	if g.ODBC {
+		buf.WriteString("{ OJ ")
+	} else {
+		buf.WriteByte('(')
+	}
 	writeOpenParens(buf, g.Joins)
 	writeTableRefList(buf, g.Tables)
 	for i := range g.Joins {
@@ -280,7 +322,11 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 		}
 		writeJoin(buf, &g.Joins[i])
 	}
-	buf.WriteByte(')')
+	if g.ODBC {
+		buf.WriteString(" }")
+	} else {
+		buf.WriteByte(')')
+	}
 }
 
 // OpenJSONColumn is one column of a SQL Server OPENJSON WITH schema:
@@ -383,7 +429,7 @@ func writeTableRefPreAlias(w textWriter, t *TableReference, kw func(string) stri
 		w.WriteByte(' ')
 		writeForSystemTime(w, t.ForSystemTime, kw)
 	}
-	if t.TimeTravel != nil {
+	if t.TimeTravel != nil && !t.TimeTravel.AfterAlias {
 		writeTimeTravel(w, t.TimeTravel, kw)
 	}
 	if s := t.tableSample(); s != nil && !s.AfterAlias {
@@ -409,6 +455,9 @@ func writeTableRefPostAlias(w textWriter, t *TableReference, kw func(string) str
 // writeTableRefPostAlias other than a FOR SYSTEM_TIME clause written after
 // the alias, which follows them.
 func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(string) string) {
+	if t.TimeTravel != nil && t.TimeTravel.AfterAlias {
+		writeTimeTravel(w, t.TimeTravel, kw)
+	}
 	if t.Final {
 		w.WriteByte(' ')
 		w.WriteString(kw("FINAL"))
@@ -448,7 +497,10 @@ func writeTableRefPostAliasModifiers(w textWriter, t *TableReference, kw func(st
 		}
 		w.WriteByte(')')
 	}
-	if o := m.WithOffset; o != nil {
+	if o := m.WithOffset; o != nil && o.At {
+		w.WriteString(kw(" AT "))
+		w.WriteString(QuoteNameWith(o.Alias, o.AliasQuote))
+	} else if o != nil {
 		w.WriteByte(' ')
 		w.WriteString(kw("WITH OFFSET"))
 		if o.Alias != "" {
@@ -485,7 +537,7 @@ func TableRefPreAliasSQL(t *TableReference, kw func(string) string) string {
 // TableRefPreAliasSQL.
 func TableRefPostAliasSQL(t *TableReference, kw func(string) string) string {
 	if t == nil || (!t.Final && (t.tableSample() == nil || !t.tableSample().AfterAlias) &&
-		(t.ForSystemTime == nil || !t.ForSystemTime.AfterAlias) &&
+		(t.ForSystemTime == nil || !t.ForSystemTime.AfterAlias) && (t.TimeTravel == nil || !t.TimeTravel.AfterAlias) &&
 		(t.Modifiers == nil || (t.Modifiers.Sample == nil && len(t.Modifiers.IndexHints) == 0 && t.Modifiers.IndexedBy == "" && !t.Modifiers.NotIndexed && len(t.Modifiers.QueryPartition) == 0 && t.Modifiers.WithOffset == nil))) {
 		return ""
 	}
@@ -645,13 +697,19 @@ func writeTableSample(w textWriter, s *TableSampleClause, kw func(string) string
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw(strings.ToUpper(keyword)))
+	writeSampleBody(w, s, kw)
+}
+
+// writeSampleBody writes the sampling method, size and seed of s:
+// " BERNOULLI (10 PERCENT) REPEATABLE (3)".
+func writeSampleBody(w textWriter, s *TableSampleClause, kw func(string) string) {
+	if s.SizeFirst {
+		writeSampleSizeFirst(w, s, kw)
+		return
+	}
 	if s.Method != "" {
 		w.WriteByte(' ')
-		if isBareTableHint(s.Method) {
-			w.WriteString(kw(strings.ToUpper(s.Method)))
-		} else {
-			writeBareOrQuoted(w, s.Method)
-		}
+		writeSampleMethod(w, s, kw)
 	}
 	w.WriteString(" (")
 	for i, a := range s.Args {
@@ -660,10 +718,7 @@ func writeTableSample(w textWriter, s *TableSampleClause, kw func(string) string
 		}
 		w.WriteString(exprSQL(a))
 	}
-	if u := keywordOneOf(s.Unit, tableSampleUnits); u != "" {
-		w.WriteByte(' ')
-		w.WriteString(kw(strings.ToUpper(u)))
-	}
+	writeSampleUnit(w, s, kw)
 	w.WriteByte(')')
 	if seed := keywordOneOf(s.SeedKeyword, tableSampleSeeds); seed != "" && s.Seed != nil {
 		w.WriteByte(' ')
@@ -860,14 +915,7 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 		releaseSampleClause(m.Sample, mode)
 		m.Sample = nil
 	}
-	if s := tr.tableSample(); s != nil {
-		for i := range s.Args {
-			releaseExpression(s.Args[i], mode)
-			s.Args[i] = nil
-		}
-		releaseExpression(s.Seed, mode)
-		s.Args, s.Seed = nil, nil
-	}
+	releaseTableSample(tr.tableSample(), mode)
 	if f := tr.flashback(); f != nil {
 		releaseExpression(f.Point, mode)
 		releaseExpression(f.Start, mode)
@@ -883,6 +931,13 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	if m := tr.Modifiers; m != nil && m.Values != nil {
 		releaseValues(m.Values, mode)
 		m.Values, m.ValuesBare = nil, false
+	}
+	if m := tr.Modifiers; m != nil && m.Dialect != nil {
+		releasePipeQuery(m.Dialect.Pipe, mode)
+		if m.Dialect.Query != nil {
+			releaseStatement(m.Dialect.Query, mode)
+		}
+		m.Dialect = nil
 	}
 	if g := tr.joinGroup(); g != nil {
 		for i := range g.Tables {
@@ -901,6 +956,18 @@ func releaseTableFactorModifiers(tr *TableReference, mode releaseMode) {
 	}
 	tr.Modifiers = nil // not pooled; its expressions were released above
 	tr.Only = false
+}
+
+func releaseTableSample(s *TableSampleClause, mode releaseMode) {
+	if s == nil {
+		return
+	}
+	for i := range s.Args {
+		releaseExpression(s.Args[i], mode)
+		s.Args[i] = nil
+	}
+	releaseExpression(s.Seed, mode)
+	s.Args, s.Seed = nil, nil
 }
 
 // tableAliasFollowsClause reports whether the alias of t is written after a

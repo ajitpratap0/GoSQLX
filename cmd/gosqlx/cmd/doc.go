@@ -28,9 +28,9 @@
 //   - completion: Shell autocompletion setup
 //
 // validate, parse, format, analyze, lint and highlight accept --dialect with
-// one of the 11 names from keywords.DialectNames(): generic, postgresql,
-// mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift
-// and clickhouse; an unknown name is rejected with an error. Each
+// one of the 12 names from keywords.DialectNames(): generic, postgresql,
+// mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift,
+// clickhouse and duckdb; an unknown name is rejected with an error. Each
 // command's --help names its default (highlight uses the generic keyword set).
 //
 // # Architecture
@@ -368,7 +368,7 @@
 //
 // Version information:
 //
-//	Version = "1.20.0" - Current CLI version
+//	Version = "1.21.0" - Current CLI version
 //
 // # Dependencies
 //

@@ -241,8 +241,8 @@ func TestConfigPartialOverrides(t *testing.T) {
 	// will be false (zero value) even if not explicitly set in partial config.
 	// This is expected behavior for the current Merge implementation.
 	// Non-zero values should remain unchanged
-	if base.Format.MaxLineLength != 80 {
-		t.Errorf("expected max_line_length to remain 80 (default), got %d", base.Format.MaxLineLength)
+	if base.Format.MaxLineLength != 0 {
+		t.Errorf("expected max_line_length to remain 0 (default), got %d", base.Format.MaxLineLength)
 	}
 }
 

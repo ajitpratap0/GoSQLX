@@ -39,7 +39,7 @@ Open a [performance issue](https://github.com/ajitpratap0/GoSQLX/issues/new?temp
 |----------|---------------|
 | [Getting Started](docs/GETTING_STARTED.md) | Install and first parse in 5 minutes |
 | [Usage Guide](docs/USAGE_GUIDE.md) | All API patterns with examples |
-| [CLI Guide](docs/CLI_GUIDE.md) | Every CLI command and flag |
+| [CLI Guide](docs/CLI_GUIDE.md) | CLI commands and flags |
 | [API Reference](docs/API_REFERENCE.md) | Complete function/type reference |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | Common errors and solutions |
 | [Error Codes](docs/ERROR_CODES.md) | E1xxx / E2xxx / E3xxx reference |
@@ -60,10 +60,6 @@ This is an open source project maintained in spare time. Typical response times:
 
 ## Supported Versions
 
-| Version | Status | Go requirement |
-|---------|--------|----------------|
-| v1.9.x | ✅ Active (current) | Go 1.21+ |
-| v1.8.x | ⚠️ Security fixes only | Go 1.21+ |
-| < v1.8 | ❌ End of life | - |
+See [SECURITY.md](SECURITY.md#supported-versions) for the supported releases and their Go requirement.
 
 Upgrade with: `go get github.com/ajitpratap0/GoSQLX@latest`

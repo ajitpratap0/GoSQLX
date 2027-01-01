@@ -19,6 +19,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/linter"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
+	sqlkeywords "github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
 // MixedIndentationRule (L002) detects and fixes inconsistent use of tabs and spaces
@@ -49,6 +50,8 @@ import (
 // inside SQL strings or after non-whitespace characters.
 type MixedIndentationRule struct {
 	linter.BaseRule
+	dialect sqlkeywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewMixedIndentationRule creates a new L002 rule instance.
@@ -88,7 +91,13 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 	// Track the first indentation type we encounter
 	var firstIndentType string // "tab" or "space"
 
+	if !indentsWithBoth(ctx.Lines) {
+		return violations, nil
+	}
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect, r.host)
+	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
+		lineStart, next = next, next+len(line)+1
 		if len(line) == 0 {
 			continue
 		}
@@ -97,6 +106,10 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 		leadingWhitespace := getLeadingWhitespace(line)
 		if len(leadingWhitespace) == 0 {
 			continue
+		}
+
+		if kept.inside(lineStart) {
+			continue // the line starts inside a string: not indentation
 		}
 
 		// Check what type of indentation this line uses
@@ -157,9 +170,24 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 //
 // Returns the fixed content with consistent space-based indentation, and nil error.
 func (r *MixedIndentationRule) Fix(content string, violations []linter.Violation) (string, error) {
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *MixedIndentationRule) FixLines(content string, include func(line int) bool) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect, r.host)
+	if !ok {
+		return content, nil
+	}
 	lines := strings.Split(content, "\n")
 
+	next := 0
 	for i, line := range lines {
+		lineStart := next
+		next += len(line) + 1
+		if kept.inside(lineStart) || !include(i+1) {
+			continue
+		}
 		// Replace tabs with 4 spaces in leading whitespace only
 		leadingWhitespace := getLeadingWhitespace(line)
 		if len(leadingWhitespace) > 0 {
@@ -183,4 +211,34 @@ func getLeadingWhitespace(line string) string {
 		}
 	}
 	return line // Entire line is whitespace
+}
+
+// indentsWithBoth reports whether the lines start with both tabs and spaces,
+// inside a string or not. Only such a text can have a violation, and only it
+// needs its strings found.
+func indentsWithBoth(lines []string) bool {
+	tabs, spaces := false, false
+	for _, line := range lines {
+		for i := 0; i < len(line) && (line[i] == ' ' || line[i] == '\t') && !(tabs && spaces); i++ {
+			tabs = tabs || line[i] == '\t'
+			spaces = spaces || line[i] == ' '
+		}
+	}
+	return tabs && spaces
+}
+
+// WithDialect implements linter.DialectAware: the dialect decides where
+// string literals and quoted identifiers start and end.
+func (r *MixedIndentationRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
+	c := *r
+	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *MixedIndentationRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
+	return &c
 }

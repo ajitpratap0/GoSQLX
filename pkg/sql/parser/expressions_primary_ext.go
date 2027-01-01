@@ -138,12 +138,13 @@ func isTypedLiteralType(name string) bool {
 	return false
 }
 
-// nextIsStringLiteral reports whether the token after the current one is a
-// string literal; it is an inlinable screen for isTypedLiteralStart.
-func (p *Parser) nextIsStringLiteral() bool {
+// nextMayEndTypedLiteral reports whether the token after the current one is a
+// string literal or a parameter; it is an inlinable screen for
+// isTypedLiteralStart.
+func (p *Parser) nextMayEndTypedLiteral() bool {
 	if i := p.currentPos + 1; i < len(p.tokens) {
 		t := p.tokens[i].Token.Type
-		return t == models.TokenTypeString || t == models.TokenTypeSingleQuotedString
+		return t == models.TokenTypeString || t == models.TokenTypeSingleQuotedString || t == models.TokenTypePlaceholder
 	}
 	return false
 }
@@ -154,9 +155,14 @@ func (p *Parser) nextIsStringLiteral() bool {
 // SQLite read a string after an expression as its alias, so they have no
 // typed literals. A word glued to the quote (E'..', X'..', _utf8mb4'..') is a
 // string prefix, not a type.
+//
+// An application parameter whose driver writes the string into the text can
+// stand for it (DATE %s), but only after the type names of every dialect: in
+// PostgreSQL any word before %s would read as a type otherwise.
 func (p *Parser) isTypedLiteralStart() bool {
 	nextType := p.peekTypeAt(1)
-	if nextType != models.TokenTypeString && nextType != models.TokenTypeSingleQuotedString {
+	param := nextType == models.TokenTypePlaceholder && isHostTextParam(p.peekToken().Token)
+	if !param && nextType != models.TokenTypeString && nextType != models.TokenTypeSingleQuotedString {
 		return false
 	}
 	if !p.isType(models.TokenTypeIdentifier) || p.currentToken.Token.Quote != 0 {
@@ -168,8 +174,8 @@ func (p *Parser) isTypedLiteralStart() bool {
 	switch p.dialect {
 	case string(keywords.DialectSQLServer), string(keywords.DialectSQLite):
 		return false
-	case string(keywords.DialectPostgreSQL):
-		return true
+	case string(keywords.DialectPostgreSQL), string(keywords.DialectDuckDB):
+		return !param || isTypedLiteralType(p.currentToken.Token.Value)
 	case string(keywords.DialectBigQuery):
 		return isTypedLiteralType(p.currentToken.Token.Value) || isBigQueryTypedLiteralType(p.currentToken.Token.Value)
 	}
@@ -201,7 +207,7 @@ func (p *Parser) zoneLiteralHead() bool {
 	// Only PostgreSQL has the typed literal (checked against the engines:
 	// Oracle rejects it, and MySQL, MariaDB, ClickHouse, SQL Server and
 	// SQLite read the words as a column and an alias).
-	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL)
+	return p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.DuckDB)
 }
 
 // timeZoneLiteralLen returns the number of tokens before the string literal
@@ -257,13 +263,14 @@ func (p *Parser) parseZoneTypedLiteral(n int) ast.Expression {
 	return lit
 }
 
-// parseTypedLiteral parses TYPE 'value'; the current token is the type name.
+// parseTypedLiteral parses TYPE 'value' or TYPE %s; the current token is the type name.
 func (p *Parser) parseTypedLiteral() ast.Expression {
 	lit := &ast.TypedLiteral{TypeName: p.currentToken.Token.Value, Pos: p.currentLocation()}
 	p.advance() // Consume the type name
 	lit.Value = p.currentToken.Token.Value
-	lit.RawBackslash = p.rawStringLiterals
-	p.advance() // Consume the string
+	lit.Parameter = p.isType(models.TokenTypePlaceholder)
+	lit.RawBackslash = p.rawStringLiterals && !lit.Parameter
+	p.advance() // Consume the string or the parameter
 	return lit
 }
 
@@ -355,6 +362,16 @@ func (p *Parser) parseNextValueFor() (ast.Expression, error) {
 		// Other names need no marks: SQL() delimits a part by its content.
 		seq.SequenceQuote = quotes
 		seq.SetSequenceDots(dots)
+	}
+	if p.IsSQLServer() && p.matchType(models.TokenTypeOver) {
+		w, err := p.parseWindowSpec()
+		if err != nil {
+			return nil, err
+		}
+		if len(w.OrderBy) == 0 || len(w.PartitionBy) > 0 || w.BaseWindow != "" || w.FrameClause != nil {
+			return nil, p.expectedError("OVER (ORDER BY ...) after NEXT VALUE FOR")
+		}
+		seq.Over = w
 	}
 	return seq, nil
 }

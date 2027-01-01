@@ -59,8 +59,8 @@ GoSQLX also has rules for risky statements, such as [L011](../LINTING_RULES.md#l
 
 Two differences matter when you plan the move:
 
-- **Which rules run:** `gosqlx lint` runs the style rules L001 to L010. All 30 rules run through the [Go library](#lint-from-go).
-- **Which rules can fix:** L001, L002, L003, L007 and L010 can change the file. `gosqlx format` takes care of most other layout.
+- **Which rules run:** `gosqlx lint` runs the style rules L001 to L010. Add `--profile full` to run all 30.
+- **Which rules can fix:** L001, L002, L003, L006, L007, L008 and L010 can change the file, L021 too with `--profile full`, and L009 inserts `AS` when you set `as: explicit`. `gosqlx format` takes care of most other layout.
 
 ## Configuration
 
@@ -88,9 +88,17 @@ format:
 
 validate:
   dialect: postgresql
+
+rules:
+  L005:
+    params:
+      max_length: 100
+  L007:
+    params:
+      case: upper
 ```
 
-The dialect also applies to `gosqlx lint`. The line length for rule L005 is a flag: `gosqlx lint --max-length 100`. The command-line linter has no setting to turn off one rule, and comments such as `-- noqa` have no effect. See [Configuration](../CONFIGURATION.md) for all options.
+The dialect also applies to `gosqlx lint`. `exclude_rules` becomes `enabled: false` under the rule, and `.sqlfluffignore` becomes the `ignore` list. Replace `-- noqa: LT05` with [`-- gosqlx:ignore L005`](../LINTING_RULES.md#ignore-comments); `noqa` comments have no effect. See [Configuration](../CONFIGURATION.md) for all options.
 
 ## Pre-commit
 
@@ -159,7 +167,7 @@ func main() {
 }
 ```
 
-To choose rules, change their severity or ignore files, use [`pkg/linter` with `pkg/linter/config`](../api/linter.md). You can write your own rules with the `linter.Rule` interface.
+To apply the rule settings of `.gosqlx.yml`, use [`pkg/linter` with `pkg/linter/config`](../api/linter.md). You can write your own rules with the `linter.Rule` interface.
 
 ## Templated SQL
 

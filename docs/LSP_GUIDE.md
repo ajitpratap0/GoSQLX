@@ -26,6 +26,7 @@ The GoSQLX Language Server Protocol (LSP) implementation provides real-time SQL 
 - **Hover Documentation**: Inline help for 70+ SQL keywords
 - **Document Formatting**: Intelligent SQL formatting with configurable options
 - **Document Symbols**: Navigation through SQL statements
+- **Go to Definition, Find References and Rename**: For tables, views, table aliases and common table expressions in the open file
 - **Signature Help**: Function parameter documentation for 15+ SQL functions
 - **Code Actions**: Quick fixes for common SQL issues
 - **Semantic Tokens**: Dialect-aware syntax highlighting powered by `pkg/highlight`
@@ -200,6 +201,45 @@ Quick fixes for common issues:
 - Add missing semicolon
 - Keyword case conversion
 
+### 9. Go to Definition, Find References and Rename
+
+`textDocument/definition`, `textDocument/references` and `textDocument/rename`
+(with `textDocument/prepareRename`) work on the names in the open file:
+
+| Name | Definition |
+|------|------------|
+| Table or view | Its `CREATE` statement, when the file has one |
+| Table alias | Where the `FROM`, `JOIN`, `UPDATE`, `DELETE`, `INSERT` or `MERGE` gives the alias |
+| Common table expression | Its name in the `WITH` clause |
+
+```sql
+WITH recent AS (SELECT * FROM orders)
+SELECT r.id FROM recent r WHERE r.total > 100;
+```
+
+With the cursor on `r.id`, go to definition jumps to the alias after `recent`,
+find references lists the alias and both uses, and renaming it changes all
+three. The table `orders` has no `CREATE` in this file, so it has references but
+no definition.
+
+Names follow the rules of the configured dialect: scopes of subqueries and
+`WITH` clauses, letter case, and quoting. A common table expression named like
+a table hides that table only where the expression is visible. Quoted names keep
+their quotes when they are renamed.
+
+Rename checks the result before it changes anything. It is refused, with a
+message that says why, when:
+- the new name is a reserved word or not a valid name and is not quoted
+- the new name is already used, or a reference would name something else
+- the file has a possible use of the name that the server cannot be sure about,
+  for example inside a procedure body. The message gives the line.
+- the renamed SQL would have a syntax error that the file does not have now
+
+Limits:
+- Only the open file is searched. Renaming a table does not change other files
+  or the database.
+- Columns and column aliases (`SELECT total AS t`) are not covered.
+
 ### Semantic Tokens
 
 `textDocument/semanticTokens/full` is powered by `pkg/highlight`, the same
@@ -239,7 +279,7 @@ The server uses one SQL dialect for every feature. The client chooses it in
 
 - `dialect` is a string and accepts `generic`, `postgresql`, `mysql`,
   `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`,
-  `redshift` and `clickhouse`, plus the aliases `postgres`, `pg`, `mssql`,
+  `redshift`, `clickhouse` and `duckdb`, plus the aliases `postgres`, `pg`, `mssql`,
   `tsql`, `sql-server`, `sql_server`, `sqlite3`, `plsql`, `pl/sql`, `ch`, `bq`,
   `ansi` and `standard` (case and surrounding spaces are ignored;
   resolved by `keywords.ResolveDialect`).
@@ -262,6 +302,7 @@ What the dialect changes:
 | Diagnostics | Documents are tokenized and parsed with the dialect's rules, so MySQL `LIMIT 5, 10` is valid under `mysql` but reported under `postgresql`, and `ILIKE` is reported under `mysql` |
 | Formatting | Dialect-specific SQL is parsed and reformatted instead of falling back to whitespace-only formatting |
 | Document symbols | Statements that only the dialect accepts appear in the outline |
+| Definition, references and rename | Letter case, quoting and reserved words follow the dialect |
 | Completion | The dialect's own keywords (for example MySQL `ZEROFILL`) are offered after the standard keywords |
 | Hover | The dialect's own keywords show a short "MySQL-specific keyword" note |
 | Semantic tokens | Keywords, quoting and literals are classified for the dialect (for example `"x"` is a string under `mysql`) |
@@ -378,7 +419,20 @@ Missing or invalid profile values keep the current profile. A single notificatio
 can change both settings. The server republishes diagnostics once per open
 document within the size limit and clears previous lint findings on `off`.
 Syntax errors always take priority. Lint runs only after a successful parse
-and uses the active dialect and the CLI's default rule settings.
+and uses the active dialect.
+
+The `rules`, `ignore` and `default_severity` settings of the project's
+[`.gosqlx.yml`](LINTING_RULES.md#configuration) apply to lint diagnostics as they do
+to `gosqlx lint`. The server looks for the file in the workspace folder that
+contains the document, then for `~/.gosqlx.yml` and `/etc/gosqlx.yml`; a document
+outside every folder uses its own directory. A client that reports file changes
+(`workspace/didChangeWatchedFiles`), as VS Code does, gets new diagnostics when
+the file changes. If the file cannot be used, the server shows a warning and lints
+without settings. The server takes the dialect and format settings from the
+editor only.
+
+A `-- gosqlx:ignore L016` comment silences a finding in the editor too. See
+[Ignore Comments](LINTING_RULES.md#ignore-comments).
 
 For example, `DELETE FROM users` reports error `L011` only with `full`.
 Each finding has source `gosqlx`, the rule ID as its code and the rule's
@@ -401,10 +455,10 @@ Install the official GoSQLX VSCode extension from the marketplace, or configure 
 
 ```json
 {
-  "gosqlx.lsp.enable": true,
-  "gosqlx.lsp.path": "gosqlx",
+  "gosqlx.enable": true,
+  "gosqlx.executablePath": "",
   "[sql]": {
-    "editor.defaultFormatter": "gosqlx.formatter",
+    "editor.defaultFormatter": "ajitpratap0.gosqlx",
     "editor.formatOnSave": true
   }
 }
@@ -532,6 +586,9 @@ Using eglot:
     "hoverProvider": true,
     "documentFormattingProvider": true,
     "documentSymbolProvider": true,
+    "definitionProvider": true,
+    "referencesProvider": true,
+    "renameProvider": {"prepareProvider": true},
     "signatureHelpProvider": {
       "triggerCharacters": ["(", ","]
     },

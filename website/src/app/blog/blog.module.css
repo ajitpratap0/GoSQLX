@@ -1,0 +1,118 @@
+/* Blog list and post layout. Colours, easing and code surfaces come from globals.css. */
+
+/* ---- List: one mark sits beside the row whose code is on show ---- */
+.carrier {
+  display: none;
+}
+@media (min-width: 1024px) {
+  /* The carrier follows the page scroll. The mark in it moves to the exact post at rest.
+     Its line takes the height of the row by scaling 1px, so it never lays out the page. */
+  .carrier {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 1;
+    display: block;
+    pointer-events: none;
+  }
+  .mark {
+    position: absolute;
+    display: block;
+    width: 2px;
+    height: 1px;
+  }
+  .mark::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--brand);
+    transform: scaleY(var(--tall, 0));
+    transform-origin: top;
+  }
+  /* The first placement is not a move, so it does not animate. */
+  .mark[data-live]::before {
+    transition: transform var(--dur-move) var(--ease-spring);
+  }
+  .list a {
+    padding-inline: 1.25rem;
+  }
+}
+
+@keyframes rise {
+  from { translate: 0 1rem; }
+}
+
+/* ---- Preview: every excerpt shares one grid cell, so the frame never resizes ---- */
+.preview {
+  display: grid;
+  overflow: hidden;
+}
+.excerpt {
+  grid-area: 1 / 1;
+  min-width: 0;
+  visibility: hidden;
+  opacity: 0;
+  /* One text fades into the next in place. Moving it too would flicker during a scroll. */
+  transition: opacity var(--dur-press), visibility var(--dur-press);
+}
+.excerpt[data-active] {
+  visibility: visible;
+  opacity: 1;
+}
+.code {
+  display: block;
+  overflow: hidden;
+  padding: 1.25rem;
+  font-family: var(--font-jetbrains), ui-monospace, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.75;
+  white-space: pre;
+  tab-size: 2;
+  /* Long lines run out of the frame; they fade instead of being cut mid-letter. */
+  mask-image: linear-gradient(to right, #000 85%, transparent);
+}
+
+/* ---- Post ---- */
+.title {
+  font-size: clamp(2rem, 4.5vw, 3.25rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+}
+
+/* Text keeps a readable measure; code and tables may use the whole column. */
+.body > * {
+  max-width: 43rem;
+}
+.body > :global(.code-block),
+.body > :global(.docs-table-wrap) {
+  max-width: 54rem;
+}
+.body > :first-child {
+  margin-top: 0;
+}
+
+/* Code and tables follow the page scroll like every other block, but only within the
+   gap around them and without a fade. Text holds still to be read, and so do headings:
+   a link to one must land on its resting place. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view()) {
+    .body > :is(:global(.code-block), :global(.docs-table-wrap)) {
+      animation: rise 1s cubic-bezier(0.33, 0.67, 0.67, 1) both;
+      animation-timeline: view();
+      animation-range: cover 0% cover min(45svh, 24rem);
+    }
+  }
+}
+
+/* A sideways swipe that reaches the end of a table or code block stays in it. */
+.body :global(.docs-table-wrap),
+.body :global(.code-block pre) {
+  overscroll-behavior-x: contain;
+}
+
+/* Beside its heading, the first post starts level with it. */
+@media (min-width: 1024px) {
+  .related > :first-child a {
+    padding-top: 0;
+  }
+}

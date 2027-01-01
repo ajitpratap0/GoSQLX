@@ -8,11 +8,11 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 
 **Requirements**: Go 1.27+ (the module tracks the latest Go release and uses Go 1.27 APIs)
 
-**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.20.0)
+**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.21.0)
 - Thread-safe with zero race conditions (20,000+ concurrent operations tested)
 - 1.38M+ ops/sec sustained, 1.5M peak with memory-efficient object pooling
 - ~80-85% SQL-99 compliance (window functions, CTEs, set operations, MERGE, etc.)
-- Multi-dialect support: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse (8 dialects with dedicated grammar); `--dialect` also accepts `generic`, `bigquery`, `redshift` (11 names)
+- Multi-dialect support: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB (9 dialects with dedicated grammar); `--dialect` also accepts `generic`, `bigquery`, `redshift` (12 names)
 
 ## Engineering Principles (maintainer rules)
 
@@ -149,6 +149,7 @@ task coverage           # Generate coverage report
 task quality            # Run fmt, vet, lint
 task check              # Full suite: format, vet, lint, test:race
 task ci                 # Full CI pipeline
+task engines            # Run translated SQL on real databases (needs Docker)
 ```
 
 ### Running a Single Test
@@ -258,46 +259,152 @@ Use the visitor pattern in `pkg/sql/ast/visitor.go` to traverse and inspect AST.
 
 ## Release Workflow
 
-Main is protected, and tags are created only from main after the release PR merges.
+This is the only release checklist. Main is protected, and version tags are
+created only from main after the release PR merges. **(M)** marks a
+maintainer-only step. `X.Y.Z` is the new version.
+
+Feature PRs add a `changelog.d/<slug>.<section>.md` fragment. Workflow and
+GoReleaser fixes must merge before the tag: a tag run, and any re-run of it,
+uses the files at the tag.
+
+### 1. Release PR (branch `docs/vX.Y.Z-release`)
+
+1. **(M)** Merge what belongs in the release and hold other merges until the tag
+   is pushed. At a minor release, consider dispatching `pgo-refresh.yml` first.
+2. Bump the version in:
+   - `pkg/gosqlx/gosqlx.go` (`const Version`)
+   - `server.json`, `glama.json`
+   - `npm/package.json`
+   - `vscode-extension/package.json` and `package-lock.json`
+     (`npm version X.Y.Z --no-git-tag-version`), plus an entry in
+     `vscode-extension/CHANGELOG.md`
+   - `plugins/gosqlx/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
+   - `performance_baselines.json` (the `version` field only)
+   - `python/pyproject.toml`, `__version__` in `python/pygosqlx/__init__.py`,
+     and the changes section of `python/README.md`
+   - version notes in `cmd/gosqlx/doc.go`, `cmd/gosqlx/cmd/doc.go`, `cmd/gosqlx/cmd/root.go` and this
+     file's "Production Status"; the Supported Versions table in `SECURITY.md`
+
+   Do **not** bump `doc.go`, `pkg/gosqlx/doc.go`, `docs/*.md` banners or
+   `website/src/data/metrics.ts` yet: `gen-readme-metrics --check` compares them
+   with the latest tag.
+3. Run `task changelog:collect`. In `CHANGELOG.md`, add the `## [X.Y.Z] - date`
+   heading and summary, and update the compare links at the bottom: add
+   `[X.Y.Z]: .../compare/vPREV...vX.Y.Z` and point `[Unreleased]` at
+   `vX.Y.Z...HEAD`.
+4. Add a `vPREV → vX.Y.Z` section to `docs/MIGRATION.md` covering every entry
+   under Breaking Changes and Behavior Changes.
+5. Run `go test ./pkg/gosqlx -run 'Manifest|Version'` and the full gate.
+6. **(M)** Merge the PR.
+
+### 2. Before tagging
+
+1. Wait until every workflow on the merge commit is green. A queued or cancelled
+   run is not green.
+2. The merge redeploys the hosted MCP server (`deploy-mcp.yml`). Wait until
+   `curl -fsS https://mcp.gosqlx.dev/health` reports `X.Y.Z`; `publish-mcp.yml`
+   waits only five minutes for it. **(M)** Fix Render if it does not.
+
+### 3. Tag **(M)**
 
 ```bash
-# 1. Develop in feature branch
-git checkout -b feature/branch-name
-# ... make changes, add a changelog.d/<slug>.<section>.md fragment ...
-git push origin feature/branch-name
-
-# 2. Create PR and get it merged
-
-# 3. After merge, create docs PR for release finalization
-git checkout main && git pull
-git checkout -b docs/vX.Y.Z-release
-task changelog:collect
-# Update CHANGELOG.md with version and date
-git push origin docs/vX.Y.Z-release
-
-# 4. After docs PR merged, create tag
-git checkout main && git pull
-git tag vX.Y.Z -a -m "vX.Y.Z: Release notes"
+git fetch origin
+git tag -a vX.Y.Z <merge commit SHA> -m "vX.Y.Z: <summary>"
 git push origin vX.Y.Z
-
-# 5. Create GitHub release
-gh release create vX.Y.Z --title "vX.Y.Z: Title" --notes "..."
-
-# 6. Post-tag refresh (same day)
-gh run list --workflow bench-compare.yml --branch vX.Y.Z
-git checkout -b docs/vX.Y.Z-post-tag
-# Run on a quiet machine; refresh benchmark results and print parse medians.
-task release:refresh-benchmarks TAG=vX.Y.Z
-# Hand-copy printed medians into performance_baselines.json and website/src/data/metrics.ts.
-# Update the llms.txt performance line, then sync README banners and pins.
-task docs:metrics
-git push origin docs/vX.Y.Z-post-tag
-gh pr create --fill
-# After the PR merges, run:
-gh workflow run claims-drift.yml
 ```
 
-Why: the tag push runs bench-compare automatically, but publishing its results is a PR; claims-drift fails weekly until that PR lands.
+Do **not** run `gh release create`: GoReleaser creates the GitHub release.
+A pre-release tag (`vX.Y.Z-rc.1`, with `Version` set to match) skips the VS Code,
+PyPI and MCP Registry publishes and does not move the image's `latest`.
+
+### 4. Watch and verify
+
+The tag starts `release.yml`, `vscode-publish.yml`, `pygosqlx-release.yml` and
+`bench-compare.yml`. `release.yml` then dispatches `glama-sync.yml`,
+`container.yml` and `publish-mcp.yml`. Watch all seven. **(M)** Approve any
+environment that asks.
+
+- GitHub release: twelve archives (six `gosqlx_X.Y.Z_*` with the CLI, six
+  `gosqlx_tools_*`) and `checksums.txt`. The Action's Marketplace
+  listing shows `vX.Y.Z` (**(M)** if not, edit the release and publish it to the
+  Marketplace).
+- `GOPROXY=https://proxy.golang.org go list -m github.com/ajitpratap0/GoSQLX@vX.Y.Z`
+- VS Code Marketplace: `X.Y.Z` on all five platforms.
+- PyPI `pygosqlx` `X.Y.Z`: five wheels and the sdist. If a macOS job never gets
+  a runner, use "Re-run failed jobs".
+- `docker buildx imagetools inspect ghcr.io/ajitpratap0/gosqlx-mcp:X.Y.Z`, and
+  the same digest on `latest`.
+- Homebrew formula: `scripts/release/homebrew-formula.sh vX.Y.Z` prints it with
+  the hashes of the release; put it in the tap as `Formula/gosqlx.rb`.
+- MCP Registry lists `X.Y.Z` as latest.
+- **(M)** Glama: follow the job summary of `glama-sync.yml`; publishing the Glama
+  release is manual.
+
+### 5. Move `v1` **(M)**
+
+Only after step 4, for a stable `v1.x` release. `@v1` is what users of the GitHub
+Action run.
+
+```bash
+git tag -fa v1 'vX.Y.Z^{commit}' -m "v1: vX.Y.Z"
+git push -f origin v1
+```
+
+The push starts `bench-compare.yml` again; it does not start a release.
+
+### 6. Post-tag PR (branch `docs/vX.Y.Z-post-tag`, same day)
+
+Open it right after the tag: until it merges, the README metrics check fails on
+PRs.
+
+1. Pins:
+   - version history in `doc.go`; version banner in `pkg/gosqlx/doc.go`
+   - `task docs:metrics` (README block, `docs/*.md` banners, website
+     `PROJECT.version`)
+   - the version line in `llms.txt`, `examples/README.md`, install pins in
+     `docs/guides/` and the website articles
+   - the Action commit SHA in `ACTION_README.md`
+   - `integrations/gorm` and `integrations/opentelemetry`: require `vX.Y.Z`
+     (`go get github.com/ajitpratap0/GoSQLX@vX.Y.Z && go mod tidy`)
+2. Benchmarks. Wait for the tag's `bench-compare.yml` run (about two hours), then
+   on a quiet machine:
+
+   ```bash
+   gh run list --workflow bench-compare.yml --branch vX.Y.Z
+   task release:refresh-benchmarks TAG=vX.Y.Z
+   ```
+
+   It records the parse medians in `metrics.json`, `metrics.ts` and
+   `performance_baselines.json`, and copies the comparison results. Review the
+   diff, update the `llms.txt` performance line, and run `task docs:metrics`
+   again. Push these to the same PR: `claims-drift.yml` fails on it until then.
+3. **(M)** Merge. Update the GitHub About text if it quotes a stale figure, then
+   run `gh workflow run claims-drift.yml` and check it passes.
+
+### If something fails
+
+Never move or delete a `vX.Y.Z` tag once pushed: the Go module proxy, PyPI and
+the VS Code Marketplace keep what they got. **(M)** for everything below.
+
+- **Tests fail in `release.yml`** (nothing released by it): re-run a flaky job.
+  For a real fault, release `vX.Y.(Z+1)` and `retract` `vX.Y.Z` in `go.mod`. The
+  VS Code and PyPI publishes do not wait for these tests; check them.
+- **GoReleaser fails part-way:** "Re-run failed jobs". Delete a leftover draft
+  release for the tag, not the tag.
+- **A step after GoReleaser fails:** do not re-run the job (it would rebuild and
+  replace the published assets). Run the missing workflow from main:
+  `gh workflow run glama-sync.yml -f tag=vX.Y.Z`,
+  `gh workflow run container.yml -f tag=vX.Y.Z -f latest=true`,
+  `gh workflow run publish-mcp.yml -f tag=vX.Y.Z`.
+- **VS Code publish fails:** "Re-run failed jobs", or
+  `gh workflow run vscode-publish.yml -f tag=vX.Y.Z`. Published platforms are
+  skipped.
+- **PyPI publish fails:** "Re-run failed jobs" in the same run. Do not rebuild:
+  PyPI accepts an identical file again but rejects a changed one.
+- **Bad release:** ship a patch release with `retract`; yank the files on PyPI.
+  Point `v1` back at the previous release. Move the image's `latest` back with
+  `container.yml -f tag=vPREV -f latest=true`, and roll the hosted MCP server
+  back in Render.
 
 ## Pre-commit Hooks
 

@@ -24,6 +24,12 @@ import (
 // (INDEX, SESSION, SYSTEM, USER, DATABASE, WAREHOUSE, ...) are kept as
 // written in an *ast.UtilityStatement.
 func (p *Parser) parseAlterStatement() (ast.Statement, error) {
+	if p.IsBigQuery() && p.isUnquotedWord("MODEL") {
+		return p.parseBigQueryModel(false)
+	}
+	if p.IsMySQL() && p.isWord("INSTANCE") {
+		return p.mysqlAlterInstance()
+	}
 	var parse func(*ast.AlterStatement) (*ast.AlterStatement, error)
 	var typ ast.AlterType
 	// MariaDB ALTER [ONLINE] [IGNORE] TABLE.
@@ -51,6 +57,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 		if p.utilityWord(p.currentPos) == "DEFAULT" && p.utilityWord(p.currentPos+1) == "PRIVILEGES" &&
 			p.alterDialect(txnPostgres) {
 			return p.parseAlterDefaultPrivileges()
+		}
+		if p.duckDB() && (p.utilityWord(p.currentPos) == "VIEW" || p.utilityWord(p.currentPos) == "SEQUENCE") {
+			return p.parseAlterVerbatim(p.utilityWord(p.currentPos))
 		}
 		if word, ok := p.alterObjectWord(); ok {
 			return p.parseAlterVerbatim(word)

@@ -62,6 +62,14 @@ Document Symbol (textDocument/documentSymbol):
   - Hierarchical structure for complex queries
   - Quick jump to specific statements
 
+Navigation and Rename (textDocument/definition, textDocument/references,
+textDocument/prepareRename, textDocument/rename):
+  - Tables, views, table aliases and common table expressions in one document
+  - Scopes, letter case and quoting follow the configured dialect
+  - A rename is resolved again before it is returned, and refused with a
+    message when it is not safe
+  - Columns, column aliases and other files are not covered
+
 Signature Help (textDocument/signatureHelp):
   - Parameter hints for 20+ SQL functions
   - Active parameter highlighting
@@ -76,7 +84,7 @@ Code Actions (textDocument/codeAction):
 
 SQL Dialect (initializationOptions.dialect, workspace/didChangeConfiguration):
   - One dialect drives diagnostics, formatting, document symbols, completion,
-    hover and semantic tokens
+    hover, semantic tokens, definition, references and rename
   - Set at initialize with {"dialect": "mysql"} or changed at runtime with
     settings {"gosqlx": {"dialect": "mysql"}}
   - The default, generic, keeps the dialect-less parsing pipeline
@@ -243,25 +251,18 @@ Add to LSP.sublime-settings:
 
 # Configuration
 
-The LSP server can be configured via .gosqlx.yml in your project root:
+The client sends the dialect, the lint profile and the format settings in
+initializationOptions or workspace/didChangeConfiguration. Lint diagnostics also
+obey the lint settings of the .gosqlx.yml in the workspace folder:
 
-	# SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
-	dialect: postgresql
-
-	# Linting rules (see docs/LINTING_RULES.md)
-	linter:
-	  enabled: true
-	  rules:
-	    L001: error  # Keyword capitalization
-	    L002: warn   # Indentation style
-	    L003: error  # Trailing whitespace
-
-	# Formatting options
-	formatter:
-	  indent_size: 2
-	  indent_style: space
-	  keyword_case: upper
-	  max_line_length: 100
+	rules:
+	  L007:
+	    enabled: false
+	  L005:
+	    params:
+	      max_length: 120
+	ignore:
+	  - "migrations/*.sql"
 
 See docs/CONFIGURATION.md for complete configuration reference.
 
@@ -563,6 +564,7 @@ Code Intelligence:
   - completion request/response
   - formatting request/response
   - documentSymbol request/response
+  - definition, references, prepareRename and rename request/response
   - signatureHelp request/response
   - codeAction request/response
 

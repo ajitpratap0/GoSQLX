@@ -1,1 +1,0 @@
-- The VS Code extension's **Analyze SQL** command uses `gosqlx.dialect`. It ran without it, so it rejected SQL such as SQL Server's `SELECT TOP 5`.

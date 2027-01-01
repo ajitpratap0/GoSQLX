@@ -16,6 +16,7 @@ package cmd
 
 import (
 	"bytes"
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"os"
 	"path/filepath"
 	"strings"
@@ -964,7 +965,7 @@ func TestCreateLinter(t *testing.T) {
 			lintMaxLength = tt.maxLength
 
 			// Create linter
-			linter := createLinter()
+			linter := createLinter(lintCmd, &lintconfig.Config{})
 
 			// Verify rule count
 			rules := linter.Rules()

@@ -102,6 +102,7 @@ func TestActionReports(t *testing.T) {
 		{"mixed tolerated", []string{"valid.sql", "invalid.sql"}, false, true, false, false},
 		{"validation disabled", []string{"invalid.sql"}, true, false, false, false},
 		{"whitespace and metacharacters", []string{"invalid 'quoted' $(touch injected).sql", "invalid with spaces.sql"}, true, true, false, false},
+		{"annotation metacharacters", []string{"invalid 100%, a:b.sql"}, true, true, false, false},
 		{"markdown filename", []string{"invalid `<tag>`.sql"}, true, true, false, false},
 		{"compact markdown filename", []string{"invalid `<tag>`.sql"}, true, true, true, false},
 		{"SARIF generation failure", []string{"invalid.sql"}, true, false, false, true},
@@ -148,12 +149,14 @@ readonly -f gh
 				"VALIDATION_TIME=100", "MOCK_NO_SARIF=" + map[bool]string{true: "true", false: "false"}[tc.noSARIF],
 				"INPUT_FAIL_ON_ERROR=" + map[bool]string{true: "true", false: "false"}[tc.fail],
 				"INPUT_PR_COMMENT_COMPACT=" + map[bool]string{true: "true", false: "false"}[tc.compact]}
+			var log []byte
 			run := func(script string) error {
 				t.Helper()
 				script = strings.ReplaceAll(script, `"$HOME/go/bin/gosqlx"`, `python3 "$MOCK_CLI"`)
 				cmd := exec.Command("bash", "-e", "-o", "pipefail", "-c", mockGH+script)
 				cmd.Dir, cmd.Env = dir, env
 				output, err := cmd.CombinedOutput()
+				log = output
 				if err != nil {
 					t.Logf("script output: %s", output)
 				}
@@ -168,6 +171,16 @@ readonly -f gh
 			if tc.validate {
 				if err := run(string(validation)); (err != nil) != (tc.fail && invalid > 0) {
 					t.Fatalf("validation status: %v, invalid=%d fail=%t", err, invalid, tc.fail)
+				}
+				for _, path := range tc.files {
+					if !strings.Contains(path, "invalid") {
+						continue
+					}
+					// Escaped the way GitHub reads a workflow command property.
+					want := strings.NewReplacer("%", "%25", ":", "%3A", ",", "%2C").Replace(path)
+					if want := "::error file=" + want + "::SQL validation failed\n"; !strings.Contains(string(log), want) {
+						t.Errorf("no annotation %q in %q", want, log)
+					}
 				}
 				if err := run(steps["Post PR Comment"].Run); err != nil {
 					t.Fatal(err)

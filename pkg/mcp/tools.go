@@ -36,8 +36,8 @@ import (
 
 // ---------------------------------------------------------------------------
 // Internal result functions
-// These return map[string]any so that handleAnalyzeSQL can fan-out
-// concurrently and collect results without JSON round-trips.
+// These return map[string]any so that handleAnalyzeSQL can collect results
+// without JSON round-trips.
 // ---------------------------------------------------------------------------
 
 // validateSQLInternal validates a SQL string, optionally against a specific dialect.
@@ -111,8 +111,8 @@ func validTreeResult(resolved sqlkeywords.SQLDialect, tree *ast.AST) map[string]
 	return out
 }
 
-// uncheckedResult reports the statements of a valid tree whose procedural
-// code was kept as verbatim text, so its syntax was not fully checked: the
+// uncheckedResult reports the statements of a valid tree that were kept as
+// verbatim text, so their syntax was not fully checked: the
 // count and each statement's position and kind.
 func uncheckedResult(tree *ast.AST) map[string]any {
 	found := tree.UncheckedStatements()

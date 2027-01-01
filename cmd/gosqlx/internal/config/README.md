@@ -32,6 +32,11 @@ type Config struct {
     Validation ValidationConfig // SQL validation options
     Output     OutputConfig     // Output formatting options
     Analyze    AnalyzeConfig    // Analysis feature options
+
+    // Lint settings, see pkg/linter/config
+    Rules           map[string]lintconfig.RuleConfig
+    Ignore          []string
+    DefaultSeverity string
 }
 ```
 
@@ -41,7 +46,7 @@ type Config struct {
 type FormatConfig struct {
     Indent            int  // Indentation size (0-8 spaces)
     UppercaseKeywords bool // Convert keywords to uppercase
-    MaxLineLength     int  // Maximum line length (0-500, 0=unlimited)
+    MaxLineLength     int  // Maximum line length (0-500, 0 = no limit)
     Compact           bool // Use compact formatting
 }
 ```
@@ -50,7 +55,7 @@ type FormatConfig struct {
 
 ```go
 type ValidationConfig struct {
-    Dialect    string // SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse)
+    Dialect    string // SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb)
     StrictMode bool   // Enable strict validation
     Recursive  bool   // Recursively process directories
     Pattern    string // File pattern for recursive processing
@@ -227,7 +232,7 @@ analyze:
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 0
   compact: false
 
 validate:
@@ -298,7 +303,7 @@ The package validates configuration values to ensure correctness:
 
 - **indent**: Must be between 0 and 8
 - **max_line_length**: Must be between 0 and 500
-- **dialect**: Must be one of: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+- **dialect**: Must be one of: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
 - **output.format**: Must be one of: json, yaml, table, tree, auto
 
 ## Testing

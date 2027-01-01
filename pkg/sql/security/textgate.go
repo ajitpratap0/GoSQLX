@@ -30,26 +30,27 @@ import "strings"
 //   - UNION findings need "union";
 //   - an OR-connected tautology needs the word OR or "||";
 //   - without OR, a tautology must be a whole WHERE, HAVING, QUALIFY or
-//     PREWHERE condition whose first operand is a literal or equals the other
-//     (filterMayBeConstant);
+//     PREWHERE condition or follow an AND or "&&", and its first operand is a
+//     literal or equals the other (orOrConstantFilter);
 //   - dangerous function and table-function findings need a call of a listed
 //     name (callMayBeListed).
 //
 // A backslash changes how strings end, so it also runs the analysis.
 var (
-	gateAlways = compiledPattern{cnf: [][]string{{"--", "/*", "#", "\\", "union", "||"}}}
+	gateAlways = compiledPattern{cnf: [][]string{{"--", "/*", "#", "\\", "union", "||", "&&"}}}
 	gateSemi   = compiledPattern{cnf: [][]string{{";"}}}
 	// gateSelect: a stacked SELECT is only reported for these words.
 	gateSelect = compiledPattern{cnf: [][]string{{"system$", "outfile", "dumpfile"}}}
 	gateOr     = compiledPattern{cnf: [][]string{{"or"}}}
 	gateFilter = compiledPattern{cnf: [][]string{{"where", "having", "qualify", "prewhere"}}}
+	gateAnd    = compiledPattern{cnf: [][]string{{"and"}}}
 	gateSlash  = compiledPattern{cnf: [][]string{{"/"}}}
 	gateParen  = compiledPattern{cnf: [][]string{{"("}}}
 )
 
 // gatePatterns are the gate literals added to the prefilter matcher.
 func gatePatterns() []*compiledPattern {
-	return []*compiledPattern{&gateAlways, &gateSemi, &gateSelect, &gateOr, &gateFilter, &gateSlash, &gateParen}
+	return []*compiledPattern{&gateAlways, &gateSemi, &gateSelect, &gateOr, &gateFilter, &gateAnd, &gateSlash, &gateParen}
 }
 
 // callNames holds every function name findFunctions reacts to.
@@ -68,9 +69,9 @@ var callNames = func() map[string]bool {
 }()
 
 // needsTextAnalysis reports whether analyzeText can report anything for sql,
-// given the literals present in it. false is only returned when no finding is
+// given the literals present in it and where its filter words end. false is only returned when no finding is
 // possible.
-func needsTextAnalysis(sql string, present litSet) bool {
+func needsTextAnalysis(sql string, present litSet, words *wordEnds) bool {
 	if gateAlways.filter.pass(present) {
 		return true
 	}
@@ -80,10 +81,7 @@ func needsTextAnalysis(sql string, present litSet) bool {
 	if gateSlash.filter.pass(present) && strings.ContainsAny(sql, "\r\n") {
 		return true
 	}
-	if gateOr.filter.pass(present) && hasWordFold(sql, "or") {
-		return true
-	}
-	if gateFilter.filter.pass(present) && filterMayBeConstant(sql) {
+	if words.n > 0 && orOrConstantFilter(sql, words) {
 		return true
 	}
 	if gateParen.filter.pass(present) && callMayBeListed(sql) {
@@ -101,28 +99,24 @@ func mayStartWord(sql string, i int) bool {
 	return i == 0 || !wordStart(sql[i-1])
 }
 
-// hasWordFold reports whether sql may contain w (lower-case ASCII) as a whole
-// word, ignoring ASCII case.
-func hasWordFold(sql, w string) bool {
-	n := len(w)
-	lo, up := w[0], w[0]-('a'-'A')
-	for i := 0; i+n <= len(sql); i++ {
-		if c := sql[i]; c != lo && c != up || !equalFoldLower(sql[i:i+n], w) {
-			continue
+// gateWords returns the literals orOrConstantFilter wants the positions of.
+func gateWords() (ids litSet) {
+	for _, p := range []*compiledPattern{&gateOr, &gateFilter, &gateAnd} {
+		ids[0] |= p.filter.all[0]
+		ids[1] |= p.filter.all[1]
+		for _, m := range p.filter.anyOf {
+			ids[0] |= m[0]
+			ids[1] |= m[1]
 		}
-		if !mayStartWord(sql, i) || i+n < len(sql) && wordPart(sql[i+n]) {
-			continue
-		}
-		return true
 	}
-	return false
+	return ids
 }
 
-// filterInitial marks the first letters of WHERE, HAVING, QUALIFY and
-// PREWHERE in either case.
-var filterInitial = func() (t [256]bool) {
-	for _, c := range "whqpWHQP" {
-		t[c] = true
+// filterInitial maps the first letter of WHERE, HAVING, QUALIFY, PREWHERE,
+// AND and OR, in either case, to the lower-case second one, and other bytes to 0.
+var filterInitial = func() (t [256]byte) {
+	for _, kw := range [...]string{"where", "having", "qualify", "prewhere", "and", "or"} {
+		t[kw[0]], t[kw[0]-('a'-'A')] = kw[1], kw[1]
 	}
 	return t
 }()
@@ -135,35 +129,111 @@ func asciiLetter(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
 }
 
-// filterMayBeConstant reports whether some WHERE, HAVING, QUALIFY or PREWHERE
-// is followed by a condition that may be a constant comparison: its first
-// operand is not a plain column name, or it compares a column with itself.
-// Without an OR these are the only tautologies the analysis reports.
-func filterMayBeConstant(sql string) bool {
-	for i := 0; i < len(sql); i++ {
-		if !filterInitial[sql[i]] {
+// orOrConstantFilter reports whether sql has the word OR, or a WHERE, HAVING,
+// QUALIFY, PREWHERE or AND followed by a condition that may be a constant
+// comparison: its first operand is not a plain column name, or it compares a
+// column with itself. Without an OR these are the only tautologies the analysis
+// reports. words holds where the first of these letter sequences end; only a
+// text with more of them than it can hold is searched further.
+func orOrConstantFilter(sql string, words *wordEnds) bool {
+	from := 0
+	for _, e := range words.end[:words.n] {
+		from = int(e)
+		n := 5 // WHERE, or the end of PREWHERE
+		switch sql[from-1] | 0x20 {
+		case 'r':
+			n = 2 // OR
+		case 'd':
+			n = 3 // AND
+		case 'g':
+			n = 6 // HAVING
+		case 'y':
+			n = 7 // QUALIFY
+		default:
+			if from >= 8 && equalFoldLower(sql[from-8:from], "prewhere") {
+				n = 8
+			}
+		}
+		if filterWordMatters(sql, from-n, n) {
+			return true
+		}
+	}
+	if words.n < len(words.end) {
+		return false
+	}
+	var second byte // the letter that makes sql[i-1:i+1] begin a word, or 0
+	for i := from; i < len(sql); i++ {
+		// One comparison of two letters: "a" alone is too common for a branch
+		// on the first letter to be predictable. No byte|0x20 is 0.
+		b := sql[i]
+		hit := b|0x20 == second
+		second = filterInitial[b]
+		if !hit {
 			continue
 		}
-		c := sql[i] | 0x20
-		if !mayStartWord(sql, i) {
-			continue
-		}
-		n := 0
-		for _, kw := range [...]string{"where", "having", "qualify", "prewhere"} {
-			if kw[0] == c && i+len(kw) <= len(sql) && equalFoldLower(sql[i:i+len(kw)], kw) {
-				n = len(kw)
+		for _, kw := range [...]string{"and", "or", "where", "having", "qualify", "prewhere"} {
+			if at, n := i-1, len(kw); at+n <= len(sql) && equalFoldLower(sql[at:at+n], kw) {
+				if filterWordMatters(sql, at, n) {
+					return true
+				}
 				break
 			}
 		}
-		if n == 0 || i+n < len(sql) && wordPart(sql[i+n]) {
-			continue
-		}
-		if conditionMayBeConstant(sql, i+n) {
-			return true
-		}
-		i += n - 1
 	}
 	return false
+}
+
+// filterWordMatters reports whether the n letters at sql[i], which spell one of
+// the words of orOrConstantFilter, are a whole word that makes it true.
+func filterWordMatters(sql string, i, n int) bool {
+	if !mayStartWord(sql, i) || i+n < len(sql) && wordPart(sql[i+n]) {
+		return false
+	}
+	return n == len("or") || conditionMayBeConstant(sql, i+n) && (n != len("and") || !andOfConstantBetween(sql, i))
+}
+
+// andOfConstantBetween reports whether the AND at sql[i] is certainly the one of
+// "BETWEEN 1 AND", "BETWEEN 1 PRECEDING AND" or "BETWEEN '2024-01-31' AND".
+// Only spaces, digits, those words and one quoted run of digits, spaces and
+// "-:./" lie between, so the AND is either the one of BETWEEN or inside a
+// string under every lexical interpretation.
+func andOfConstantBetween(sql string, i int) bool {
+	sawValue := false
+	for j := i; ; {
+		end := j
+		for end > 0 && isSpaceByte(sql[end-1]) {
+			end--
+		}
+		start := end
+		quoted := !sawValue && end > 0 && sql[end-1] == '\''
+		if quoted {
+			start--
+			for start > 0 && (digit(sql[start-1]) || strings.IndexByte(" -:./", sql[start-1]) >= 0) {
+				start--
+			}
+			if start == 0 || sql[start-1] != '\'' {
+				return false
+			}
+			start--
+		} else {
+			for start > 0 && wordPart(sql[start-1]) {
+				start--
+			}
+		}
+		w := sql[start:end]
+		switch {
+		case end == j || w == "" || start == 0 || !isSpaceByte(sql[start-1]):
+			return false
+		case quoted:
+			sawValue = true
+		case !sawValue && equalFoldLower(w, "preceding"):
+		case !sawValue && strings.Trim(w, "0123456789") == "":
+			sawValue = true
+		default:
+			return sawValue && equalFoldLower(w, "between")
+		}
+		j = start
+	}
 }
 
 // conditionMayBeConstant inspects the condition that starts at sql[j:]. It
@@ -171,17 +241,31 @@ func filterMayBeConstant(sql string) bool {
 // column is an unquoted name or path and other cannot be the same column, or
 // when no comparison follows the column.
 func conditionMayBeConstant(sql string, j int) bool {
-	for j < len(sql) && (isSpaceByte(sql[j]) || sql[j] == '(') {
-		j++
+	for j < len(sql) {
+		if isSpaceByte(sql[j]) || sql[j] == '(' {
+			j++
+			continue
+		}
+		if sql[j]|0x20 == 'n' && j+3 <= len(sql) && equalFoldLower(sql[j:j+3], "not") && (j+3 == len(sql) || !wordPart(sql[j+3])) {
+			j += 3
+			continue
+		}
+		break
 	}
 	if j >= len(sql) {
 		return false
+	}
+	if c := sql[j]; c == '?' || c == ':' || c == '$' && j+1 < len(sql) && digit(sql[j+1]) {
+		return false // a bind parameter is not a constant operand
+	}
+	if sql[j] == '`' || sql[j] == '[' {
+		return quotedNameMayBeConstant(sql, j)
 	}
 	a, j, ok := plainPath(sql, j)
 	if !ok {
 		return true // a literal, parameter, quoted name or non-ASCII text
 	}
-	if equalFoldLower(a, "true") || equalFoldLower(a, "false") || equalFoldLower(a, "null") {
+	if n := len(a); (n == 4 || n == 5) && (equalFoldLower(a, "true") || equalFoldLower(a, "false") || equalFoldLower(a, "null")) {
 		return true
 	}
 	if j < len(sql) && sql[j] == '(' {
@@ -223,6 +307,66 @@ func conditionMayBeConstant(sql string, j int) bool {
 	return j < len(sql) && sql[j] == '.'
 }
 
+// quotedNameMayBeConstant is conditionMayBeConstant for a condition that starts
+// with a `name` or [name]. It returns false only for "name op literal" and
+// "name op parameter", written with a simple ASCII name or dotted path.
+func quotedNameMayBeConstant(sql string, j int) bool {
+	for {
+		if j >= len(sql) {
+			return true
+		}
+		q := sql[j]
+		switch q {
+		case '[':
+			q = ']'
+		case '`':
+		default:
+			return true
+		}
+		for j++; j < len(sql) && wordPart(sql[j]) && sql[j] < 0x80; j++ {
+		}
+		if j >= len(sql) || sql[j] != q {
+			return true
+		}
+		j++
+		if j < len(sql) && sql[j] == '.' {
+			j++
+			continue
+		}
+		break
+	}
+	for j < len(sql) && isSpaceByte(sql[j]) {
+		j++
+	}
+	op := j
+	for j < len(sql) && (sql[j] == '=' || sql[j] == '<' || sql[j] == '>' || sql[j] == '!') {
+		j++
+	}
+	if j == op {
+		// As for a plain name; an operator such as "->" is not a comparison.
+		return j >= len(sql) || !asciiLetter(sql[j])
+	}
+	for j < len(sql) && isSpaceByte(sql[j]) {
+		j++
+	}
+	if j >= len(sql) {
+		return true
+	}
+	c := sql[j]
+	if (c == 'N' || c == 'n') && j+1 < len(sql) && sql[j+1] == '\'' {
+		return false
+	}
+	return !digit(c) && c != '?' && c != ':' && c != '@' && c != '\''
+}
+
+// pathByte marks the ASCII bytes of a dotted path: word bytes and ".".
+var pathByte = func() (t [256]bool) {
+	for c := range 0x80 {
+		t[c] = wordPart(byte(c)) || c == '.'
+	}
+	return t
+}()
+
 // plainPath reads an unquoted ASCII name or dotted path at sql[j:]. ok is
 // false when sql[j] does not start a name, or when the path continues with a
 // quote or a non-ASCII byte.
@@ -231,18 +375,13 @@ func plainPath(sql string, j int) (string, int, bool) {
 	if j >= len(sql) || !asciiLetter(sql[j]) {
 		return "", j, false
 	}
-	for j < len(sql) {
-		c := sql[j]
-		switch {
-		case c >= 0x80:
-			return "", j, false
-		case wordPart(c) || c == '.':
-			j++
-			continue
-		case c == '"' || c == '`' || c == '[' || c == '\'':
+	for j < len(sql) && pathByte[sql[j]] {
+		j++
+	}
+	if j < len(sql) {
+		if c := sql[j]; c >= 0x80 || c == '"' || c == '`' || c == '[' || c == '\'' {
 			return "", j, false
 		}
-		break
 	}
 	return sql[start:j], j, true
 }

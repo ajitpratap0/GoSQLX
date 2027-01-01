@@ -207,6 +207,11 @@ var typedFuncStep = exprStep(isTypedLiteral, func(e ast.Expression) (ast.Express
 	if !known {
 		return e, nil
 	}
+	if !sqliteLiteralExact(name, tl.Value) {
+		return nil, typeError(tl.TypeName+" '"+tl.Value+"'", keywords.DialectSQLite,
+			"SQLite's date functions drop fractional seconds, convert offsets to UTC and read only ISO 8601 text",
+			"write an ISO 8601 value with whole seconds and no time zone")
+	}
 	return &ast.FunctionCall{Name: name, Arguments: []ast.Expression{strLit(tl.Value)}}, nil
 })
 
@@ -356,7 +361,7 @@ func intervalToDateAdd(stmt ast.Statement) error {
 		if f, ok := e.(*ast.FunctionCall); ok && f != nil && len(f.Arguments) == 2 && f.Over == nil {
 			// DATE_ADD(d, INTERVAL n unit) and DATE_SUB(d, INTERVAL n unit).
 			negate := strings.EqualFold(f.Name, "DATE_SUB") || strings.EqualFold(f.Name, "SUBDATE")
-			if iv, isIv := f.Arguments[1].(*ast.IntervalExpression); isIv && iv != nil &&
+			if iv, isIv := f.Arguments[1].(*ast.IntervalExpression); isIv && iv != nil && f.NameQuote == 0 &&
 				(negate || strings.EqualFold(f.Name, "DATE_ADD") || strings.EqualFold(f.Name, "ADDDATE")) {
 				unit, amount, err := intervalParts(iv)
 				if err != nil {

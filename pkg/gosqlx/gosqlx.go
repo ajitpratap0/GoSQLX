@@ -21,11 +21,12 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/execmask"
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/internal/scratchparse"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
-	"github.com/ajitpratap0/GoSQLX/pkg/fingerprint"
 	"github.com/ajitpratap0/GoSQLX/pkg/formatter"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
@@ -34,7 +35,7 @@ import (
 )
 
 // Version is the current GoSQLX library version.
-const Version = "1.20.0"
+const Version = "1.21.0"
 
 // Parse tokenizes and parses SQL in one call, returning an Abstract Syntax Tree (AST).
 //
@@ -583,12 +584,32 @@ type FormatOptions struct {
 	// When false: "SELECT * FROM users"  -> "SELECT * FROM users"
 	AddSemicolon bool
 
-	// SingleLineLimit is the maximum line length in characters.
+	// SingleLineLimit is the maximum line length in characters. A longer line
+	// is broken after a comma or before AND and OR; one without such a place
+	// stays long, and so does text kept as written, such as a procedure body.
+	// It needs an IndentSize above 0, because compact output is one line.
 	//
-	// Deprecated: This field currently has no effect on formatting output.
-	// Line-breaking support is planned for a future release. The value is
-	// still accepted to avoid breaking existing callers that set it.
+	// Default: 0 (no limit)
 	SingleLineLimit int
+
+	// Parameters reads the parameters that applications write (?, :name, %s,
+	// %(name)s) in every dialect and keeps them as they are. See
+	// WithParameters.
+	//
+	// Default: false
+	Parameters bool
+
+	// Jinja preserves Jinja and dbt constructs while formatting SQL.
+	Jinja bool
+}
+
+// hostSyntax is the notation read besides the dialect.
+func (o FormatOptions) hostSyntax() models.HostSyntax {
+	var h models.HostSyntax
+	if o.Parameters {
+		h |= models.HostParameters
+	}
+	return h
 }
 
 // DefaultFormatOptions returns a FormatOptions value with sensible defaults.
@@ -597,7 +618,7 @@ type FormatOptions struct {
 //   - IndentSize: 2 spaces per indent level
 //   - UppercaseKeywords: false (preserve original case)
 //   - AddSemicolon: false (preserve original termination)
-//   - SingleLineLimit: 80 characters
+//   - SingleLineLimit: 0 (no limit)
 //
 // Use the returned value as a starting point and override individual fields
 // to match your project's SQL style guide:
@@ -611,7 +632,7 @@ func DefaultFormatOptions() FormatOptions {
 		IndentSize:        2,
 		UppercaseKeywords: false,
 		AddSemicolon:      false,
-		SingleLineLimit:   80,
+		SingleLineLimit:   0,
 	}
 }
 
@@ -669,6 +690,9 @@ func FormatWithDialect(sql string, options FormatOptions, dialect keywords.SQLDi
 }
 
 func formatSQL(sql string, options FormatOptions, dialect keywords.SQLDialect) (string, error) {
+	if options.Jinja {
+		return jinja.Format(sql, func(masked string) (string, error) { return formatSQLMasked(masked, options, dialect, true) })
+	}
 	return formatSQLMasked(sql, options, dialect, true)
 }
 
@@ -679,7 +703,7 @@ func formatMasked(sql string, options FormatOptions, dialect keywords.SQLDialect
 	if !masked {
 		return "", false
 	}
-	m, ok := execmask.Mask(sql, dialect)
+	m, ok := execmask.Mask(sql, dialect, options.hostSyntax())
 	if !ok {
 		return "", false
 	}
@@ -702,6 +726,8 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if dialect != "" {
 		tkz.SetDialect(dialect)
 	}
+	host := options.hostSyntax()
+	tkz.SetHostSyntax(host)
 
 	tokens, err := tokscratch.String(tkz, sql)
 	if err != nil {
@@ -747,12 +773,13 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		IndentStyle:      ast.IndentSpaces,
 		IndentWidth:      options.IndentSize,
 		KeywordCase:      kwCase,
-		LineWidth:        options.SingleLineLimit,
+		LineWidth:        max(options.SingleLineLimit, 0),
 		NewlinePerClause: options.IndentSize > 0,
 		AddSemicolon:     options.AddSemicolon,
 		Dialect:          string(dialect),
 		// The SQL was parsed in this dialect: format it as written.
 		SourceDialect: string(dialect),
+		HostSyntax:    host,
 	}
 
 	if len(comments) == 0 {
@@ -762,7 +789,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		if err != nil {
 			return "", fmt.Errorf("cannot format SQL: %w", err)
 		}
-		return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+		return formatter.RestoreSourceCaseWithSyntax(out, tokens, string(dialect), host), nil
 	}
 
 	// Comments go back around the statements they belonged to. A comment that
@@ -785,7 +812,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 		stmts[i] = formatter.RestoreUnicodeIdentifiers(parsedAST, i, stmts[i], localOpts.Dialect)
 		stmts[i] = formatter.EnsureStatementTerminator(stmt, stmts[i], localOpts.AddSemicolon)
 	}
-	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
+	layout := formatter.CommentLayout{Terminator: ";", Gap: "\n", Dialect: string(dialect), HostSyntax: host, Batches: formatter.BatchPositions(parsedAST), Starts: formatter.StatementPositions(parsedAST),
 		VerbatimLines: astOpts.NewlinePerClause, Source: sql}
 	if options.AddSemicolon {
 		layout.Terminator = "" // non-batch statements already end with ';'
@@ -794,7 +821,7 @@ func formatSQLMasked(sql string, options FormatOptions, dialect keywords.SQLDial
 	if err != nil {
 		return "", fmt.Errorf("cannot format SQL: %w", err)
 	}
-	return formatter.RestoreSourceCase(out, tokens, string(dialect)), nil
+	return formatter.RestoreSourceCaseWithSyntax(out, tokens, string(dialect), host), nil
 }
 
 // ParseWithRecovery tokenizes and parses SQL with error recovery, returning
@@ -874,79 +901,12 @@ func ParseWithDialect(sql string, dialect keywords.SQLDialect) (*ast.AST, error)
 	return astNode, nil
 }
 
-// Normalize returns the version-2 token-stream normal form of sql. It redacts
-// data literals to "?", canonicalizes keywords and aliases, and collapses
-// repeated normalized IN-list elements and VALUES rows. Type modifiers,
-// string aliases and predicate constants such as IS TRUE are preserved.
-// Keyword name parts adjacent to a dot retain their case, including ASC.
-// Existing parameter placeholders ($1, ?, :name) are preserved unless
-// WithFingerprintFolding is passed.
-//
-// Pass WithDialect to tokenize with a dialect's quoting and escape rules
-// (MySQL backticks and double-quoted strings, SQL Server brackets, Snowflake
-// backslash escapes), and WithFingerprintFolding to fold bind parameters and
-// signed numbers. Other options are ignored.
-//
-// Normalize reports tokenization errors and empty input, but does not validate
-// SQL syntax. Call Validate first when syntax validation is required. For the
-// v1.17 parse-and-format output or dialect selection, import
-// pkg/fingerprint and use fingerprint.NormalizeWithOptions.
-//
-// Example:
-//
-//	norm, err := gosqlx.Normalize("SELECT * FROM users WHERE id = 42")
-//	// norm == "SELECT * FROM users WHERE id = ?"
-func Normalize(sql string, opts ...Option) (string, error) {
-	fo := fingerprintOptions(opts)
-	if fo == (fingerprint.Options{}) {
-		return fingerprint.Normalize(sql)
-	}
-	return fingerprint.NormalizeWithOptions(sql, fo)
-}
+// TranspileOptions supplies optional schema information to TranspileWithOptions.
+type TranspileOptions = transpiler.Options
 
-// fingerprintOptions extracts the dialect that WithDialect selected and the
-// mode that WithFingerprintFolding selected. Other options do not affect
-// normalization.
-func fingerprintOptions(opts []Option) fingerprint.Options {
-	var o parseOptions
-	for _, apply := range opts {
-		if apply != nil {
-			apply(&o)
-		}
-	}
-	fo := fingerprint.Options{Dialect: keywords.SQLDialect(o.dialect)}
-	if o.fold {
-		fo.Mode = fingerprint.ModeFolded
-	}
-	return fo
-}
-
-// Fingerprint returns "v2:" followed by the 64-character lowercase SHA-256 hex
-// digest of the version-2 normal form (67 bytes total). Queries that differ
-// only in redacted data literals produce the same fingerprint, making this
-// suitable for query deduplication, caching, and slow-query grouping.
-//
-// Fingerprint does not validate SQL syntax; call Validate first if needed.
-// To reproduce unprefixed v1.17 fingerprints, use
-// fingerprint.FingerprintWithOptions with fingerprint.Options{Mode:
-// fingerprint.ModeLegacy}. Use fingerprint.VersionOf to distinguish versions;
-// recompute stored fingerprints or key on both versions during migration.
-//
-// Example:
-//
-//	fp1, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 1")
-//	fp2, _ := gosqlx.Fingerprint("SELECT * FROM users WHERE id = 999")
-//	// fp1 == fp2
-//
-// Pass WithDialect to select the dialect, as for Normalize. With
-// WithFingerprintFolding the result is a "v3:" fingerprint of the folded
-// normal form (fingerprint.ModeFolded).
-func Fingerprint(sql string, opts ...Option) (string, error) {
-	fo := fingerprintOptions(opts)
-	if fo == (fingerprint.Options{}) {
-		return fingerprint.Fingerprint(sql)
-	}
-	return fingerprint.FingerprintWithOptions(sql, fo)
+// TranspileWithOptions converts SQL using the supplied source schema.
+func TranspileWithOptions(sql string, from, to keywords.SQLDialect, opts TranspileOptions) (string, error) {
+	return transpiler.TranspileWithOptions(sql, from, to, opts)
 }
 
 // Transpile converts SQL from one dialect to another.
@@ -960,8 +920,9 @@ func Fingerprint(sql string, opts ...Option) (string, error) {
 // literals, and the semantic translations described in package transpiler).
 // Coverage is best-effort. A construct listed in the package transpiler
 // tables that the target cannot represent returns a
-// *transpiler.UnsupportedConstructError, and the rendered SQL must parse with
-// the target dialect's parser. A function that no table lists is not checked
+// *transpiler.UnsupportedConstructError (several are returned together in a
+// *transpiler.UnsupportedConstructsError), and the rendered SQL must parse with
+// the target dialect's parser. Comments are kept. A function that no table lists is not checked
 // for its meaning, so it can pass through unchanged. SQL that both dialects
 // accept but evaluate differently is rewritten where the tree proves its
 // meaning (NULL ordering, date arithmetic, integer division, MySQL CAST

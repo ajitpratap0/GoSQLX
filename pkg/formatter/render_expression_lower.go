@@ -105,6 +105,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		if v == nil {
 			return
 		}
+		if v.AliasFirst {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+			out.WriteString(": ")
+			f.writeLowerChild(out, v.Expr)
+			return
+		}
 		f.writeLowerChild(out, v.Expr)
 		if v.AliasBare {
 			out.WriteByte(' ')
@@ -301,7 +307,7 @@ func writeLowerText(out *strings.Builder, text string) {
 // SQL() remains responsible for validating custom and hand-built operators.
 func directBinaryOperator(op string) bool {
 	switch strings.ToUpper(op) {
-	case "+", "-", "*", "/", "%", "^", "=", "!=", "<>", "<", ">", "<=", ">=", "==", "AND", "OR", "XOR", "NOT", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "DIV", "MOD", "||", "&", "|", "#", "<<", ">>":
+	case "+", "-", "*", "/", "%", "%%", "^", "=", "!=", "<>", "<", ">", "<=", ">=", "==", "AND", "OR", "XOR", "NOT", "IS", "IS NOT", "IS NULL", "IS DISTINCT FROM", "IS NOT DISTINCT FROM", "LIKE", "ILIKE", "SIMILAR TO", "REGEXP", "RLIKE", "GLOB", "MATCH", "SOUNDS LIKE", "DIV", "MOD", "||", "&", "|", "#", "<<", ">>":
 		return true
 	}
 	return false
@@ -318,6 +324,8 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 			out.WriteString(op)
 		} else if !o.Ascending {
 			out.WriteString(" desc")
+		} else if o.ExplicitAsc {
+			out.WriteString(" asc")
 		}
 		if o.NullsFirst != nil {
 			if *o.NullsFirst {

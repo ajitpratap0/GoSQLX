@@ -19,7 +19,6 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
 )
@@ -39,11 +38,12 @@ var analyzeCmd = &cobra.Command{
 	Long: `Analyze SQL queries for security vulnerabilities, performance issues, and complexity metrics.
 
 Examples:
-  gosqlx analyze query.sql                        # Basic analysis
-  gosqlx analyze --security query.sql             # Security vulnerability scan
-  gosqlx analyze --performance query.sql          # Performance optimization hints
-  gosqlx analyze --complexity query.sql           # Complexity scoring
-  gosqlx analyze --all query.sql                  # Comprehensive analysis
+  gosqlx analyze query.sql                        # Whole report
+  gosqlx analyze --security query.sql             # Only the security part
+  gosqlx analyze --performance query.sql          # Only the performance part
+  gosqlx analyze --complexity query.sql           # Only the complexity metrics
+  gosqlx analyze --security --complexity query.sql  # Two of the three parts
+  gosqlx analyze --all query.sql                  # Whole report, whatever the config file says
   gosqlx analyze "SELECT * FROM users"            # Analyze query directly
 
 Pipeline/Stdin Examples:
@@ -57,10 +57,8 @@ Analysis capabilities:
 • Performance optimization suggestions
 • Query complexity scoring
 • Best practices validation
-• Multi-dialect compatibility checks
 
-Note: Advanced analysis features are implemented in Phase 4 of the roadmap.
-This is a basic implementation for CLI foundation.`,
+The scores, issues and recommendations cover only the parts shown.`,
 	Args: cobra.MaximumNArgs(1), // Changed to allow stdin with no args
 	RunE: analyzeRun,
 }
@@ -89,15 +87,7 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 	}
 
 	// Track which flags were explicitly set
-	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
-			flagsChanged[f.Name] = true
-		})
-	}
+	flagsChanged := trackChangedFlags(cmd)
 
 	// Create analyzer options from config and flags
 	opts := AnalyzerOptionsFromConfig(cfg, flagsChanged, AnalyzerFlags{
@@ -109,6 +99,9 @@ func analyzeRun(cmd *cobra.Command, args []string) error {
 		Verbose:     verbose,
 		Dialect:     analyzeDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Use a buffer to capture output when writing to file
 	var outputBuf bytes.Buffer
@@ -158,15 +151,7 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 	}
 
 	// Track which flags were explicitly set
-	flagsChanged := make(map[string]bool)
-	cmd.Flags().Visit(func(f *pflag.Flag) {
-		flagsChanged[f.Name] = true
-	})
-	if cmd.Parent() != nil && cmd.Parent().PersistentFlags() != nil {
-		cmd.Parent().PersistentFlags().Visit(func(f *pflag.Flag) {
-			flagsChanged[f.Name] = true
-		})
-	}
+	flagsChanged := trackChangedFlags(cmd)
 
 	// Create analyzer options
 	opts := AnalyzerOptionsFromConfig(cfg, flagsChanged, AnalyzerFlags{
@@ -178,6 +163,9 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 		Verbose:     verbose,
 		Dialect:     analyzeDialect,
 	})
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Use a buffer to capture output when writing to file
 	var outputBuf bytes.Buffer
@@ -211,9 +199,10 @@ func analyzeFromStdin(cmd *cobra.Command) error {
 func init() {
 	rootCmd.AddCommand(analyzeCmd)
 
-	analyzeCmd.Flags().BoolVar(&analyzeSecurity, "security", false, "focus on security vulnerability analysis (config: analyze.security)")
-	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "focus on performance optimization analysis (config: analyze.performance)")
-	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "focus on complexity metrics (config: analyze.complexity)")
-	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "comprehensive analysis (config: analyze.all)")
+	analyzeCmd.Flags().BoolVar(&analyzeSecurity, "security", false, "show only the security part (config: analyze.security)")
+	analyzeCmd.Flags().BoolVar(&analyzePerformance, "performance", false, "show only the performance part (config: analyze.performance)")
+	analyzeCmd.Flags().BoolVar(&analyzeComplexity, "complexity", false, "show only the complexity metrics (config: analyze.complexity)")
+	analyzeCmd.Flags().BoolVar(&analyzeAll, "all", false, "show every part (config: analyze.all)")
 	analyzeCmd.Flags().StringVar(&analyzeDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(analyzeCmd)
 }

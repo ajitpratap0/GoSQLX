@@ -41,6 +41,7 @@ func TestReleaseGuideFindings(t *testing.T) {
 		// MAX and MIN of several values return NULL for a NULL.
 		{dMySQL, dSQLite, "SELECT GREATEST(a, 1), LEAST(a, b, 3) FROM t", "SELECT MAX(a, 1), MIN(a, b, 3) FROM t"},
 		{dPostgres, dSQLite, "SELECT GREATEST(a, b) FROM t", "SELECT MAX(COALESCE(a, b), COALESCE(b, a)) FROM t"},
+		{dPostgres, dSQLite, "SELECT GREATEST(a) FROM t", "SELECT (a) FROM t"},
 		{dMySQL, dSQLite, "SELECT SUBSTR(s, GREATEST(n, 1)) FROM t", "SELECT SUBSTR(s, MAX(n, 1)) FROM t"},
 
 		// The form the refusal of a computed start recommends.
@@ -64,6 +65,7 @@ func TestReleaseGuideFindings(t *testing.T) {
 		// MySQL stores 3.
 		{dMySQL, dSQLite, "CREATE TABLE t (n INT DEFAULT (5/2), m INT DEFAULT (1+1), f FLOAT DEFAULT 2.5)", "CREATE TABLE t (n INT DEFAULT (ROUND(5 * 1.0 / 2)), m INT DEFAULT (1 + 1), f FLOAT DEFAULT 2.5)"},
 		{dMySQL, dSQLServer, "CREATE TABLE t (n INT DEFAULT 2.5)", "CREATE TABLE t (n INT DEFAULT ROUND(2.5, 0))"},
+		{dMySQL, dSQLServer, "CREATE TABLE t (n INT DEFAULT (5/2))", "CREATE TABLE t (n INT DEFAULT ROUND(5 * 1.0 / 2, 0))"},
 		{dMySQL, dPostgres, "CREATE TABLE t (n INT DEFAULT 2.5)", "CREATE TABLE t (n INT DEFAULT 2.5)"},
 		{dMySQL, dSQLite, "CREATE TABLE t (n INT DEFAULT (FLOOR(5.5)))", "CREATE TABLE t (n INT DEFAULT (FLOOR(5.5)))"},
 
@@ -81,6 +83,7 @@ func TestReleaseGuideFindings(t *testing.T) {
 		{dMySQL, dBigQuery, "ALTER TABLE t ADD a BIGINT AUTO_INCREMENT", "no column that numbers rows"},
 		{dMariaDB, dPostgres, "SELECT MEDIAN(a) OVER (PARTITION BY b) FROM t", "PERCENTILE_CONT takes no OVER"},
 		{dOracle, dPostgres, "SELECT MEDIAN(DISTINCT a) FROM t", "no DISTINCT"},
+		{dOracle, dPostgres, "SELECT MEDIAN(a, b) FROM t", "takes one argument"},
 		{dSnowflake, dSQLite, "SELECT MEDIAN(a) FROM t", "ROW_NUMBER()"},
 		{dSnowflake, dBigQuery, "SELECT MEDIAN(a) FROM t", "PERCENTILE_CONT(x, 0.5)"},
 		{dRedshift, dSQLServer, "SELECT MEDIAN(a) FROM t", "PERCENTILE_CONT(0.5)"},

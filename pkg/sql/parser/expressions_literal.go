@@ -755,7 +755,7 @@ const maxColumnRefParts = 5
 func (p *Parser) appendColumnQuote(ident *ast.Identifier, q rune) {
 	if q != 0 {
 		ident.QuoteStyle = q
-	} else if ident.QuoteStyle != 0 && p.isBareReservedWord() {
+	} else if (ident.QuoteStyle != 0 || p.peekTypeAt(1) == models.TokenTypePeriod) && p.isBareReservedWord() {
 		ident.Quotes = ident.Quotes.WithBareHash(true)
 	}
 	if ident.Quotes != 0 || p.nameQuoteRelevant(q) {

@@ -48,11 +48,13 @@ func (p *Parser) isTableConstraintStart() bool {
 // column (check UInt32). The server reads it as a name everywhere but after
 // CONSTRAINT name. An expression such as CHECK a > 0 stays a constraint.
 func (p *Parser) clickHouseCheckColumn() bool {
-	if p.dialectTyped != dialect.ClickHouse || !p.isType(models.TokenTypeCheck) {
+	if !p.isType(models.TokenTypeCheck) || p.dialectTyped != dialect.ClickHouse || p.names == namesStable {
 		return false
 	}
 	next := p.peekToken().Token
-	if next.Type == models.TokenTypeDefault {
+	// These modifiers also introduce a column with an inferred type.
+	if next.Type == models.TokenTypeDefault || next.Quote == 0 &&
+		(p.peekValueIs(1, "ALIAS") || p.peekValueIs(1, "MATERIALIZED") || p.peekValueIs(1, "EPHEMERAL")) {
 		return true
 	}
 	if next.Word == nil && next.Type != models.TokenTypeIdentifier {

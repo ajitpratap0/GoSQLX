@@ -157,6 +157,7 @@ type dialectProfile struct {
 	// dashNeedsSpace is MySQL and MariaDB: "--" starts a comment only when
 	// whitespace, a control character or the end of the input follows.
 	dashNeedsSpace bool
+	crEndsLine     bool // a lone carriage return terminates a line comment
 
 	// Procedural-script features (see splitter_proc.go).
 	// beginSemi: BEGIN; opens a block. T-SQL transactions need TRAN.
@@ -180,19 +181,20 @@ type dialectProfile struct {
 // lookup is case-insensitive and tolerant of the common aliases users pass
 // through WithDialect.
 func profileForDialect(dialect string) dialectProfile {
-	switch sqldialect.Parse(dialect) {
+	switch d := sqldialect.Parse(dialect); d {
 	case sqldialect.PostgreSQL:
 		return dialectProfile{
 			supportsDollarQuoting:       true,
 			supportsEStrings:            true,
 			supportsNestedBlockComments: true,
+			crEndsLine:                  true,
 		}
 	case sqldialect.DuckDB:
-		return dialectProfile{supportsDollarQuoting: true, supportsEStrings: true}
+		return dialectProfile{supportsDollarQuoting: true, supportsEStrings: true, crEndsLine: true}
 	case sqldialect.Snowflake, sqldialect.Redshift:
 		// Snowflake JavaScript/SQL procedure bodies and Redshift stored
 		// procedure bodies are delimited by $$ ... $$.
-		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true}
+		return dialectProfile{supportsDollarQuoting: true, bareDollarOnly: true, crEndsLine: d == sqldialect.Redshift}
 	case sqldialect.MySQL:
 		return dialectProfile{supportsBackticks: true, delimiter: true, hashComments: true, dashNeedsSpace: true}
 	case sqldialect.MariaDB:
@@ -309,7 +311,7 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 		// ─── Inside a context: consume until we exit ──────────────────────
 		switch {
 		case inLine:
-			if c == '\n' {
+			if c == '\n' || c == '\r' && p.crEndsLine {
 				inLine = false
 			}
 			i++

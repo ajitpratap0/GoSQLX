@@ -288,11 +288,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
-	// Keep AS when it disambiguates a ClickHouse alias.
-	found := t.AliasAS && (t.AliasQuote.HasParts() || !ClickHouseAliasNeedsAS(t.Alias))
-	if reset && found {
-		t.AliasAS = false
-	}
+	found := t.AliasAS
 	if st := t.ForSystemTime; st != nil && st.AfterAlias {
 		found = true
 		if reset {
@@ -304,6 +300,9 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 		if reset {
 			m.ValuesBare, m.HintsNoWith = false, false
 		}
+	}
+	if reset {
+		t.AliasAS = false
 	}
 	return found
 }

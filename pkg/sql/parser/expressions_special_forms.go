@@ -171,12 +171,12 @@ func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error
 	for {
 		var arg ast.Expression
 		var err error
-		if form == formPosition && len(args) == 0 {
+		if form == formPosition && len(args) == 0 && !p.isClickHouseQuantifierColumn() {
 			// POSITION(a IN b): IN is the argument separator, so the first
 			// argument is parsed below the comparison level.
 			arg, err = p.parseStringConcatExpression()
 		} else {
-			arg, err = p.parseExpression()
+			arg, err = p.parseCallExpression()
 		}
 		if err != nil {
 			return nil, err

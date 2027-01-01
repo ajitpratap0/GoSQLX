@@ -77,7 +77,7 @@ func TestClickHouseWildcardModifierOrder(t *testing.T) {
 
 	// The other dialects fix the order, so the stages are not copied there.
 	for _, to := range []keywords.SQLDialect{keywords.DialectSnowflake, keywords.DialectBigQuery, keywords.DialectDuckDB} {
-		if out, err := gosqlx.Transpile("SELECT * REPLACE (1 AS a) EXCEPT (b) FROM t", keywords.DialectClickHouse, to); err == nil {
+		if out, err := gosqlx.Transpile("SELECT * REPLACE (1 AS a) EXCEPT (a) FROM t", keywords.DialectClickHouse, to); err == nil {
 			t.Errorf("to %s: got %q, want a refusal", to, out)
 		}
 	}

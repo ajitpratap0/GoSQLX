@@ -59,6 +59,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
@@ -925,13 +926,16 @@ var datePartFunctions = newFoldSet(
 )
 
 // dateParts are the date part keywords the functions above accept bare.
-var dateParts = newFoldSet(
-	"YEAR", "YY", "YYYY", "QUARTER", "QQ", "MONTH", "MM", "DAYOFYEAR", "DY",
-	"DAY", "DD", "WEEK", "WK", "WW", "WEEKDAY", "DW", "ISOWEEK", "ISO_WEEK",
-	"ISOYEAR", "HOUR", "HH", "MINUTE", "MI", "SECOND", "SS", "MILLISECOND", "MS",
-	"MICROSECOND", "MCS", "NANOSECOND", "NS", "EPOCH", "DOW", "DOY",
-	"TIMEZONE_HOUR", "TIMEZONE_MINUTE",
-)
+// Built on the first use, to keep it out of the start-up heap.
+var dateParts = sync.OnceValue(func() foldSet {
+	return newFoldSet(
+		"YEAR", "YY", "YYYY", "QUARTER", "QQ", "MONTH", "MM", "DAYOFYEAR", "DY",
+		"DAY", "DD", "WEEK", "WK", "WW", "WEEKDAY", "DW", "ISOWEEK", "ISO_WEEK",
+		"ISOYEAR", "HOUR", "HH", "MINUTE", "MI", "SECOND", "SS", "MILLISECOND", "MS",
+		"MICROSECOND", "MCS", "NANOSECOND", "NS", "EPOCH", "DOW", "DOY",
+		"TIMEZONE_HOUR", "TIMEZONE_MINUTE",
+	)
+})
 
 // Single-letter abbreviations (d, m, y, q, s, n) are left out: they are
 // common column names.
@@ -996,12 +1000,12 @@ func isKeywordArgument(fc *ast.FunctionCall, kind keywordArgFunc, arg ast.Expres
 		return false
 	}
 	if kind == datePartArgs {
-		return dateParts.has(id.Name)
+		return dateParts().has(id.Name)
 	}
 	// SQL Server CONVERT(INT, x) and TRY_CONVERT(INT, x) lead with a type name.
 	// The MySQL form CONVERT(x, type) leads with the value, so only a bare type
 	// keyword in first position is skipped.
-	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames.has(id.Name)
+	return len(fc.Arguments) > 0 && fc.Arguments[0] == arg && convertTypeNames().has(id.Name)
 }
 
 // keywordArgFuncFor returns the classification of fc when the walk collects
@@ -1015,12 +1019,15 @@ func keywordArgFuncFor(fc *ast.FunctionCall, want extractKind) keywordArgFunc {
 }
 
 // convertTypeNames are the data type keywords that can lead a T-SQL CONVERT.
-var convertTypeNames = newFoldSet(
-	"INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "FLOAT", "REAL",
-	"DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "DATE", "TIME", "DATETIME",
-	"DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "VARCHAR", "NCHAR",
-	"NVARCHAR", "TEXT", "NTEXT", "BINARY", "VARBINARY", "UNIQUEIDENTIFIER", "XML",
-)
+// Built on the first use, to keep it out of the start-up heap.
+var convertTypeNames = sync.OnceValue(func() foldSet {
+	return newFoldSet(
+		"INT", "INTEGER", "BIGINT", "SMALLINT", "TINYINT", "BIT", "FLOAT", "REAL",
+		"DECIMAL", "NUMERIC", "MONEY", "SMALLMONEY", "DATE", "TIME", "DATETIME",
+		"DATETIME2", "SMALLDATETIME", "DATETIMEOFFSET", "CHAR", "VARCHAR", "NCHAR",
+		"NVARCHAR", "TEXT", "NTEXT", "BINARY", "VARBINARY", "UNIQUEIDENTIFIER", "XML",
+	)
+})
 
 // isTableKeyword reports whether a function call is the TABLE(...) collection
 // operator of Oracle and Snowflake rather than a function of that name.

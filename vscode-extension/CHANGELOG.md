@@ -2,6 +2,12 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
+## [1.20.1] - 2027-01-02
+
+### Security
+- The bundled language server no longer writes SQL text to its log file or shows
+  passwords in error messages.
+
 ## [1.20.0] - 2026-12-25
 
 Bundles the GoSQLX v1.20.0 language server. See the

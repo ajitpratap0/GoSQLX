@@ -282,6 +282,10 @@ Invalid SQL arguments are rejected before they reach the library: a value that
 is not a `str` raises `TypeError`, and a string with an embedded NUL character
 or a lone surrogate raises `ValueError`.
 
+### Changes in 1.20.1
+
+- Error messages no longer show passwords and keys written in the SQL.
+
 ### Changes in 1.20.0
 
 - With `dialect="sqlserver"`, `extract_*` and `lint` see the queries and

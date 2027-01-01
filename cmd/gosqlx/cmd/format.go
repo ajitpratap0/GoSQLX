@@ -17,7 +17,6 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -134,6 +133,10 @@ func formatRun(cmd *cobra.Command, args []string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create formatter with injectable output writers
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -205,6 +208,10 @@ func formatFromStdin(cmd *cobra.Command) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create formatter
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -221,9 +228,7 @@ func formatFromStdin(cmd *cobra.Command) error {
 
 	// Write formatted output with a trailing newline; blank input formats to
 	// nothing, as in gosqlx.Format, MCP, WASM and the bindings.
-	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
-		formattedSQL += "\n"
-	}
+	formattedSQL = formatter.finishOutput(string(content), formattedSQL)
 	if err := WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout()); err != nil {
 		return err
 	}
@@ -270,6 +275,10 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 		Output:     outputFile,
 		Dialect:    formatDialect,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	formatter := NewFormatter(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
 	formattedSQL, err := formatter.formatSQL(sql)
@@ -282,9 +291,7 @@ func formatInlineSQL(cmd *cobra.Command, sql string) error {
 	}
 
 	// Ensure trailing newline
-	if formattedSQL != "" && !strings.HasSuffix(formattedSQL, "\n") {
-		formattedSQL += "\n"
-	}
+	formattedSQL = formatter.finishOutput(sql, formattedSQL)
 
 	return WriteOutput([]byte(formattedSQL), outputFile, cmd.OutOrStdout())
 }
@@ -297,8 +304,10 @@ func init() {
 	formatCmd.Flags().BoolVar(&formatUppercase, "uppercase", true, "uppercase SQL keywords; names and other words keep their source case (config: format.uppercase_keywords)")
 	formatCmd.Flags().BoolVar(&formatCompact, "compact", false, "compact format (config: format.compact)")
 	formatCmd.Flags().BoolVar(&formatCheck, "check", false, "check if files need formatting (CI mode)")
-	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 80, "maximum line length (config: format.max_line_length)")
+	formatCmd.Flags().IntVar(&formatMaxLine, "max-line", 0, "break longer lines after a comma or before AND/OR (0-500, 0 = no limit; config: format.max_line_length)")
 	formatCmd.Flags().StringVar(&formatDialect, "dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(formatCmd)
+	addJinjaFlag(formatCmd)
 
 	// Negation flag. It has its own variable: sharing formatUppercase made
 	// --no-uppercase set uppercase to true.

@@ -42,14 +42,21 @@ import (
 //
 // A value the target cannot spell in a plain literal is refused rather than
 // written with a different value (see unrepresentable).
-func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
+func retargetStringLiterals(node ast.Node, from, to keywords.SQLDialect) error {
 	target := dialect.Parse(string(to))
 	esc := target.StringEscape()
+	// Only Oracle and SQL Server have a second character set.
+	national := from == to || mysqlFamily(from) && mysqlFamily(to) || to == dOracle || to == dSQLServer || to == dGeneric || to == ""
 	var err error
 	seen := getSeen()
 	defer putSeen(seen)
 	forEachLiteral(reflect.ValueOf(node), seen, func(lit *ast.LiteralValue) {
 		if err != nil || !strings.EqualFold(lit.Type, "string") {
+			return
+		}
+		if lit.DialectExtras().Prefix == "B" && (target == dialect.SQLite || target == dialect.SQLServer) && from != to {
+			// They read B'101' as a column B with the alias 101.
+			err = &UnsupportedConstructError{Construct: "bit literal B'...'", Pos: lit.SourcePos(), Target: to, Hint: "write its value as a whole number"}
 			return
 		}
 		if p := lit.DialectExtras().Prefix; (p == "b" || p == "rb") && target != dialect.BigQuery {
@@ -59,7 +66,7 @@ func retargetStringLiterals(node ast.Node, to keywords.SQLDialect) error {
 			err = fmt.Errorf("BigQuery bytes literal %s'...' has no equivalent in %s", lit.DialectExtras().Prefix, to)
 			return
 		}
-		retargetPrefix(lit, target)
+		retargetPrefix(lit, national, target)
 		if target != dialect.MySQL && target != dialect.MariaDB {
 			lit.SetRawControl(false)
 		}
@@ -123,10 +130,10 @@ func unrepresentable(lit *ast.LiteralValue, esc dialect.StringEscape, text strin
 
 // retargetPrefix drops a string introducer the target dialect lacks. Only
 // introducers that are pure spelling are dropped (the decoded value already
-// holds the text): PostgreSQL E'..', Oracle q'[..]' and a MySQL character-set
-// introducer outside the MySQL family. N, X and B change the literal's type
-// and are kept.
-func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
+// holds the text): PostgreSQL E'..', Oracle q'[..]', N'..' and a MySQL
+// character-set introducer outside the MySQL family. X and B change the
+// literal's type and are kept.
+func retargetPrefix(lit *ast.LiteralValue, national bool, target dialect.Dialect) {
 	switch p := lit.DialectExtras().Prefix; {
 	case p == "":
 	case p == "E" || p == "e":
@@ -141,6 +148,17 @@ func retargetPrefix(lit *ast.LiteralValue, target dialect.Dialect) {
 		// Oracle nq'[..]' is a national string: N'..' elsewhere.
 		if target != dialect.Oracle {
 			lit.EnsureExtras().Prefix = "N"
+			retargetPrefix(lit, national, target)
+		}
+	case p == "N" || p == "n":
+		// Without a second character set a plain literal holds the same text. PostgreSQL reads N'a ' as
+		// character, whose trailing blanks do not count, and MySQL reads N'..'
+		// as utf8mb3, which has no characters of four bytes.
+		// https://www.postgresql.org/docs/current/datatype-character.html
+		// https://dev.mysql.com/doc/refman/8.4/en/charset-national.html
+		// https://learn.microsoft.com/en-us/sql/t-sql/data-types/constants-transact-sql#unicode-strings
+		if !national {
+			lit.EnsureExtras().Prefix = ""
 		}
 	case p == "r" || p == "R":
 		// BigQuery raw string: the value is the text between the quotes.

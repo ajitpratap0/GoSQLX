@@ -57,7 +57,14 @@ func sourceSpelling(n Node, reset bool) bool {
 		if x == nil {
 			return false
 		}
+		set(&x.FromFirst)
 		if e := x.Extras; e != nil {
+			if d := e.DuckDB; d != nil {
+				set(&d.PercentSign)
+				set(&d.TableWord)
+				set(&d.NoSelect) // goes with FromFirst
+				found = sampleSpelling(d.Sample, reset) || found
+			}
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
 			if e.DistinctWord != DistinctPlain {
@@ -90,6 +97,13 @@ func sourceSpelling(n Node, reset bool) bool {
 				x.Parens, x.OuterParens, x.WithBeforeParens = 0, 0, false
 			}
 		}
+	case *PipeQuery:
+		if x != nil && x.Parens != 0 && len(x.Operators) == 0 && x.Query != nil {
+			found = true
+			if reset {
+				x.Parens = 0
+			}
+		}
 	case *QueryTail:
 		if x != nil {
 			set(&x.LimitComma)
@@ -104,7 +118,14 @@ func sourceSpelling(n Node, reset bool) bool {
 				}
 			}
 			set(&x.AliasBare)
+			set(&x.AliasFirst)
 		}
+	case *FunctionCall:
+		if x != nil && x.Extras != nil {
+			set(&x.Extras.FilterBare)
+		}
+	case *TableSampleClause:
+		found = sampleSpelling(x, reset)
 	case *StarExpression:
 		if x != nil && x.ApplyBare != 0 {
 			found = true
@@ -235,6 +256,13 @@ func sourceSpelling(n Node, reset bool) bool {
 				x.TryUnterminated, x.CatchUnterminated = StatementMarks{}, StatementMarks{}
 			}
 		}
+	case *CreateRoutineStatement:
+		if x != nil && x.BodyUnterminated.Any() {
+			found = true
+			if reset {
+				x.BodyUnterminated = StatementMarks{}
+			}
+		}
 	case *CreateTriggerStatement:
 		if x != nil && x.BodyUnterminated.Any() {
 			found = true
@@ -244,6 +272,16 @@ func sourceSpelling(n Node, reset bool) bool {
 		}
 	}
 	return found
+}
+
+func sampleSpelling(s *TableSampleClause, reset bool) bool {
+	if s == nil || !s.SizeFirst && !s.PercentSign {
+		return false
+	}
+	if reset {
+		s.SizeFirst, s.PercentSign = false, false
+	}
+	return true
 }
 
 func tableReferenceSpelling(t *TableReference, reset bool) bool {
@@ -278,9 +316,9 @@ func joinsSpelling(joins []JoinClause, reset bool) bool {
 }
 
 func joinSpelling(j *JoinClause, reset bool) bool {
-	found := j.CloseParens != 0 || j.StrictnessAfter
+	found := j.CloseParens != 0 || j.StrictnessAfter || j.Outer
 	if found && reset {
-		j.CloseParens, j.StrictnessAfter = 0, false
+		j.CloseParens, j.StrictnessAfter, j.Outer = 0, false, false
 	}
 	found = tableReferenceSpelling(&j.Left, reset) || found
 	return tableReferenceSpelling(&j.Right, reset) || found

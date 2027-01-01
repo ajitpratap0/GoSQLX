@@ -186,6 +186,10 @@ func childrenCoverageCases() []childrenCoverageCase {
 		{"CreateMaterializedViewStatement", reflect.TypeFor[CreateMaterializedViewStatement]()},
 		{"RefreshMaterializedViewStatement", reflect.TypeFor[RefreshMaterializedViewStatement]()},
 		{"DropStatement", reflect.TypeFor[DropStatement]()},
+		{"SendStatement", reflect.TypeFor[SendStatement]()},
+		{"ReceiveStatement", reflect.TypeFor[ReceiveStatement]()},
+		{"SymmetricKeyStatement", reflect.TypeFor[SymmetricKeyStatement]()},
+		{"WriteExpression", reflect.TypeFor[WriteExpression]()},
 		{"TruncateStatement", reflect.TypeFor[TruncateStatement]()},
 
 		// Misc statements
@@ -214,6 +218,10 @@ func childrenCoverageCases() []childrenCoverageCase {
 		// T-SQL procedural statements and expression-kind clauses
 		{"BlockStatement", reflect.TypeFor[BlockStatement]()},
 		{"TryCatchStatement", reflect.TypeFor[TryCatchStatement]()},
+		{"UtilityStatement", reflect.TypeFor[UtilityStatement]()},
+		{"RoutineBody", reflect.TypeFor[RoutineBody]()},
+		{"ProcedureStatement", reflect.TypeFor[ProcedureStatement]()},
+		{"ProcedurePart", reflect.TypeFor[ProcedurePart]()},
 		{"IfStatement", reflect.TypeFor[IfStatement]()},
 		{"WhileStatement", reflect.TypeFor[WhileStatement]()},
 		{"DeclareStatement", reflect.TypeFor[DeclareStatement]()},

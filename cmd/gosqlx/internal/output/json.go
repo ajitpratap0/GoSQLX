@@ -43,8 +43,9 @@ type JSONValidationOutput struct {
 	Status  string                `json:"status"`
 	Results JSONValidationResults `json:"results"`
 	Errors  []JSONValidationError `json:"errors,omitempty"`
-	// UncheckedStatements reports procedural code that was accepted but kept
-	// as verbatim text, so its syntax was not fully checked.
+	// UncheckedStatements reports statements that were accepted but kept as
+	// verbatim text, so their syntax was not fully checked: procedural code,
+	// and statements in no form GoSQLX knows.
 	UncheckedStatements JSONUncheckedStatements `json:"unchecked_statements"`
 	Stats               *JSONValidationStats    `json:"stats,omitempty"`
 }
@@ -179,6 +180,8 @@ type JSONASTRepresentation struct {
 	Type       string          `json:"type"`
 	Statements []JSONStatement `json:"statements"`
 	Count      int             `json:"statement_count"`
+	// Tree is the full AST (AST JSON v1), present with `gosqlx parse --ast`.
+	Tree json.RawMessage `json:"tree,omitempty"`
 }
 
 // JSONStatement represents a single AST statement.
@@ -367,7 +370,7 @@ func FormatValidationJSON(result *ValidationResult, inputFiles []string, include
 var ParserVersion = gosqlx.Version
 
 // FormatParseJSON converts parse results to JSON format
-func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, tokens any, tokenCount int) ([]byte, error) {
+func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, tokens any, tokenCount int, tree json.RawMessage) ([]byte, error) {
 	output := &JSONParseOutput{
 		Command: "parse",
 		Input: JSONInputInfo{
@@ -397,6 +400,7 @@ func FormatParseJSON(astObj *ast.AST, inputSource string, showTokens bool, token
 			Type:       "AST",
 			Statements: statements,
 			Count:      len(statements),
+			Tree:       tree,
 		}
 	}
 

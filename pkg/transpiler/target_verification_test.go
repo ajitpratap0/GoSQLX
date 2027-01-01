@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
+	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/transpiler"
 )
@@ -22,11 +24,11 @@ func TestTranspileVerifiesBigQueryTarget(t *testing.T) {
 			out, err := transpiler.Transpile(sql, keywords.DialectPostgreSQL, keywords.DialectBigQuery)
 			var refusal *transpiler.UnsupportedConstructError
 			if !errors.As(err, &refusal) {
-				t.Fatalf("got %q, %v; want a target-parser refusal", out, err)
+				t.Fatalf("got %q, %v; want a source refusal", out, err)
 			}
-			if out != "" || refusal.Target != keywords.DialectBigQuery || !refusal.Output ||
-				!strings.Contains(refusal.Construct, "ILIKE") || refusal.Cause == nil || refusal.Pos.Line == 0 {
-				t.Fatalf("got %q, %+v; want an output refusal naming ILIKE and its location", out, refusal)
+			if out != "" || refusal.Target != keywords.DialectBigQuery || refusal.Output ||
+				refusal.Construct != "ILIKE operator" || refusal.Hint == "" || refusal.Pos.Line == 0 {
+				t.Fatalf("got %q, %+v; want a source refusal naming ILIKE and its location", out, refusal)
 			}
 		})
 	}
@@ -36,11 +38,11 @@ func TestTranspileVerifiesRedshiftTarget(t *testing.T) {
 	out, err := transpiler.Transpile("SELECT AS STRUCT 1 AS a", keywords.DialectBigQuery, keywords.DialectRedshift)
 	var refusal *transpiler.UnsupportedConstructError
 	if !errors.As(err, &refusal) {
-		t.Fatalf("got %q, %v; want a target-parser refusal", out, err)
+		t.Fatalf("got %q, %v; want a source refusal", out, err)
 	}
-	if out != "" || refusal.Target != keywords.DialectRedshift || !refusal.Output ||
-		refusal.Construct == "" || refusal.Cause == nil || refusal.Pos.Line == 0 {
-		t.Fatalf("got %q, %+v; want an output refusal with a location", out, refusal)
+	if out != "" || refusal.Target != keywords.DialectRedshift || refusal.Output ||
+		refusal.Construct != "SELECT AS STRUCT" || refusal.Hint == "" || refusal.Pos.Line == 0 {
+		t.Fatalf("got %q, %+v; want a source refusal naming SELECT AS STRUCT with a location", out, refusal)
 	}
 }
 
@@ -70,4 +72,16 @@ func TestTranspileTargetVerificationKeepsSupportedOutput(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The public splitter imports the transpiler, so supply it from the external test package.
+func TestNoBareVerificationErrors(t *testing.T) {
+	transpiler.CheckVerificationCorpus(t, func(file, sql string) []string {
+		for _, c := range benchcorpus.Corpora {
+			if strings.HasPrefix(file, c.Dir+"/") {
+				return gosqlx.SplitStatements(sql, c.Dialect)
+			}
+		}
+		return gosqlx.SplitStatements(sql, benchcorpus.GenericDialect)
+	})
 }

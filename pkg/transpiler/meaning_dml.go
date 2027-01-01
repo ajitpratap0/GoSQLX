@@ -31,10 +31,23 @@ func checkRowMeaning(stmt ast.Statement, from, to keywords.SQLDialect, i int, re
 	ast.Inspect(stmt, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.UpdateStatement:
-			check(checkRepeatedTarget(s, from, to))
+			if from != dSQLServer || !directWrite(stmt, s, to) {
+				check(checkRepeatedTarget(s, from, to))
+			}
+			splitUpdateRows(s, from, to, i, refused)
 			check(checkSetOrder(s, from, to))
+		case *ast.UpdateExpression:
+			// Check the source before adaptUpdateFrom qualifies MySQL SET
+			// columns. Those generated qualifiers are not PostgreSQL fields.
+			if from == dPostgres && s != nil {
+				if name := postgresAssignmentForm(s.Column); name != "" {
+					check(&UnsupportedConstructError{Construct: name, Target: to})
+				}
+			}
 		case *ast.DeleteStatement:
-			check(checkDeleteFrom(s, from, to))
+			if from == dSQLServer && !directWrite(stmt, s, to) {
+				check(checkDeleteFrom(s, from, to))
+			}
 		case *ast.SelectStatement:
 			check(checkAntiJoin(s, from, to))
 		}
@@ -149,7 +162,8 @@ func checkSetOrder(s *ast.UpdateStatement, from, to keywords.SQLDialect) error {
 			return &UnsupportedConstructError{
 				Construct: "UPDATE SET that reads " + found.Name + " after assigning it", Pos: pos, Target: to,
 				Hint: "MySQL and MariaDB assign from left to right, so the value is the new one there and the old one elsewhere; " +
-					"order the assignments so that no value reads an earlier column, or compute the values in a joined subquery",
+					"order the assignments so that no value reads an earlier column, compute the values in a joined subquery, " +
+					"or write table.column for a column of another table",
 			}
 		}
 		ast.Inspect(a.Column, func(n ast.Node) bool {

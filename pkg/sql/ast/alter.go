@@ -163,6 +163,12 @@ type AlterOperation interface {
 
 // AlterTableOperation represents operations that can be performed on a table
 type AlterTableOperation struct {
+	MorePartitions   []ExternalPartition
+	Conjunction      string // Redshift RLS conjunction type (AND or OR)
+	ForDatashares    bool
+	Encoding         string       // Redshift ALTER COLUMN ... ENCODE
+	PartitionValues  []Expression // Redshift external table partition assignments
+	Location         string       // LOCATION of an external partition
 	Type             AlterTableOpType
 	ColumnKeyword    bool                  // Used for AddColumn
 	IfNotExists      bool                  // Used for AddColumn, AddPartition
@@ -206,7 +212,8 @@ type AlterTableOperation struct {
 	Period *PeriodDefinition
 	// Parenthesized is true when the column definitions are wrapped in
 	// parentheses (Oracle / MySQL ADD (...), MODIFY (...)).
-	Parenthesized bool
+	Parenthesized    bool
+	DropContinuation bool // SQL Server COLUMN or CONSTRAINT after a comma in DROP
 	// ExtraNames are the further names of DROP COLUMN a, b (SQL Server).
 	ExtraNames []*Ident
 	// Restrict is true when DROP ... ended in RESTRICT.
@@ -237,7 +244,7 @@ type AlterTableOperation struct {
 	// content of an AlterColumnOther sub-action.
 	Keyword string
 	Text    string
-	// DefaultValue is the expression of ALTER COLUMN ... SET DEFAULT.
+	// DefaultValue is the expression of ALTER COLUMN ... SET DEFAULT or SET DEFAULT COLLATE.
 	DefaultValue Expression
 	// DataType and Using are the new type and USING expression of
 	// ALTER COLUMN ... [SET DATA] TYPE.
@@ -268,6 +275,11 @@ type AlterTableOperation struct {
 	// t [WITH | WITHOUT VALIDATION]; Validation is "", "WITH" or "WITHOUT".
 	ExchangeTable ObjectName
 	Validation    string
+
+	// Unchecked is set by the parser when the action is kept as written, in
+	// whole or in part (Text, ConstraintSuffix), and matched none of the
+	// action forms it knows. See AST.UncheckedStatements.
+	Unchecked bool
 
 	// Pos is the source position of the action's first word (zero when
 	// built by code).
@@ -344,6 +356,8 @@ const (
 	DeleteMutation
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
+	AddExternalPartition
+	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
 )
 
 // RoleOption represents an option in ROLE statement

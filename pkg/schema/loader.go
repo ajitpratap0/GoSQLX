@@ -16,8 +16,10 @@ package schema
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
@@ -25,10 +27,14 @@ import (
 )
 
 // LoadCatalogFromDDL parses DDL statements from sql and builds a Catalog.
-// It handles CREATE TABLE, ALTER TABLE (ADD/DROP/RENAME COLUMN), and
-// CREATE SCHEMA statements. Multiple schemas can be separated by
-// "USE schema_name;" or by prefixing table names with "schema.table".
-// Non-DDL statements are silently ignored.
+// It handles CREATE TABLE and ALTER TABLE (ADD/DROP/RENAME COLUMN). A table
+// belongs to the schema in its name ("schema.table"), else to that of the last
+// "USE schema_name;", else to a schema named "default". Other statements are
+// silently ignored; a schema without tables is not in the catalog.
+//
+// DefaultSchema is the schema of the last USE, else "default" when it has
+// tables, else the only schema. It is empty when several schemas are left:
+// set it to say which one an unqualified table name means.
 //
 // Example:
 //
@@ -43,26 +49,50 @@ func LoadCatalogFromDDL(sql string) (*Catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse DDL: %w", err)
 	}
+	return LoadCatalogFromAST(tree)
+}
 
+// LoadCatalogFromAST is LoadCatalogFromDDL for statements that are already
+// parsed, for example in a dialect other than the default.
+func LoadCatalogFromAST(tree *ast.AST) (*Catalog, error) {
 	cat := NewCatalog()
+	if tree == nil {
+		return cat, nil
+	}
 	defaultSchema := NewSchema("default")
+	current, used := defaultSchema, ""
 
 	for _, stmt := range tree.Statements {
 		switch ct := stmt.(type) {
+		case *ast.UseStatement:
+			if name := usedSchema(ct); name != "" {
+				used = name
+				if s, ok := cat.GetSchema(name); ok {
+					current = s
+				} else if strings.EqualFold(name, defaultSchema.Name) {
+					current = defaultSchema
+				} else {
+					current = NewSchema(name)
+				}
+			}
+
 		case *ast.CreateTableStatement:
-			schemaName, tableName := splitSchemaTable(ct.Name)
-			s := ensureSchema(cat, defaultSchema, schemaName)
+			schemaName, tableName, quoted := splitSchemaTable(ct.Name, ct.NameQuote, ct.NameDots())
+			s := ensureSchema(cat, current, schemaName, quoted)
 			table, err := extractTable(ct)
 			if err != nil {
 				return nil, fmt.Errorf("failed to extract table %q: %w", ct.Name, err)
 			}
 			table.Name = tableName
-			s.AddTable(table)
+			loadTable(s, table)
 
 		case *ast.AlterStatement:
-			if err := applyAlterStatement(cat, defaultSchema, ct); err != nil {
+			if err := applyAlterStatement(cat, current, ct); err != nil {
 				return nil, err
 			}
+		}
+		if current != defaultSchema && len(current.Tables) > 0 {
+			cat.AddSchema(current)
 		}
 	}
 
@@ -73,10 +103,12 @@ func LoadCatalogFromDDL(sql string) (*Catalog, error) {
 			cat.DefaultSchema = "default"
 		}
 	}
-	if cat.DefaultSchema == "" && len(cat.Schemas) > 0 {
+	if _, ok := cat.GetSchema(used); ok && used != "" {
+		cat.DefaultSchema = used
+	}
+	if cat.DefaultSchema == "" && len(cat.Schemas) == 1 {
 		for name := range cat.Schemas {
 			cat.DefaultSchema = name
-			break
 		}
 	}
 
@@ -92,36 +124,79 @@ func LoadCatalogFromDDLFile(path string) (*Catalog, error) {
 	return LoadCatalogFromDDL(string(data))
 }
 
-// splitSchemaTable splits "schema.table" into ("schema", "table").
-// If there is no dot prefix, it returns ("", name).
+// usedSchema returns the schema that a USE statement selects, or "" for a USE of
+// something else.
+func usedSchema(u *ast.UseStatement) string {
+	if u.ObjectKind != "" && u.ObjectKind != "SCHEMA" {
+		return ""
+	}
+	name := u.Name
+	if i := strings.LastIndex(name, "."); i >= 0 && strings.Count(u.Text, "`") != 2 && !u.NameQuote.Part(0) {
+		name = name[i+1:]
+	}
+	return strings.Clone(name)
+}
+
+// splitSchemaTable splits schema.table at its first dot outside a quoted part.
+// The schema is empty for a name without one; quoted tells how it was written.
 //
 // The results are stored in the returned schema, so they are split from a
 // copy of name: AST values are substrings of the DDL text, and keeping them
 // would keep the whole input alive for as long as the schema lives.
-func splitSchemaTable(name string) (schemaName, tableName string) {
+func splitSchemaTable(name string, q ast.NameQuote, dots ast.NameDots) (schemaName, tableName string, quoted bool) {
 	name = strings.Clone(name)
-	if idx := strings.Index(name, "."); idx != -1 {
-		return name[:idx], name[idx+1:]
+	parts, n := dots.Parts(name, q)
+	if n < 2 {
+		return "", name, false
 	}
-	return "", name
+	return parts[0], name[len(parts[0])+1:], q.Part(n - 1)
 }
 
-// ensureSchema returns the named schema from the catalog (or the defaultSchema
-// when schemaName is empty), creating and registering it if it doesn't exist yet.
-func ensureSchema(cat *Catalog, defaultSchema *Schema, schemaName string) *Schema {
-	if schemaName == "" {
-		return defaultSchema
+// ensureSchema returns the named schema from the catalog (or current when
+// schemaName is empty), creating and registering it if it doesn't exist yet.
+func ensureSchema(cat *Catalog, current *Schema, schemaName string, quoted bool) *Schema {
+	if schemaName == "" || strings.EqualFold(schemaName, current.Name) {
+		return current
 	}
-	if s, ok := cat.GetSchema(schemaName); ok {
-		return s
+	s, ok := cat.GetSchema(schemaName)
+	switch {
+	case !ok:
+		s = NewSchema(schemaName)
+		s.quoted = quoted
+		cat.AddSchema(s)
+	case s.Name != schemaName && (s.quoted || quoted):
+		cat.clashes = withClash(cat.clashes, schemaName)
 	}
-	s := NewSchema(schemaName)
-	cat.AddSchema(s)
 	return s
 }
 
-// applyAlterStatement applies an ALTER TABLE statement to the catalog / default schema.
-func applyAlterStatement(cat *Catalog, defaultSchema *Schema, stmt *ast.AlterStatement) error {
+// withClash returns clashes with name added. A copied Schema or Table shares
+// the map, so it is never changed in place.
+func withClash(clashes map[string]bool, name string) map[string]bool {
+	c := maps.Clone(clashes)
+	if c == nil {
+		c = make(map[string]bool, 1)
+	}
+	c[strings.ToLower(name)] = true
+	return c
+}
+
+func loadTable(s *Schema, table *Table) {
+	if old, ok := s.GetTable(table.Name); ok && old.Name != table.Name {
+		s.clashes = withClash(s.clashes, table.Name)
+	}
+	s.AddTable(table)
+}
+
+func loadColumn(table *Table, col *Column) {
+	if old, ok := table.GetColumn(col.Name); ok && old.Name != col.Name {
+		table.clashes = withClash(table.clashes, col.Name)
+	}
+	table.AddColumn(col)
+}
+
+// applyAlterStatement applies an ALTER TABLE statement to the catalog / current schema.
+func applyAlterStatement(cat *Catalog, current *Schema, stmt *ast.AlterStatement) error {
 	if stmt.Type != ast.AlterTypeTable {
 		return nil // ignore ALTER ROLE, ALTER POLICY, etc.
 	}
@@ -131,16 +206,16 @@ func applyAlterStatement(cat *Catalog, defaultSchema *Schema, stmt *ast.AlterSta
 	}
 	for _, o := range ops {
 		if op, ok := o.(*ast.AlterTableOperation); ok && op != nil {
-			applyAlterTableOperation(cat, defaultSchema, stmt.Name, op)
+			applyAlterTableOperation(cat, current, stmt, op)
 		}
 	}
 	return nil
 }
 
-// applyAlterTableOperation applies one ALTER TABLE action to the table name.
-func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, op *ast.AlterTableOperation) {
-	schemaName, tableName := splitSchemaTable(name)
-	s := ensureSchema(cat, defaultSchema, schemaName)
+// applyAlterTableOperation applies one ALTER TABLE action to the table of stmt.
+func applyAlterTableOperation(cat *Catalog, current *Schema, stmt *ast.AlterStatement, op *ast.AlterTableOperation) {
+	schemaName, tableName, quoted := splitSchemaTable(stmt.Name, stmt.NameQuote, stmt.NameDots())
+	s := ensureSchema(cat, current, schemaName, quoted)
 	table, tableExists := s.GetTable(tableName)
 
 	switch op.Type {
@@ -158,7 +233,8 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 			s.AddTable(table)
 		}
 		for _, def := range defs {
-			table.AddColumn(extractColumnFromDef(def))
+			loadColumn(table, extractColumnFromDef(def))
+			placeColumn(table, def.Name, op.ColumnPosition)
 		}
 
 	case ast.DropColumn:
@@ -179,9 +255,10 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 		if op.ColumnName != nil && op.NewColumnName != nil {
 			oldKey := strings.ToLower(op.ColumnName.Name)
 			if col, ok := table.Columns[oldKey]; ok {
-				col.Name = strings.Clone(op.NewColumnName.Name)
+				col.Name, col.quoted = strings.Clone(op.NewColumnName.Name), op.NewColumnName.Quote.Part(0)
 				delete(table.Columns, oldKey)
 				table.Columns[strings.ToLower(col.Name)] = col
+				renameOrder(table, oldKey, strings.ToLower(col.Name))
 			}
 		}
 
@@ -195,12 +272,47 @@ func applyAlterTableOperation(cat *Catalog, defaultSchema *Schema, name string, 
 		}
 		if op.Type == ast.ChangeColumn && op.ColumnName != nil && len(defs) > 0 {
 			// CHANGE old new def renames the column.
-			delete(table.Columns, strings.ToLower(op.ColumnName.Name))
+			col, oldKey := extractColumnFromDef(defs[0]), strings.ToLower(op.ColumnName.Name)
+			delete(table.Columns, oldKey)
+			table.Columns[strings.ToLower(col.Name)] = col
+			renameOrder(table, oldKey, strings.ToLower(col.Name))
 		}
 		for _, def := range defs {
 			table.AddColumn(extractColumnFromDef(def))
+			placeColumn(table, def.Name, op.ColumnPosition)
 		}
 	}
+}
+
+// renameOrder gives a renamed column the place of its old name.
+func renameOrder(table *Table, oldKey, newKey string) {
+	table.ownOrder()
+	if i := slices.Index(table.order, oldKey); i >= 0 {
+		table.order[i] = newKey
+	}
+}
+
+// placeColumn applies the FIRST or AFTER clause of an ALTER TABLE action to the
+// column order.
+func placeColumn(table *Table, name string, pos *ast.ColumnPosition) {
+	if pos == nil || !pos.First && pos.After == nil {
+		return
+	}
+	table.ownOrder()
+	key := strings.ToLower(name)
+	from := slices.Index(table.order, key)
+	if from < 0 {
+		return
+	}
+	order, to := slices.Delete(table.order, from, from+1), 0
+	if !pos.First {
+		// An unknown neighbour is not valid SQL. Leave the column at the end.
+		to = slices.Index(order, strings.ToLower(pos.After.Name)) + 1
+		if to == 0 {
+			to = len(order)
+		}
+	}
+	table.order = slices.Insert(order, to, strings.Clone(key))
 }
 
 // cloneStrings returns a copy of s whose elements are independent of the
@@ -224,6 +336,7 @@ func extractColumnFromDef(colDef *ast.ColumnDef) *Column {
 		Name:     strings.Clone(colDef.Name),
 		DataType: strings.Clone(colDef.Type),
 		Nullable: true,
+		quoted:   colDef.NameQuote.Part(0),
 	}
 	for _, constraint := range colDef.Constraints {
 		switch strings.ToUpper(constraint.Type) {
@@ -284,7 +397,7 @@ func LoadFromDDL(sql string) (*Schema, error) {
 			if err != nil {
 				return nil, fmt.Errorf("failed to extract table from CREATE TABLE: %w", err)
 			}
-			s.AddTable(table)
+			loadTable(s, table)
 
 		case *ast.AlterStatement:
 			// Treat the default schema as a pseudo-catalog for ALTER TABLE support
@@ -341,7 +454,7 @@ func extractTable(ct *ast.CreateTableStatement) (*Table, error) {
 			}
 		}
 
-		table.AddColumn(col)
+		loadColumn(table, col)
 	}
 
 	// Process table-level constraints

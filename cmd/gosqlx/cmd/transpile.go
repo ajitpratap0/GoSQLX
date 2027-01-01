@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/cmdutil"
+	"github.com/ajitpratap0/GoSQLX/cmd/gosqlx/internal/validate"
 	"github.com/ajitpratap0/GoSQLX/pkg/gosqlx"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -36,7 +37,8 @@ Source and target dialects (case-insensitive):
 Aliases: ansi, bq, ch, mssql, pg, pl/sql, plsql, postgres, sql-server,
   sql_server, sqlite3, standard, tsql
 
-Any source/target combination is accepted. Dialect-specific rewrites cover a
+Any source/target combination is accepted. DuckDB (duckdb) can be parsed and
+formatted but not translated yet, so it is refused here. Dialect-specific rewrites cover a
 subset of SQL features, so coverage is best-effort. A construct that the tool
 knows is translated correctly or the command exits 1 with an error that names
 it (for example ClickHouse FINAL, MySQL ON DUPLICATE KEY UPDATE, Oracle ROWNUM
@@ -78,7 +80,22 @@ Examples:
 			return err
 		}
 
-		result, err := gosqlx.Transpile(sql, from, to)
+		var opts gosqlx.TranspileOptions
+		if path, _ := cmd.Flags().GetString("schema"); path != "" {
+			limit, err := cmdutil.MaxFileSizeFor(path, configWarnings(cmd))
+			if err != nil {
+				return fmt.Errorf("--schema: %w", err)
+			}
+			data, err := validate.ReadInputFile(path, limit)
+			if err != nil {
+				return fmt.Errorf("--schema: %w", err)
+			}
+			opts.Schema = string(data)
+			if opts.Schema == "" {
+				opts.Schema = "\n" // an empty file is a schema without tables, not no schema
+			}
+		}
+		result, err := gosqlx.TranspileWithOptions(sql, from, to, opts)
 		if err != nil {
 			if notFound != nil {
 				// The argument names no file and is not SQL either: it may
@@ -140,6 +157,7 @@ func transpileInput(cmd *cobra.Command, args []string) (sql string, notFound, er
 func init() {
 	transpileCmd.Flags().String("from", "mysql", "Source dialect: "+validDialectsText()+"; aliases: "+dialectAliasText())
 	transpileCmd.Flags().String("to", "postgres", "Target dialect: "+validDialectsText()+"; aliases: "+dialectAliasText())
+	transpileCmd.Flags().String("schema", "", "File with the CREATE TABLE statements of the source, read for column types and unique keys")
 	rootCmd.AddCommand(transpileCmd)
 }
 

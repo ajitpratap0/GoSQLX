@@ -73,6 +73,9 @@ func (k KeywordArgument) Children() []Node {
 
 // keywordArgumentKeywords lists the keywords a KeywordArgument may carry.
 var keywordArgumentKeywords = []string{
+	"DIMENSIONS", "METRICS", "FACTS", "WHERE",
+	"VARIADIC", "ABSENT ON NULL", "WITH UNIQUE", "WITHOUT UNIQUE",
+	"CHANGES", "FORCESEEK", "PASSING", "PASSING BY VALUE", "RETURNING CONTENT", "NULL ON EMPTY", "ONLY",
 	"FROM", "FOR", "IN", "PLACING", "USING", "AS",
 	"AS REF",
 	"BOTH", "LEADING", "TRAILING",
@@ -211,6 +214,9 @@ type TypedLiteral struct {
 	// backslash is an ordinary character (see LiteralExtras.RawBackslash);
 	// the value is then written without backslash escapes.
 	RawBackslash bool
+	// Parameter is set when an application parameter stands for the string
+	// (DATE %s); Value is then the parameter as written.
+	Parameter bool
 }
 
 func (t *TypedLiteral) expressionNode()     {}
@@ -234,6 +240,10 @@ func (t *TypedLiteral) writeSQL(buf *bytes.Buffer) {
 	}
 	writeDataType(buf, t.TypeName)
 	buf.WriteByte(' ')
+	if t.Parameter {
+		buf.WriteString(t.Value)
+		return
+	}
 	if t.RawBackslash {
 		buf.WriteByte('\'')
 		writeRawStringLiteral(buf, t.Value)
@@ -344,6 +354,7 @@ func (m *MatchAgainstExpression) writeSQL(buf *bytes.Buffer) {
 // NextValueForExpression is the sequence expression NEXT VALUE FOR seq
 // (SQL Server, MariaDB, SQL standard) or MariaDB's PREVIOUS VALUE FOR seq.
 type NextValueForExpression struct {
+	Over *WindowSpec
 	// Sequence is the possibly qualified sequence name (dbo.seq).
 	Sequence string
 	// SequenceQuote records the delimiters of Sequence when one of its parts
@@ -358,7 +369,12 @@ type NextValueForExpression struct {
 
 func (n *NextValueForExpression) expressionNode()     {}
 func (n NextValueForExpression) TokenLiteral() string { return "NEXT VALUE FOR" }
-func (n NextValueForExpression) Children() []Node     { return nil }
+func (n NextValueForExpression) Children() []Node {
+	if n.Over != nil {
+		return []Node{n.Over}
+	}
+	return nil
+}
 
 // SQL returns "NEXT VALUE FOR seq".
 func (n *NextValueForExpression) SQL() string {
@@ -381,6 +397,11 @@ func (n *NextValueForExpression) writeSQL(buf *bytes.Buffer) {
 		buf.WriteString("NEXT VALUE FOR ")
 	}
 	writeQualifiedNameDots(buf, n.Sequence, n.SequenceQuote, n.sequenceDots)
+	if n.Over != nil {
+		buf.WriteString(" OVER (")
+		writeWindowSpec(buf, "", 0, n.Over)
+		buf.WriteByte(')')
+	}
 }
 
 // SystemVariable is a MySQL/MariaDB system variable reference:
@@ -528,6 +549,19 @@ func writeIntervalUnit(buf *bytes.Buffer, unit string) {
 // appendClauseChildren appends the SEPARATOR expression and the KEEP ORDER BY
 // items of f to children.
 func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
+	if f.Extras != nil {
+		if f.Extras.OpenXMLTable != nil {
+			children = append(children, f.Extras.OpenXMLTable)
+		}
+		for _, c := range f.Extras.OpenXML {
+			if c.Name != nil {
+				children = append(children, c.Name)
+			}
+			if c.Pattern != nil {
+				children = append(children, c.Pattern)
+			}
+		}
+	}
 	if f.extrasRO().Separator != nil {
 		children = append(children, f.extrasRO().Separator)
 	}
@@ -545,6 +579,9 @@ func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
 		}
 		if f.Extras.Limit != nil {
 			children = append(children, f.Extras.Limit)
+		}
+		if f.Extras.Offset != nil {
+			children = append(children, f.Extras.Offset)
 		}
 	}
 	return children

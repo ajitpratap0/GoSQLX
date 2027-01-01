@@ -6,17 +6,14 @@
 // interface kinds. Only exported struct fields participate; Fields contains
 // exactly those that reach an interface, in declaration order. Pointer, slice,
 // array (including zero-length arrays) and map plans always have Elem set.
-// Plans are fully built before LoadOrStore publishes them and never mutated
+// Plans are fully built before the cache publishes them and never mutated
 // afterwards. Walkers prune only interface-free static types: every rewrite
 // site is an interface slot, and BinaryExpression, UnaryExpression, FunctionCall,
 // ParenthesizedExpression and LiteralValue all reach one. Reachable slots keep
 // their original visit order.
 package reflplan
 
-import (
-	"reflect"
-	"sync"
-)
+import "reflect"
 
 // Plan describes how to traverse values of one type.
 type Plan struct {
@@ -38,15 +35,13 @@ type Field struct {
 	Plan  *Plan
 }
 
-var cache sync.Map // reflect.Type -> *Plan
+var cache TypeCache[Plan]
 
 // Of returns the plan for t, building it (and the plans of every type
 // reachable from t) on first use.
 func Of(t reflect.Type) *Plan {
-	if p, ok := cache.Load(t); ok {
-		if plan, ok := p.(*Plan); ok {
-			return plan
-		}
+	if p := cache.Load(t); p != nil {
+		return p
 	}
 	return build(t)
 }
@@ -65,11 +60,9 @@ func build(root reflect.Type) *Plan {
 		if p, ok := local[t]; ok {
 			return p
 		}
-		if p, ok := cache.Load(t); ok {
-			if plan, ok := p.(*Plan); ok {
-				local[t] = plan
-				return plan
-			}
+		if p := cache.Load(t); p != nil {
+			local[t] = p
+			return p
 		}
 		p := &Plan{Type: t, Kind: t.Kind(), Reach: t.Kind() == reflect.Interface}
 		local[t] = p
@@ -118,8 +111,10 @@ func build(root reflect.Type) *Plan {
 			}
 		}
 	}
-	for _, p := range order {
-		cache.LoadOrStore(p.Type, p)
+	types := make([]reflect.Type, len(order))
+	for i, p := range order {
+		types[i] = p.Type
 	}
+	cache.storeAll(types, order)
 	return rootPlan
 }

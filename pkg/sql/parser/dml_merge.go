@@ -35,6 +35,13 @@ import (
 //	WHEN NOT MATCHED BY SOURCE [AND condition] THEN UPDATE/DELETE
 func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	stmt := &ast.MergeStatement{}
+	if p.IsSQLServer() && p.isUnquotedWord("TOP") && p.peekTypeAt(1) == models.TokenTypeLParen {
+		top, err := p.parseMergeTop()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Top = top
+	}
 
 	// Parse INTO (optional)
 	if p.isType(models.TokenTypeInto) {
@@ -63,7 +70,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("target alias after AS")
 		}
-		stmt.TargetAliasAS = p.aliasKeepsAS()
+		stmt.TargetAliasAS = stmt.Top != nil || p.aliasKeepsAS()
 		stmt.TargetAlias = p.currentToken.Token.Value
 		stmt.TargetAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -80,7 +87,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 	p.advance() // Consume USING
 
 	// Parse source: a table, or a derived table (SELECT ...) [AS] alias.
-	if p.isType(models.TokenTypeLParen) {
+	if p.isType(models.TokenTypeLParen) || p.duckDB() {
 		sourceRef, err := p.parseFromTableReference()
 		if err != nil {
 			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE source", locationOf(err, p.currentLocation()), "", err)
@@ -104,7 +111,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		if p.isReservedTopName() || (!p.isIdentifier() && !p.isNonReservedKeyword()) {
 			return nil, p.expectedError("source alias after AS")
 		}
-		stmt.SourceAliasAS = p.aliasKeepsAS()
+		stmt.SourceAliasAS = stmt.Top != nil || p.aliasKeepsAS()
 		stmt.SourceAlias = p.currentToken.Token.Value
 		stmt.SourceAliasQuote = p.currentNameQuote()
 		p.advance()
@@ -114,18 +121,30 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 		p.advance()
 	}
 
-	// Parse ON condition
-	if !p.isType(models.TokenTypeOn) {
-		return nil, p.expectedError("ON")
-	}
-	p.advance() // Consume ON
+	if p.duckDB() && p.isType(models.TokenTypeUsing) {
+		cols, err := p.parseDuckDBMergeUsing()
+		if err != nil {
+			return nil, err
+		}
+		stmt.Using = &ast.MergeUsing{Columns: cols}
+	} else {
+		// Parse ON condition
+		if !p.isType(models.TokenTypeOn) {
+			return nil, p.expectedError("ON")
+		}
+		p.advance() // Consume ON
 
-	onCondition, err := p.parseExpression()
-	if err != nil {
-		return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", locationOf(err, p.currentLocation()), "", err)
+		onCondition, err := p.parseExpression()
+		if err != nil {
+			return nil, goerrors.WrapError(goerrors.ErrCodeInvalidSyntax, "error parsing MERGE ON condition", locationOf(err, p.currentLocation()), "", err)
+		}
+		stmt.OnCondition = onCondition
 	}
-	stmt.OnCondition = onCondition
 
+	if p.IsRedshift() && p.isUnquotedWord("REMOVE") && p.acceptWords("REMOVE", "DUPLICATES") {
+		stmt.RemoveDuplicates = true
+		return stmt, nil
+	}
 	// Parse WHEN clauses
 	for p.isType(models.TokenTypeWhen) {
 		whenClause, err := p.parseMergeWhenClause()
@@ -149,7 +168,7 @@ func (p *Parser) parseMergeStatement() (ast.Statement, error) {
 
 	// PostgreSQL 17: RETURNING
 	if p.isReturningKeyword() {
-		returning, into, err := p.parseReturningClause()
+		returning, into, err := p.parseReturningClause(&stmt.ReturningAliases)
 		if err != nil {
 			return nil, err
 		}
@@ -228,9 +247,18 @@ func (p *Parser) parseMergeWhenClause() (*ast.MergeWhenClause, error) {
 func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 	action := &ast.MergeAction{}
 
+	if p.duckDB() {
+		if done, err := p.parseDuckDBMergeAction(action); done || err != nil {
+			return action, err
+		}
+	}
+
 	if p.isType(models.TokenTypeUpdate) {
 		action.ActionType = "UPDATE"
 		p.advance() // Consume UPDATE
+		if p.IsSnowflake() && p.isUnquotedWord("ALL") {
+			return p.parseSnowflakeAllByName(action, clauseType)
+		}
 
 		// Parse SET
 		if !p.isType(models.TokenTypeSet) {
@@ -278,15 +306,24 @@ func (p *Parser) parseMergeAction(clauseType string) (*ast.MergeAction, error) {
 		}
 		action.ActionType = "INSERT"
 		p.advance() // Consume INSERT
+		if p.IsSnowflake() && p.isUnquotedWord("ALL") {
+			return p.parseSnowflakeAllByName(action, clauseType)
+		}
 
 		// Parse optional column list
 		if p.isType(models.TokenTypeLParen) {
 			p.advance() // Consume (
 			for {
-				if !p.isIdentifier() {
+				// The list holds only names, so a keyword is one too, as
+				// in the column list of INSERT INTO.
+				if !p.isWordToken() {
 					return nil, p.expectedError("column name")
 				}
-				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), p.aliasNameQuote())
+				quote := p.aliasNameQuote()
+				if p.currentIdentQuote() == 0 && p.isBareReservedWord() {
+					quote = quote.WithBareHash(true)
+				}
+				action.ColumnQuotes = nameQuoteList(action.ColumnQuotes, len(action.Columns), quote)
 				action.Columns = append(action.Columns, p.currentToken.Token.Value)
 				p.advance()
 

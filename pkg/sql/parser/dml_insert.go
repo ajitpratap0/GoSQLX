@@ -103,6 +103,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.IsSQLServer() && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		hints, err := p.parseTableHints()
+		if err != nil {
+			return nil, err
+		}
+		stmt.EnsureExtras().TableHints = hints
+	}
 	// PostgreSQL: INSERT INTO t AS u [(cols)] ... — the target-table alias.
 	// AS is required (a bare alias is invalid SQL for INSERT), so AS here is
 	// unambiguous and accepted regardless of dialect.
@@ -135,6 +142,13 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			return nil, err
 		}
 		stmt.EnsureExtras().Partitions = parts
+	}
+
+	// DuckDB: INSERT INTO t BY {NAME | POSITION} [(cols)] ...
+	if p.duckDB() {
+		if by := p.parseDuckDBMatchBy(); by != ast.ColumnMatchDefault {
+			stmt.EnsureExtras().By = by
+		}
 	}
 
 	// Parse column list if present
@@ -172,6 +186,9 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			}
 			stmt.EnsureExtras().Settings = settings
 		}
+		if p.isType(models.TokenTypeFrom) && p.wordAt(1) == "INFILE" {
+			return p.parseClickHouseInfile(stmt)
+		}
 		// ClickHouse-only: INSERT INTO t [(cols)] FORMAT <name> with the
 		// data payload being external (network / file). There is no VALUES
 		// or SELECT to follow.
@@ -204,7 +221,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	}
 
 	switch {
-	case p.isType(models.TokenTypeSelect), p.isType(models.TokenTypeWith), p.isInsertQueryParenStart():
+	case p.isSubqueryStart(), p.isInsertQueryParenStart():
 		// INSERT ... SELECT, INSERT ... WITH cte AS (...) SELECT (#537), or a
 		// parenthesized query INSERT INTO t [(cols)] (SELECT ...) (#610).
 		qe, err := p.parseInsertQuery()
@@ -214,6 +231,16 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		stmt.Query = qe
 	case p.isType(models.TokenTypeValues):
 		p.advance() // Consume VALUES
+		if p.isHostListParam() {
+			// VALUES %s, which the driver replaces by all the rows.
+			rows, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, err
+			}
+			stmt.Values = [][]ast.Expression{{rows}}
+			stmt.EnsureExtras().ValuesParam = true
+			break
+		}
 		prevClause := p.insertClause
 		p.insertClause = insertClauseValues
 		values, rowForm, err := p.parseInsertValueRowsForm(p.IsMySQL())
@@ -292,6 +319,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 			if err != nil {
 				return nil, err
 			}
+			if p.IsSQLite() {
+				if err := p.sqliteConflicts(stmt); err != nil {
+					return nil, err
+				}
+			}
 		} else if equalsUpper(next, "DUPLICATE") {
 			p.advance() // Consume ON
 			p.advance() // Consume DUPLICATE
@@ -317,7 +349,11 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	if p.isReturningKeyword() {
 		var err error
 		var into []ast.Expression
-		stmt.Returning, into, err = p.parseReturningClause()
+		var aliases []ast.ReturningAlias
+		stmt.Returning, into, err = p.parseReturningClause(&aliases)
+		if aliases != nil {
+			stmt.EnsureExtras().ReturningAliases = aliases
+		}
 		if len(into) > 0 {
 			stmt.EnsureExtras().ReturningInto = into
 		}
@@ -352,6 +388,10 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 // list it leaves a following FORMAT clause to the caller, which stores it.
 func (p *Parser) parseInsertSettings() ([]ast.QuerySetting, error) {
 	p.advance() // Consume SETTINGS
+	return p.parseSettingPairs()
+}
+
+func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 	var settings []ast.QuerySetting
 	for {
 		if !p.isQuerySettingName() {
@@ -452,7 +492,7 @@ func inlineDataFormatNeedsTabs(format string) bool {
 func (p *Parser) isInsertTableKeyword() bool {
 	next := p.peekToken().Token
 	switch next.Type {
-	case models.TokenTypeLParen, models.TokenTypeValues, models.TokenTypeSelect, models.TokenTypeWith,
+	case models.TokenTypeLParen, models.TokenTypeValues, models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeFrom,
 		models.TokenTypeSemicolon, models.TokenTypeEOF, models.TokenTypeComma, models.TokenTypePeriod:
 		return false
 	}
@@ -609,6 +649,9 @@ func (p *Parser) parseInsertQuery() (ast.QueryExpression, error) {
 // column names, since a column list holds only names.
 func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 	p.advance() // Consume (
+	if p.IsClickHouse() && p.isAnyType(models.TokenTypeAsterisk, models.TokenTypeMul) {
+		return p.parseClickHouseInsertStar()
+	}
 	columns := make([]ast.Expression, 0)
 	if p.isType(models.TokenTypeRParen) && p.isMySQLFamily() {
 		p.advance() // Consume )
@@ -618,12 +661,23 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		columns = append(columns, p.currentColumnIdent())
-		p.advance()
+		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+			col, err := p.parseAssignmentColumn()
+			if err != nil {
+				return nil, err
+			}
+			columns = append(columns, col)
+		} else {
+			columns = append(columns, p.currentColumnIdent())
+			p.advance()
+		}
 		if !p.isType(models.TokenTypeComma) {
 			break
 		}
 		p.advance() // Consume comma
+		if p.duckDB() && p.isType(models.TokenTypeRParen) {
+			break
+		}
 	}
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")
@@ -642,7 +696,7 @@ func (p *Parser) parseInsertValueRows() ([][]ast.Expression, error) {
 // parseInsertValueRowsForm parses the rows after VALUES. With allowRow, the
 // MySQL spelling VALUES ROW(...), ROW(...) is accepted; rowForm reports that
 // it was used (every row then uses it). A comma that is not followed by
-// another row is an error, except in ClickHouse, whose reader skips an
+// another row is an error, except in DuckDB and in ClickHouse, whose reader skips an
 // optional comma after every row; the formatter drops it there.
 func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Expression, rowForm bool, err error) {
 	values = make([][]ast.Expression, 0)
@@ -685,6 +739,9 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 					break
 				}
 				p.advance() // Consume comma
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break
+				}
 			}
 		}
 
@@ -703,7 +760,7 @@ func (p *Parser) parseInsertValueRowsForm(allowRow bool) (values [][]ast.Express
 		p.advance() // Consume comma between rows
 		// ClickHouse skips an optional comma after every row, so
 		// "VALUES (1)," is valid there (checked on a live server).
-		if p.dialect == string(keywords.DialectClickHouse) &&
+		if (p.dialect == string(keywords.DialectClickHouse) || p.duckDB()) &&
 			p.isAnyType(models.TokenTypeSemicolon, models.TokenTypeEOF) {
 			return values, rowForm, nil
 		}
@@ -781,11 +838,8 @@ func (p *Parser) isInsertQueryParenStart() bool {
 	if !p.isType(models.TokenTypeLParen) {
 		return false
 	}
-	switch p.peekToken().Token.Type {
-	case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
-		return true
-	}
-	return false
+	t := p.peekToken().Token.Type
+	return t == models.TokenTypeLParen || p.isSubqueryStartType(t) || p.duckDB() && p.isQueryStartAt(1)
 }
 
 // parseInsertSourceQuery parses the query source of INSERT ... SELECT,

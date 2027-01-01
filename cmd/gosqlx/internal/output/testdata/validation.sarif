@@ -92,6 +92,26 @@
                   "validation"
                 ]
               }
+            },
+            {
+              "id": "sql-unchecked-statement",
+              "name": "Statement Not Fully Checked",
+              "shortDescription": {
+                "text": "A statement was accepted but not fully checked"
+              },
+              "fullDescription": {
+                "text": "GoSQLX recognizes the statement but not the form it is written in, so it keeps the text as written. It was accepted, but it may contain syntax errors."
+              },
+              "help": {
+                "text": "Check the statement with the database engine. Run gosqlx validate --strict to fail when such a statement is present."
+              },
+              "properties": {
+                "category": "sql-validation",
+                "tags": [
+                  "sql",
+                  "validation"
+                ]
+              }
             }
           ],
           "semanticVersion": "1.0.0"

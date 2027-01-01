@@ -57,5 +57,13 @@ func (a *AlterTableOperation) extChildren() []Node {
 	if a.PartitionCount != nil {
 		children = append(children, a.PartitionCount)
 	}
+	for _, v := range a.PartitionValues {
+		children = append(children, v)
+	}
+	for _, part := range a.MorePartitions {
+		for _, v := range part.Values {
+			children = append(children, v)
+		}
+	}
 	return children
 }

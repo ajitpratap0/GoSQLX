@@ -58,8 +58,9 @@ func (v *leadingWildcardVisitor) Visit(node ast.Node) (ast.Visitor, error) {
 	if upperOp != "LIKE" && upperOp != "ILIKE" {
 		return v, nil
 	}
-	// Check if the pattern is a LiteralValue starting with % or _
-	if lit, ok := binExpr.Right.(*ast.LiteralValue); ok {
+	// Check if the pattern is a LiteralValue starting with % or _. The
+	// parameters %s and %(name)s are not patterns.
+	if lit, ok := binExpr.Right.(*ast.LiteralValue); ok && lit.Type != "placeholder" {
 		pattern := fmt.Sprintf("%v", lit.Value)
 		if strings.HasPrefix(pattern, "%") || strings.HasPrefix(pattern, "_") {
 			*v.violations = append(*v.violations, linter.Violation{

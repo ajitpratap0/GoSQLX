@@ -66,7 +66,7 @@ func ValidateJSON(err error) string {
 }
 
 // ValidateResultJSON is ValidateJSON plus the unchecked_statements object
-// (count and positions) for valid SQL whose procedural code was kept as
+// (count and positions) for valid SQL with statements that were kept as
 // verbatim text. The keys stay in sorted order.
 func ValidateResultJSON(err error, unchecked []ast.UncheckedStatement) string {
 	if unchecked == nil {

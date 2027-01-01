@@ -34,7 +34,10 @@ import (
 //
 // Version 1.21.0 includes:
 //   - transpile rewrites or refuses statements the target rejects or reads differently, lists every problem and keeps comments
-//   - lint --profile full runs all 30 rules; review compares query changes offline (experimental)
+//   - transpile --schema reads the source's CREATE TABLE statements
+//   - duckdb dialect (not for transpile); --jinja for dbt models, --params for application parameters
+//   - format --max-line breaks long lines
+//   - lint --profile full runs all 30 rules and obeys .gosqlx.yml; review compares query changes offline (experimental)
 //   - Security scan reports always-true conditions after AND
 //   - max_file_size and GOSQLX_CONFIG take effect
 //
@@ -188,7 +191,7 @@ Key features:
 • High-performance formatting with intelligent indentation
 • AST structure inspection and analysis
 • Security vulnerability detection
-• Multi-dialect SQL support (generic, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse)
+• Multi-dialect SQL support (generic, PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, BigQuery, Redshift, ClickHouse, DuckDB)
 • Batch processing with directory/glob patterns
 • CI/CD integration with proper exit codes
 

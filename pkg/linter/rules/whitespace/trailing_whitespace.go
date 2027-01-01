@@ -50,6 +50,7 @@ import (
 type TrailingWhitespaceRule struct {
 	linter.BaseRule
 	dialect sqlkeywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewTrailingWhitespaceRule creates a new L001 rule instance.
@@ -85,7 +86,7 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 	if !slices.ContainsFunc(ctx.Lines, endsInBlank) {
 		return violations, nil
 	}
-	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect, r.host)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
@@ -132,7 +133,12 @@ func (r *TrailingWhitespaceRule) Check(ctx *linter.Context) ([]linter.Violation,
 //
 // Returns the fixed content with all trailing whitespace removed, and nil error.
 func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violation) (string, error) {
-	kept, ok := findLiterals(content, nil, r.dialect)
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *TrailingWhitespaceRule) FixLines(content string, include func(line int) bool) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect, r.host)
 	if !ok {
 		return content, nil
 	}
@@ -142,7 +148,7 @@ func (r *TrailingWhitespaceRule) Fix(content string, violations []linter.Violati
 	for i, line := range lines {
 		lineStart := next
 		next += len(line) + 1
-		if trimmed := strings.TrimRight(line, " \t"); !kept.inside(lineStart + len(trimmed)) {
+		if trimmed := strings.TrimRight(line, " \t"); include(i+1) && !kept.inside(lineStart+len(trimmed)) {
 			lines[i] = trimmed
 		}
 	}
@@ -160,5 +166,13 @@ func endsInBlank(line string) bool {
 func (r *TrailingWhitespaceRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
 	c := *r
 	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *TrailingWhitespaceRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
 	return &c
 }

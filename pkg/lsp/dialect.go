@@ -117,6 +117,7 @@ var dialectDisplayNames = map[keywords.SQLDialect]string{
 	keywords.DialectBigQuery:   "BigQuery",
 	keywords.DialectRedshift:   "Redshift",
 	keywords.DialectClickHouse: "ClickHouse",
+	keywords.DialectDuckDB:     "DuckDB",
 }
 
 // dialectDisplayName returns the human-readable name of d.

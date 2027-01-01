@@ -92,7 +92,7 @@ gosqlx format --check $(git ls-files '*.sql')      # formatting
 
 Useful flags:
 
-- `validate --dialect` and `lint --dialect` select the SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift` or `clickhouse`.
+- `validate --dialect` and `lint --dialect` select the SQL dialect: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` or `duckdb`.
 - `lint` exits 1 on an error-severity violation or a syntax error. Warnings, such as L007 keyword case, fail the run only with `--fail-on-warn`, and info rules (L005, L006, L008, L010) never do. From v1.19.0 this holds for files too; earlier releases failed a file on any violation.
 - `lint --security` also runs the SQL injection scanner; see [Detect SQL injection in Go](detect-sql-injection-in-go.md).
 - `lint --max-length 120` sets the line length for rule L005.
@@ -185,7 +185,7 @@ Turning on every rule at once on a large SQL directory usually produces hundreds
 
 1. Start with validation only (`gosqlx validate`). Broken SQL is never intentional.
 2. Add `gosqlx format --check` after one pull request that runs `gosqlx format -i` over the whole tree. Releases before v1.17.0 drop SQL comments when formatting; v1.17.0 keeps them. See [Format SQL in Go](format-sql-in-go.md#comments-and-optimizer-hints).
-3. Enable lint rules a few at a time with `--rules`, fixing existing findings as you go. `gosqlx lint --auto-fix` fixes the whitespace and keyword-case rules automatically.
+3. Enable lint rules a few at a time with `--rules`, fixing existing findings as you go. `gosqlx lint --auto-fix` fixes whitespace, keyword case, column alignment and comma placement automatically.
 
 ## Next steps
 

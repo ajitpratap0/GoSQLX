@@ -401,7 +401,7 @@ func isRestoreTarget(w string) bool {
 // than a new cursor statement in a query kept verbatim by DECLARE.
 func isTSQLCursorOperandOperator(op string) bool {
 	switch op {
-	case ",", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "<>", "!=", "&", "|", "^", "~", "||":
+	case ",", "+", "-", "*", "/", "%", "%%", "<", ">", "<=", ">=", "<>", "!=", "&", "|", "^", "~", "||":
 		return true
 	}
 	return false

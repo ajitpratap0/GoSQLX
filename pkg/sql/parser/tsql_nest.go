@@ -4,9 +4,6 @@
 package parser
 
 import (
-	"strings"
-
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 )
 
@@ -45,6 +42,11 @@ type tsqlNestState struct {
 	// that each body allocates its slice once, at its final length (see
 	// parseTSQLBodyStatements).
 	bodies []ast.Statement
+
+	// strs builds the words above and the qualified names of a SQL Server
+	// parse. reset keeps it: the unused end of its chunk serves the next
+	// parse.
+	strs textArena
 }
 
 // tsqlOpenBlock is a block opened inside the body being scanned.
@@ -105,31 +107,29 @@ func (p *Parser) tsqlNestActive() bool {
 	return p.tsqlNest != nil && p.tsqlNest.active
 }
 
-// begin prepares the state for the outermost block made of tokens
-// [start, end): it renders their text once, remembering token offsets.
-func (p *Parser) tsqlNestBegin(start, end int) {
+// nestState returns the shared state, allocated on first use: the first block,
+// or the first lower-case word that is not a keyword. It stays on the pooled
+// parser.
+func (p *Parser) nestState() *tsqlNestState {
 	if p.tsqlNest == nil {
 		p.tsqlNest = &tsqlNestState{}
 	}
-	n := p.tsqlNest
-	n.active = true
+	return p.tsqlNest
+}
+
+// render renders tokens [start, end) and records their offsets.
+func (n *tsqlNestState) render(p *Parser, start, end int) string {
 	n.base = start
-	n.offs = n.offs[:0]
-	var sb strings.Builder
-	sb.Grow(p.tokenSourceLenHint(start, end))
-	for i := start; i < end && i < len(p.tokens); i++ {
-		tok := &p.tokens[i]
-		if tok.Token.Type == models.TokenTypeEOF {
-			break
-		}
-		if i > start && p.needsSpaceBefore(&p.tokens[i-1], tok) {
-			sb.WriteByte(' ')
-		}
-		from := sb.Len()
-		p.writeTokenSource(&sb, tok)
-		n.offs = append(n.offs, from, sb.Len())
-	}
-	n.text = sb.String()
+	n.text, n.offs = p.renderIndexed(start, end, n.offs[:0])
+	return n.text
+}
+
+// begin prepares the state for the outermost block made of tokens
+// [start, end): it renders their text once, remembering token offsets.
+func (p *Parser) tsqlNestBegin(start, end int) {
+	n := p.nestState()
+	n.active = true
+	n.render(p, start, end)
 	if size := end - start; cap(n.closes) >= size {
 		n.closes = n.closes[:size]
 		clear(n.closes)

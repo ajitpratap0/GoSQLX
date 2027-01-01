@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -28,6 +29,21 @@ type TypeError struct {
 
 // Error implements error.
 func (e *TypeError) Error() string { return e.Reason }
+
+// TypeErrors holds every type a statement was refused for. The statement was
+// rewritten to the end, so that later stages can find what else is refused.
+type TypeErrors []*TypeError
+
+// Error implements error.
+func (e TypeErrors) Error() string { return e[0].Error() }
+
+// orNil returns nil for an empty list.
+func (e TypeErrors) orNil() error {
+	if len(e) == 0 {
+		return nil
+	}
+	return e
+}
 
 func typeError(typ string, to keywords.SQLDialect, why, hint string) error {
 	c := "type " + strings.TrimSpace(typ)
@@ -78,24 +94,38 @@ func meaningTypeStep(from, to keywords.SQLDialect) (step, bool) {
 		return false
 	}
 	apply := func(stmt ast.Statement) error {
-		var err error
-		set := func(t *string, operand ast.Expression) {
-			var out string
-			if out, err = meaningType(*t, from, to, operand); err == nil {
-				*t = out
-			}
-		}
-		ast.Inspect(stmt, func(n ast.Node) bool {
-			if err != nil {
+		var refused TypeErrors
+		// refuse records a type error and reports whether err is one.
+		refuse := func(err error) bool {
+			if err == nil {
 				return false
 			}
+			te, ok := errors.AsType[*TypeError](err)
+			if !ok {
+				te = &TypeError{Construct: err.Error(), Reason: err.Error()}
+			}
+			refused = append(refused, te)
+			return true
+		}
+		set := func(t *string, operand ast.Expression) {
+			out, err := meaningType(*t, from, to, operand)
+			if err == nil && isWarehouse(to) && !sameWarehouseType(out, from, to) {
+				out, err = warehouseType(out, from, to, operand != nil)
+			}
+			if refuse(err) {
+				out = "INT" // any type: the statement is not written
+			}
+			*t = out
+		}
+		ast.Inspect(stmt, func(n ast.Node) bool {
 			switch x := n.(type) {
 			case *ast.ColumnDef:
-				if err = serialColumn(x, from, to); err != nil {
+				if refuse(serialColumn(x, from, to)) {
+					x.Type = "INT"
 					break
 				}
 				set(&x.Type, nil)
-				if err == nil && to == keywords.DialectSQLServer && strings.HasPrefix(x.Type, "DATETIMEOFFSET") {
+				if to == keywords.DialectSQLServer && strings.HasPrefix(x.Type, "DATETIMEOFFSET") {
 					offsetDefault(x)
 				}
 			case *ast.AlterTableOperation:
@@ -108,11 +138,11 @@ func meaningTypeStep(from, to keywords.SQLDialect) (step, bool) {
 				}
 			case *ast.BinaryExpression:
 				// Before the casts below it are renamed.
-				err = oracleDateArith(x, from, to)
+				refuse(oracleDateArith(x, from, to))
 			}
-			return err == nil
+			return true
 		})
-		return err
+		return refused.orNil()
 	}
 	return step{pred: pred, apply: apply}, true
 }
@@ -169,6 +199,9 @@ func meaningType(typ string, from, to keywords.SQLDialect, operand ast.Expressio
 	word, arg, ok := typeWords(typ)
 	if !ok {
 		return typ, nil
+	}
+	if arg != "" && mysqlFamily(from) && !mysqlFamily(to) && !isWarehouse(to) {
+		typ = dumpInteger(typ, word, arg, to)
 	}
 	switch word {
 	case "TIMESTAMP", "ROWVERSION":

@@ -114,7 +114,7 @@ suite('Indent Size Validation Edge Cases', () => {
 suite('Dialect Validation Edge Cases', () => {
 
     test('should accept valid dialects in lowercase', () => {
-        const dialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse'];
+        const dialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse', 'duckdb'];
         for (const dialect of dialects) {
             const result = validateDialect(dialect);
             assert.strictEqual(result.valid, true, `${dialect} should be valid`);
@@ -122,7 +122,7 @@ suite('Dialect Validation Edge Cases', () => {
     });
 
     test('should accept valid dialects in uppercase', () => {
-        const dialects = ['GENERIC', 'POSTGRESQL', 'MYSQL', 'MARIADB', 'SQLSERVER', 'ORACLE', 'SQLITE', 'SNOWFLAKE', 'BIGQUERY', 'REDSHIFT', 'CLICKHOUSE'];
+        const dialects = ['GENERIC', 'POSTGRESQL', 'MYSQL', 'MARIADB', 'SQLSERVER', 'ORACLE', 'SQLITE', 'SNOWFLAKE', 'BIGQUERY', 'REDSHIFT', 'CLICKHOUSE', 'DUCKDB'];
         for (const dialect of dialects) {
             const result = validateDialect(dialect);
             assert.strictEqual(result.valid, true, `${dialect} should be valid`);
@@ -130,7 +130,7 @@ suite('Dialect Validation Edge Cases', () => {
     });
 
     test('should accept valid dialects in mixed case', () => {
-        const dialects = ['Generic', 'PostgreSQL', 'MySQL', 'MariaDB', 'SQLServer', 'Oracle', 'SQLite', 'Snowflake', 'BigQuery', 'Redshift', 'ClickHouse'];
+        const dialects = ['Generic', 'PostgreSQL', 'MySQL', 'MariaDB', 'SQLServer', 'Oracle', 'SQLite', 'Snowflake', 'BigQuery', 'Redshift', 'ClickHouse', 'DuckDB'];
         for (const dialect of dialects) {
             const result = validateDialect(dialect);
             assert.strictEqual(result.valid, true, `${dialect} should be valid`);
@@ -588,7 +588,7 @@ function validateDialect(dialect: unknown): ValidationResult {
         return {
             valid: false,
             message: 'Dialect must be a string',
-            suggestion: 'Valid dialects: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse'
+            suggestion: 'Valid dialects: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb'
         };
     }
 
@@ -598,11 +598,11 @@ function validateDialect(dialect: unknown): ValidationResult {
         return {
             valid: false,
             message: 'Dialect cannot be empty',
-            suggestion: 'Valid dialects: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse'
+            suggestion: 'Valid dialects: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb'
         };
     }
 
-    const validDialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse'];
+    const validDialects = ['generic', 'postgresql', 'mysql', 'mariadb', 'sqlserver', 'oracle', 'sqlite', 'snowflake', 'bigquery', 'redshift', 'clickhouse', 'duckdb'];
 
     if (!validDialects.includes(normalized)) {
         // Check for common aliases

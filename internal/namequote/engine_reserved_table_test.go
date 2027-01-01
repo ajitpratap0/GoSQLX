@@ -25,13 +25,14 @@ var engineListsByDialect = map[keywords.SQLDialect][]string{
 	keywords.DialectSnowflake:  {snowflakeReservedWords},
 	keywords.DialectBigQuery:   {bigQueryReservedWords},
 	keywords.DialectClickHouse: {clickHouseReservedWords},
+	keywords.DialectDuckDB:     {duckDBReservedWords},
 }
 
 // allReservedLists is every word list in engine_reserved.go.
 var allReservedLists = []string{
 	pgReservedWords, redshiftExtraReservedWords, mysqlReservedWords, mariadbExtraReservedWords,
 	sqlServerReservedWords, oracleReservedWords, sqliteReservedWords, snowflakeReservedWords,
-	bigQueryReservedWords, clickHouseReservedWords,
+	bigQueryReservedWords, clickHouseReservedWords, duckDBReservedWords,
 }
 
 func wordsOf(lists []string) map[string]bool {

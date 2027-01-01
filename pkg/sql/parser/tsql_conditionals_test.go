@@ -26,7 +26,7 @@ func TestTSQLTypedS3Shapes(t *testing.T) {
 		{"IF @x = 1 PRINT 1; ELSE IF @x = 2 SELECT 2 ELSE PRINT 3", "IF", 2, false},
 		{"IF @x = 1 IF @y = 2 SELECT 1 ELSE SELECT 2", "IF", 1, false},
 		{"WHILE @x < 10 SET @x = @x + 1", "WHILE", 0, false},
-		{"WHILE @x = 1 BEGIN done: BREAK; CONTINUE; END", "WHILE", 0, true},
+		{"WHILE @x = 1 BEGIN done: OPEN c; CONTINUE; END", "WHILE", 0, true},
 		{"WHILE @x = 1 IF @y = 2 PRINT 1; ELSE PRINT 2", "WHILE", 0, false},
 		{"IF EXISTS (SELECT 1 FROM t WHERE x = 1) SELECT 1", "IF", 1, false},
 		{"IF @x IN (SELECT x FROM t) SELECT 1", "IF", 1, false},

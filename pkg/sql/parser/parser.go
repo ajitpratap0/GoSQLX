@@ -126,8 +126,8 @@ func (p *Parser) resetDialectState() {
 	p.capabilitiesCache = dialect.Unknown.Capabilities()
 	p.capabilitiesSet = true
 	p.rawStringLiterals = false // Unknown.StringEscape() is StringEscapeStrict.
-	p.bigQueryStrings = false
 	p.oracleNames = false
+	p.flavor = flavorOther
 	p.refreshPipesMode()
 }
 
@@ -173,13 +173,16 @@ func (p *Parser) Reset() {
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
 	p.lent = false
+	p.scope = scopeNone
 	p.names, p.target = namesEngine, 0
+	p.sqliteDefaultDepth = 0
 	p.currentToken = &p.eof
 	p.depth = 0
 	p.ctx = nil
 	p.strict = false
 	p.pipesAsConcat = false
 	p.legacyShapes = false
+	p.skipFormChecks = false
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
@@ -195,6 +198,9 @@ func (p *Parser) Reset() {
 func (p *Parser) currentLocation() models.Location {
 	if p.currentPos < len(p.tokens) {
 		return p.tokens[p.currentPos].Start
+	}
+	if n := len(p.tokens); n > 0 {
+		return p.tokens[n-1].End // the end of the input
 	}
 	return models.Location{}
 }
@@ -315,8 +321,8 @@ func WithDialect(newDialect string) ParserOption {
 		p.capabilitiesCache = p.dialectTyped.Capabilities()
 		p.capabilitiesSet = true
 		p.rawStringLiterals = p.dialectTyped.StringEscape() == dialect.StringEscapeNone
-		p.bigQueryStrings = p.dialectTyped == dialect.BigQuery
 		p.oracleNames = p.dialectTyped == dialect.Oracle
+		p.flavor = flavorOf(p.dialectTyped)
 		p.refreshPipesMode()
 	}
 }
@@ -363,6 +369,16 @@ func WithLegacyExpressionShapes() ParserOption {
 	return func(p *Parser) { p.legacyShapes = true }
 }
 
+// WithoutStatementChecks skips the comparison of statements kept as written
+// (LOAD DATA, SET, ALTER TABLE actions, ...) with the statement forms of the
+// dialect. The tree is the same except that the Unchecked fields stay false,
+// so AST.UncheckedStatements no longer reports those statements; it still
+// reports procedural code. Use it where that report is not needed: the check
+// reads each of those statements a second time. The linter uses it.
+func WithoutStatementChecks() ParserOption {
+	return func(p *Parser) { p.skipFormChecks = true }
+}
+
 // Dialect returns the SQL dialect configured for this parser.
 // Returns "postgresql" if no dialect was explicitly set.
 func (p *Parser) Dialect() string {
@@ -380,6 +396,53 @@ const (
 	insertClauseValues
 	insertClauseOnDuplicate
 )
+
+// parseScope is a context that changes how one dialect reads a word
+// (Parser.scope). No dialect has two of them, so they share one byte.
+type parseScope uint8
+
+const (
+	scopeNone     parseScope = iota
+	scopeFlowStep            // Snowflake ->> step: FROM $n names an earlier result
+	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
+	scopePLSQL               // PL/SQL routine body, read for Body only: PL/SQL operands
+)
+
+// flavor names the dialects that the expression levels and the string
+// literals ask for again and again.
+type flavor uint8
+
+const (
+	flavorOther flavor = iota
+	flavorBigQuery
+	flavorRedshift
+	flavorPostgreSQL
+	flavorDuckDB
+)
+
+func flavorOf(d dialect.Dialect) flavor {
+	switch d {
+	case dialect.BigQuery:
+		return flavorBigQuery
+	case dialect.Redshift:
+		return flavorRedshift
+	case dialect.PostgreSQL:
+		return flavorPostgreSQL
+	case dialect.DuckDB:
+		return flavorDuckDB
+	}
+	return flavorOther
+}
+
+// duckDB reports the DuckDB dialect.
+func (p *Parser) duckDB() bool { return p.flavor == flavorDuckDB }
+
+// pgOperators reports DuckDB and PostgreSQL, which share PostgreSQL's
+// operator set.
+func (p *Parser) pgOperators() bool { return p.flavor >= flavorPostgreSQL }
+
+// bigQueryStrings reports BigQuery, whose strings take its own escapes.
+func (p *Parser) bigQueryStrings() bool { return p.flavor == flavorBigQuery }
 
 // Parser is a recursive-descent SQL parser that converts a token stream into an
 // Abstract Syntax Tree (AST).
@@ -406,8 +469,11 @@ type Parser struct {
 	// per word). The pointee is read-only: tokens are never mutated while
 	// parsing, and nothing may write through currentToken (see eof).
 	currentToken *models.TokenWithSpan
-	depth        int             // Current recursion depth
-	ctx          context.Context // Optional context for cancellation support
+	depth        int32 // Current recursion depth
+	// sqliteDefaultDepth is the expression depth at which a SQLite column
+	// DEFAULT leaves NOT NULL to the column (0: none).
+	sqliteDefaultDepth int32
+	ctx                context.Context // Optional context for cancellation support
 	// dialect holds the SQL dialect for dialect-aware parsing as a raw
 	// string (default: "" which the string-returning Dialect() method
 	// reports as "postgresql" for v1.x backward compatibility).
@@ -459,14 +525,14 @@ type Parser struct {
 	// rawStringLiterals caches the dialect's string escape mode for each
 	// literal, avoiding repeated dialect dispatch on the expression path.
 	rawStringLiterals bool
-	// bigQueryStrings is set for the BigQuery dialect, whose string literals
-	// are written back with \' for a quote.
-	bigQueryStrings bool
+	// flavor caches the dialects whose rules are read for every operand or
+	// string. It is one byte: see TestParserSizeClass.
+	flavor flavor
+	strict bool // Strict mode rejects empty statements
 	// oracleNames is set for the Oracle dialect, whose bare names may carry
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
 	oracleNames bool
-	strict      bool // Strict mode rejects empty statements
 	// freeFormType is set by parseColumnType when a SQLite type used free-form
 	// type words (a INTEGER name TEXT).
 	freeFormType     bool
@@ -497,13 +563,17 @@ type Parser struct {
 	implicitEnd int32
 	// lent is set while p.tokens is a slice lent to the parser (parseLent),
 	// which it may write to. It sits here to use the padding.
-	lent bool
+	lent  bool
+	scope parseScope // the dialect-only context being parsed
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
+	// skipFormChecks is the opt-in set by WithoutStatementChecks. It sits
+	// here to use the padding.
+	skipFormChecks bool
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
-	// hidden token's source line. See limitTokenView.
+	// hidden token's source line. See enterTokenView.
 	viewEnd, viewEndLine int32
 	// tsqlUnbalanced is the last error raised for an unbalanced T-SQL block
 	// (a missing or unmatched END). Block fallback never swallows it.
@@ -566,7 +636,9 @@ func (p *Parser) preprocess(tokens []models.TokenWithSpan) []models.TokenWithSpa
 	// previous stream so a shorter one cannot leave stale strings in the tail.
 	clear(p.tokenBuf)
 	p.tokenBuf = preprocessTokensInto(p.tokenBuf, tokens)
-	p.oracleExecuteLines("")
+	if p.DialectTyped() == dialect.Oracle {
+		markOracleExecuteLines(p.tokenBuf, "")
+	}
 	return p.tokenBuf
 }
 
@@ -662,6 +734,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	}
 	startPos := p.currentPos
 	stmt, err := p.parseStatement()
+	if err == nil && p.IsSnowflake() && p.isType(models.TokenTypeLongArrow) {
+		stmt, err = p.snowflakeFlow(stmt)
+	}
 	if err == nil {
 		result.Statements = append(result.Statements, stmt)
 		result.StatementStarts = append(result.StatementStarts, start)
@@ -1058,6 +1133,32 @@ func (p *Parser) parseStatement() (ast.Statement, error) {
 	return stmt, nil
 }
 
+// warehouseStatement parses the statements whose opening words are special to
+// BigQuery, Snowflake or Redshift. It returns nil and no error, with nothing
+// consumed, when the statement is none of them.
+func (p *Parser) warehouseStatement() (ast.Statement, error) {
+	switch p.dialectTyped {
+	case dialect.Redshift:
+		return p.redshiftStatement()
+	case dialect.BigQuery:
+		if p.isUnquotedWord("UNDROP") && p.peekValueIs(1, "SCHEMA") {
+			return p.parseBigQueryUndrop()
+		}
+		if p.isUnquotedWord("EXPORT") && p.wordAt(1) == "MODEL" {
+			p.advance()
+			return p.parseBigQueryModel(true)
+		}
+	case dialect.Snowflake:
+		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
+			return p.snowflakeProcedure()
+		}
+		if p.isUnquotedWord("COMMENT") && p.peekValueIs(1, "IF") {
+			return p.snowflakeComment()
+		}
+	}
+	return nil, nil
+}
+
 // dispatchStatement is parseStatement without the draw cleanup.
 func (p *Parser) dispatchStatement() (ast.Statement, error) {
 	// Check context if available
@@ -1069,6 +1170,18 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.duckDB() {
+		if stmt, ok, err := p.parseDuckDBStatement(); ok {
+			return stmt, err
+		}
+	}
+
+	// Statements one dialect alone starts this way. SELECT never does.
+	if !p.isType(models.TokenTypeSelect) && (p.IsBigQuery() || p.IsSnowflake() || p.IsRedshift()) {
+		if stmt, err := p.warehouseStatement(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	// O(1) switch dispatch on Token.Type (compiles to jump table).
 	// All tokens are normalized at parse entry so Type is always set.
 	switch p.currentToken.Token.Type {
@@ -1107,6 +1220,11 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			}
 		}
 		return stmt, nil
+	case models.TokenTypeFrom:
+		if !p.isFromQueryStart() {
+			return nil, p.expectedError("statement")
+		}
+		return p.parseFromQuery()
 	case models.TokenTypeLParen:
 		// Parenthesized query expression: (SELECT 1) UNION (SELECT 2),
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
@@ -1116,10 +1234,17 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
 			// (with ROW(...) rows) run a parenthesized table value
 			// constructor as a statement; SQLite and SQL Server reject it.
-			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB) {
+			if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.MySQL, dialect.MariaDB, dialect.DuckDB) {
+				return nil, p.expectedError("statement")
+			}
+		case models.TokenTypeFrom:
+			if !p.fromQueryAllowed() {
 				return nil, p.expectedError("statement")
 			}
 		default:
+			if p.duckDB() && p.isQueryWordAt(1) {
+				break
+			}
 			return nil, p.expectedError("statement")
 		}
 		stmtPos := p.currentLocation()
@@ -1301,6 +1426,17 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 				return p.parseSnowflakeStageStatement(upper)
 			}
 		}
+	}
+	if p.isMySQLFamily() {
+		if stmt, err := p.mysqlStandalone(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	if (p.isUnquotedWord("GRANT") || p.isUnquotedWord("REVOKE")) && p.peekValueIs(1, "USAGE") && p.peekValueIs(2, "ON") && p.peekValueIs(3, "DATASHARE") {
+		return nil, p.expectedError("Redshift for DATASHARE")
+	}
+	if stmt, err := p.parseSQLServerCommand(); stmt != nil || err != nil {
+		return stmt, err
 	}
 	// Utility statements (BEGIN, COMMIT, SET, USE, CALL, GRANT, ...) are
 	// dispatched by value, after every typed statement has been ruled out.
@@ -1640,6 +1776,9 @@ func (p *Parser) isNonReservedWord(withDDL bool) bool {
 	// These keywords can be used as table/column names in most SQL dialects.
 	// Use Type where possible, with value fallback for tokens that have
 	// the generic TokenTypeKeyword.
+	if p.duckDB() {
+		return p.isDuckDBName()
+	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypeTarget, models.TokenTypeSource, models.TokenTypeMatched:
 		return true
@@ -1870,12 +2009,12 @@ func (p *Parser) isDialectJoinKeyword() bool {
 		// ClickHouse: ANY / ALL as join strictness prefix (ANY LEFT JOIN,
 		// ALL INNER JOIN), and GLOBAL JOIN — GLOBAL is TokenTypeKeyword,
 		// not a dedicated join token.
-		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") {
+		if t == models.TokenTypeAny || t == models.TokenTypeAll || p.isTokenMatch("GLOBAL") || p.isPasteJoin() {
 			return true
 		}
 		return p.isExtJoinStart()
-	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle:
-		// ASOF, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
+	case dialect.Snowflake, dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.DuckDB:
+		// ASOF, SEMI, STRAIGHT_JOIN, Oracle OUTER APPLY (see isExtJoinStart).
 		return p.isExtJoinStart()
 	}
 	return false

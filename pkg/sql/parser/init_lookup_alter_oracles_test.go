@@ -174,7 +174,8 @@ func oldAlterGenericRules() map[string]alterDialects {
 	}
 }
 
-// oldAlterObjectKinds is the former alterObjectKinds map of alter_dialect.go.
+// oldAlterObjectKinds is the former alterObjectKinds map of alter_dialect.go,
+// with PROC added since.
 func oldAlterObjectKinds() map[string]alterDialects {
 	return map[string]alterDialects{
 		"ROLE":         dialectPostgres | dialectOracle | dialectSQLServer | dialectMySQLFamily | dialectSnowflake | dialectRedshift,
@@ -186,17 +187,32 @@ func oldAlterObjectKinds() map[string]alterDialects {
 		"DATABASE":     dialectPostgres | dialectMySQLFamily | dialectSQLServer | dialectOracle | dialectSnowflake | dialectClickHouse | dialectRedshift,
 		"SCHEMA":       dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectRedshift | dialectBigQuery,
 		"VIEW":         dialectPostgres | dialectSnowflake | dialectSQLServer | dialectMySQLFamily | dialectOracle | dialectRedshift | dialectBigQuery,
-		"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery,
+		"MATERIALIZED": dialectPostgres | dialectOracle | dialectBigQuery | dialectSnowflake | dialectRedshift,
 		"SEQUENCE":     dialectPostgres | dialectOracle | dialectSQLServer | dialectSnowflake,
 		"TABLESPACE":   dialectPostgres | dialectOracle | dialectMySQLFamily,
 		"FUNCTION":     dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
 		"PROCEDURE":    dialectPostgres | dialectMySQLFamily | dialectOracle | dialectSQLServer | dialectSnowflake,
+		"PROC":         dialectSQLServer,
 		"TRIGGER":      dialectPostgres | dialectOracle | dialectSQLServer,
-		"EVENT":        dialectMySQLFamily,
+		"EVENT":        dialectMySQLFamily | dialectPostgres,
 		"SERVER":       dialectPostgres | dialectMySQLFamily,
 		"TYPE":         dialectPostgres | dialectOracle,
 		"DOMAIN":       dialectPostgres,
 		"EXTENSION":    dialectPostgres,
+		"PUBLICATION":  dialectPostgres,
+		"SUBSCRIPTION": dialectPostgres,
+		"FOREIGN":      dialectPostgres,
+		"COLLATION":    dialectPostgres,
+		"CONVERSION":   dialectPostgres,
+		"TEXT":         dialectPostgres,
+		"OPERATOR":     dialectPostgres,
+		"AGGREGATE":    dialectPostgres,
+		"LARGE":        dialectPostgres,
+		"STATISTICS":   dialectPostgres,
+		"LANGUAGE":     dialectPostgres,
+		"RULE":         dialectPostgres,
+		"ROUTINE":      dialectPostgres,
+		"GROUP":        dialectPostgres | dialectRedshift,
 		"WAREHOUSE":    dialectSnowflake,
 		"TASK":         dialectSnowflake,
 		"ACCOUNT":      dialectSnowflake,

@@ -58,7 +58,7 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 		}
 		child, ok := s.Left.(*SetOperation)
 		if !ok || child == nil {
-			return false
+			return isPipeQuery(s.Left)
 		}
 		if child.Tail != nil {
 			return true // its ORDER BY / LIMIT belongs inside the parentheses
@@ -73,7 +73,7 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 	}
 	child, ok := s.Right.(*SetOperation)
 	if !ok || child == nil {
-		return false
+		return isPipeQuery(s.Right)
 	}
 	if child.Tail != nil {
 		return true
@@ -83,6 +83,13 @@ func SetOperandNeedsParens(s *SetOperation, right bool, dialect string) bool {
 	}
 	// a UNION b INTERSECT c already reads as a UNION (b INTERSECT c).
 	return setOperatorPrecedence(child.Operator) <= setOperatorPrecedence(s.Operator)
+}
+
+// isPipeQuery reports whether q is a pipe query, which is an operand of a set
+// operation only in parentheses.
+func isPipeQuery(q Statement) bool {
+	p, ok := q.(*PipeQuery)
+	return ok && p != nil && p.Parens == 0
 }
 
 // HoistLeadingWith returns the WITH clause of the first SELECT of s together
@@ -110,8 +117,8 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 		}
 		first = op.Left
 	}
-	sel, ok := first.(*SelectStatement)
-	if !ok || sel == nil || sel.With == nil {
+	with := leadingWith(first)
+	if with == nil {
 		return nil, s
 	}
 	// Levels of the left spine, outermost first.
@@ -144,7 +151,7 @@ func HoistLeadingWith(s *SetOperation, dialect string) (*WithClause, *SetOperati
 	if !needs {
 		return nil, s
 	}
-	return sel.With, withoutLeadingWith(spine, sel)
+	return with, withoutLeadingWith(spine, first)
 }
 
 // HoistParensWith returns the WITH clause of the first SELECT of s together
@@ -166,18 +173,32 @@ func HoistParensWith(s *SetOperation) (*WithClause, *SetOperation) {
 		spine = append(spine, op)
 		first = op.Left
 	}
-	sel, ok := first.(*SelectStatement)
-	if !ok || sel == nil || sel.With == nil {
+	with := leadingWith(first)
+	if with == nil {
 		return nil, s
 	}
-	return sel.With, withoutLeadingWith(spine, sel)
+	return with, withoutLeadingWith(spine, first)
+}
+
+func leadingWith(first Statement) *WithClause {
+	switch q := first.(type) {
+	case *SelectStatement:
+		if q != nil {
+			return q.With
+		}
+	case *PivotStatement:
+		if q != nil {
+			return q.With
+		}
+	}
+	return nil
 }
 
 // withoutLeadingWith copies the levels of the left spine of a set operation
-// (outermost first) and sel, its first SELECT, and returns the copy of the
-// outermost level with sel's WITH clause removed. The copies share all other
+// (outermost first) and its first operand, and returns the copy of the
+// outermost level with its leading WITH clause removed. The copies share all other
 // nodes.
-func withoutLeadingWith(spine []*SetOperation, sel *SelectStatement) *SetOperation {
+func withoutLeadingWith(spine []*SetOperation, first Statement) *SetOperation {
 	copies := make([]SetOperation, len(spine))
 	for i, level := range spine {
 		copies[i] = *level
@@ -185,9 +206,17 @@ func withoutLeadingWith(spine []*SetOperation, sel *SelectStatement) *SetOperati
 			copies[i-1].Left = &copies[i]
 		}
 	}
-	bare := *sel
-	bare.With = nil
-	copies[len(copies)-1].Left = &bare
+	last := &copies[len(copies)-1]
+	switch q := first.(type) {
+	case *SelectStatement:
+		bare := *q
+		bare.With = nil
+		last.Left = &bare
+	case *PivotStatement:
+		bare := *q
+		bare.With = nil
+		last.Left = &bare
+	}
 	return &copies[0]
 }
 
@@ -211,11 +240,19 @@ func SetOperationKeyword(s *SetOperation, dialect string) (string, bool) {
 	} else if s.All {
 		op += " ALL"
 	}
+	if s.ColumnMatch != nil {
+		if p := s.ColumnMatch.Prefix(); p != "" {
+			op = p + " " + op
+		}
+		if t := s.ColumnMatch.Suffix(); t != "" {
+			op += " " + t
+		}
+	}
 	return op, known
 }
 
 // minusDialect reports whether MINUS can be written for dialect: Oracle,
 // Snowflake, or an unspecified dialect (the source used MINUS).
 func minusDialect(dialect string) bool {
-	return dialect == "" || dialect == "oracle" || dialect == "snowflake"
+	return dialect == "" || dialect == "oracle" || dialect == "snowflake" || dialect == "redshift"
 }

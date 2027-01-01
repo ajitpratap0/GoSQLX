@@ -1,0 +1,37 @@
+{
+  "name": "gosqlx",
+  "version": "1.21.0",
+  "description": "Parse, validate, format, lint and translate SQL, check it against a schema and trace columns, with GoSQLX in WebAssembly",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./gosqlx.wasm": "./dist/gosqlx.wasm"
+  },
+  "types": "./index.d.ts",
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md",
+    "LICENSE",
+    "NOTICE",
+    "dist/gosqlx.wasm",
+    "dist/wasm_exec.js",
+    "dist/LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ajitpratap0/GoSQLX.git",
+    "directory": "npm"
+  }
+}

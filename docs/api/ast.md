@@ -369,8 +369,10 @@ The SQL Server dialect parser produces these types:
 | `PRINT`, `RETURN`, `THROW`, `RAISERROR` (since v1.20.0) | `*ast.PrintStatement`, `*ast.ReturnStatement`, `*ast.ThrowStatement`, `*ast.RaiserrorStatement` |
 | `WAITFOR DELAY`, `WAITFOR TIME` (since v1.20.0) | `*ast.WaitForStatement` |
 | `EXEC`, `EXECUTE` (since v1.20.0) | `*ast.ExecStatement` |
+| `BREAK`, `CONTINUE` (since v1.21.0) | `*ast.BreakStatement`, `*ast.ContinueStatement` |
+| `CREATE [OR ALTER]` or `ALTER` `PROCEDURE`, `PROC`, `FUNCTION` (since v1.21.0) | `*ast.CreateRoutineStatement` |
 
-The statements inside a block are parsed as ordinary statements. A statement that cannot be parsed stays a `*ast.UtilityStatement` leaf, and a block that cannot be completed falls back to a verbatim `*ast.UtilityStatement`. Blocks nested past the parser depth limit (`MaxRecursionDepth`, 100) are typed while they are within the limit, and the innermost block that reaches it, or that holds a statement that reaches it, is kept verbatim. `HasOpaqueTSQL` reports that case, and nothing that parsed before is rejected. The statements added in v1.20.0 follow the same rule at top level and inside blocks: one that cannot be typed, or that its typed node would not write back with the same tokens, stays in its verbatim form (`*ast.SetStatement` for `SET @v`, `*ast.UtilityStatement` for the others). Each keeps its source in `Text`. Cursor operations, `BREAK`, `CONTINUE`, `GOTO`, labels and routine definitions stay verbatim. Other dialects and `BEGIN TRAN[SACTION]` are unchanged. Before v1.19.0, these blocks were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`.
+The statements inside a block are parsed as ordinary statements. A statement that cannot be parsed stays a `*ast.UtilityStatement` leaf, and a block that cannot be completed falls back to a verbatim `*ast.UtilityStatement`. Blocks nested past the parser depth limit (`MaxRecursionDepth`, 100) are typed while they are within the limit, and the innermost block that reaches it, or that holds a statement that reaches it, is kept verbatim. `HasOpaqueTSQL` reports that case, and nothing that parsed before is rejected. The statements added in v1.20.0 follow the same rule at top level and inside blocks: one that cannot be typed, or that its typed node would not write back with the same tokens, stays in its verbatim form (`*ast.SetStatement` for `SET @v`, `*ast.UtilityStatement` for the others). Each keeps its source in `Text`. A routine whose name, parameters or header cannot be typed stays a verbatim `*ast.UtilityStatement`; one whose body cannot be split into statements keeps the whole body as one such leaf. Cursor operations, `GOTO` and labels stay verbatim. Other dialects and `BEGIN TRAN[SACTION]` are unchanged. Before v1.19.0, these blocks were a verbatim `*ast.UtilityStatement` with `Kind` `"BEGIN"`.
 
 ```go
 type BlockStatement struct {
@@ -388,9 +390,9 @@ type TryCatchStatement struct {
 
 `Text` lets text-based analysis, such as the security scanner, see the block as before.
 
-### Types for upcoming parser slices
+### Other procedural node types
 
-The types below are defined, traversable and renderable, but the parser does not produce them yet. Code can build them by hand. A later release will fill them in, so do not depend on their absence in parsed trees.
+The remaining node types are listed below. The parser produces all of them except `CursorOpStatement` and `GotoStatement`; it produces `LabelStatement` only for a label inside a block or body. The two are defined, traversable and renderable, so code can build them by hand. A later release will fill them in, so do not depend on their absence in parsed trees. The statement nodes the parser produces also have a `Text` field with their source text, as in `BlockStatement`.
 
 ```go
 type IfStatement struct {
@@ -449,6 +451,7 @@ type PrintStatement struct {
 type ReturnStatement struct {
     StmtSpan
     Value Expression // nil for a bare RETURN
+    Query Statement  // RETURN SELECT ... of an inline table-valued function; excludes Value
 }
 
 type ThrowStatement struct {
@@ -502,8 +505,14 @@ type CursorOpStatement struct { // OPEN, FETCH, CLOSE, DEALLOCATE
     Into     []string
 }
 
-type BreakStatement struct{ StmtSpan }
-type ContinueStatement struct{ StmtSpan }
+type BreakStatement struct {
+    StmtSpan
+    Text string
+}
+type ContinueStatement struct {
+    StmtSpan
+    Text string
+}
 
 type GotoStatement struct {
     StmtSpan
@@ -514,23 +523,29 @@ type LabelStatement struct {
     Name string
 }
 
-type CreateRoutineStatement struct { // CREATE, CREATE OR ALTER or ALTER of a procedure, function or trigger
+type CreateRoutineStatement struct { // CREATE, CREATE OR ALTER or ALTER of a procedure or function
     StmtSpan
-    Kind     string
-    Keyword  string
-    Alter    bool
-    OrAlter  bool
-    Name     ObjectName
-    Params   []*RoutineParam
-    Header   string // header clauses the node does not model
-    Body     []Statement
-    External string
+    Text             string
+    Kind             string // PROCEDURE or FUNCTION
+    Keyword          string // PROC, PROCEDURE or FUNCTION, as written
+    Alter            bool
+    OrAlter          bool
+    Name             ObjectName
+    Params           []*RoutineParam
+    ParamsParens     bool   // a procedure's parameters are written in parentheses
+    Header           string // RETURNS, WITH and FOR REPLICATION, as written
+    OmitAs           bool   // a function without AS before its body
+    Body             []Statement
+    BodyUnterminated StatementMarks
+    External         string // AS EXTERNAL NAME; replaces Body
 }
 type RoutineParam struct {
     Name                            string
     DataType                        string
     Default                         Expression
     Output, ReadOnly, Varying, Null bool
+    NotNull                         bool
+    Out                             bool // Output is written OUT
     Pos                             models.Location
 }
 ```
@@ -595,6 +610,48 @@ defer ast.ReleaseAST(tree2)
 if block, ok := tree2.Statements[0].(*ast.BlockStatement); ok {
     fmt.Println(ast.StatementKind(block), len(block.Body), tree2.HasOpaqueTSQL()) // BEGIN 2 true
 }
+```
+
+## Routine bodies of other dialects
+
+Since v1.21.0 the parser reads the bodies of PL/SQL, PL/pgSQL, MySQL and MariaDB routines, events and blocks. The statement stays a `*ast.UtilityStatement`: its `Text` is what `SQL()` and the formatter write back, and `Body` is the parsed form for analysis, so changing `Body` does not change the output. A `CREATE TRIGGER` has its statements in `CreateTriggerStatement.Body`. SQL Server routines have their own type, `*ast.CreateRoutineStatement`.
+
+```go
+type RoutineBody struct {
+    Language       string         // "PL/SQL", "plpgsql", "sql"; "SQL" for MySQL and MariaDB
+    Names          []string       // parameters and variables visible in the whole body
+    Declarations   *ProcedurePart // Oracle package body: declarations before the routines
+    Statements     []Statement
+    Initialization *ProcedurePart // Oracle package body: the BEGIN section
+}
+
+type ProcedureStatement struct { // BEGIN, IF, CASE, LOOP, ASSIGN, OPEN, FETCH, ...
+    StmtSpan
+    Kind, Label, Text string
+    Names             []string      // names declared here
+    Exprs             []Expression  // operands
+    Query             Statement     // the query of a cursor, FORALL or a labelled statement
+    Parts             []ProcedurePart
+}
+
+type ProcedurePart struct { // a branch or section: THEN, ELSE, DECLARE, EXCEPTION, ...
+    Word       string
+    Condition  Expression
+    Statements []Statement
+    Pos        models.Location
+}
+```
+
+SQL statements in a body have their usual types. One that cannot be parsed is a `*ast.UtilityStatement` without a `Body`, and `UncheckedStatements` lists it. `Body` is nil when the routine cannot be read as a whole, for example a function in another language, and then the routine itself is listed.
+
+```go
+tree, err := gosqlx.ParseWithDialect(
+    "CREATE PROCEDURE p(IN x INT) BEGIN IF x > 0 THEN DELETE FROM t WHERE id = x; END IF; END",
+    keywords.DialectMySQL)
+if err != nil {
+    log.Fatal(err)
+}
+fmt.Println(gosqlx.ExtractTables(tree)) // [t]
 ```
 
 ## Typed raw statements

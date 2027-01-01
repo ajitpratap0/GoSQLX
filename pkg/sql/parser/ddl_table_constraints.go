@@ -39,9 +39,56 @@ var tableConstraintStartTypes = newTokenTypeSet(models.TokenTypePrimary, models.
 // constraint or index element rather than a column definition.
 func (p *Parser) isTableConstraintStart() bool {
 	if tableConstraintStartTypes.has(p.currentToken.Token.Type) {
-		return true
+		return !p.clickHouseCheckColumn()
 	}
 	return p.excludeAhead() || p.isTableElementStart()
+}
+
+// clickHouseCheckColumn reports whether CHECK is the name of a ClickHouse
+// column (check UInt32). The server reads it as a name everywhere but after
+// CONSTRAINT name. An expression such as CHECK a > 0 stays a constraint.
+func (p *Parser) clickHouseCheckColumn() bool {
+	if !p.isType(models.TokenTypeCheck) || p.dialectTyped != dialect.ClickHouse || p.names == namesStable {
+		return false
+	}
+	next := p.peekToken().Token
+	// These modifiers also introduce a column with an inferred type.
+	if next.Type == models.TokenTypeDefault || next.Quote == 0 &&
+		(p.peekValueIs(1, "ALIAS") || p.peekValueIs(1, "MATERIALIZED") || p.peekValueIs(1, "EPHEMERAL")) {
+		return true
+	}
+	if next.Word == nil && next.Type != models.TokenTypeIdentifier {
+		return false
+	}
+	i := 2
+	if p.peekTypeAt(i) == models.TokenTypeLParen { // Array(UInt8)
+		for depth := 0; ; i++ {
+			t := p.peekTypeAt(i)
+			if t == models.TokenTypeEOF || t == models.TokenTypeUnknown { // past the end
+				return false
+			}
+			if t == models.TokenTypeLParen {
+				depth++
+			} else if t == models.TokenTypeRParen {
+				if depth--; depth == 0 {
+					i++
+					break
+				}
+			}
+		}
+	}
+	switch p.peekTypeAt(i) {
+	case models.TokenTypeComma, models.TokenTypeRParen, models.TokenTypeDefault, models.TokenTypeNull, models.TokenTypePrimary:
+		return true
+	case models.TokenTypeNot:
+		return p.peekTypeAt(i+1) == models.TokenTypeNull
+	}
+	for _, w := range [...]string{"MATERIALIZED", "ALIAS", "EPHEMERAL", "CODEC", "TTL", "COMMENT", "STATISTICS"} {
+		if p.peekValueIs(i, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // isTableElementStart reports whether the current token starts an element
@@ -63,7 +110,7 @@ func (p *Parser) isTableElementStart() bool {
 			next := p.peekToken().Token
 			return next.Type == models.TokenTypeLParen ||
 				(next.Value != "" && (p.peekAt(2).Token.Type == models.TokenTypeLParen || p.peekValueIs(2, "USING")))
-		case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL"):
+		case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL") || p.mariaVectorIndex():
 			next := p.peekToken().Token
 			return next.Type == models.TokenTypeKey || next.Type == models.TokenTypeIndex ||
 				next.Type == models.TokenTypeLParen || p.peekAt(2).Token.Type == models.TokenTypeLParen
@@ -288,7 +335,11 @@ func (p *Parser) parseTableConstraintInto(constraint *ast.TableConstraint, tail 
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
-		p.parseIndexHead(constraint)
+		if kw := p.postgresNullTreatment(); kw != "" {
+			constraint.Keyword = kw
+		} else {
+			p.parseIndexHead(constraint)
+		}
 		constraint.Cluster = p.parseClusterKeyword()
 		if err := p.parseKeyPartsOrUsingIndex(constraint); err != nil {
 			return err
@@ -414,7 +465,7 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 		)
 		if p.isType(models.TokenTypeLParen) && p.dialectAllows(dialect.MySQL, dialect.MariaDB) {
 			p.advance() // Consume (
-			e, err := p.parseExpression()
+			e, err := p.parseIndexKeyExpression()
 			if err != nil {
 				return err
 			}
@@ -437,8 +488,8 @@ func (p *Parser) parseKeyParts(tc *ast.TableConstraint) error {
 				p.advance()
 				p.advance()
 			}
-			if p.isUnquotedWord("WITHOUT") && p.peekValueIs(1, "OVERLAPS") && p.dialectAllows(dialect.MariaDB) {
-				// MariaDB application-time period: PRIMARY KEY (a, p WITHOUT OVERLAPS).
+			if p.isUnquotedWord("WITHOUT") && p.peekValueIs(1, "OVERLAPS") && (p.dialectAllows(dialect.MariaDB) || p.IsPostgreSQL() && (tc.Type == "PRIMARY KEY" || tc.Type == "UNIQUE") && p.peekTypeAt(2) == models.TokenTypeRParen) {
+				// PostgreSQL temporal keys and MariaDB application-time periods: PRIMARY KEY (a, p WITHOUT OVERLAPS).
 				p.advance() // Consume WITHOUT
 				p.advance() // Consume OVERLAPS
 				suffix = "WITHOUT OVERLAPS"
@@ -522,7 +573,7 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) error {
 	case p.dialectTyped == dialect.ClickHouse:
 		return p.parseClickHouseIndex(tc)
 
-	case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL"):
+	case p.isUnquotedWord("FULLTEXT") || p.isUnquotedWord("SPATIAL") || p.mariaVectorIndex():
 		tc.Type = strings.ToUpper(p.currentToken.Token.Value)
 		p.advance()
 		p.parseIndexHead(tc)
@@ -547,6 +598,9 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) error {
 		return err
 	}
 	p.parseIndexMethod(tc)
+	if tc.Type == "VECTOR" {
+		return p.mariaVectorOptions(tc)
+	}
 	tail, err := p.parseConstraintTail(tc.Tail, tc, tc.Type, nil)
 	if err != nil {
 		return err
@@ -879,7 +933,7 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			}
 		}
 		switch {
-		case tc != nil && (isCheck || kind == "FOREIGN KEY") && p.isType(models.TokenTypeNot) &&
+		case (isCheck || tc != nil && kind == "FOREIGN KEY") && p.isType(models.TokenTypeNot) &&
 			p.peekValueIs(1, "VALID") && p.dialectAllows(dialect.PostgreSQL):
 			p.advance() // Consume NOT
 			p.advance() // Consume VALID
@@ -896,7 +950,8 @@ func (p *Parser) parseConstraintTail(t *ast.ConstraintTail, tc *ast.TableConstra
 			}
 			get().NoInherit = true
 
-		case isCheck && p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") && p.dialectAllows(dialect.MySQL):
+		case p.isType(models.TokenTypeNot) && p.peekValueIs(1, "ENFORCED") &&
+			(isCheck && p.dialectAllows(dialect.MySQL) || p.IsBigQuery() && (kind == "PRIMARY KEY" || kind == "FOREIGN KEY")):
 			p.advance() // Consume NOT
 			p.advance() // Consume ENFORCED
 			addState("NOT ENFORCED")

@@ -17,7 +17,7 @@ pg_query contains the parser of the PostgreSQL server itself, compiled from C. G
 **Stay with pg_query if:**
 
 - You need exactly the grammar of the PostgreSQL server, including rare syntax.
-- You need the parse tree of PL/pgSQL function bodies. GoSQLX parses `CREATE FUNCTION` but keeps the body as text.
+- You need PL/pgSQL's own parse tree (`pg_query.ParsePlPgSqlToJSON`). GoSQLX parses PL/pgSQL bodies since v1.21.0, into its own node types.
 - You share parse trees or fingerprints with other tools built on libpg_query, such as pganalyze.
 
 ## Function Mapping

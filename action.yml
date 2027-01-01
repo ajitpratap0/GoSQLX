@@ -53,7 +53,7 @@ inputs:
     default: ''
 
   dialect:
-    description: 'SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse (default: auto-detect)'
+    description: 'SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb (default: auto-detect)'
     required: false
     default: ''
 
@@ -226,7 +226,7 @@ runs:
 
         # Add dialect if provided
         DIALECT="$INPUT_DIALECT"
-        if [ -n "$DIALECT" ] && [[ "$DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+        if [ -n "$DIALECT" ] && [[ "$DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
           CMD+=(--dialect "$DIALECT")
         fi
 
@@ -437,7 +437,7 @@ runs:
         # Pass the dialect input like the validate step does (same allow-list)
         DIALECT_ARGS=()
         if [ -n "$INPUT_DIALECT" ]; then
-          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
             DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
             echo "::warning::Invalid dialect '$INPUT_DIALECT', skipping dialect flag"
@@ -530,7 +530,7 @@ runs:
         # Pass the dialect input like the validate step does (same allow-list)
         DIALECT_ARGS=()
         if [ -n "$INPUT_DIALECT" ]; then
-          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse)$ ]]; then
+          if [[ "$INPUT_DIALECT" =~ ^(generic|postgresql|mysql|mariadb|sqlserver|oracle|sqlite|snowflake|bigquery|redshift|clickhouse|duckdb)$ ]]; then
             DIALECT_ARGS=(--dialect "$INPUT_DIALECT")
           else
             echo "::warning::Invalid dialect, skipping dialect flag"

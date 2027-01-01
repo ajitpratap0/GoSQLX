@@ -35,7 +35,8 @@ import (
 // and any subsequent JOIN clauses.  Returns the primary table name (for compatibility),
 // the full table-reference slice, and the join slice. buf, which may be nil, is
 // zero-length spare capacity the table list is built in (see newSelectStatement).
-func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, tables []ast.TableReference, joins []ast.JoinClause, err error) {
+// Only in a DuckDB FROM-first query can SELECT follow a trailing comma.
+func (p *Parser) parseFromClause(buf []ast.TableReference, fromFirst bool) (tableName string, tables []ast.TableReference, joins []ast.JoinClause, err error) {
 	// FROM is optional (e.g. SELECT 1).  Validate that the next token makes sense.
 	if !p.isType(models.TokenTypeFrom) {
 		// advance() sets a zero-value sentinel (TokenType == TokenTypeEOF == 0) when
@@ -66,6 +67,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 			!p.isType(models.TokenTypeSemicolon) &&
 			!p.isType(models.TokenTypeRParen) &&
 			!p.isAnyType(models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect) &&
+			!(p.IsSnowflake() && p.isType(models.TokenTypeLongArrow)) &&
 			!p.isMinusSetOp() &&
 			!p.isDMLReturningKeyword() &&
 			!p.isAnyType(models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch) &&
@@ -109,7 +111,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 		p.advance() // consume FINAL
 	}
 
-	tables, joins, err = p.parseTableListAndJoins(&firstRef, joins, buf)
+	tables, joins, err = p.parseTableListAndJoins(&firstRef, joins, buf, fromFirst)
 	if err != nil {
 		return "", nil, nil, err
 	}
@@ -121,7 +123,7 @@ func (p *Parser) parseFromClause(buf []ast.TableReference) (tableName string, ta
 // references, then the JOIN clauses, including a comma after an explicit join.
 // joins holds the joins already read from a parenthesized group that opened
 // the list, or nil.
-func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.JoinClause, buf []ast.TableReference) (tables []ast.TableReference, _ []ast.JoinClause, err error) {
+func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.JoinClause, buf []ast.TableReference, fromFirst bool) (tables []ast.TableReference, _ []ast.JoinClause, err error) {
 	firstRef := *first
 	tables = buf[:0]
 	tables = append(tables, firstRef)
@@ -138,6 +140,13 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 			)
 		}
 		p.advance()
+		if fromFirst && p.isType(models.TokenTypeSelect) {
+			// Finish the FROM list normally, including the empty join list.
+			break
+		}
+		if p.duckDB() && p.atDuckDBSelectListEnd() {
+			return tables, nil, nil // FROM a, b, WHERE ...
+		}
 		ref, e2 := p.parseFromTableReference()
 		if e2 != nil {
 			return nil, nil, e2
@@ -156,6 +165,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 	for len(joins) > 0 && p.isType(models.TokenTypeComma) {
 		joinPos := p.currentLocation()
 		p.advance() // Consume ,
+		if p.duckDB() && (p.atDuckDBSelectListEnd() || fromFirst && p.isType(models.TokenTypeSelect)) {
+			break // FROM a JOIN b ON ..., WHERE ...
+		}
 		ref, e2 := p.parseFromTableReference()
 		if e2 != nil {
 			return nil, nil, e2
@@ -181,6 +193,9 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 // joined table. Joins found inside the parentheses are returned in source
 // order so the caller can continue the join chain after them.
 func (p *Parser) parseFromItem() (ast.TableReference, []ast.JoinClause, error) {
+	if p.isType(models.TokenTypeLBrace) && p.isMySQLFamily() && p.peekValueIs(1, "OJ") {
+		return p.mysqlOJ()
+	}
 	if p.isParenthesizedJoinStart() {
 		return p.parseParenthesizedJoin()
 	}
@@ -200,7 +215,7 @@ func (p *Parser) isParenthesizedJoinStart() bool {
 	}
 	switch p.peekToken().Token.Type {
 	case models.TokenTypeIdentifier, models.TokenTypeDoubleQuotedString:
-		return true
+		return !p.duckDB() || !p.isQueryWordAt(1)
 	case models.TokenTypeLParen:
 		return !p.parenOpensQueryExpression()
 	}
@@ -232,7 +247,7 @@ func (p *Parser) parenOpensQueryExpression() bool {
 	if first >= len(p.tokens) {
 		return false
 	}
-	if t := p.tokens[first].Token.Type; t != models.TokenTypeSelect && t != models.TokenTypeWith {
+	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
 		return false
 	}
 
@@ -270,7 +285,8 @@ func (p *Parser) parenOpensQueryExpression() bool {
 		case models.TokenTypeRParen:
 			// Level k only wraps level k+1: keep its classification.
 		case models.TokenTypeUnion, models.TokenTypeExcept, models.TokenTypeIntersect,
-			models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch:
+			models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeOffset, models.TokenTypeFetch,
+			models.TokenTypePipeInput:
 			isQuery = true
 		default:
 			isQuery = p.isMinusSetOpToken(tok)
@@ -294,7 +310,7 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 	defer func() { p.depth-- }()
 	if p.depth > MaxRecursionDepth {
 		return ast.TableReference{}, nil, goerrors.RecursionDepthLimitError(
-			p.depth, MaxRecursionDepth, p.currentLocation(), "")
+			int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
 	}
 
 	p.advance() // Consume (
@@ -314,7 +330,7 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 				"",
 			)
 		}
-		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil)
+		tables, groupJoins, err := p.parseTableListAndJoins(&first, joins, nil, false)
 		if err != nil {
 			return ast.TableReference{}, nil, err
 		}
@@ -341,6 +357,11 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		return ast.TableReference{}, nil, p.expectedError(") or JOIN")
 	}
 	p.advance() // Consume )
+	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
+		// An alias names the whole group, so it cannot be flattened.
+		group, err := p.parseDuckDBJoinAlias([]ast.TableReference{first}, joins)
+		return group, nil, err
+	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++
@@ -376,6 +397,9 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 	}
 
 	for p.isJoinKeyword() {
+		if p.dialectTyped == dialect.BigQuery && p.setOperationPrefix() > 0 {
+			break // LEFT OUTER UNION ALL BY NAME: a set operation, not a join
+		}
 		joinPos := p.currentLocation()
 		var jc ast.JoinClause
 		joinType, isNatural, err := p.parseJoinType(&jc)
@@ -423,8 +447,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 
 		var joinCondition ast.Expression
 		var joinUsing []ast.Expression
-		// MySQL / MariaDB / SQLite: [INNER] JOIN without ON is a cross join.
-		if !p.joinConditionOptional(joinType, &jc) || p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing) {
+		// An optional condition is consumed only when it immediately follows this table.
+		unnest := p.bigQueryLeftUnnest(joinType, &joinedTableRef)
+		jc.Outer = jc.Outer && unnest
+		optional := p.joinConditionOptional(joinType, &jc) || unnest
+		if joinType != "PASTE" && (!optional || !p.duckDB() && (p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing))) {
 			if joinCondition, joinUsing, err = p.parseJoinCondition(joinType, isNatural, isApply); err != nil {
 				return nil, err
 			}
@@ -451,6 +478,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 		jc.Right = joinedTableRef
 		jc.Condition = joinCondition
 		jc.Using = joinUsing
+		if len(joinUsing) > 0 && p.IsPostgreSQL() && p.isType(models.TokenTypeAs) {
+			if err := p.postgresUsingAlias(&jc); err != nil {
+				return nil, err
+			}
+		}
 		jc.Pos = joinPos
 		joins = append(joins, jc)
 	}
@@ -460,10 +492,13 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 // joinConditionOptional reports whether a join of this type may omit ON /
 // USING: MySQL, MariaDB and SQLite treat [INNER] JOIN and STRAIGHT_JOIN
 // without a condition as a cross join, and a Snowflake ASOF JOIN needs only
-// its MATCH_CONDITION.
+// its MATCH_CONDITION. ClickHouse PASTE JOIN pairs rows by position.
 func (p *Parser) joinConditionOptional(joinType string, jc *ast.JoinClause) bool {
 	if jc.MatchCondition != nil {
 		return true
+	}
+	if p.duckDB() {
+		return jc.Strictness == "POSITIONAL"
 	}
 	if jc.Strictness != "" || joinType != "INNER" {
 		return false
@@ -481,15 +516,15 @@ func (p *Parser) isApplyDialect() bool {
 // with a dialect word that isJoinKeyword does not know: ClickHouse ASOF /
 // SEMI / ANTI, Snowflake ASOF, MySQL STRAIGHT_JOIN, Oracle OUTER APPLY.
 func (p *Parser) isExtJoinStart() bool {
-	// Every extension begins with ASOF, SEMI, ANTI, STRAIGHT_JOIN or OUTER.
+	// Every extension begins with ASOF, SEMI, ANTI, POSITIONAL, STRAIGHT_JOIN or OUTER.
 	// Reject ordinary clause and boundary tokens before consulting the dialect.
 	v := p.currentToken.Token.Value
 	if p.currentToken.Token.Type != models.TokenTypeOuter &&
-		(len(v) == 0 || (v[0] < 0x80 && v[0]|0x20 != 'a' && v[0]|0x20 != 's' && v[0]|0x20 != 'o')) {
+		(len(v) == 0 || (v[0] < 0x80 && v[0]|0x20 != 'a' && v[0]|0x20 != 's' && v[0]|0x20 != 'o' && v[0]|0x20 != 'p')) {
 		return false
 	}
 	switch p.dialect {
-	case string(keywords.DialectClickHouse), string(keywords.DialectSnowflake):
+	case string(keywords.DialectClickHouse), string(keywords.DialectSnowflake), string(keywords.DialectDuckDB):
 		return p.isJoinStrictnessStart()
 	case string(keywords.DialectMySQL), string(keywords.DialectMariaDB):
 		return p.isUnquotedWord("STRAIGHT_JOIN")
@@ -502,7 +537,7 @@ func (p *Parser) isExtJoinStart() bool {
 // parseJoinStrictness consumes a ClickHouse join strictness (ANY, ALL,
 // ASOF, SEMI, ANTI) or Snowflake ASOF into jc when one is present.
 func (p *Parser) parseJoinStrictness(jc *ast.JoinClause) {
-	if jc.Strictness == "" && (p.dialect == string(keywords.DialectClickHouse) || p.dialect == string(keywords.DialectSnowflake)) {
+	if jc.Strictness == "" && (p.dialect == string(keywords.DialectClickHouse) || p.dialect == string(keywords.DialectSnowflake) || p.duckDB()) {
 		p.parseJoinStrictnessAt(jc)
 	}
 }
@@ -524,6 +559,11 @@ func (p *Parser) parseJoinStrictnessAt(jc *ast.JoinClause) {
 				p.advance()
 			}
 		}
+	case string(keywords.DialectDuckDB):
+		if p.isJoinStrictnessStart() {
+			jc.Strictness = strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+		}
 	case string(keywords.DialectSnowflake):
 		if p.isJoinStrictnessStart() {
 			jc.Strictness = "ASOF"
@@ -540,6 +580,10 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	isNatural := false
 	explicitType := false // tracks whether a join-type keyword was explicitly given
 
+	if p.isPasteJoin() {
+		p.advance()
+		return "PASTE", false, nil
+	}
 	// ClickHouse GLOBAL JOIN (distributed join).
 	if p.dialect == string(keywords.DialectClickHouse) && p.isTokenMatch("GLOBAL") {
 		jc.Global = true
@@ -560,6 +604,9 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	if p.isType(models.TokenTypeNatural) {
 		isNatural = true
 		p.advance()
+		if p.duckDB() && !p.isUnquotedWord("ASOF") {
+			p.parseJoinStrictness(jc) // NATURAL SEMI JOIN
+		}
 	}
 
 	switch {
@@ -568,6 +615,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 		explicitType = true
 		p.advance()
 		if p.isType(models.TokenTypeOuter) {
+			jc.Outer = p.IsBigQuery()
 			p.advance()
 		}
 	case p.isType(models.TokenTypeRight):
@@ -610,7 +658,7 @@ func (p *Parser) parseJoinType(jc *ast.JoinClause) (string, bool, error) {
 	}
 
 	// ClickHouse strictness after the kind: LEFT SEMI JOIN, LEFT ANY JOIN.
-	if explicitType && jc.Strictness == "" {
+	if explicitType && jc.Strictness == "" && !p.duckDB() {
 		p.parseJoinStrictness(jc)
 		jc.StrictnessAfter = jc.Strictness != ""
 	}
@@ -674,7 +722,7 @@ func (p *Parser) parseJoinCondition(joinType string, isNatural, isApply bool) (a
 
 		var usingColumns []ast.Expression
 		for {
-			if !p.isIdentifier() {
+			if !p.isIdentifier() && !p.isNonReservedKeyword() {
 				return nil, nil, p.expectedError("column name in USING")
 			}
 			usingColumns = append(usingColumns, p.currentColumnIdent())
@@ -683,6 +731,9 @@ func (p *Parser) parseJoinCondition(joinType string, isNatural, isApply bool) (a
 				break
 			}
 			p.advance()
+			if p.duckDB() && p.isType(models.TokenTypeRParen) {
+				break
+			}
 		}
 
 		if !p.isType(models.TokenTypeRParen) {
@@ -927,6 +978,9 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 			break
 		}
 		p.advance()
+		if p.duckDB() && p.atDuckDBListEnd() {
+			break
+		}
 	}
 
 	// MySQL / SQL Server / ClickHouse: GROUP BY col1 WITH ROLLUP / WITH CUBE / WITH TOTALS
@@ -955,7 +1009,7 @@ func (p *Parser) supportsGroupByAll() bool {
 	switch p.dialect {
 	case string(keywords.DialectSnowflake), string(keywords.DialectClickHouse),
 		string(keywords.DialectBigQuery), string(keywords.DialectOracle),
-		string(keywords.DialectRedshift):
+		string(keywords.DialectRedshift), string(keywords.DialectDuckDB):
 		return true
 	}
 	return false
@@ -1032,7 +1086,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 		}
 
 		if p.isType(models.TokenTypeAsc) {
-			entry.Ascending = true
+			entry.ExplicitAsc = p.duckDB()
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			entry.Ascending = false
@@ -1097,6 +1151,9 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			break
 		}
 		p.advance()
+		if p.duckDB() && p.atDuckDBListEnd() {
+			break
+		}
 	}
 	return p.orderPop(base), nil
 }
@@ -1153,6 +1210,9 @@ func (p *Parser) parseFetchClause() (*ast.FetchClause, error) {
 	// Consume FETCH keyword (already checked by caller)
 	p.advance()
 
+	if p.IsOracle() {
+		fetchClause.Approx = p.takeWords("APPROX")
+	}
 	// Parse FIRST or NEXT
 	if p.isType(models.TokenTypeFirst) {
 		fetchClause.FetchType = "FIRST"
@@ -1383,13 +1443,13 @@ func (p *Parser) parseArrayJoinClause() (*ast.ArrayJoinClause, error) {
 	return clause, nil
 }
 
-// isOrderByAll reports whether the current token is the ALL of ClickHouse's
-// and Snowflake's ORDER BY ALL (sort by all selected columns), as opposed to the start of an
+// isOrderByAll reports whether the current token is the ALL of ClickHouse's,
+// DuckDB's and Snowflake's ORDER BY ALL (sort by all selected columns), as opposed to the start of an
 // expression: it is followed by ASC, DESC, NULLS, a comma or the end of the
 // clause.
 func (p *Parser) isOrderByAll() bool {
 	if !p.isType(models.TokenTypeAll) ||
-		(p.dialect != string(keywords.DialectClickHouse) && p.dialect != string(keywords.DialectSnowflake)) {
+		(p.dialect != string(keywords.DialectClickHouse) && p.dialect != string(keywords.DialectSnowflake) && !p.duckDB()) {
 		return false
 	}
 	switch p.peekToken().Token.Type {

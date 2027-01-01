@@ -15,6 +15,7 @@
 package security
 
 import (
+	"strings"
 	"sync"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -94,7 +95,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		}
 		w.stmtIdx++
 		switch node.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
+		case *ast.SelectStatement, *ast.SetOperation, *ast.PipeQuery:
 			w.readOnly = true
 		default:
 			w.readOnly = false
@@ -145,6 +146,17 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		if n.StartWith != nil {
 			w.s.scanCondition(n.StartWith, at, false, w.result)
 		}
+	case *ast.PipeOperator:
+		// The queries of |> UNION are checked like the right operand of UNION.
+		at = posOr(n.Pos, at)
+		if n.Condition != nil {
+			w.s.scanSelectWhere(n.Condition, at, w.readOnly, w.result)
+		}
+		if set := n.SetOperation; set != nil && strings.EqualFold(set.Operator, "UNION") {
+			for _, q := range n.Queries {
+				w.s.checkUnionOperand(q, true, false, at, w.result)
+			}
+		}
 	case *ast.ConnectByClause:
 		w.s.scanCondition(n.Condition, at, false, w.result)
 	case *ast.JoinClause:
@@ -181,7 +193,7 @@ func (w *scanWalker) visit(node ast.Node) bool {
 		// they parsed to a verbatim UtilityStatement, so findings do not
 		// change. A hand-built block without text is walked instead.
 		//
-		// The same holds for TRY ... CATCH, IF and WHILE below. The text is
+		// The same holds for TRY ... CATCH, IF, WHILE and routines below. The text is
 		// the source as parsed and is not updated when the tree is edited:
 		// code that edits one of these statements, or anything inside it,
 		// must render the tree and parse the result again before scanning.
@@ -220,6 +232,11 @@ func (w *scanWalker) visit(node ast.Node) bool {
 			return false
 		}
 	case *ast.WhileStatement:
+		if n.Text != "" {
+			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
+			return false
+		}
+	case *ast.CreateRoutineStatement:
 		if n.Text != "" {
 			w.s.scanStatementText(n.Text, posOr(n.Pos, at), w.result)
 			return false

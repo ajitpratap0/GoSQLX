@@ -5,7 +5,7 @@
 # Validation settings
 validate:
   # SQL dialect to use (auto-detect if not specified)
-  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+  # Options: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
   dialect: postgresql
 
   # Enable strict validation mode (more rigorous checks)
@@ -31,7 +31,7 @@ format:
   # Compact format (minimal whitespace)
   compact: false
 
-# Analysis settings (Phase 4 - Advanced features)
+# Analysis settings
 analyze:
   # Enable security vulnerability analysis
   security: true

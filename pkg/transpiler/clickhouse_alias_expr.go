@@ -183,6 +183,16 @@ var clickHouseAggregatePrefixes = []string{"quantile", "uniq", "grouparray", "gr
 // isAggregateName reports whether name is an aggregate function: a standard
 // one, or a ClickHouse one with any combinator suffixes.
 func isAggregateName(name string) bool {
+	// The common names need no lower-case copy.
+	var low [16]byte
+	if len(name) <= len(low) {
+		for i := range len(name) {
+			low[i] = name[i] | 0x20
+		}
+		if _, ok := aggregateNames[string(low[:len(name)])]; ok {
+			return true
+		}
+	}
 	n := strings.ToLower(name)
 	for {
 		if _, ok := aggregateNames[n]; ok {

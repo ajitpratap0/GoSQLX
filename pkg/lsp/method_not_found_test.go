@@ -29,8 +29,8 @@ func TestUnknownMethodDispatch(t *testing.T) {
 		message  string
 		wantCode int
 	}{
-		{"request", `{"jsonrpc":"2.0","id":7,"method":"textDocument/definition","params":{}}`, MethodNotFound},
-		{"notification", `{"jsonrpc":"2.0","method":"textDocument/definition","params":{}}`, 0},
+		{"request", `{"jsonrpc":"2.0","id":7,"method":"textDocument/implementation","params":{}}`, MethodNotFound},
+		{"notification", `{"jsonrpc":"2.0","method":"textDocument/implementation","params":{}}`, 0},
 		{"handler error", `{"jsonrpc":"2.0","id":7,"method":"initialize","params":true}`, InternalError},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

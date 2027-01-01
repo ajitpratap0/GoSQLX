@@ -12,7 +12,7 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 - Thread-safe with zero race conditions (20,000+ concurrent operations tested)
 - 1.38M+ ops/sec sustained, 1.5M peak with memory-efficient object pooling
 - ~80-85% SQL-99 compliance (window functions, CTEs, set operations, MERGE, etc.)
-- Multi-dialect support: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse (8 dialects with dedicated grammar); `--dialect` also accepts `generic`, `bigquery`, `redshift` (11 names)
+- Multi-dialect support: PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB (9 dialects with dedicated grammar); `--dialect` also accepts `generic`, `bigquery`, `redshift` (12 names)
 
 ## Engineering Principles (maintainer rules)
 
@@ -149,6 +149,7 @@ task coverage           # Generate coverage report
 task quality            # Run fmt, vet, lint
 task check              # Full suite: format, vet, lint, test:race
 task ci                 # Full CI pipeline
+task engines            # Run translated SQL on real databases (needs Docker)
 ```
 
 ### Running a Single Test
@@ -273,6 +274,7 @@ uses the files at the tag.
 2. Bump the version in:
    - `pkg/gosqlx/gosqlx.go` (`const Version`)
    - `server.json`, `glama.json`
+   - `npm/package.json`
    - `vscode-extension/package.json` and `package-lock.json`
      (`npm version X.Y.Z --no-git-tag-version`), plus an entry in
      `vscode-extension/CHANGELOG.md`
@@ -322,7 +324,8 @@ The tag starts `release.yml`, `vscode-publish.yml`, `pygosqlx-release.yml` and
 `container.yml` and `publish-mcp.yml`. Watch all seven. **(M)** Approve any
 environment that asks.
 
-- GitHub release: six archives and `checksums.txt`. The Action's Marketplace
+- GitHub release: twelve archives (six `gosqlx_X.Y.Z_*` with the CLI, six
+  `gosqlx_tools_*`) and `checksums.txt`. The Action's Marketplace
   listing shows `vX.Y.Z` (**(M)** if not, edit the release and publish it to the
   Marketplace).
 - `GOPROXY=https://proxy.golang.org go list -m github.com/ajitpratap0/GoSQLX@vX.Y.Z`
@@ -331,6 +334,8 @@ environment that asks.
   a runner, use "Re-run failed jobs".
 - `docker buildx imagetools inspect ghcr.io/ajitpratap0/gosqlx-mcp:X.Y.Z`, and
   the same digest on `latest`.
+- Homebrew formula: `scripts/release/homebrew-formula.sh vX.Y.Z` prints it with
+  the hashes of the release; put it in the tap as `Formula/gosqlx.rb`.
 - MCP Registry lists `X.Y.Z` as latest.
 - **(M)** Glama: follow the job summary of `glama-sync.yml`; publishing the Glama
   release is manual.

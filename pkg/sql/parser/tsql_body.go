@@ -31,9 +31,7 @@ func (p *Parser) parseTSQLBodyStatements(terminator string, closeAt int) ([]ast.
 	// The statements are collected on the stack shared by the bodies being
 	// parsed (a nested body's statements are pushed above and popped before
 	// this body's next one), then copied out once at their final length.
-	if p.tsqlNest == nil {
-		p.tsqlNest = &tsqlNestState{}
-	}
+	p.nestState()
 	n := p.tsqlNest
 	mark := len(n.bodies)
 	defer n.popBodies(mark)
@@ -117,17 +115,6 @@ func (p *Parser) tsqlBodyLabel(start int, stmt ast.Statement) ast.Statement {
 	return label
 }
 
-// limitTokenView hides the tokens from index limit on, replacing the token
-// at limit with an EOF so that FROM-less SELECT validation and utility scans
-// stop there, and returns the function that restores the full view. It only
-// writes storage the parser may write: lent tokens (see parseLent) or
-// tokenBuf. Any other caller's token slice is first copied into tokenBuf,
-// once per parse, and the parser keeps using that copy.
-func (p *Parser) limitTokenView(limit int) (restore func()) {
-	view := p.enterTokenView(limit)
-	return func() { p.leaveTokenView(&view) }
-}
-
 // tokenView is a token view entered by enterTokenView: what leaveTokenView
 // needs to restore the view it replaced.
 type tokenView struct {
@@ -137,8 +124,12 @@ type tokenView struct {
 	prevEnd, prevLine int32
 }
 
-// enterTokenView is limitTokenView without the closure: the caller passes
-// the result to leaveTokenView.
+// enterTokenView hides the tokens from index limit on, replacing the token
+// at limit with an EOF so that FROM-less SELECT validation and utility scans
+// stop there. The caller passes the result to leaveTokenView, which restores
+// the full view. It only writes storage the parser may write: lent tokens (see parseLent) or
+// tokenBuf. Any other caller's token slice is first copied into tokenBuf,
+// once per parse, and the parser keeps using that copy.
 func (p *Parser) enterTokenView(limit int) tokenView {
 	tokens := p.tokens
 	if limit >= len(tokens) {
@@ -211,8 +202,10 @@ func (p *Parser) tsqlScanEnd(start int, mode tsqlScanMode) int {
 		if typ == models.TokenTypeEOF {
 			return i
 		}
-		if _, ok := p.batchSeparatorEnd(i); ok {
-			return i
+		if p.mayBeBatchLine(i) {
+			if _, ok := p.batchSeparatorEnd(i); ok {
+				return i
+			}
 		}
 		if paren == 0 && blk.depth == 0 {
 			word := p.utilityWord(i)

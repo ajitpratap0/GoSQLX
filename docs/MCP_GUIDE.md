@@ -32,7 +32,7 @@ The GoSQLX MCP server (`gosqlx-mcp`) exposes all GoSQLX SQL capabilities as [Mod
 - **7 SQL Tools**: validate, format, parse, extract metadata, security scan, lint, and composite analyze
 - **Streamable HTTP**: Compatible with any MCP client that supports the streamable HTTP transport
 - **Optional Bearer Auth**: Protect the server with a token when exposing to a network
-- **Dialect argument on every SQL tool**: `validate_sql`, `format_sql`, `parse_sql`, `extract_metadata`, `lint_sql` and `analyze_sql` take an optional, case-insensitive `dialect` (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, or an alias such as `mssql`, `tsql`, `pg`, `postgres`); `security_scan` is dialect-independent
+- **Dialect argument on every SQL tool**: `validate_sql`, `format_sql`, `parse_sql`, `extract_metadata`, `lint_sql` and `analyze_sql` take an optional, case-insensitive `dialect` (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb, or an alias such as `mssql`, `tsql`, `pg`, `postgres`); `security_scan` is dialect-independent
 - **Composite Analysis**: `analyze_sql` runs the 6 tools in sequence - one round trip for a full SQL health report
 - **Zero Business Logic Duplication**: Every tool delegates to the existing `pkg/gosqlx`, `pkg/linter`, and `pkg/sql/security` packages
 
@@ -321,7 +321,7 @@ Requests missing or carrying an incorrect token receive HTTP `401 Unauthorized`.
 
 All tools accept a required `sql` string parameter. An empty string is valid input with no statements and gets the same result as whitespace-only input (for example `valid: true` with `statement_count: 0`, and `formatted_sql: ""`). Errors are reported at three levels:
 
-- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error), and valid SQL whose procedural code (BEGIN blocks, stored routines, PL/SQL) is kept as verbatim text under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such bodies are not syntax-checked; empty, comment-only and lone-`;` input is valid with `statement_count: 0` in every tool; `analyze_sql` reports sub-tool failures under its `errors` key.
+- **Result data**: `validate_sql` reports invalid SQL as a normal result with `valid: false` (an unknown dialect is a tool error), and valid SQL with procedural code that the parser keeps as verbatim text (a routine body statement it does not model, a PL/SQL package specification), or with a statement in a form GoSQLX does not know, under `unchecked_statements` (`count` and `statements[]` with `line`, `column`, `kind`; kind is `unknown` when the text does not start with a known keyword), because such text is not syntax-checked; empty, comment-only and lone-`;` input is valid with `statement_count: 0` in every tool; `analyze_sql` reports sub-tool failures under its `errors` key.
 - **Tool errors** (`isError: true`, message in the text content): input problems the model can fix, such as a missing, null or non-string `sql`, SQL that `parse_sql`, `extract_metadata` or `format_sql` cannot parse, or an optional argument of the wrong type or out of range (the message names the argument).
 - **JSON-RPC errors**: unknown tools, malformed requests and genuine server faults.
 
@@ -338,7 +338,7 @@ Optional arguments must match their schema type. Omitting an argument selects it
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `sql` | string | yes | - | The SQL string to validate |
-| `dialect` | string | no | *(generic)* | One of: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `dialect` | string | no | *(generic)* | One of: `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 
 #### Response
 
@@ -348,7 +348,7 @@ Optional arguments must match their schema type. Omitting an argument selects it
 | `error` | string | *(present on failure)* Parse error message |
 | `dialect` | string | *(present when dialect was specified)* Echo of the canonical dialect used |
 | `statement_count` | int | *(present when valid)* Number of statements; `0` for empty or comment-only input, which is valid |
-| `unchecked_statements` | object | *(present when valid)* Procedural code kept as verbatim text and not fully syntax-checked: `count` (int, `0` for ordinary SQL) and `statements[]` with `line`, `column` and `kind` (`unknown` when the text does not start with a known keyword) |
+| `unchecked_statements` | object | *(present when valid)* Statements kept as verbatim text and not fully syntax-checked, that is procedural code and statements in a form GoSQLX does not know (`LOAD DATA nonsense`): `count` (int, `0` for ordinary SQL) and `statements[]` with `line`, `column` and `kind` (`unknown` when the text does not start with a known keyword) |
 
 An unknown dialect is returned as a tool error (`isError`), exactly like `parse_sql`; aliases such as `mssql` and `tsql` are normalised. Dialect names are case-insensitive in every tool (`PostgreSQL` works); the schema enum lists the lower-case spellings and the aliases, and the `dialect` description in `tools/list` says so.
 
@@ -436,7 +436,7 @@ curl -s -X POST http://127.0.0.1:8080/mcp \
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `sql` | string | yes | The SQL string to parse |
-| `dialect` | string | no | Defaults to `generic`; one of `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse` |
+| `dialect` | string | no | Defaults to `generic`; one of `generic`, `postgresql`, `mysql`, `mariadb`, `sqlserver`, `oracle`, `sqlite`, `snowflake`, `bigquery`, `redshift`, `clickhouse`, `duckdb` |
 
 #### Response
 

@@ -33,11 +33,15 @@ func TestValidateInputReportsUncheckedProceduralCode(t *testing.T) {
 	}{
 		{"mysql routine body", "mysql", "SELECT 1;\nCREATE PROCEDURE p() BEGIN SELEC 1; END", 1, 2},
 		{"plsql block", "oracle", "BEGIN SELECT 1 INTO x FROM dual DBMS_OUTPUT.PUT_LINE('x'); END;", 1, 1},
-		{"plpgsql-free routine in mysql trigger", "mysql", "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.x = 1; END", 1, 1},
-		{"oracle package body", "oracle", "CREATE OR REPLACE PACKAGE BODY pk AS PROCEDURE a IS BEGIN NULL; END; END pk;", 1, 1},
+		{"mysql trigger body", "mysql", "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN\nSET NEW.x = 1;\nSELEC 1; END", 1, 3},
+		{"mysql trigger that parses", "mysql", "CREATE TRIGGER t BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.x = 1; END", 0, 0},
+		{"oracle package body", "oracle", "CREATE OR REPLACE PACKAGE BODY pk AS PROCEDURE a IS BEGIN NULL;\nSELEC 1 FROM dual; END; END pk;", 1, 2},
+		{"oracle package body that parses", "oracle", "CREATE OR REPLACE PACKAGE BODY pk AS PROCEDURE a IS BEGIN NULL; END; END pk;", 0, 0},
 		{"invalid statement in TRY block", "sqlserver", "BEGIN TRY SELEC 1 END TRY BEGIN CATCH END CATCH", 1, 1},
 		{"T-SQL CREATE PROC", "sqlserver", "CREATE PROC p AS SELEC 1", 1, 1},
 		{"T-SQL ALTER PROCEDURE", "sqlserver", "ALTER PROCEDURE p AS BEGIN SELEC 1 END", 1, 1},
+		{"T-SQL ALTER PROC", "sqlserver", "ALTER PROC p AS SELEC 1", 1, 1},
+		{"T-SQL procedure that parses", "sqlserver", "CREATE PROC p AS SELECT 1; RETURN 0", 0, 0},
 		{"T-SQL ALTER FUNCTION", "sqlserver", "ALTER FUNCTION f() RETURNS INT AS BEGIN RETURN SELEC 1 END", 1, 1},
 		{"T-SQL ALTER TRIGGER", "sqlserver", "ALTER TRIGGER t ON x AFTER INSERT AS SELEC 1", 1, 1},
 		{"plain select", "postgresql", "SELECT 1", 0, 0},
@@ -142,15 +146,15 @@ func TestValidateExecutableCommentOnlyIsNotEmpty(t *testing.T) {
 	}
 }
 
-// When the file is validated statement by statement, a statement that starts
-// mid-line reports its column in the file, not within the segment.
+// When the file is validated statement by statement, an unchecked statement of a
+// routine that starts mid-line reports its column in the file, not within the segment.
 func TestUncheckedColumnIsFileRelative(t *testing.T) {
 	v := NewValidator(&bytes.Buffer{}, &bytes.Buffer{}, ValidatorOptions{Dialect: "mysql"})
 	ok, unchecked, err := v.checkStatements("SELECT 1; CREATE PROCEDURE p() BEGIN SELEC 1; END")
 	if err != nil || !ok || len(unchecked) == 0 {
 		t.Fatalf("ok=%v unchecked=%+v err=%v", ok, unchecked, err)
 	}
-	if got := unchecked[0].Column; got != 11 {
-		t.Errorf("column = %d, want 11", got)
+	if got := unchecked[0].Column; got != 38 {
+		t.Errorf("column = %d, want 38", got)
 	}
 }

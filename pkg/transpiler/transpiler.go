@@ -43,7 +43,7 @@
 // LEAD and ROLLUP (rules.NewPlan), and the scope of ORDER BY and LIMIT after
 // a set operation and the set quantifiers (translateSetTails,
 // fixSetOperands), GREATEST / LEAST with a NULL argument and REGEXP_REPLACE;
-// an UPDATE that names its target again in FROM across SQL Server, SET lists
+// ambiguous target references in a joined UPDATE or DELETE, SET lists
 // that read an earlier assignment across MySQL and the anti-join to ClickHouse
 // are refused; a date operand of unknown type, and an operand of + or -
 // shown to be a date or time for targets that read dates as numbers, and
@@ -110,9 +110,17 @@ type RewriteRule func(stmt ast.Statement) error
 // Input with no statements (empty, whitespace-only, comment-only or only
 // ";") returns "" and no error.
 //
+// DuckDB is parsed and formatted, but not translated yet: any other dialect
+// paired with it is an *UnsupportedConstructError.
+//
 // Dialect names are resolved with keywords.ResolveDialect (any casing, plus
 // the pg/mssql/... aliases); an unknown name is an error.
 func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
+	return TranspileWithOptions(sql, from, to, Options{})
+}
+
+// TranspileWithOptions uses source schema information when it is supplied.
+func TranspileWithOptions(sql string, from, to keywords.SQLDialect, opts Options) (string, error) {
 	f, err := keywords.ResolveDialect(string(from))
 	if err != nil {
 		return "", fmt.Errorf("transpile: source dialect: %w", err)
@@ -121,10 +129,45 @@ func Transpile(sql string, from, to keywords.SQLDialect) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("transpile: target dialect: %w", err)
 	}
-	return transpile(sql, f, t, true)
+	if err := refuseDuckDB(sql, f, t); err != nil {
+		return "", err
+	}
+	if opts.Schema == "" {
+		return transpile(sql, f, t, true)
+	}
+	env, err := readColumnTypes(opts.Schema, f)
+	if err != nil {
+		return "", err
+	}
+	defer ast.ReleaseAST(env.tree)
+	env.arithmetic = strings.ContainsAny(sql, "/+-") ||
+		rules.IntegerCastDiffers(f, t) && (containsFold(sql, "cast") || strings.Contains(sql, "::"))
+	return transpileWithSchema(sql, f, t, true, env)
+}
+
+// refuseDuckDB refuses every translation from or to DuckDB: its SQL is parsed
+// and formatted, but no rewrite covers it, so its output could mean something
+// else. Input with no statements has nothing to translate.
+func refuseDuckDB(sql string, from, to keywords.SQLDialect) error {
+	if from == to || from != keywords.DialectDuckDB && to != keywords.DialectDuckDB || emptyinput.HoldsNoStatements(sql, from) {
+		return nil
+	}
+	construct := "translation from DuckDB"
+	if to == keywords.DialectDuckDB {
+		construct = "translation to DuckDB"
+	}
+	return &UnsupportedConstructError{
+		Construct: construct,
+		Target:    to,
+		Reason:    construct + " is not supported yet",
+	}
 }
 
 func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string, error) {
+	return transpileWithSchema(sql, from, to, prefilter, nil)
+}
+
+func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter bool, env *columnTypesEnv) (string, error) {
 	// Use ParseWithDialect so the tokenizer and parser understand dialect-
 	// specific syntax (e.g. MySQL backtick identifiers, PG ILIKE, etc.).
 	//
@@ -151,6 +194,9 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// The tree is pooled on return: rewrite rules must not retain node
 	// references beyond this call.
 	defer ast.ReleaseAST(tree)
+	// Analysis-only bodies must be opaque to both rewrite and refusal passes.
+	// The tree belongs to this call, so release detached statements here.
+	dropRoutineBodies(tree.Statements)
 	if from != to {
 		// Runs before the release above (defers run last in, first out).
 		defer opaqueTSQLControlFlow(tree.Statements)()
@@ -200,35 +246,49 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// PipesOr and ||; no rewrite rule creates either.
 	ruleList := rulesForSource(from, to, !prefilter || src.pipe)
 	checkPredicates := predicateCheckNeeded(sql, from, to)
-	// BigQuery and Redshift have no hazard table, only grouping rows
-	// (grouping.go), which act on GROUP BY alone.
-	checkTargets := !prefilter || targetCheckNeeded(sql, to)
+	// BigQuery and Redshift have no hazard table, so screen for grouping,
+	// the engine syntax and the few other checks they share with the named
+	// targets.
+	checkTargets := !prefilter || targetCheckNeeded(sql, to) || warehouseCheckNeeded(sql, from, to)
 	// No rule creates a GROUPING() call, so one can only come from the
 	// source text.
 	words := ^wordSet(0) // skips nothing
 	if prefilter {
 		words = findWords(sql)
 	}
+	checkTargets = checkTargets || words.has(wordNamedSyntax) && (to == dBigQuery || to == dRedshift)
 	groupingCalls := words.has(wordGrouping)
+	hints := from != to && needsHints(sql, from, words)
 	nameCase := nameCaseNeeded(sql, from, to, prefilter)
 	population := populationAggregatesNeeded(sql, from, to, prefilter)
 	// Bind parameters and variables need the source token order (params.go).
 	params := newParamStage(sql, from, to, prefilter)
 	// The rewrites into the target's own forms (target_rewrites.go).
-	gaps := findGaps(sql, src, from, to, prefilter)
-	// Every ORDER BY list (statement, window, aggregate, WITHIN GROUP, KEEP)
-	// is spelled with the word ORDER.
-	orderBy := nullOrderingNeeded(from, to) && words.has(wordOrder)
+	gaps := findGaps(sql, words, src, from, to, prefilter)
+	rowForms := screenRowForms(sql, words, from, to, prefilter)
+	// LIMIT BY can introduce an ORDER BY when the source has none.
+	orderBy := nullOrderingNeeded(from, to) && (words.has(wordOrder) || rowForms.limitBy)
 	// Every set operation is spelled with one of these words.
 	setOps := words.has(wordUnion | wordExcept | wordIntersect | wordMinus)
+	bigQueryForms := bigQueryFormsNeeded(sql, from, to, setOps)
 	setTails := setOps && from != to && setTailsNeeded(from, to)
 	nullKeys := from != to && words.has(wordOrder) && words.has(wordNull)
 	countAll := countAllNeeded(from, to) && words.has(wordAll)
 	translate := !prefilter || translateSourceNeeded(sql, src, from)
+	oracleClocks := from == dOracle && to == dRedshift && (containsFold(sql, "sysdate") || containsFold(sql, "systimestamp"))
 	// Calls and writes whose text both dialects accept but whose result
 	// differs (meaning_calls.go, meaning_dml.go).
-	calls := from != to && (words.has(wordsOfMeaning) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
-		to == keywords.DialectClickHouse && hasNestedSelect(sql))
+	calls := from != to && (sourceOperatorsNeeded(sql, from) || words.has(wordsOfMeaning) || dateCallsNeeded(words, sql, from, to) || strings.IndexByte(sql, '\\') >= 0 && containsFold(sql, "like") ||
+		to == keywords.DialectClickHouse && hasNestedSelect(sql) || (from == dClickHouse || to == dClickHouse) && words.has(wordNull) && listsNull(sql))
+	joinComparisons := calls && to == dClickHouse && words.has(wordJoin) &&
+		(mysqlFamily(from) && strings.Contains(sql, "<=>") || from == dSQLite && operatorWord(sql, "is"))
+	// The IF screen covers IFNULL and TIMESTAMPDIFF as well.
+	dumpCalls := mysqlFamily(from) && !mysqlFamily(to) && to != dGeneric && to != "" && words.has(wordIf|wordLocate|wordSigned|wordInstr)
+	var dumpLines []int
+	var clickHouse aliasResolver
+	if dumpCalls && strings.IndexByte(sql, '`') >= 0 {
+		dumpLines = lineOffsets(sql)
+	}
 	writes := from != to && (words.has(wordUpdate|wordDelete) || to == keywords.DialectClickHouse && words.has(wordLeft))
 	// Decided once: it reads the whole source, so asking again for every
 	// statement would make a script cost its length squared.
@@ -238,7 +298,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
+	vendorForms := vendorSyntaxNeeded(sql, from, to) || !prefilter && from != to && (from == dBigQuery || from == dClickHouse)
 	for i, stmt := range tree.Statements {
+		_, describe := stmt.(*ast.DescribeStatement)
+		if vendorForms || describe && from == dClickHouse && to != from {
+			if err := checkVendorSyntax(stmt, from, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
 		if err := typedUtilityRefusal(stmt, from, to); err != nil {
 			refused.add(i, err)
 			continue
@@ -248,9 +316,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// still run. A rewrite that fails part of the way leaves the statement
 		// half translated, where a later check could blame a construct that
 		// would have been translated, so it ends the statement.
-		if checkPredicates {
-			checkEnginePredicates(stmt, from, to, i, &refused)
-		}
+		array := checkPredicates && checkEnginePredicates(stmt, from, to, i, &refused)
 		// BigQuery reads names that differ only in letter case as one name
 		// (bigquery_name_case.go).
 		if nameCase {
@@ -264,6 +330,11 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, clash)
 			}
 		}
+		if bigQueryForms {
+			if err := checkBigQueryForms(stmt, to); err != nil {
+				refused.add(i, err)
+			}
+		}
 		// Statements kept as written whose meaning is the source engine's
 		// (prepared statements, procedural units for BigQuery and Redshift).
 		if err := checkStatementUnit(stmt, from, to); err != nil {
@@ -272,8 +343,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		}
 		// Source-side semantic rewrites see the tree exactly as parsed, so they
 		// run before any rule re-quotes or retargets it (see hazards.go).
+		var types *statementTypes
+		if env != nil && from != to {
+			types = env.read(stmt)
+		}
+		if rowForms.rownum {
+			translateRownum(stmt, to, i, &refused)
+		}
 		if translate {
-			if err := translateSource(stmt, from, to); err != nil {
+			if err := translateSource(stmt, from, to, oracleClocks); err != nil {
 				refused.add(i, err)
 			}
 		}
@@ -281,8 +359,13 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			checkRowMeaning(stmt, from, to, i, &refused)
 		}
 		// Before NULL ordering copies sort keys into CASE expressions.
-		if calls {
-			if err := translateCalls(stmt, from, to); err != nil {
+		if dumpCalls {
+			if err := translateDumpCalls(stmt, sql, dumpLines, to); err != nil {
+				refused.add(i, err)
+			}
+		}
+		if calls || array {
+			if err := translateCalls(stmt, sql, from, to, joinComparisons); err != nil {
 				refused.add(i, err)
 				continue
 			}
@@ -318,10 +401,23 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// aliases ClickHouse reads it with, and before NULL placement re-spells
 		// the sort keys.
 		if from == keywords.DialectClickHouse && to != keywords.DialectClickHouse {
-			if err := resolveClickHouseAliases(stmt, to); err != nil {
+			if rowForms.prewhere {
+				translatePrewhere(stmt)
+			}
+			if err := clickHouse.translateForms(stmt, sql, words, i, &refused); err != nil {
 				refused.add(i, err)
 				continue
 			}
+		}
+		if env != nil && from != to {
+			if err := env.translate(stmt, types, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
+		rowForms.rewrite(stmt, sql, from, to, i, &refused)
+		if words.has(wordQualify) && lowerQualify(from, to) {
+			translateQualify(stmt, from, to, i, &refused)
 		}
 		// Default NULL placement differs between engines; it is made explicit
 		// on the tree as parsed, before rules rewrite the keys (null_ordering.go).
@@ -332,9 +428,38 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			}
 			tree.Statements[i] = stmt
 		}
+		// ON CONFLICT and ON DUPLICATE KEY UPDATE for a target that spells
+		// them another way (upsert.go).
+		if from != to {
+			var err error
+			before := tree.Statements[:i]
+			if env != nil {
+				before = env.before(stmt, before)
+			}
+			if stmt, err = translateUpsert(stmt, before, from, to); err != nil {
+				refused.add(i, err)
+			}
+			stmt = translateDML(stmt, from, to, i, &refused)
+			if from == dSQLServer && to != dPostgres && to != dRedshift && to != dGeneric {
+				stmt = selectIntoTable(stmt, sql, to, i, &refused)
+			}
+			tree.Statements[i] = stmt
+			if err := translateQueryForms(stmt, from, to, words, hints); err != nil {
+				refused.add(i, err)
+				continue
+			}
+		}
 		if err := applyRules(ruleList, stmt); err != nil {
 			refused.add(i, err)
-			continue
+			if _, ok := errors.AsType[rules.TypeErrors](err); !ok {
+				continue
+			}
+		}
+		if from != to && (words.has(wordStringAgg|wordGroupConcat|wordListagg) || from == dClickHouse && words.has(wordClickHouse)) {
+			if err := translateTextAggregates(stmt, from, to); err != nil {
+				refused.add(i, err)
+				continue
+			}
 		}
 		// RetargetOperators acts on ops spellings, $ money, { objects and U& escapes.
 		// Its formKeep regrouping is repeated by the formatter's dialect pass.
@@ -342,7 +467,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 		// bytes: parser.MaxRecursionDepth is 100. U& is caught by '&'; <-, =>,
 		// and := are conservative pairs; W7-05 owns pruning. This list mirrors
 		// pkg/sql/ast/retarget_operators.go and retarget_bitwise.go.
-		if retarget {
+		if retarget && !clickHouse.lambda {
 			if err := retargetOperators(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue
@@ -363,6 +488,15 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 				refused.add(i, err)
 				continue
 			}
+		}
+		if from != to {
+			if mysqlFamily(from) {
+				if err := wholeDefaults(stmt, to); err != nil {
+					refused.add(i, err)
+					continue
+				}
+			}
+			parenthesizeDefaults(stmt, to)
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without
 		// ", ` or [. The parser inserts these only from quoted type tokens
@@ -386,14 +520,14 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 			if refused.has(i) {
 				continue
 			}
-			if err := retargetStringLiterals(stmt, to); err != nil {
+			if err := retargetStringLiterals(stmt, from, to); err != nil {
 				refused.add(i, err)
 			}
 		}
 	}
 	if refused.any() {
 		if params == nil {
-			checkOutputs(tree, from, to, &refused)
+			checkOutputs(tree, sql, from, to, &refused)
 		}
 		return "", fmt.Errorf("rewrite: %w", refused.err(tree))
 	}
@@ -424,7 +558,7 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if from != to && to == keywords.DialectBigQuery {
 		if err := checkBigQueryNames(out); err != nil {
 			if params == nil {
-				checkOutputs(tree, from, to, &refused)
+				checkOutputs(tree, sql, from, to, &refused)
 			}
 			return "", fmt.Errorf("rewrite: %w", refused.or(tree, refusal(err, to)))
 		}
@@ -435,9 +569,12 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	if from != to && to != "" && to != keywords.DialectGeneric {
 		if err := verifyTarget(out, to); err != nil {
 			if params == nil {
-				checkOutputs(tree, from, to, &refused)
+				checkOutputs(tree, sql, from, to, &refused)
 			}
-			return "", fmt.Errorf("verify: %w", refused.or(tree, err))
+			if !refused.any() {
+				nameVerification(tree, sql, out, from, &refused, err)
+			}
+			return "", fmt.Errorf("rewrite: %w", refused.err(tree))
 		}
 	}
 	if mayHaveComment(sql, from) {
@@ -448,14 +585,23 @@ func transpile(sql string, from, to keywords.SQLDialect, prefilter bool) (string
 	return out, nil
 }
 
-// applyRules runs rules over stmt in order and stops at the first error.
-func applyRules(rules []RewriteRule, stmt ast.Statement) error {
-	for _, rule := range rules {
+// applyRules runs rules over stmt in order and stops at the first error, but
+// for refused types: those are returned once the other rules have run.
+func applyRules(list []RewriteRule, stmt ast.Statement) error {
+	var types rules.TypeErrors
+	for _, rule := range list {
 		if err := rule(stmt); err != nil {
-			return err
+			more, ok := errors.AsType[rules.TypeErrors](err)
+			if !ok {
+				return err
+			}
+			types = append(types, more...)
 		}
 	}
-	return nil
+	if len(types) == 0 {
+		return nil
+	}
+	return types
 }
 
 // refusal returns err as an *UnsupportedConstructError for target to, the one
@@ -558,7 +704,7 @@ func scanSource(sql string) sourceFeatures {
 
 // translateSourceNeeded is the source-byte prefilter of translateSource. For
 // a MySQL, MariaDB or BigQuery source (stringDoubleQuotes) the walk can only
-// act on an Identifier with QuoteStyle '"' (replaceSlot): rownumToFetch,
+// act on an Identifier with QuoteStyle '"' (replaceSlot):
 // dropDual, retargetPlus, translateFunction and the current-time rewrites are
 // Oracle or SQL Server only, and markArithmetic only feeds those. Such an
 // identifier comes from a '"' byte or from a Unicode quote delimiter the
@@ -654,14 +800,22 @@ func containsILike(sql string) bool {
 
 // targetCheckNeeded reports whether checkTarget must walk a statement of
 // sql for target to: always for a target with a support table, and for
-// BigQuery and Redshift, which have only grouping rows, when sql may hold a
-// GROUP BY (or ClickHouse WITH TOTALS), in any letter case. Other SQL keeps
+// BigQuery and Redshift when sql may hold a grouping or vendor-specific
+// form (checkOpenSourceSyntax), in any letter case. Other SQL keeps
 // the fast path.
 func targetCheckNeeded(sql string, to keywords.SQLDialect) bool {
 	if hazardKnown(to) {
 		return true
 	}
-	return groupingKnown(to) && (containsFold(sql, "group") || containsFold(sql, "totals"))
+	if !groupingKnown(to) {
+		return false
+	}
+	for _, word := range [...]string{"group", "totals", "create", "alter", "using", "variadic", "json", "interval", "not", "insert", "update", "delete", "merge", "{"} {
+		if containsFold(sql, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // hasWithDeclarations reports whether any WITH clause under stmt carries
@@ -739,4 +893,17 @@ func isEngineFormWord(w string) bool {
 			strings.EqualFold(w, "JSON_TRANSFORM")
 	}
 	return false
+}
+
+func dropRoutineBodies(stmts []ast.Statement) {
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.UtilityStatement:
+			if s.Body != nil {
+				ast.ReleaseStatements([]ast.Statement{s})
+			}
+		case *ast.CreateTriggerStatement:
+			dropRoutineBodies(s.Body)
+		}
+	}
 }

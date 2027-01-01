@@ -166,8 +166,26 @@ type InitializeParams struct {
 	ProcessID             int                `json:"processId"`
 	RootURI               string             `json:"rootUri"`
 	RootPath              string             `json:"rootPath,omitempty"`
+	WorkspaceFolders      []WorkspaceFolder  `json:"workspaceFolders,omitempty"`
 	Capabilities          ClientCapabilities `json:"capabilities"`
 	InitializationOptions any                `json:"initializationOptions,omitempty"`
+}
+
+// WorkspaceFolder is a folder the client has open.
+type WorkspaceFolder struct {
+	URI  string `json:"uri"`
+	Name string `json:"name"`
+}
+
+// DidChangeWatchedFilesParams reports changes to files the client watches.
+type DidChangeWatchedFilesParams struct {
+	Changes []FileEvent `json:"changes"`
+}
+
+// FileEvent is one change to a watched file.
+type FileEvent struct {
+	URI  string `json:"uri"`
+	Type int    `json:"type"` // 1 created, 2 changed, 3 deleted
 }
 
 // ClientCapabilities describes the client's capabilities
@@ -205,6 +223,7 @@ type SemanticTokensWorkspaceClientCapabilities struct {
 
 // TextDocumentClientCapabilities describes text document capabilities
 type TextDocumentClientCapabilities struct {
+	Rename             RenameClientCapabilities              `json:"rename,omitempty"`
 	Synchronization    *TextDocumentSyncClientCapabilities   `json:"synchronization,omitempty"`
 	Completion         *CompletionClientCapabilities         `json:"completion,omitempty"`
 	Hover              *HoverClientCapabilities              `json:"hover,omitempty"`
@@ -252,6 +271,9 @@ type ServerInfo struct {
 
 // ServerCapabilities describes what the server can do
 type ServerCapabilities struct {
+	DefinitionProvider bool `json:"definitionProvider"`
+	ReferencesProvider bool `json:"referencesProvider"`
+	RenameProvider     any  `json:"renameProvider"`
 	// PositionEncoding is the negotiated encoding of Position.Character. It is
 	// omitted for the default, UTF-16.
 	PositionEncoding           PositionEncodingKind     `json:"positionEncoding,omitempty"`
@@ -694,4 +716,31 @@ type Command struct {
 // CodeActionOptions describes code action options
 type CodeActionOptions struct {
 	CodeActionKinds []CodeActionKind `json:"codeActionKinds,omitempty"`
+}
+
+// RenameClientCapabilities indicates support for prepareRename.
+type RenameClientCapabilities struct {
+	PrepareSupport bool `json:"prepareSupport"`
+}
+
+// RenameOptions advertises preparation to clients that support it.
+type RenameOptions struct {
+	PrepareProvider bool `json:"prepareProvider"`
+}
+
+// ReferenceContext controls whether declarations are included.
+type ReferenceContext struct {
+	IncludeDeclaration bool `json:"includeDeclaration"`
+}
+
+// ReferenceParams identifies a symbol and the references to return.
+type ReferenceParams struct {
+	TextDocumentPositionParams
+	Context ReferenceContext `json:"context"`
+}
+
+// RenameParams specifies a new identifier at a document position.
+type RenameParams struct {
+	TextDocumentPositionParams
+	NewName string `json:"newName"`
 }

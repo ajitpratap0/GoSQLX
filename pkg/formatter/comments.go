@@ -44,6 +44,9 @@ var ErrUnplaceableComment = errors.New("formatter: cannot preserve comment")
 type CommentLayout struct {
 	// Dialect selects lexical rules for rendered keywords and batch boundaries.
 	Dialect string
+	// HostSyntax is the notation of the surrounding program that the source
+	// was tokenized with besides Dialect (application parameters).
+	HostSyntax models.HostSyntax
 	// Terminator is written after every statement except the last. Use ";"
 	// when the rendered statements carry no terminator, "" when they already
 	// end with one.
@@ -194,7 +197,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 	}
 	// Statements that hold an executable comment are written as in the
 	// source; the comments inside those spans are part of that text.
-	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect)
+	spans := executableSpans(items, tokens, comments, layout.Source, layout.Dialect, layout.HostSyntax)
 
 	// Attach every comment to an item.
 	type attach struct {
@@ -239,7 +242,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			if spans != nil && spans[idx] != nil {
 				continue // written as in the source
 			}
-			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect); ok {
+			if text, ok := verbatimLayout(stmts[stmtOf[idx]], items[idx], tokens, cs, layout.Dialect, layout.HostSyntax); ok {
 				att[idx].verbatim, att[idx].text = true, text
 			}
 		}
@@ -367,7 +370,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 				stmt = a.text
 			} else if len(a.inner) > 0 {
 				var rest []models.Comment
-				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, a.trailing)
+				stmt, rest, a.trailing = placeInner(stmt, it, tokens, a.inner, layout.Dialect, layout.HostSyntax, a.trailing)
 				// Comments that have no place in the rendered statement
 				// go in front of it, in source order.
 				for _, c := range rest {
@@ -377,7 +380,7 @@ func joinWithCommentItems(stmts []string, tokens []models.TokenWithSpan, comment
 			}
 			if len(a.hints) > 0 {
 				var err error
-				if stmt, err = insertHints(stmt, a.hints, layout.Dialect); err != nil {
+				if stmt, err = insertHints(stmt, a.hints, layout.HostSyntax, layout.Dialect); err != nil {
 					return "", err
 				}
 			}
@@ -928,7 +931,7 @@ func isSignificantComment(text string) bool {
 // rendered statement to have as many occurrences of the word as the source,
 // and goes after the same one; otherwise the hint has no place to go and the
 // call fails with ErrUnplaceableComment.
-func insertHints(stmt string, hints []placedHint, dialect ...string) (string, error) {
+func insertHints(stmt string, hints []placedHint, host models.HostSyntax, dialect ...string) (string, error) {
 	type insertion struct {
 		at   int // byte offset just after the keyword
 		text string
@@ -950,7 +953,7 @@ func insertHints(stmt string, hints []placedHint, dialect ...string) (string, er
 				d = dialect[0]
 			}
 			var err error
-			words, err = wordEnds(stmt, d)
+			words, err = wordEnds(stmt, d, host)
 			if err != nil {
 				return "", fmt.Errorf("%w: rendered statement: %v", ErrUnplaceableComment, err)
 			}
@@ -1088,7 +1091,7 @@ type wordOcc struct {
 
 // wordEnds uses the active dialect's lexer so quote, escape, and delimited
 // identifier rules are identical to those used to parse the statement.
-func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
+func wordEnds(stmt, dialect string, host models.HostSyntax) (map[string][]wordOcc, error) {
 	out := map[string][]wordOcc{}
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
@@ -1098,6 +1101,7 @@ func wordEnds(stmt, dialect string) (map[string][]wordOcc, error) {
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
+	tkz.SetHostSyntax(host)
 	tokens, err := tkz.TokenizeString(stmt)
 	if err != nil {
 		return nil, err
@@ -1171,12 +1175,13 @@ type renderedToken struct {
 
 // tokenizeRendered tokenizes a rendered statement with the dialect's lexer and
 // returns its tokens (without EOF) with their byte offsets in stmt.
-func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
+func tokenizeRendered(stmt, dialect string, host models.HostSyntax) ([]renderedToken, error) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	if dialect != "" {
 		tkz.SetDialect(keywords.SQLDialect(dialect))
 	}
+	tkz.SetHostSyntax(host)
 	// The tokens are borrowed from tkz (tokscratch); out keeps only their
 	// types, texts (substrings of stmt or heap strings) and offsets.
 	tokens, err := tokscratch.String(tkz, stmt)
@@ -1212,12 +1217,12 @@ func tokenizeRendered(stmt, dialect string) ([]renderedToken, error) {
 // relative to the statement's first token and every comment inside it. The
 // rendered statement must consist of exactly the source tokens of it (plus a
 // terminating ';' the renderer may add); otherwise ok is false.
-func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string) (string, bool) {
+func verbatimLayout(rendered string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, host models.HostSyntax) (string, bool) {
 	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
 		return "", false
 	}
 	src := tokens[it.first : it.last+1]
-	rt, err := tokenizeRendered(rendered, dialect)
+	rt, err := tokenizeRendered(rendered, dialect, host)
 	if err != nil {
 		return "", false
 	}
@@ -1339,14 +1344,20 @@ func tokenKey(tok models.Token) string {
 }
 
 // pairKeys returns, for every token of toks, its key joined with the key of
-// the token after it. The pair identifies the token by its surroundings:
-// "WHERE b", "FROM t".
+// the token after it, skipping AS (see pairNext). The pair identifies the token
+// by its surroundings: "WHERE b", "FROM t".
 func pairKeys[T any](toks []T, key func(T) string) []string {
 	out := make([]string, len(toks))
 	for i := range toks {
 		next := ""
 		if i+1 < len(toks) {
 			next = key(toks[i+1])
+		}
+		if next == keyAs { // see pairNext
+			next = ""
+			if i+2 < len(toks) {
+				next = key(toks[i+2])
+			}
 		}
 		out[i] = key(toks[i]) + "\x01" + next
 	}
@@ -1359,7 +1370,7 @@ func pairKeys[T any](toks []T, key func(T) string) []string {
 // be placed, those that could not (rest, in source order), and the trailing
 // comments of the statement with the ones that sat after its last token put
 // in front of trailing.
-func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
+func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []models.Comment, dialect string, host models.HostSyntax, trailing []string) (out string, rest []models.Comment, newTrailing []string) {
 	if it.empty || it.first < 0 || it.last < it.first || it.last >= len(tokens) {
 		return stmt, comments, trailing
 	}
@@ -1372,7 +1383,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 	if len(work) == 0 {
 		return stmt, nil, newTrailing
 	}
-	rt, err := tokenizeRendered(stmt, dialect)
+	rt, err := tokenizeRendered(stmt, dialect, host)
 	if err != nil || len(rt) == 0 {
 		return stmt, work, newTrailing
 	}
@@ -1413,7 +1424,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 		if !trails && prev >= 0 && next < len(src) && c.Start.Line == src[prev].End.Line {
 			// A block comment between two tokens of a line stays after the
 			// first when the renderer starts a new line at the second.
-			if r, ok := m.find(next); ok {
+			if r, ok := m.findNext(next); ok {
 				ls := rt[r].start
 				for ls > 0 && isSpace(stmt[ls-1]) {
 					ls--
@@ -1442,7 +1453,7 @@ func placeInner(stmt string, it item, tokens []models.TokenWithSpan, comments []
 			}
 		}
 		if !placed && next < len(src) {
-			if r, ok := m.find(next); ok {
+			if r, ok := m.findNext(next); ok {
 				at := rt[r].start
 				ls := at
 				for ls > 0 && isSpace(stmt[ls-1]) {
@@ -1622,6 +1633,7 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 	m.rtPair = slices.Grow(scratch.rt[:0], len(rt))[:len(rt)]
 	scratch.src, scratch.rt = m.srcPair, m.rtPair
 	sep := false
+	as, _ := tokenKeyHash(models.TokenTypeKeyword, keyAs)
 	// Hash every token into the pair slice first, then mix each with the
 	// next one in place.
 	for i := range src {
@@ -1644,8 +1656,8 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 			m.rtPair[i] = stringHash(k)
 		}
 	} else {
-		mixPairs(m.srcPair)
-		mixPairs(m.rtPair)
+		mixPairs(m.srcPair, as)
+		mixPairs(m.rtPair, as)
 	}
 	if group {
 		m.groups = make(map[uint64][]int32, len(src))
@@ -1660,12 +1672,16 @@ func (m *innerMatcher) init(src []models.TokenWithSpan, rt []renderedToken, scra
 
 // mixPairs turns the token hashes h into pair hashes: h[i] mixed with
 // h[i+1], and with the hash of the empty key for the last token (whose next
-// key pairKeys leaves empty).
-func mixPairs(h []uint64) {
+// key pairKeys leaves empty). as is the hash of the AS keyword, which the
+// next token skips as pairNext does.
+func mixPairs(h []uint64, as uint64) {
 	for i := range h {
 		next := uint64(keyHashOffset)
-		if i+1 < len(h) {
+		switch {
+		case i+1 < len(h) && h[i+1] != as:
 			next = h[i+1]
+		case i+2 < len(h):
+			next = h[i+2]
 		}
 		h[i] = pairHash(h[i], next)
 	}
@@ -1689,6 +1705,16 @@ func (m *innerMatcher) find(i int) (int, bool) {
 	r, ok := m.match(i)
 	m.memo[m.found%innerMemo] = innerFound{src: int32(i), rt: int32(r), ok: ok}
 	m.found++
+	return r, ok
+}
+
+// findNext is find for the token after a comment. The renderer drops the AS of
+// a table alias; the alias then stands where AS was.
+func (m *innerMatcher) findNext(i int) (int, bool) {
+	r, ok := m.find(i)
+	if !ok && i+1 < len(m.src) && isAs(m.srcAt(i)) {
+		return m.find(i + 1)
+	}
 	return r, ok
 }
 
@@ -1790,8 +1816,8 @@ func (m *innerMatcher) srcPairEqual(a, b int) bool {
 	if !tokenKeyEqual(ta, va, tb, vb) {
 		return false
 	}
-	ta, va = m.srcAt(a + 1)
-	tb, vb = m.srcAt(b + 1)
+	ta, va = m.srcAt(pairNext(a, m.srcAt))
+	tb, vb = m.srcAt(pairNext(b, m.srcAt))
 	return tokenKeyEqual(ta, va, tb, vb)
 }
 
@@ -1806,8 +1832,8 @@ func (m *innerMatcher) crossPairEqual(i, j int) bool {
 	if !tokenKeyEqual(ta, va, tb, vb) {
 		return false
 	}
-	ta, va = m.srcAt(i + 1)
-	tb, vb = m.rtAt(j + 1)
+	ta, va = m.srcAt(pairNext(i, m.srcAt))
+	tb, vb = m.rtAt(pairNext(j, m.rtAt))
 	return tokenKeyEqual(ta, va, tb, vb)
 }
 
@@ -1826,6 +1852,26 @@ func (m *innerMatcher) rtAt(j int) (models.TokenType, string) {
 		return models.TokenTypeEOF, ""
 	}
 	return m.rt[j].typ, m.rt[j].value
+}
+
+// keyAs is the token key of the AS keyword.
+const keyAs = "AS"
+
+// isAs reports whether a token is the AS keyword.
+func isAs(typ models.TokenType, v string) bool {
+	c, k := tokenKeyClass(typ, v)
+	return c == keyValue && upperEqual(k, keyAs)
+}
+
+// pairNext returns the index of the second token of the pair that starts at
+// i: the token after it, or the one after that when it is AS. AS is optional
+// before an alias, and the renderer writes it before a column alias and leaves
+// it out before a table alias whatever the source had.
+func pairNext(i int, at func(int) (models.TokenType, string)) int {
+	if isAs(at(i + 1)) {
+		return i + 2
+	}
+	return i + 1
 }
 
 // keyClass is the kind of a tokenKey: an upper-cased value, or the key all

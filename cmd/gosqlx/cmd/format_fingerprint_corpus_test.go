@@ -57,7 +57,7 @@ func fingerprintFormatModes() []fingerprintFormatMode {
 // fingerprintCorpusDialects are the dialects every corpus statement is tried in.
 var fingerprintCorpusDialects = []string{
 	"generic", "postgresql", "mysql", "mariadb", "sqlite", "sqlserver",
-	"oracle", "snowflake", "bigquery", "redshift", "clickhouse",
+	"oracle", "snowflake", "bigquery", "redshift", "clickhouse", "duckdb",
 }
 
 // fingerprintMismatch is one statement whose formatted output changes its

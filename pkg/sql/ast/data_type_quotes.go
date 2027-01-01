@@ -71,7 +71,7 @@ func DataTypeNeedsRestyleForDialect(typ, target string) bool {
 			}
 			continue
 		}
-		bracketName := c == '[' && (i == 0 || i+1 < len(typ) && typ[i+1] != ']' && (typ[i+1] < '0' || typ[i+1] > '9'))
+		bracketName := c == '[' && !arrayDimension(typ, i)
 		if c != '"' && c != '`' && !bracketName {
 			continue
 		}
@@ -155,7 +155,7 @@ func requoteDataType(typ string, style rune, keepANSIAndBacktick bool) string {
 			out.WriteString(typ[start : i+1])
 			continue
 		}
-		bracketName := c == '[' && (i == 0 || i+1 < len(typ) && typ[i+1] != ']' && (typ[i+1] < '0' || typ[i+1] > '9'))
+		bracketName := c == '[' && !arrayDimension(typ, i)
 		if c != '"' && c != '`' && !bracketName {
 			out.WriteByte(c)
 			continue
@@ -178,6 +178,19 @@ func requoteDataType(typ string, style rune, keepANSIAndBacktick bool) string {
 		i = end
 	}
 	return out.String()
+}
+
+// arrayDimension recognizes [] and [n] after a type, including the spaces
+// inserted between tokens when the type is nested in a STRUCT.
+func arrayDimension(typ string, i int) bool {
+	if i == 0 {
+		return false // a leading bracket starts a delimited type name
+	}
+	s := strings.TrimLeft(typ[i+1:], " \t\r\n")
+	for len(s) > 0 && s[0] >= '0' && s[0] <= '9' {
+		s = s[1:]
+	}
+	return strings.HasPrefix(strings.TrimLeft(s, " \t\r\n"), "]")
 }
 
 // skipTypeDelimited also handles SQL Server brackets, which otherwise mark

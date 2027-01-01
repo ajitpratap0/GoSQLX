@@ -329,6 +329,10 @@ type FieldAccessExpression struct {
 	Expr   Expression
 	Field  string
 	Quoted bool
+	// ClickHouse JSON dynamic subcolumns. Field holds the requested type
+	// after .: or the path component after .^ respectively.
+	DynamicType bool
+	Subobject   bool
 	// QuoteStyle is the delimiter of a quoted Field: 0 or '"' for "name",
 	// '[' for SQL Server's [name].
 	QuoteStyle rune
@@ -348,7 +352,15 @@ type FieldAccessExpression struct {
 func (f *FieldAccessExpression) expressionNode() {}
 
 // TokenLiteral returns the field-selection operator.
-func (f FieldAccessExpression) TokenLiteral() string { return "." }
+func (f FieldAccessExpression) TokenLiteral() string {
+	if f.DynamicType {
+		return ".:"
+	}
+	if f.Subobject {
+		return ".^"
+	}
+	return "."
+}
 
 // Children exposes the composite value for AST traversal.
 func (f FieldAccessExpression) Children() []Node {
@@ -622,6 +634,9 @@ func (l ListExpression) Children() []Node     { return nodifyExpressions(l.Value
 // Used in: WHERE (user_id, status) IN ((1, 'active'), (2, 'pending'))
 type TupleExpression struct {
 	Expressions []Expression
+	// Single records the comma of a DuckDB tuple of one value, (1,), without
+	// which (1) is the value itself.
+	Single bool
 }
 
 func (t *TupleExpression) expressionNode()     {}
@@ -736,6 +751,7 @@ type NamedArgument struct {
 	Bare bool
 	// ColonEquals reports the PostgreSQL name := value spelling.
 	ColonEquals bool
+	Equals      bool // SQL Server VECTOR_SEARCH parameters
 }
 
 func (n *NamedArgument) expressionNode()     {}
@@ -752,9 +768,11 @@ func (n NamedArgument) Children() []Node {
 // Server / BigQuery), which returns NULL on conversion failure instead of
 // raising an error.
 type CastExpression struct {
-	Expr Expression
-	Type string
-	Try  bool
+	ConversionDefault Expression // Oracle DEFAULT ... ON CONVERSION ERROR
+	Array             bool       // MySQL multi-valued index CAST(... AS type ARRAY)
+	Expr              Expression
+	Type              string
+	Try               bool
 	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
 	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
 	// Safe is set.
@@ -785,6 +803,12 @@ func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
 	}
+	if c.ConversionDefault != nil {
+		if c.Format != nil {
+			return []Node{c.Expr, c.ConversionDefault, c.Format}
+		}
+		return []Node{c.Expr, c.ConversionDefault}
+	}
 	if c.Format != nil {
 		return []Node{c.Expr, c.Format}
 	}
@@ -804,6 +828,8 @@ type AliasedExpression struct {
 	// BigQuery), or a word read as a keyword (SELECT a value). SQL() writes
 	// it back without AS. It follows AliasQuote so that both share a word.
 	AliasBare bool `astjson:"after=AliasLiteral"`
+	// AliasFirst reports DuckDB's prefix form, total: a + b.
+	AliasFirst bool `astjson:"after=AliasBare"`
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.
@@ -822,8 +848,9 @@ func (a AliasedExpression) Children() []Node {
 
 // ExtractExpression represents EXTRACT(field FROM source)
 type ExtractExpression struct {
-	Field  string
-	Source Expression
+	Weekday string // BigQuery WEEK(weekday)
+	Field   string
+	Source  Expression
 }
 
 func (e *ExtractExpression) expressionNode()     {}
@@ -875,7 +902,9 @@ func (s SubstringExpression) Children() []Node {
 // Examples: INTERVAL '1 day', INTERVAL '2 hours', INTERVAL '1 year 2 months',
 // and the ANSI qualified forms INTERVAL '1' DAY, INTERVAL '1-2' YEAR TO MONTH.
 type IntervalExpression struct {
-	Value string // The interval specification string (e.g., '1 day', '2 hours')
+	Precision     string // PostgreSQL INTERVAL(p), empty when omitted (zero is explicit)
+	YearPrecision *uint8 // Oracle leading precision of YEAR(p) [TO MONTH]
+	Value         string // The interval specification string (e.g., '1 day', '2 hours')
 	// Qualifier is the ANSI interval qualifier written after the quoted value,
 	// upper-cased, e.g. "DAY", "YEAR TO MONTH", or a MySQL unit such as
 	// "YEAR_MONTH". Empty for INTERVAL '1 day' and for the MySQL numeric form
@@ -945,6 +974,11 @@ type ArraySliceExpression struct {
 	Array Expression // The array expression being sliced
 	Start Expression // Start index (nil means from beginning)
 	End   Expression // End index (nil means to end)
+	// Step is the third part of a DuckDB slice, arr[start:end:step].
+	Step Expression
+	// OpenEnd records that an absent End was written "-", as DuckDB's
+	// arr[1:-:2] does.
+	OpenEnd bool
 }
 
 func (a *ArraySliceExpression) expressionNode()     {}
@@ -959,6 +993,9 @@ func (a ArraySliceExpression) Children() []Node {
 	}
 	if a.End != nil {
 		children = append(children, a.End)
+	}
+	if a.Step != nil {
+		children = append(children, a.Step)
 	}
 	return children
 }

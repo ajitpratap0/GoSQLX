@@ -68,6 +68,13 @@ Procedural code:
   JSON output adds unchecked_statements and SARIF adds a note-level result.
   --strict makes such input fail with exit 1.
 
+Other statements that are not checked:
+  Statements such as LOAD DATA, SET, SHOW, COPY INTO, CREATE ROLE or ALTER TABLE
+  ... SET are kept as written and compared with the forms GoSQLX knows. One that
+  matches no form is accepted and reported in the same way:
+    Valid SQL (1 statement(s) were not fully checked: line 1)
+  It may still be right: a newer or rarer option can be missing from the list.
+
 Output Formats:
   text  - Human-readable output (default)
   json  - JSON format for programmatic consumption
@@ -152,6 +159,10 @@ func validateRun(cmd *cobra.Command, args []string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create validator with injectable output writers
 	validator := NewValidator(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -250,6 +261,10 @@ func validateContent(cmd *cobra.Command, name string, content []byte) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 
 	// Create validator
 	validator := NewValidator(cmd.OutOrStdout(), cmd.ErrOrStderr(), opts)
@@ -342,8 +357,8 @@ func validationFailed(err error) error {
 // validateInlineSQL validates inline SQL passed as a command argument. It
 // runs the same checks as a file or stdin (Validator.ValidateInput), so the
 // same text gets the same verdict from every source: input with no statements
-// (";", comments) is valid, and procedural code that was only kept as text is
-// reported. Text output keeps its inline form ("✅ Valid SQL" or
+// (";", comments) is valid, and a statement that was accepted without being
+// fully checked is reported. Text output keeps its inline form ("✅ Valid SQL" or
 // "❌ Invalid SQL: <error>").
 func validateInlineSQL(cmd *cobra.Command, sql string) error {
 	if validateOutputFormat == OutputFormatJSON || validateOutputFormat == OutputFormatSARIF {
@@ -362,6 +377,10 @@ func validateInlineSQL(cmd *cobra.Command, sql string) error {
 		StrictMode: validateStrict,
 		Verbose:    verbose,
 	})
+	opts.Jinja = jinjaEnabled(cmd, cfg)
+	if opts.HostSyntax, err = hostSyntax(cmd, cfg); err != nil {
+		return err
+	}
 	d, err := keywords.ResolveDialect(opts.Dialect)
 	if err != nil {
 		return fmt.Errorf("validate.dialect: %w", err)
@@ -408,7 +427,9 @@ func init() {
 	validateCmd.Flags().BoolVar(&validateQuiet, "check", false, "check mode (alias for --quiet): exit code only, no output")
 	validateCmd.Flags().BoolVarP(&validateStats, "stats", "s", false, "show performance statistics")
 	validateCmd.Flags().StringVar(&validateDialect, "dialect", "", dialectFlagUsage("config: validate.dialect"))
-	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "fail (exit 1) when procedural code was accepted but not fully checked (config: validate.strict_mode)")
+	addHostSyntaxFlags(validateCmd)
+	addJinjaFlag(validateCmd)
+	validateCmd.Flags().BoolVar(&validateStrict, "strict", false, "fail (exit 1) when a statement or procedural code was accepted but not fully checked (config: validate.strict_mode)")
 	validateCmd.Flags().StringVar(&validateOutputFormat, "output-format", "text", "output format: text, json, sarif")
 	validateCmd.Flags().StringVar(&validateOutputFile, "output-file", "", "output file path (default: stdout)")
 	validateCmd.Flags().BoolVar(&validateListDialects, "list-dialects", false, "print all valid SQL dialects and exit")

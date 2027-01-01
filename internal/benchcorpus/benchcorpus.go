@@ -109,6 +109,7 @@ type Corpus struct {
 // fails if testdata/realworld gains a folder that is not listed.
 var Corpora = []Corpus{
 	{"realworld/clickhouse", "realworld/clickhouse", "clickhouse", KindRealWorld},
+	{"realworld/duckdb", "realworld/duckdb", "duckdb", KindRealWorld},
 	{"realworld/mariadb", "realworld/mariadb", "mariadb", KindRealWorld},
 	{"realworld/mysql", "realworld/mysql", "mysql", KindRealWorld},
 	{"realworld/oracle", "realworld/oracle", "oracle", KindRealWorld},

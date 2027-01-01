@@ -44,12 +44,13 @@ func binaryTargetForm(op string, pipesOr, lambda bool, target string) (binaryFor
 	}
 	switch op {
 	case "->", "->>":
-		if lambdaTarget(target) {
+		// DuckDB accepts both JSON access and lambdas in call arguments.
+		if lambdaTarget(target) && target != "duckdb" {
 			return formRefuse, ""
 		}
 	case "#":
 		switch target {
-		case "postgresql", "":
+		case "postgresql", "redshift", "":
 			// The generic dialect parses # as an operator, so it writes it
 			// back as one.
 			return formKeep, ""
@@ -122,6 +123,9 @@ func (r *operatorRetargeter) rewriteBitwise(x *BinaryExpression, inOperator bool
 	form, name := binaryTargetForm(x.Operator, x.PipesOr, x.Lambda, r.to)
 	switch form {
 	case formFunc:
+		if r.to == "clickhouse" {
+			x.Left, x.Right = r.clickHouseBits(x.Operator, x.Left, x.Right)
+		}
 		return &FunctionCall{Name: name, Arguments: []Expression{x.Left, x.Right}}, true, nil
 	case formXorOp:
 		return groupOperator(x, "^", inOperator, r.to == "sqlserver"), true, nil

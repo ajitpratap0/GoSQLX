@@ -19,6 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
+
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 )
 
 func writeTempSQL(t *testing.T, content string) string {
@@ -34,7 +37,7 @@ func TestLintFile_FilterSpecificRule(t *testing.T) {
 	// Trailing whitespace triggers L001; lowercase keyword triggers L007.
 	path := writeTempSQL(t, "select 1; \n")
 
-	violations := lintFile(path, []string{"L001"}, 0)
+	violations := lintFile(path, newLinter(&lintconfig.Config{}, []string{"L001"}), 0)
 	if len(violations) == 0 {
 		t.Fatal("expected at least one L001 violation for trailing whitespace")
 	}
@@ -49,7 +52,7 @@ func TestLintFile_EmptyRulesRunsAll(t *testing.T) {
 	// Trailing whitespace (L001) + lowercase keyword (L007).
 	path := writeTempSQL(t, "select 1; \n")
 
-	violations := lintFile(path, nil, 0)
+	violations := lintFile(path, newLinter(&lintconfig.Config{}, nil), 0)
 	ruleIDs := make(map[string]bool)
 	for _, v := range violations {
 		if i := strings.Index(v.Message, "["); i >= 0 {
@@ -66,8 +69,34 @@ func TestLintFile_EmptyRulesRunsAll(t *testing.T) {
 func TestLintFile_InvalidRuleIgnored(t *testing.T) {
 	path := writeTempSQL(t, "SELECT 1;\n")
 
-	violations := lintFile(path, []string{"INVALID_RULE"}, 0)
+	violations := lintFile(path, newLinter(&lintconfig.Config{}, []string{"INVALID_RULE"}), 0)
 	if len(violations) != 0 {
 		t.Errorf("expected no violations for invalid rule, got %d", len(violations))
+	}
+}
+
+func TestAction_UsesLintSettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GOSQLX_CONFIG", "")
+	for _, env := range []string{"SQL_FILES", "RULES", "SEVERITY", "CONFIG", "TIMEOUT", "GITHUB_STEP_SUMMARY"} {
+		t.Setenv(env, "")
+	}
+	project := fstest.MapFS{
+		".gosqlx.yml": {Data: []byte("rules: {L007: {enabled: false}, L016: {severity: error}}\nignore: ['old/*.sql']\n")},
+		"q.sql":       {Data: []byte("select * FROM t WHERE id = 1;\n")},
+		"old/q.sql":   {Data: []byte("select 1; \n")},
+	}
+	if err := os.CopyFS(dir, project); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for rules, wantErr := range map[string]bool{"": false, "L007": true, "L016": true} {
+		cmd := NewCmd()
+		cmd.SetArgs([]string{"--rules", rules})
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		if err := cmd.Execute(); (err != nil) != wantErr {
+			t.Errorf("rules %q: err = %v, want one: %v", rules, err, wantErr)
+		}
 	}
 }

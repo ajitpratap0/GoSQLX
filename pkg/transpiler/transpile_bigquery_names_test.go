@@ -121,7 +121,7 @@ func TestTranspile_BigQueryRefusals(t *testing.T) {
 		in, want string
 	}{
 		{"path as text", pg, `SELECT data->'user'->>'name' AS name, data #>> '{address,city}' AS city FROM events`, "operator #>> has no equivalent"},
-		{"path", pg, `SELECT * FROM events WHERE data #> '{a,b}' = '1'::jsonb`, "operator #> has no equivalent"},
+		{"path", pg, `SELECT * FROM events WHERE data #> '{a,b}' = '1'`, "operator #> has no equivalent"},
 		{"delete path", pg, `SELECT data #- '{a,b}' AS removed FROM users`, "operator #- has no equivalent"},
 		{"path in order by before limit", pg, `SELECT a FROM t ORDER BY data #>> '{x}' LIMIT 1`, "operator #>> has no equivalent"},
 		{"path in subquery", pg, `SELECT * FROM (SELECT data #> '{a}' AS x FROM t) q WHERE EXISTS (SELECT 1)`, "operator #> has no equivalent"},

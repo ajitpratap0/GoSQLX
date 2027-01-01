@@ -28,7 +28,12 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // blocks; declMask marks (for levels 1..64) the Oracle declaration
 // sections still waiting for their BEGIN.
 type blockScan struct {
-	tsql, oracle bool
+	// In a single MySQL compound body, THEN / ELSE in a CASE expression
+	// introduce expressions (possibly IF calls), not statements.
+	mysqlCompound bool
+	pendingIf     bool // an outer IF becomes a statement only at THEN
+	caseExpr      int
+	tsql, oracle  bool
 	// topDeclare is MariaDB: a DECLARE that starts a top-level statement
 	// opens the declaration section of an sql_mode=ORACLE anonymous block
 	// (DECLARE ... BEGIN ... END). Inside a block DECLARE stays a local
@@ -114,6 +119,8 @@ func (s *blockScan) semicolon() {
 	s.routineHdr = false
 	s.loopHeader = false
 	if s.depth == 0 {
+		s.pendingIf = false
+		s.caseExpr = 0
 		s.createN = 0
 		s.trigHdr = false
 		s.typeBodyHdr = false
@@ -125,7 +132,7 @@ func (s *blockScan) semicolon() {
 // which was says whether it begins a statement opens a block: inside a
 // block, or at the start of a top-level statement in MariaDB and BigQuery.
 func (s *blockScan) opensTop(was bool) bool {
-	return was && (s.depth > 0 || s.topCompound) && !s.tsql
+	return was && (s.depth > 0 || s.topCompound || s.mysqlCompound) && !s.tsql
 }
 
 // token processes the token at index i and returns the index of the last
@@ -166,6 +173,15 @@ func (s *blockScan) token(p *Parser, i int) int {
 	was := s.stmtStart
 	s.stmtStart = false
 	s.lblCand = was && s.depth == 0
+	if (s.mysqlCompound || s.pendingIf) && (s.caseExpr > 0 || w == "CASE" && !was) {
+		switch w {
+		case "CASE":
+			s.caseExpr++
+		case "END":
+			s.caseExpr--
+		}
+		return i
+	}
 	if s.createN > 0 && w != "CREATE" {
 		s.createN++
 		if s.createN > 6 {
@@ -199,6 +215,11 @@ func (s *blockScan) token(p *Parser, i int) int {
 		if p.utilityWord(j) == "ATOMIC" {
 			return j
 		}
+	case "HANDLER":
+		if end := p.handlerConditionsEnd(i + 1); end > 0 && s.depth > 0 && !s.tsql && !s.oracle {
+			s.stmtStart = true
+			return end - 1
+		}
 	case "END":
 		s.pop()
 		switch p.utilityWord(i + 1) {
@@ -215,7 +236,12 @@ func (s *blockScan) token(p *Parser, i int) int {
 		}
 	case "IF":
 		if s.opensTop(was) {
-			s.push(false)
+			if s.depth == 0 && (s.mysqlCompound || s.topDeclare) {
+				// A call, as in DO IF(...), has no matching THEN.
+				s.pendingIf = true
+			} else {
+				s.push(false)
+			}
 		}
 	case "WHILE", "FOR":
 		if s.opensTop(was) {
@@ -237,9 +263,13 @@ func (s *blockScan) token(p *Parser, i int) int {
 			s.stmtStart = true
 		}
 	case "DO":
+		s.stmtStart = s.loopHeader || !s.mysqlCompound
 		s.loopHeader = false
-		s.stmtStart = true
 	case "THEN":
+		if s.pendingIf {
+			s.pendingIf = false
+			s.push(false)
+		}
 		s.stmtStart = true
 	case "ELSE":
 		s.stmtStart = true
@@ -345,6 +375,12 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 			return false
 		}
 		t := &p.tokens[i+1]
+		if i+2 < len(p.tokens) && p.tokens[i+2].Token.Type == models.TokenTypeColon &&
+			(p.IsMySQL() || p.isMariaDB()) && p.isNamePartAt(i+1) {
+			// BEGIN b2: LOOP ... END LOOP b2: a label utilityWord does not
+			// report (long, quoted or holding digits).
+			return true
+		}
 		if p.IsOracle() && p.isBareNameAt(i+1) {
 			// A name utilityWord does not report (longer than its bound or
 			// holding digits): BEGIN dbms_redefinition.f(1); ... A
@@ -357,6 +393,9 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 		switch t.Token.Type {
 		case models.TokenTypeShiftLeft, models.TokenTypeDoubleQuotedString:
 			return true
+		case models.TokenTypeSemicolon:
+			// BEGIN; opens a block in T-SQL, whose transactions need TRAN.
+			return p.IsSQLServer()
 		case models.TokenTypePlaceholder:
 			return len(t.Token.Value) > 0 && t.Token.Value[0] == ':'
 		}
@@ -377,6 +416,34 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 		return p.utilityWord(i+2) == "ATOMIC"
 	}
 	return true
+}
+
+// handlerConditionsEnd returns the index of the statement of a MySQL condition
+// handler, DECLARE ... HANDLER FOR condition [, condition ...] statement, given
+// the index i of FOR, or 0 when no such list starts there. gosqlx's splitter
+// has the same rule (handlerConditionsEnd).
+func (p *Parser) handlerConditionsEnd(i int) int {
+	if p.utilityWord(i) != "FOR" {
+		return 0
+	}
+	for {
+		i++
+		switch p.utilityWord(i) {
+		case "NOT": // NOT FOUND
+			i++
+		case "SQLSTATE": // SQLSTATE [VALUE] 'state'
+			if i++; p.utilityWord(i) == "VALUE" {
+				i++
+			}
+		}
+		i++
+		if i >= len(p.tokens) {
+			return 0
+		}
+		if p.tokens[i].Token.Type != models.TokenTypeComma {
+			return i
+		}
+	}
 }
 
 // beginNamesColumnAt reports whether the BEGIN at index i is a column name

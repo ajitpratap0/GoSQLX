@@ -475,6 +475,16 @@ verify which columns it exposes. Dialect-specific clauses and complex ambiguity
 rules are outside these checks. INSERT, UPDATE and DELETE use the existing
 catalog validator. An empty diagnostic list does not guarantee database acceptance.
 
+The validator gives no diagnostic for these mistakes:
+
+- A name in the wrong letter case where the database is strict, such as
+  `SELECT "X"` for a column `x` in PostgreSQL.
+- A wrong column or table in the SELECT of `INSERT ... SELECT`, or a wrong
+  source column in `UPDATE ... SET x = c.bad`. The target columns are checked.
+
+An ambiguous column is a warning here, in Python (`check_schema`) and in npm
+(`checkSchema`), so those report the query as valid. `gosqlx review` reports it as broken.
+
 ### Tracing SELECT output columns
 
 With the same catalog, `schema.TraceSelectLineage` identifies the physical
@@ -580,9 +590,80 @@ both blocks. The two existing trace functions keep their physical-table
 scope.
 
 The nested API excludes CTEs, LATERAL, correlated references and scalar
-subqueries. It allows up to 16 SELECT levels including the root and a
+subqueries, which `schema.TraceColumnLineage` (below) follows. It allows up to 16 SELECT levels including the root and a
 combined 4,096 SELECTs, projections and joins. Expanding a derived column
 counts each physical input toward the per-expression visit limit.
+
+### Tracing columns through a whole query
+
+Use `schema.TraceColumnLineage` when you only need the columns behind each
+output of a query. It does not trace INSERT, CREATE TABLE AS, CREATE VIEW,
+MERGE or UPDATE: for those the report has a diagnostic and no `Outputs`. It follows CTEs (recursive ones too),
+derived and LATERAL tables, VALUES, set operations, USING and NATURAL joins,
+functions, window functions, CASE, scalar subqueries and `*`.
+
+```go
+tree, err := gosqlx.Parse(`WITH spend AS (
+        SELECT user_id, SUM(total) AS amount FROM sales.orders GROUP BY user_id)
+    SELECT u.*, COALESCE(s.amount, 0) AS amount
+    FROM public.users u LEFT JOIN spend s ON s.user_id = u.id`)
+if err != nil {
+    return err
+}
+defer ast.ReleaseAST(tree)
+report := schema.TraceColumnLineage(tree, cat)
+for _, output := range report.Outputs {
+    // The last output is: amount true [sales.orders.total]
+    fmt.Println(output.Name, output.Resolved, output.Inputs)
+}
+for _, d := range report.Diagnostics {
+    fmt.Println(d.Line, d.Column, d.Message)
+}
+```
+
+`Inputs` holds the columns a value is computed from. Columns that only decide
+which rows exist are left out and not checked: ON, WHERE, HAVING, QUALIFY,
+GROUP BY, ORDER BY and the right side of EXCEPT. Clauses inside an expression
+count: CASE conditions, aggregate FILTER and ORDER BY, and OVER. `COUNT(*)` has
+no inputs. A field of a struct, an array element or a column of `FLATTEN` counts
+as the whole value it is read from.
+
+A wildcard adds one output per column, in the order of
+`Table.OrderedColumns`: that of the CREATE TABLE statement or of the `AddColumn`
+calls. If the number or order of the columns is unknown, the report has a
+diagnostic and no `Outputs`. That includes a wildcard over a join with USING or
+NATURAL when the joined columns are not the first of the left table: the SQL
+standard moves them to the front, SQLite and DuckDB keep them in place.
+
+The function assumes that the query is valid, and it does not know the dialect.
+Where dialects read a name differently and the answers differ, the output is not
+`Resolved`. For example, in `SELECT email AS name, name || '!' AS loud`,
+ClickHouse reads the second `name` as the alias and most other dialects read it
+as the column. Also not resolved:
+
+- a name when two tables, columns, aliases or CTEs differ only in case and one of
+  them is quoted (`x` and `"X"`)
+- a table without a schema that exists in several schemas, unless
+  `Catalog.DefaultSchema` says which one is meant
+- a word that names both a column and a keyword or function, such as `day` in
+  `DATE_PART(day, d)` or `current_schema`
+- the joined column of an inner join with USING whose two sides have different
+  types
+- `EXISTS`, which depends on rows and not on column values
+- columns read from a name that a later CTE of the same WITH defines: SQLite and
+  ClickHouse see that CTE, most other dialects a table
+- columns of PIVOT, UNPIVOT, MATCH_RECOGNIZE and data-modifying CTEs
+- calls such as `a.f()` where `a` is a column or a table: `f` can be its method or
+  a function in the schema `a`
+- BigQuery pipe queries, and set operations BY NAME whose sides have different
+  columns
+- columns of table functions other than built-in ones such as `UNNEST`,
+  `FLATTEN` and `jsonb_each`, whose columns depend on the arguments
+- names that are missing from the catalog, or tables named with three parts
+  unless the first is `Catalog.Name`
+
+`$1` is read as a bind parameter, not as a Snowflake column position. A query can
+nest up to 1,000 levels, counting expressions.
 
 ### Window Functions (SQL-99)
 
@@ -1300,7 +1381,7 @@ fmt.Printf("%d violation(s) across %d file(s)\n", dirResult.TotalViolations, dir
 
 ### Configuration File Support
 
-The `pkg/linter/config` package loads a `.gosqlx.yml` file to enable or disable rules, override severities and ignore files:
+The `pkg/linter/config` package loads the lint settings of a `.gosqlx.yml` file, the ones `gosqlx lint` and the editors use. They enable or disable rules, override severities, set parameters and ignore files:
 
 ```yaml
 # .gosqlx.yml
@@ -1315,7 +1396,7 @@ ignore:
 default_severity: warning
 ```
 
-Apply it to a rule set programmatically:
+Apply it to a rule set programmatically. `cfg.BuiltinRules(true, rules.DefaultCoreConfig())` returns the built-in rules with the settings applied:
 
 ```go
 import (
@@ -1331,7 +1412,7 @@ func LintWithConfig(allRules []linter.Rule) (*linter.Linter, error) {
         return nil, err
     }
 
-    rules := cfg.Apply(allRules) // drops disabled rules, applies severity overrides
+    rules := cfg.Apply(allRules) // drops disabled rules, applies severities and params
     return linter.NewWithIgnore(cfg, rules...), nil
 }
 ```
@@ -1400,6 +1481,7 @@ The LSP server provides:
 5. **Signature Help** - Function parameter information
 6. **Document Symbols** - Outline of the statements in a file
 7. **Code Actions** - Quick fixes
+8. **Definition, References and Rename** - Tables, views, aliases and common table expressions in the open file
 
 ### IDE Configuration
 
@@ -1694,7 +1776,7 @@ Create `.gosqlx.yml` in your project root:
 format:
   indent: 2
   uppercase_keywords: true
-  max_line_length: 80
+  max_line_length: 100
 
 validate:
   dialect: postgresql

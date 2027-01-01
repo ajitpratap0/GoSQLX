@@ -27,7 +27,7 @@ type leafParity struct {
 }
 
 // leafParityOf parses sql and returns its leafParity and the number of typed
-// leaves (DECLARE, SET @x, PRINT, RETURN, THROW, RAISERROR, WAITFOR, EXEC).
+// leaves (DECLARE, SET @x, PRINT, RETURN, THROW, RAISERROR, WAITFOR, EXEC, BREAK, CONTINUE) and routines.
 func leafParityOf(t *testing.T, sql string, opts ...parser.ParserOption) (leafParity, int) {
 	t.Helper()
 	tkz := tokenizer.GetTokenizer()
@@ -55,7 +55,8 @@ func leafParityOf(t *testing.T, sql string, opts ...parser.ParserOption) (leafPa
 			r.Kinds = append(r.Kinds, ast.StatementKind(s))
 			switch s.(type) {
 			case *ast.DeclareStatement, *ast.SetVariableStatement, *ast.PrintStatement, *ast.ReturnStatement,
-				*ast.ThrowStatement, *ast.RaiserrorStatement, *ast.WaitForStatement, *ast.ExecStatement:
+				*ast.ThrowStatement, *ast.RaiserrorStatement, *ast.WaitForStatement, *ast.ExecStatement,
+				*ast.BreakStatement, *ast.ContinueStatement, *ast.CreateRoutineStatement:
 				typed++
 				return // a verbatim leaf has no children
 			}
@@ -79,6 +80,8 @@ func TestTSQLTypedLeavesMatchVerbatim(t *testing.T) {
 		"CREATE TRIGGER tr ON dbo.t AFTER INSERT AS BEGIN print 1+1; END",
 		"CREATE TRIGGER tr ON dbo.t AFTER INSERT AS IF 1 = 1 print 1+1",
 		"EXECUTE AS LOGIN = 'app' WITH NO REVERT",
+		"CREATE PROC p @s varchar(9) AS BEGIN EXEC('DROP TABLE t; ' + @s); EXEC xp_cmdshell 'dir'; END",
+		"CREATE FUNCTION f() RETURNS TABLE AS RETURN SELECT a FROM t WHERE 1=1",
 	}
 	set, err := benchcorpus.Default()
 	if err != nil {
@@ -97,7 +100,8 @@ func TestTSQLTypedLeavesMatchVerbatim(t *testing.T) {
 		"EXEC dbo.p", "EXEC [a.b].c", "EXEC s.[a.b] 1", "EXECUTE @m @x=1, @y=@v OUTPUT", "EXEC @r = dbo.p DEFAULT, @x OUTPUT",
 		"EXEC (N'SELECT '+ @x) AT [remote]", "EXECUTE ('SELECT ?', @x) AS USER = 'u'", "EXEC p WITH RECOMPILE",
 		// Incomplete or unsupported forms: the error or the fallback is the same.
-		"DECLARE", "SET @x =", "PRINT (1,2)+", "RETURN (", "THROW 1,2", "RAISERROR(1)", "WAITFOR RECEIVE", "EXEC", "EXECUTE (",
+		"DECLARE", "SET @x =", "PRINT (1,2)+", "RETURN (", "THROW 1,2", "RAISERROR(1)", "WAITFOR RECEIVE", "EXEC", "EXECUTE (", "BREAK 1",
+		"BREAK", "CONTINUE",
 		// Findings come from the source text, never from the children as well.
 		"PRINT 'xp_cmdshell'", "EXEC xp_cmdshell 'dir'", "PRINT ' OR 1=1 --'", "RETURN (SELECT x FROM t WHERE 1=1)",
 		"EXEC('DROP TABLE t; ' + @x)", "SET @s = 'a' + @x + ' OR 1=1'", "DECLARE @s varchar(9) = (SELECT 1 WHERE 1=1)",

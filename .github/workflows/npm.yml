@@ -1,0 +1,65 @@
+name: npm package
+
+on:
+  pull_request:
+    paths:
+      - 'npm/**'
+      - 'wasm/**'
+      - 'pkg/**'
+      - 'internal/**'
+      - 'go.mod'
+      - '.github/workflows/npm.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        node: [20, 24]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          package-manager-cache: false
+      - run: npm run build
+        working-directory: npm
+      - name: Check npm WASM dependencies
+        env:
+          GOOS: js
+          GOARCH: wasm
+        run: |
+          go list -deps -tags gosqlx_npm ./wasm/ > "$RUNNER_TEMP/npm-wasm-deps"
+          if grep -Fx -e database/sql -e github.com/ajitpratap0/GoSQLX/pkg/fingerprint "$RUNNER_TEMP/npm-wasm-deps"; then
+            echo "Unexpected database or fingerprint dependency in npm WASM"
+            exit 1
+          fi
+      - run: npm test
+        working-directory: npm
+      - name: Test the installed tarball
+        working-directory: npm
+        shell: bash
+        run: |
+          project="$(mktemp -d "$RUNNER_TEMP/gosqlx-npm.XXXXXX")"
+          npm pack --pack-destination "$project"
+          cp test/types.mts "$project"
+          cd "$project"
+          npm init --yes
+          npm install ./gosqlx-*.tgz
+          awk '/^```js$/ { example = 1; next } example && /^```$/ { exit } example' \
+            node_modules/gosqlx/README.md > example.mjs
+          test "$(node example.mjs)" = 'SELECT 1'
+          npx --yes --package typescript@5.9.3 tsc --noEmit --strict --module nodenext types.mts

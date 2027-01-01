@@ -191,6 +191,19 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	array := p.scope == scopeIndexKey && p.IsMySQL() && p.isWord("ARRAY") && isMySQLJSONValueType(dataType)
+	if array {
+		p.advance()
+	}
+	var fallback ast.Expression
+	if p.IsOracle() && !try && p.matchType(models.TokenTypeDefault) {
+		if fallback, err = p.parseExpression(); err != nil {
+			return nil, err
+		}
+		if !p.takeWords("ON", "CONVERSION", "ERROR") {
+			return nil, p.expectedError("ON CONVERSION ERROR")
+		}
+	}
 	// BigQuery CAST(expr AS type FORMAT fmt).
 	var format ast.Expression
 	if p.dialectTyped == dialect.BigQuery && p.isUnquotedWord("FORMAT") {
@@ -207,10 +220,12 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 	p.advance() // Consume )
 
 	return &ast.CastExpression{
-		Expr:   expr,
-		Type:   dataType,
-		Try:    try,
-		Format: format,
+		Expr:              expr,
+		Type:              dataType,
+		Array:             array,
+		Try:               try,
+		ConversionDefault: fallback,
+		Format:            format,
 	}, nil
 }
 
@@ -234,11 +249,17 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	// Consume INTERVAL keyword
 	p.advance()
 
+	if p.IsPostgreSQL() && p.isType(models.TokenTypeLParen) && p.peekTypeAt(1) == models.TokenTypeNumber && p.peekTypeAt(2) == models.TokenTypeRParen && p.isStringLiteralAt(3) {
+		return p.postgresIntervalPrecision()
+	}
 	// Support both PostgreSQL style: INTERVAL '1 day'
 	// and MySQL style: INTERVAL 30 DAY, INTERVAL 1 HOUR
 	if p.isStringLiteral() {
 		value := p.currentToken.Token.Value
 		p.advance()
+		if p.IsOracle() && p.isUnquotedWord("YEAR") && p.peekTypeAt(1) == models.TokenTypeLParen {
+			return p.parseOracleYearInterval(value)
+		}
 		return &ast.IntervalExpression{Value: value, Qualifier: p.parseIntervalQualifier()}, nil
 	}
 
@@ -260,6 +281,8 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 	// parsed exactly once so nested INTERVALs stay linear.
 	var value ast.Expression
 	var err error
+	// INTERVAL %s: the driver writes the quoted value, unit included.
+	hostParam := p.isHostListParam()
 	if !isCall && p.intervalAcceptsExpression() {
 		value, err = p.parseAdditiveExpression()
 	} else {
@@ -277,6 +300,13 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 			legacy = sq.SQL() + " " + unit
 		}
 		return &ast.IntervalExpression{Value: legacy, ValueExpr: value, Unit: unit}, nil
+	}
+	if lit, ok := value.(*ast.LiteralValue); ok && hostParam {
+		return &ast.IntervalExpression{Value: fmt.Sprint(lit.Value), ValueExpr: value}, nil
+	}
+	if _, ok := value.(*ast.ParenthesizedExpression); ok && p.duckDB() {
+		// DuckDB: INTERVAL (text) converts a string.
+		return &ast.FunctionCall{Name: "INTERVAL", Arguments: []ast.Expression{value.(*ast.ParenthesizedExpression).Expr}, Pos: intervalPos}, nil
 	}
 	if isCall {
 		fc := &ast.FunctionCall{Name: "INTERVAL", Pos: intervalPos}
@@ -361,7 +391,7 @@ func (p *Parser) parseIntervalQualifier() string {
 		next := p.peekToken()
 		if next.Token.Type == models.TokenTypeIdentifier {
 			end := strings.ToUpper(next.Token.Value)
-			if intervalTrailingField(end) {
+			if intervalTrailingField(end) || p.IsBigQuery() && end == "DAY" && (q == "YEAR" || q == "MONTH") {
 				p.advance() // Consume TO
 				p.advance() // Consume the trailing field
 				q += " TO " + end
@@ -467,7 +497,7 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 		p.advance() // Consume (
 
 		// Expect a subquery
-		if !p.isType(models.TokenTypeSelect) && !p.isType(models.TokenTypeWith) {
+		if !p.isSubqueryStart() {
 			return nil, p.expectedError("SELECT in ARRAY subquery")
 		}
 
@@ -567,7 +597,13 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 		return nil, p.expectedError("date/time field (YEAR, MONTH, DAY, etc.)")
 	}
 	p.advance() // Consume field
-
+	var weekday string
+	if field == "WEEK" && p.IsBigQuery() && p.matchType(models.TokenTypeLParen) {
+		var err error
+		if weekday, err = p.parseBigQueryWeekday(); err != nil {
+			return nil, err
+		}
+	}
 	// FROM keyword
 	if !p.isType(models.TokenTypeFrom) {
 		return nil, p.expectedError("FROM after EXTRACT field")
@@ -590,7 +626,7 @@ func (p *Parser) parseExtractExpression() (ast.Expression, error) {
 	p.advance() // Consume )
 
 	return &ast.ExtractExpression{
-		Field:  field,
+		Field: field, Weekday: weekday,
 		Source: source,
 	}, nil
 }

@@ -278,6 +278,31 @@ func transpileRaw(sql, from, to *string) string {
 	return takeResult(gosqlx_transpile(cSQL, cFrom, cTo))
 }
 
+// optimizeRaw, checkSchemaRaw and lineageRaw call the export of that name and
+// return its raw JSON; a nil argument is passed as NULL.
+func optimizeRaw(sql, dialect *string) string {
+	cSQL, cDialect := cString(sql), cString(dialect)
+	defer freeCString(cSQL)
+	defer freeCString(cDialect)
+	return takeResult(gosqlx_optimize(cSQL, cDialect))
+}
+
+func checkSchemaRaw(sql, ddl, dialect *string) string {
+	cSQL, cDDL, cDialect := cString(sql), cString(ddl), cString(dialect)
+	defer freeCString(cSQL)
+	defer freeCString(cDDL)
+	defer freeCString(cDialect)
+	return takeResult(gosqlx_check_schema(cSQL, cDDL, cDialect))
+}
+
+func lineageRaw(sql, ddl, dialect *string) string {
+	cSQL, cDDL, cDialect := cString(sql), cString(ddl), cString(dialect)
+	defer freeCString(cSQL)
+	defer freeCString(cDDL)
+	defer freeCString(cDialect)
+	return takeResult(gosqlx_lineage(cSQL, cDDL, cDialect))
+}
+
 // dialectsRaw calls gosqlx_dialects and returns its raw JSON.
 func dialectsRaw() string {
 	return takeResult(gosqlx_dialects())
@@ -323,7 +348,7 @@ func legacyParseRawForTest(sql string) string {
 func legacyLintRawForTest(sql string) string {
 	cSQL := C.CString(sql)
 	defer freeCString(cSQL)
-	fileResult := newLinter(defaultLintMaxLineLength, "").LintString(C.GoString(cSQL), "<input>")
+	fileResult := newLinter(defaultLintMaxLineLength, "", lintProfileCore).LintString(C.GoString(cSQL), "<input>")
 	return takeResult(legacyToJSONForTest(lintResultFrom(fileResult)))
 }
 

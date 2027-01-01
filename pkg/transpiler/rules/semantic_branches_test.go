@@ -31,10 +31,10 @@ func TestTranspileDateArithmeticOperands(t *testing.T) {
 		{name: "TIMESTAMP cast to mysql refused", from: dPostgres, to: dMySQL,
 			sql: "SELECT CAST(x AS TIMESTAMP) + 1 FROM t", refusal: "with a date or time operand"},
 		{name: "INTERVAL operand spelled for the target", from: dPostgres, to: dMySQL,
-			sql: "SELECT CURRENT_DATE + INTERVAL '1 day'", want: "SELECT CURRENT_DATE + INTERVAL 1 DAY"},
+			sql: "SELECT CURRENT_DATE + INTERVAL '1 day'", want: "SELECT DATE_ADD(CURRENT_DATE, INTERVAL 1 DAY)"},
 		{name: "date plus time literal", from: dPostgres, to: dSQLServer,
 			sql: "SELECT DATE '2026-01-01' + TIME '10:00'", want: "SELECT CAST('2026-01-01' AS DATE) + CAST('10:00' AS TIME)"},
-		{name: "mysql family unchanged", from: dMySQL, to: dMariaDB,
+		{name: "mysql family current date", from: dMySQL, to: dMariaDB,
 			sql: "SELECT CURDATE() + 1", want: "SELECT CURDATE() + 1"},
 	})
 }

@@ -68,6 +68,10 @@ type FileResult struct {
 	Error         error
 	TokenizeError error
 	ParseError    error
+
+	// Suppressed counts the findings that comments in the SQL silenced
+	// ("-- gosqlx:ignore L016"). They are not in Violations.
+	Suppressed int
 }
 
 // SyntaxError returns the tokenizer or parser error for content that is not
@@ -101,6 +105,9 @@ type Linter struct {
 	// AST- and token-based rules. The zero value (empty string / DialectUnknown)
 	// uses the default dialect (PostgreSQL). Set via SetDialect.
 	dialect keywords.SQLDialect
+
+	// host is the notation read besides dialect. Set via SetHostSyntax.
+	host models.HostSyntax
 }
 
 // IgnoreMatcher reports whether a given filename should be skipped during
@@ -181,6 +188,22 @@ func (l *Linter) SetDialect(dialect keywords.SQLDialect) {
 	l.rules = bound
 }
 
+// SetHostSyntax selects the notations of the surrounding program that are read
+// besides the dialect, such as the parameters :id and %s (see
+// models.HostSyntax). Rules that implement HostSyntaxAware are replaced by
+// copies bound to it, as SetDialect does.
+func (l *Linter) SetHostSyntax(host models.HostSyntax) {
+	l.host = host
+	bound := make([]Rule, len(l.rules))
+	for i, r := range l.rules {
+		if ha, ok := r.(HostSyntaxAware); ok {
+			r = ha.WithHostSyntax(host)
+		}
+		bound[i] = r
+	}
+	l.rules = bound
+}
+
 // LintFile lints a single SQL file.
 //
 // The file is read from disk and processed through all configured rules.
@@ -234,6 +257,10 @@ func (l *Linter) LintFile(filename string) FileResult {
 // Resources remain alive through all checks, then are released even if a rule
 // returns an error or panics. Returned violations and syntax errors remain valid.
 //
+// Findings silenced by a comment ("-- gosqlx:ignore L016" on or above the
+// line, "-- gosqlx:ignore-file L016" anywhere) are left out and counted in
+// Suppressed.
+//
 // Returns a FileResult containing violations. The Error field is only set if
 // a rule execution fails. Tokenization and parsing failures are recorded in
 // TokenizeError and ParseError (see FileResult.SyntaxError).
@@ -244,6 +271,12 @@ func (l *Linter) LintFile(filename string) FileResult {
 //	result := linter.LintString(sql, "<stdin>")
 //	fmt.Printf("Found %d violations\n", len(result.Violations))
 func (l *Linter) LintString(sql string, filename string) FileResult {
+	result, _ := l.lint(sql, filename)
+	return result
+}
+
+// lint is LintString that also returns the ignore comments of sql.
+func (l *Linter) lint(sql, filename string) (FileResult, ignores) {
 	stackgrow.Reserve()
 	// Both pools reset dialect state when objects are returned. Keep them until
 	// every rule has finished using the tokens and AST.
@@ -254,10 +287,13 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 	tkz.KeepExecutableComments(true)
 	p := parser.GetParser()
 	defer parser.PutParser(p)
+	// No rule reports statements kept as written; validate does.
+	p.ApplyOptions(parser.WithoutStatementChecks())
 	if l.dialect != "" && l.dialect != keywords.DialectUnknown {
 		tkz.SetDialect(l.dialect)
 		p.ApplyOptions(parser.WithDialect(string(l.dialect)))
 	}
+	tkz.SetHostSyntax(l.host)
 
 	result := FileResult{
 		Filename:   filename,
@@ -290,17 +326,29 @@ func (l *Linter) LintString(sql string, filename string) FileResult {
 		result.TokenizeError = tokenErr
 	}
 
+	silenced := findIgnores(sql, ctx.Lines, tkz.Comments)
+
 	// Run all rules
 	for _, rule := range l.rules {
 		violations, err := rule.Check(ctx)
 		if err != nil {
 			result.Error = fmt.Errorf("rule %s failed: %w", rule.ID(), err)
-			return result
+			return result, silenced
 		}
-		result.Violations = append(result.Violations, violations...)
+		if silenced == nil {
+			result.Violations = append(result.Violations, violations...)
+			continue
+		}
+		for _, v := range violations {
+			if silenced.covers(v.Rule, v.Location.Line) {
+				result.Suppressed++
+			} else {
+				result.Violations = append(result.Violations, v)
+			}
+		}
 	}
 
-	return result
+	return result, silenced
 }
 
 // hasStatementTokens reports whether the input holds anything to parse besides
@@ -473,7 +521,9 @@ func FormatViolation(v Violation) string {
 func FormatResult(result Result) string {
 	var sb strings.Builder
 
+	suppressed := 0
 	for _, fileResult := range result.Files {
+		suppressed += fileResult.Suppressed
 		if fileResult.Error != nil {
 			sb.WriteString(fmt.Sprintf("\n%s: ERROR: %v\n", fileResult.Filename, fileResult.Error))
 			continue
@@ -500,6 +550,9 @@ func FormatResult(result Result) string {
 	sb.WriteString(fmt.Sprintf("\n%s\n", strings.Repeat("=", 80)))
 	sb.WriteString(fmt.Sprintf("Total files: %d\n", result.TotalFiles))
 	sb.WriteString(fmt.Sprintf("Total violations: %d\n", result.TotalViolations))
+	if suppressed > 0 {
+		sb.WriteString(fmt.Sprintf("Silenced by comments: %d\n", suppressed))
+	}
 
 	return sb.String()
 }

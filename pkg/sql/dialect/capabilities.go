@@ -87,6 +87,9 @@ const (
 	// (https://docs.aws.amazon.com/redshift/latest/dg/).
 	Redshift Dialect = "redshift"
 
+	// DuckDB is DuckDB (https://duckdb.org/docs/stable/sql/introduction).
+	DuckDB Dialect = "duckdb"
+
 	// Generic represents standard/ANSI SQL with no dialect-specific
 	// features. It is distinct from Unknown: Generic explicitly means
 	// "parse standard SQL only"; Unknown means "no choice has been made".
@@ -180,6 +183,8 @@ func Parse(s string) Dialect {
 		return Redshift
 	case "generic":
 		return Generic
+	case "duckdb":
+		return DuckDB
 	}
 	if d, ok := aliasNames[n]; ok {
 		return d
@@ -195,7 +200,7 @@ func (d Dialect) String() string { return string(d) }
 func (d Dialect) IsValid() bool {
 	switch d {
 	case PostgreSQL, MySQL, MariaDB, SQLServer, Oracle, SQLite,
-		Snowflake, ClickHouse, BigQuery, Redshift, Generic:
+		Snowflake, ClickHouse, BigQuery, Redshift, Generic, DuckDB:
 		return true
 	default:
 		return false
@@ -233,7 +238,7 @@ type Capabilities struct {
 	SupportsTimeTravel bool
 
 	// SupportsMatchRecognize indicates MATCH_RECOGNIZE row-pattern
-	// recognition (Oracle 12c+, Snowflake, Trino).
+	// recognition (Oracle 12c+, Snowflake, BigQuery, Trino).
 	SupportsMatchRecognize bool
 
 	// SupportsPivotUnpivot indicates PIVOT / UNPIVOT support
@@ -443,6 +448,7 @@ func (d Dialect) Capabilities() Capabilities {
 
 	case Snowflake:
 		return Capabilities{
+			SupportsConnectBy:             true,
 			SupportsQualify:               true,
 			SupportsSample:                true,
 			SupportsTimeTravel:            true, // AT/BEFORE
@@ -479,6 +485,7 @@ func (d Dialect) Capabilities() Capabilities {
 		return Capabilities{
 			SupportsQualify:               true,
 			SupportsPivotUnpivot:          true,
+			SupportsMatchRecognize:        true,
 			SupportsWindowIgnoreNulls:     true,
 			SupportsLimitOffset:           true,
 			SupportsMerge:                 true,
@@ -504,6 +511,23 @@ func (d Dialect) Capabilities() Capabilities {
 			SupportsDoubleQuoteIdentifier: true,
 			SupportsILike:                 true,
 			SupportsTableFunction:         true, // PG-compatible family
+		}
+
+	case DuckDB:
+		return Capabilities{
+			SupportsQualify:               true,
+			SupportsSample:                true, // TABLESAMPLE and USING SAMPLE
+			SupportsTimeTravel:            true, // AT (VERSION => n)
+			SupportsPivotUnpivot:          true,
+			SupportsWindowIgnoreNulls:     true,
+			SupportsLimitOffset:           true,
+			SupportsMerge:                 true, // 1.4+
+			SupportsReturning:             true,
+			SupportsDistinctOn:            true,
+			SupportsDoubleQuoteIdentifier: true,
+			SupportsILike:                 true,
+			SupportsCompositeFieldAccess:  true, // (struct_expr).field
+			SupportsTableFunction:         true, // read_csv, range, unnest
 		}
 
 	case Generic:

@@ -6,6 +6,9 @@
 package namequote
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -30,7 +33,23 @@ func Fold(d keywords.SQLDialect) ast.IdentifierCaseFolding {
 // MustStayQuoted, plus the words the engine itself reserves (IsEngineReserved).
 // Formatters use it. Fingerprints must not (see MustStayQuoted).
 func MustStayQuotedForEngine(name string, d keywords.SQLDialect) bool {
-	return MustStayQuoted(name, d) || IsEngineReserved(name, d)
+	return MustStayQuoted(name, d) || IsEngineReserved(name, d) ||
+		d == keywords.DialectClickHouse && !isBareClickHouseName(name)
+}
+
+// isBareClickHouseName reports whether ClickHouse reads name, written without
+// delimiters, as a name. Its bare names are ASCII only, and inf and nan are
+// numbers in every letter case.
+func isBareClickHouseName(name string) bool {
+	if len(name) == len("inf") && (strings.EqualFold(name, "inf") || strings.EqualFold(name, "nan")) {
+		return false
+	}
+	for i := range len(name) {
+		if name[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // MustStayQuoted reports whether a delimited name must retain its delimiters.

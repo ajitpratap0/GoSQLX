@@ -13,6 +13,7 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/transpiler/rules"
 )
 
 // UnsupportedConstructsError is returned when a transpile finds more than one
@@ -82,6 +83,12 @@ type foundRefusal struct {
 func (r *refusals) add(i int, err error) {
 	if several, ok := errors.AsType[*UnsupportedConstructsError](err); ok {
 		for _, e := range several.Errors {
+			r.add(i, e)
+		}
+		return
+	}
+	if several, ok := errors.AsType[rules.TypeErrors](err); ok {
+		for _, e := range several {
 			r.add(i, e)
 		}
 		return
@@ -223,12 +230,13 @@ func statementAt(tree *ast.AST, pos models.Location) int {
 
 // checkOutputs renders each statement that is not refused on its own and
 // records the ones whose output the target rejects, so that one bad statement
-// does not hide the next. Their positions would be in SQL the caller never
-// sees, so they have none.
-func checkOutputs(tree *ast.AST, from, to keywords.SQLDialect, refused *refusals) {
+// does not hide the next.
+func checkOutputs(tree *ast.AST, sql string, from, to keywords.SQLDialect, refused *refusals) {
 	if from == to || to == "" || to == keywords.DialectGeneric || len(tree.Statements) < 2 {
 		return
 	}
+	var source verificationSource
+	defer source.release()
 	style := ast.CompactStyle()
 	style.Dialect = string(to)
 	for i, stmt := range tree.Statements {
@@ -247,10 +255,7 @@ func checkOutputs(tree *ast.AST, from, to keywords.SQLDialect, refused *refusals
 			}
 		}
 		if err := verifyTarget(out, to); err != nil {
-			if uc, ok := errors.AsType[*UnsupportedConstructError](err); ok {
-				uc.Pos = models.Location{}
-			}
-			refused.add(i, err)
+			source.nameVerification(tree, sql, out, from, refused, i, err)
 		}
 	}
 }

@@ -49,10 +49,19 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		}
 	}
 
+	var prefix *ast.WithPrefix
+	prefixOnly := false
+	if p.IsSQLServer() && !recursive && p.isSQLServerWithPrefix() {
+		var err error
+		if prefix, err = p.parseSQLServerWith(); err != nil {
+			return nil, err
+		}
+		prefixOnly = !p.matchType(models.TokenTypeComma)
+	}
 	// Parse Common Table Expressions
 	ctes := []*ast.CommonTableExpr{}
 
-	for declarations == "" || !p.startsMainStatementAfterWith() {
+	for !prefixOnly && (declarations == "" || !p.startsMainStatementAfterWith()) {
 		cte, err := p.parseCommonTableExpr()
 		if err != nil {
 			return nil, goerrors.InvalidCTEError(
@@ -75,6 +84,7 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 	withClause := &ast.WithClause{
 		Recursive:    recursive,
 		CTEs:         ctes,
+		Prefix:       prefix,
 		Declarations: declarations,
 		Pos:          withPos,
 	}
@@ -132,6 +142,9 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 	case *ast.SelectStatement:
 		stmt.With = withClause
 		return stmt, nil
+	case *ast.PivotStatement:
+		stmt.With = withClause
+		return stmt, nil
 	case *ast.SetOperation:
 		// For set operations, attach WITH to the leftmost SELECT. Chained
 		// operators (A UNION B UNION C) nest as ((A UNION B) UNION C), so walk
@@ -146,7 +159,12 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 		}
 		if leftSelect, ok := left.(*ast.SelectStatement); ok {
 			leftSelect.With = withClause
+		} else if pivot, ok := left.(*ast.PivotStatement); ok {
+			pivot.With = withClause
 		}
+		return stmt, nil
+	case *ast.PipeQuery:
+		stmt.With = withClause
 		return stmt, nil
 	case *ast.InsertStatement:
 		stmt.With = withClause
@@ -171,7 +189,7 @@ func (p *Parser) parseWithStatement() (ast.Statement, error) {
 // unset dialects. The engines were checked live (PostgreSQL 17, SQL Server,
 // Oracle 23ai); the other dialects keep rejecting it.
 func (p *Parser) withMergeAllowed() bool {
-	return p.IsPostgreSQL() || p.IsSQLServer() || p.isGenericOrUnknownDialect()
+	return p.pgOperators() || p.IsSQLServer() || p.isGenericOrUnknownDialect()
 }
 
 // parseCommonTableExpr parses a single Common Table Expression.
@@ -246,7 +264,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		p.advance() // Consume (
 
 		for {
-			if !p.isIdentifier() {
+			if !p.isIdentifier() && !(p.duckDB() && (p.isDuckDBName() || p.isStringLiteral())) {
 				return nil, p.expectedError("column name")
 			}
 			columnQuotes = nameQuoteList(columnQuotes, len(columns), p.currentNameQuote())
@@ -264,6 +282,25 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
+	}
+
+	// DuckDB: WITH RECURSIVE t(a, b) USING KEY (a) AS (...)
+	var usingKey *ast.CTEUsingKey
+	if p.duckDB() && p.isType(models.TokenTypeUsing) && p.peekValueIs(1, "KEY") {
+		p.advance() // Consume USING
+		p.advance() // Consume KEY
+		if !p.isType(models.TokenTypeLParen) {
+			return nil, p.expectedError("( after USING KEY")
+		}
+		p.advance() // Consume (
+		keys, _, err := p.parseDuckDBExprList(models.TokenTypeRParen)
+		if err != nil {
+			return nil, err
+		}
+		if len(keys) == 0 {
+			return nil, p.expectedError("column name in USING KEY")
+		}
+		usingKey = &ast.CTEUsingKey{Keys: keys}
 	}
 
 	// Parse AS keyword
@@ -305,11 +342,13 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 	var stmt ast.Statement
 	var err error
 
-	if p.isType(models.TokenTypeSelect) {
+	if p.duckDB() && p.isDuckDBQueryWord() {
+		stmt, err = p.parseDuckDBQuery()
+	} else if p.isType(models.TokenTypeSelect) {
 		// For SELECT statements, use parseSelectWithSetOperations to support UNION, EXCEPT, INTERSECT
 		p.advance() // Consume SELECT
 		stmt, err = p.parseSelectWithSetOperations()
-	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) {
+	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) || p.isFromQueryStart() {
 		// VALUES body or a parenthesized query expression:
 		// WITH c AS (VALUES (1), (2)), WITH c AS ((SELECT 1) UNION SELECT 2)
 		stmt, err = p.parseQueryExpression("CTE query")
@@ -333,6 +372,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 
 	cte := &ast.CommonTableExpr{
 		Name:         name,
+		UsingKey:     usingKey,
 		Columns:      columns,
 		Statement:    stmt,
 		Materialized: materialized,
@@ -437,6 +477,9 @@ func (p *Parser) parseMainStatementAfterWith() (ast.Statement, error) {
 		p.advance() // Consume SELECT
 		return p.parseSelectWithSetOperations()
 	}
+	if p.isFromQueryStart() && !(p.duckDB() && isDuckDBShowWord(p.currentToken.Token.Value)) {
+		return p.parseFromQuery()
+	}
 	pos := p.currentLocation()
 	var (
 		stmt ast.Statement
@@ -503,7 +546,16 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 		return nil, wrap(err)
 	}
 
-	// The first SELECT of the whole expression takes the WITH clause.
+	if q, ok := stmt.(*ast.PipeQuery); ok {
+		// WITH c AS (...) (SELECT ...) |> ...: the pipe query takes it.
+		if q.Parens > 0 {
+			q = &ast.PipeQuery{Query: q, Pos: q.Pos}
+		}
+		q.With = with
+		return q, nil
+	}
+
+	// The first SELECT or DuckDB PIVOT of the expression takes the WITH clause.
 	var first ast.Statement = stmt
 	for {
 		op, ok := first.(*ast.SetOperation)
@@ -512,19 +564,27 @@ func (p *Parser) parseWithParenthesizedQuery(with *ast.WithClause) (ast.Statemen
 		}
 		first = op.Left
 	}
-	sel, ok := first.(*ast.SelectStatement)
-	if !ok || sel == nil || sel.With != nil {
+	sel, isSelect := first.(*ast.SelectStatement)
+	pivot, isPivot := first.(*ast.PivotStatement)
+	switch {
+	case isSelect && sel != nil && sel.With == nil:
+		sel.With = with
+	case isPivot && pivot != nil && pivot.With == nil:
+		pivot.With = with
+	default:
 		return nil, goerrors.UnsupportedFeatureError(
 			"WITH clause before a parenthesized query that is not a SELECT or already has its own WITH clause",
 			p.currentLocation(),
 			"",
 		)
 	}
-	sel.With = with
 
 	// The parentheses enclose the whole query: WITH c AS (...) (A UNION B)
 	// ORDER BY x, WITH c AS (...) (SELECT ...).
 	switch q := stmt.(type) {
+	case *ast.PivotStatement:
+		q.WithBeforeParens = true
+		return stmt, nil
 	case *ast.SetOperation:
 		if q.Parens > 0 || q.OuterParens > 0 {
 			q.WithBeforeParens = true

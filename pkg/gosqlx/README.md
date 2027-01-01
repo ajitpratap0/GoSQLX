@@ -182,7 +182,7 @@ type FormatOptions struct {
     IndentSize        int  // Number of spaces for indentation (default: 2)
     UppercaseKeywords bool // Uppercase SQL keywords (default: false)
     AddSemicolon      bool // Add semicolon if missing (default: false)
-    SingleLineLimit   int  // Max line length before breaking (default: 80)
+    SingleLineLimit   int  // Break longer lines (default: 0, no limit)
 }
 ```
 

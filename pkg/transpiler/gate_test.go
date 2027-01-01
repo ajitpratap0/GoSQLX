@@ -165,12 +165,8 @@ func TestStructFlagsMatchFieldMaps(t *testing.T) {
 		}
 	}
 	var tables, names, konsts int
-	structFlagCache.Range(func(k, v any) bool {
-		p, ok := k.(*reflplan.Plan)
-		sf, ok2 := v.(*structFlags)
-		if !ok || !ok2 {
-			t.Fatalf("structFlagCache entry %T -> %T", k, v)
-		}
+	for typ, sf := range structFlagCache.All() {
+		p := reflplan.Of(typ)
 		tables++
 		if len(sf.fields) != len(p.Fields) {
 			t.Fatalf("%v: %d flags for %d fields", p.Type, len(sf.fields), len(p.Fields))
@@ -195,8 +191,7 @@ func TestStructFlagsMatchFieldMaps(t *testing.T) {
 				konsts++
 			}
 		}
-		return true
-	})
+	}
 	if tables == 0 || names == 0 || konsts == 0 {
 		t.Fatalf("corpus built %d tables with %d name and %d constant fields; want each > 0", tables, names, konsts)
 	}

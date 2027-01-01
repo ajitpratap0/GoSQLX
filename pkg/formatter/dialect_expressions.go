@@ -70,7 +70,7 @@ func FormatStatementChecked(s ast.Statement, opts ast.FormatOptions) (string, er
 	if !ok {
 		return "", fmt.Errorf("unexpected formatted statement type %T", n)
 	}
-	return terminateLast(copy, formatStatement(copy, opts), opts.Dialect), nil
+	return terminateLast(copy, layoutStatement(copy, opts), opts.Dialect), nil
 }
 
 // FormatExpressionChecked is FormatExpression with target-dialect errors.

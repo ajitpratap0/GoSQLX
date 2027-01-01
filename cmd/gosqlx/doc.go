@@ -114,7 +114,7 @@
 //	-p, --pattern string      File pattern for recursive processing (default "*.sql")
 //	-q, --quiet               Quiet mode (exit code only)
 //	-s, --stats               Show performance statistics
-//	--dialect string          SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse
+//	--dialect string          SQL dialect: generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb
 //	--strict                  Enable strict validation mode
 //	--output-format string    Output format: text, json, sarif (default "text")
 //	--output-file string      Output file path (default: stdout)
@@ -145,15 +145,15 @@
 //	--no-uppercase            Keep original keyword case
 //	--compact                 Compact format (minimal whitespace)
 //	--check                   Check if files need formatting (CI mode)
-//	--max-line int            Maximum line length (default 80)
+//	--max-line int            Break longer lines (0-500, default 0 = no limit)
 //
 // ## parse - AST Inspection
 //
 // Parse SQL and display Abstract Syntax Tree structure in various formats.
 //
 //	gosqlx parse [file|query]
-//	gosqlx parse query.sql                     # Show AST structure
-//	gosqlx parse --ast query.sql               # Detailed AST
+//	gosqlx parse query.sql                     # List the statements
+//	gosqlx parse --ast query.sql               # Full AST
 //	gosqlx parse --tokens query.sql            # Tokenization output
 //	gosqlx parse --tree query.sql              # Tree visualization
 //	gosqlx parse -f json query.sql             # JSON format
@@ -162,7 +162,7 @@
 //
 // Flags:
 //
-//	--ast             Show detailed AST structure
+//	--ast             Print the full AST
 //	--tokens          Show tokenization output
 //	--tree            Show tree visualization
 //	-f, --format      Output format: json, yaml, table, tree (default "auto")
@@ -172,11 +172,11 @@
 // Advanced analysis for security vulnerabilities, performance issues, and complexity metrics.
 //
 //	gosqlx analyze [file|query]
-//	gosqlx analyze query.sql                   # Basic analysis
-//	gosqlx analyze --security query.sql        # Security scan
-//	gosqlx analyze --performance query.sql     # Performance analysis
-//	gosqlx analyze --complexity query.sql      # Complexity metrics
-//	gosqlx analyze --all query.sql             # Comprehensive analysis
+//	gosqlx analyze query.sql                   # Whole report
+//	gosqlx analyze --security query.sql        # Only the security part
+//	gosqlx analyze --performance query.sql     # Only the performance part
+//	gosqlx analyze --complexity query.sql      # Only the complexity metrics
+//	gosqlx analyze --all query.sql             # Whole report, whatever the config says
 //	gosqlx analyze -f json query.sql           # JSON output
 //	cat query.sql | gosqlx analyze             # Stdin input
 //
@@ -301,7 +301,7 @@
 //	format:
 //	  indent: 2
 //	  uppercase_keywords: true
-//	  max_line_length: 80
+//	  max_line_length: 100
 //	  compact: false
 //
 //	validate:

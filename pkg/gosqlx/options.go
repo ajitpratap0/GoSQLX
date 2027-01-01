@@ -14,7 +14,12 @@
 
 package gosqlx
 
-import "time"
+import (
+	"time"
+
+	"github.com/ajitpratap0/GoSQLX/internal/jinja"
+	"github.com/ajitpratap0/GoSQLX/pkg/models"
+)
 
 // Option configures parse behavior for ParseTree, ParseReader, and future
 // parsing entry points that follow the functional-options pattern.
@@ -70,6 +75,13 @@ type parseOptions struct {
 	// AST (ast.AST.Comments), so FormatTree and FormatAST write them back.
 	comments bool
 
+	// host is the notation read besides the dialect (WithParameters).
+	host models.HostSyntax
+
+	// jinja reads templates (WithJinja); template is the one being parsed.
+	jinja    bool
+	template *jinja.Template
+
 	// fold selects fingerprint.ModeFolded in Normalize and Fingerprint.
 	fold bool
 }
@@ -110,6 +122,7 @@ func applyOptions(opts []Option) parseOptions {
 //   - "oracle"     — Oracle (PL/SQL)
 //   - "snowflake"  — Snowflake
 //   - "clickhouse" — ClickHouse
+//   - "duckdb"     — DuckDB
 //
 // Unknown dialect strings are passed through to the parser, which returns an
 // ErrUnsupportedDialect-wrapped error if it cannot resolve the name.
@@ -222,6 +235,32 @@ func WithRecovery() Option {
 func WithComments() Option {
 	return func(o *parseOptions) {
 		o.comments = true
+	}
+}
+
+// WithJinja reads Jinja and dbt templates without executing them.
+func WithJinja() Option {
+	return func(o *parseOptions) { o.jinja = true }
+}
+
+// WithParameters reads the parameters that applications write in their SQL, in
+// every dialect and next to the dialect's own: ? and ?1, :name and :1, %s
+// (also %b and %t), and %(name)s. Each becomes an ast.LiteralValue of type
+// "placeholder" that holds the source text, so formatting writes it back
+// unchanged. In this mode %% is
+// the modulo operator, as the drivers that use %s require.
+//
+// It is off by default because the text with its parameters is not SQL that a
+// database accepts. A character that already has a meaning where it stands
+// keeps it: a % b, data ? 'key', a[1:n] and x::int read as before.
+//
+// Example:
+//
+//	tree, err := gosqlx.ParseTree(ctx, "SELECT * FROM users WHERE id = %(id)s",
+//	    gosqlx.WithDialect("postgresql"), gosqlx.WithParameters())
+func WithParameters() Option {
+	return func(o *parseOptions) {
+		o.host |= models.HostParameters
 	}
 }
 

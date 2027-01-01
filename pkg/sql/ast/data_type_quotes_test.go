@@ -68,3 +68,11 @@ func TestRestyleDataTypesForDialect(t *testing.T) {
 		})
 	}
 }
+
+func TestDuckDBArrayDimensions(t *testing.T) {
+	for _, typ := range []string{"INT[]", "INT [ ]", "INT[3]", "STRUCT(x STRUCT(y VARCHAR [ 3 ] [ ])[])[]"} {
+		if ast.DataTypeNeedsRestyleForDialect(typ, "duckdb") || ast.RequoteDataType(typ, '"') != typ {
+			t.Errorf("array dimension read as an identifier in %q", typ)
+		}
+	}
+}

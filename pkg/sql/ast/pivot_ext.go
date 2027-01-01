@@ -38,11 +38,66 @@ type PivotExtensions struct {
 	// SourceAliasQuote records the delimiters of SourceAlias when they must
 	// be kept (see NameQuote).
 	SourceAliasQuote NameQuote
+	// Columns are the pivoted columns of a DuckDB PIVOT clause, which may be
+	// expressions and may be several: PIVOT (sum(x) FOR a IN (1, 2) b IN
+	// ('p')). They are the authoritative form; PivotColumn and InValues then
+	// hold the source text of the first.
+	Columns []PivotColumn
+	// GroupBy are the grouping columns of DuckDB's PIVOT (... GROUP BY c).
+	GroupBy []Expression
+}
+
+// PivotColumn is a pivoted column of a DuckDB PIVOT clause.
+type PivotColumn struct {
+	Column   Expression
+	InValues []Expression
+	// InEnum is the ENUM type of column IN enum_name; InValues is then nil.
+	InEnum *Identifier
+}
+
+func (c *PivotColumn) children(nodes []Node) []Node {
+	if c.Column != nil {
+		nodes = append(nodes, c.Column)
+	}
+	nodes = append(nodes, nodifyExpressions(c.InValues)...)
+	if c.InEnum != nil {
+		nodes = append(nodes, c.InEnum)
+	}
+	return nodes
+}
+
+func (c *PivotColumn) write(w textWriter, kw func(string) string) {
+	w.WriteString(exprSQL(c.Column))
+	w.WriteByte(' ')
+	w.WriteString(kw("IN"))
+	w.WriteByte(' ')
+	if c.InEnum != nil {
+		w.WriteString(exprSQL(c.InEnum))
+		return
+	}
+	writePivotExprs(w, c.InValues)
+}
+
+func writePivotExprs(w textWriter, list []Expression) {
+	w.WriteByte('(')
+	for i, v := range list {
+		if i > 0 {
+			w.WriteString(", ")
+		}
+		w.WriteString(exprSQL(v))
+	}
+	w.WriteByte(')')
 }
 
 func (e *PivotExtensions) pivotExtensionChildren(nodes []Node) []Node {
 	if e.DefaultOnNull != nil {
 		nodes = append(nodes, e.DefaultOnNull)
+	}
+	for i := range e.Columns {
+		nodes = e.Columns[i].children(nodes)
+	}
+	for _, g := range e.GroupBy {
+		nodes = append(nodes, g)
 	}
 	for i := range e.InAnyOrderBy {
 		nodes = append(nodes, &e.InAnyOrderBy[i])
@@ -97,7 +152,11 @@ func TableRefSourceAliasSQLWith(t *TableReference, nq func(NameQuote) NameQuote)
 	if nq != nil {
 		q = nq(q)
 	}
-	return " " + QuoteTableAliasWith(alias, q)
+	out := " " + QuoteTableAliasWith(alias, q)
+	if cols := t.modifiersRO().dialectTable().SourceColumns; cols != nil {
+		out += TableColumnAliasesSQLWith(&TableReference{ColumnAliases: cols}, nq)
+	}
+	return out
 }
 
 func tableRefSourceAlias(t *TableReference) (string, NameQuote) {
@@ -133,6 +192,37 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw("FOR"))
+	if len(p.Columns) > 0 {
+		for i := range p.Columns {
+			w.WriteByte(' ')
+			p.Columns[i].write(w, kw)
+		}
+	} else {
+		writePivotIn(w, p, kw)
+	}
+	if len(p.GroupBy) > 0 {
+		w.WriteByte(' ')
+		w.WriteString(kw("GROUP BY"))
+		w.WriteByte(' ')
+		for i, g := range p.GroupBy {
+			if i > 0 {
+				w.WriteString(", ")
+			}
+			w.WriteString(exprSQL(g))
+		}
+	}
+	if p.DefaultOnNull != nil {
+		w.WriteByte(' ')
+		w.WriteString(kw("DEFAULT ON NULL"))
+		w.WriteString(" (")
+		w.WriteString(exprSQL(p.DefaultOnNull))
+		w.WriteByte(')')
+	}
+	w.WriteByte(')')
+}
+
+// writePivotIn writes " column IN (values)".
+func writePivotIn(w textWriter, p *PivotClause, kw func(string) string) {
 	w.WriteByte(' ')
 	w.WriteString(QuotePivotColumn(p.PivotColumn))
 	w.WriteByte(' ')
@@ -160,14 +250,6 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 		w.WriteString(stmtSQL(p.InSubquery))
 	default:
 		writePivotItemList(w, p.InValues)
-	}
-	w.WriteByte(')')
-	if p.DefaultOnNull != nil {
-		w.WriteByte(' ')
-		w.WriteString(kw("DEFAULT ON NULL"))
-		w.WriteString(" (")
-		w.WriteString(exprSQL(p.DefaultOnNull))
-		w.WriteByte(')')
 	}
 	w.WriteByte(')')
 }
@@ -209,7 +291,16 @@ func writeUnpivot(w textWriter, u *UnpivotClause, kw func(string) string) {
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
 	w.WriteString(" (")
-	writePivotItemList(w, u.InColumns)
+	if len(u.InExpressions) > 0 {
+		for i, e := range u.InExpressions {
+			if i > 0 {
+				w.WriteString(", ")
+			}
+			w.WriteString(exprSQL(e))
+		}
+	} else {
+		writePivotItemList(w, u.InColumns)
+	}
 	w.WriteString("))")
 }
 
@@ -250,6 +341,14 @@ func pivotTupleLen(s string) int {
 // expressions are owned by AggregateFunction and ExtraAggregates.
 func releasePivotExtensions(p *PivotClause, mode releaseMode) {
 	releaseExpression(p.DefaultOnNull, mode)
+	releaseExpressionList(p.GroupBy, mode)
+	for i := range p.Columns {
+		releaseExpression(p.Columns[i].Column, mode)
+		releaseExpressionList(p.Columns[i].InValues, mode)
+		if e := p.Columns[i].InEnum; e != nil {
+			releaseExpression(e, mode)
+		}
+	}
 	for i := range p.InAnyOrderBy {
 		releaseExpression(p.InAnyOrderBy[i].Expression, mode)
 	}

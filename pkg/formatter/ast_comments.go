@@ -86,10 +86,10 @@ func formatASTComments(tree *ast.AST, opts ast.FormatOptions, tokens []models.To
 		if (i < len(tree.ExecuteSlash) && tree.ExecuteSlash[i]) || tree.IsUnterminated(i) {
 			local.AddSemicolon = false
 		}
-		parts[i] = RestoreUnicodeIdentifiers(tree, i, formatStatement(stmt, local), local.Dialect)
+		parts[i] = RestoreUnicodeIdentifiers(tree, i, layoutStatement(stmt, local), local.Dialect)
 		parts[i] = EnsureStatementTerminator(stmt, parts[i], local.AddSemicolon)
 	}
-	layout := CommentLayout{Dialect: opts.Dialect, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree),
+	layout := CommentLayout{Dialect: opts.Dialect, HostSyntax: opts.HostSyntax, Terminator: ";", Gap: "\n", Batches: BatchPositions(tree), Starts: StatementPositions(tree),
 		VerbatimLines: opts.NewlinePerClause, Source: source}
 	if opts.AddSemicolon {
 		layout.Terminator = ""

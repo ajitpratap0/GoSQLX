@@ -96,7 +96,7 @@ func (sp *execSpan) contains(loc models.Location) bool {
 // Only MySQL and MariaDB run executable comments; in every other dialect
 // "/*! ... */" is an ordinary comment and keeps the usual placement rules, so
 // executableSpans returns nil for them.
-func executableSpans(items []item, tokens []models.TokenWithSpan, comments []models.Comment, source, dialect string) []*execSpan {
+func executableSpans(items []item, tokens []models.TokenWithSpan, comments []models.Comment, source, dialect string, host models.HostSyntax) []*execSpan {
 	if source == "" || len(items) == 0 || !isMySQLFamilyDialect(dialect) {
 		return nil
 	}
@@ -259,7 +259,7 @@ func verbatimLines(stmts []string, items []item, tokens []models.TokenWithSpan, 
 			return stmts
 		}
 		if layout.Verbatim[si] && !sourceOnOneLine(it, tokens) {
-			if text, ok := verbatimLayout(stmts[si], it, tokens, nil, layout.Dialect); ok && text != stmts[si] {
+			if text, ok := verbatimLayout(stmts[si], it, tokens, nil, layout.Dialect, layout.HostSyntax); ok && text != stmts[si] {
 				if out == nil {
 					out = append([]string(nil), stmts...)
 				}
@@ -294,7 +294,7 @@ func statementItems(tree *ast.AST, tokens []models.TokenWithSpan) []item {
 // at its source line layout when the statement is kept as written
 // (UtilityStatement) and can be matched to its tokens; otherwise it returns
 // part unchanged.
-func layoutVerbatimStatement(tree *ast.AST, items []item, i int, part string, tokens []models.TokenWithSpan, dialect string) string {
+func layoutVerbatimStatement(tree *ast.AST, items []item, i int, part string, tokens []models.TokenWithSpan, dialect string, host models.HostSyntax) string {
 	if i >= len(items) {
 		return part
 	}
@@ -304,7 +304,7 @@ func layoutVerbatimStatement(tree *ast.AST, items []item, i int, part string, to
 	if sourceOnOneLine(items[i], tokens) {
 		return part
 	}
-	if text, ok := verbatimLayout(part, items[i], tokens, nil, dialect); ok {
+	if text, ok := verbatimLayout(part, items[i], tokens, nil, dialect, host); ok {
 		return text
 	}
 	return part

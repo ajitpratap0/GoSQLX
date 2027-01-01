@@ -70,9 +70,11 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			if v.MatchRecognize != nil {
 				v.MatchRecognize.SourceAliasQuote = restyle(v.MatchRecognize.SourceAliasQuote)
 			}
-			if v.ColumnAliases != nil {
-				for i := range v.ColumnAliases.Quotes {
-					v.ColumnAliases.Quotes[i] = restyle(v.ColumnAliases.Quotes[i])
+			for _, cols := range []*ColumnAliasList{v.ColumnAliases, v.modifiersRO().dialectTable().SourceColumns} {
+				if cols != nil {
+					for i := range cols.Quotes {
+						cols.Quotes[i] = restyle(cols.Quotes[i])
+					}
 				}
 			}
 		case *CommonTableExpr:
@@ -163,6 +165,8 @@ func SetNameQuoteStyle(node Node, style rune, keepBareHash bool) {
 			restyleList(v.TableQuotes, restyle)
 		case *AlterPolicyOperation:
 			v.TableQuote = restyle(v.TableQuote)
+		case *CreateRoutineStatement:
+			v.Name.Quote = restyle(v.Name.Quote)
 		case *CreateTriggerStatement:
 			v.Name.Quote = restyle(v.Name.Quote)
 			v.Table.Quote = restyle(v.Table.Quote)

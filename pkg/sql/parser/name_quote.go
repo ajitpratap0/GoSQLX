@@ -175,6 +175,12 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 // built-in one in PostgreSQL, and delimiting it for MySQL, which reserves
 // REPLACE, would call a stored function.
 func (p *Parser) calledNameQuote(q ast.NameQuote, name string) ast.NameQuote {
+	// ANY needs delimiters as a ClickHouse column. Don't introduce them
+	// on any(x), including when retargeting a MySQL or MariaDB call.
+	if q.Part(0) && equalsUpper(name, "ANY") && (p.target == 0 && p.IsClickHouse() ||
+		p.target == namequote.EngineOf(keywords.DialectClickHouse) && p.isMySQLFamily()) {
+		return 0
+	}
 	if p.target == 0 || !q.Part(0) || p.isMySQLFamily() || namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect)) {
 		return q
 	}
@@ -360,8 +366,8 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 	// Check for schema.table or db.schema.table
 	for p.isType(models.TokenTypePeriod) {
 		p.advance() // Consume .
-		if p.isEmptyNamePart() && n < maxQualifiedNameParts {
-			// SQL Server db..t: the default schema, written as an empty part.
+		if (p.isEmptyNamePart() || (p.IsSnowflake() && n == 1 && p.isType(models.TokenTypePeriod))) && n < maxQualifiedNameParts {
+			// Snowflake and SQL Server db..t omit the schema.
 			if q != 0 {
 				q = p.appendBarePart(q)
 			}
@@ -375,7 +381,7 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 				"",
 			).WithCause(errQualifiedNameTooLong)
 		}
-		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName()) {
+		if (table && p.isReservedTopName()) || (!p.isIdentifier() && !p.isNonReservedKeyword() && !p.isClickHouseFinalName() && !(p.duckDB() && p.isWordToken())) {
 			return "", 0, p.expectedError("identifier after .")
 		}
 		parts[n] = p.currentToken.Token.Value
@@ -391,6 +397,10 @@ func (p *Parser) parseQualifiedNameOpts(table, target, dashed bool) (string, ast
 
 	if n == 1 {
 		return parts[0], q, nil
+	}
+	if p.tsqlNest != nil {
+		// SQL Server scripts qualify most names (dbo.orders).
+		return p.tsqlNest.strs.join(parts[:n], "."), q, nil
 	}
 	return strings.Join(parts[:n], "."), q, nil
 }
@@ -497,9 +507,11 @@ func (p *Parser) currentColumnIdent() *ast.Identifier {
 // recordUnicodeIdentifiers captures spelling only for statements that need it.
 func (p *Parser) recordUnicodeIdentifiers(tree *ast.AST, start, end int) {
 	hasUnicode := false
-	for i := start; i < end; i++ {
-		w := p.tokens[i].Token.Word
-		if w != nil && w.QuoteStyle == 'U' {
+	tokens := p.tokens[start:end]
+	for i := range tokens {
+		// The quote, which the tokenizer sets to '"' for U&"name", is in the
+		// token itself: reading Word for every token would be a cache miss each.
+		if t := &tokens[i].Token; t.Quote == '"' && t.Word != nil && t.Word.QuoteStyle == 'U' {
 			hasUnicode = true
 			break
 		}

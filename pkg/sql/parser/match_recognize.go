@@ -21,9 +21,8 @@ import (
 // isMatchRecognizeKeyword returns true if the current token is the contextual
 // MATCH_RECOGNIZE keyword in a dialect that supports it.
 //
-// Migrated from p.dialect == "snowflake"/"oracle" to Capabilities in
-// Sprint 2. SupportsMatchRecognize is true only for Oracle and Snowflake
-// in dialect.Capabilities, preserving the exact previous behaviour.
+// Capabilities.SupportsMatchRecognize is true for Oracle, Snowflake and
+// BigQuery.
 func (p *Parser) isMatchRecognizeKeyword() bool {
 	return len(p.currentToken.Token.Value) >= len("MATCH_RECOGNIZE") && p.isMatchRecognizeKeywordAt()
 }

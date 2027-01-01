@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/internal/benchcorpus"
@@ -438,24 +441,36 @@ func tsqlParityInputs(t *testing.T) []string {
 }
 
 // TestTSQLBlockRenderParityCorpus renders every typed block of the inputs,
-// parsed as SQL Server, the old and the new way.
+// parsed as SQL Server, the old and the new way. Workers share the inputs,
+// so the race run uses every core.
 func TestTSQLBlockRenderParityCorpus(t *testing.T) {
-	blocks := 0
-	for i, sql := range tsqlParityInputs(t) {
-		tree, err := parser.ParseWithDialect(sql, keywords.DialectSQLServer)
-		if err != nil {
-			continue
-		}
-		for _, b := range collectTSQLBlocks(tree) {
-			blocks++
-			checkTSQLBlockParity(t, fmt.Sprintf("input %d %.60q", i, sql), b)
-		}
-		ast.ReleaseAST(tree)
+	inputs := tsqlParityInputs(t)
+	var next, blocks atomic.Int64
+	var wg sync.WaitGroup
+	for range runtime.GOMAXPROCS(0) {
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(inputs) {
+					return
+				}
+				tree, err := parser.ParseWithDialect(inputs[i], keywords.DialectSQLServer)
+				if err != nil {
+					continue
+				}
+				for _, b := range collectTSQLBlocks(tree) {
+					blocks.Add(1)
+					checkTSQLBlockParity(t, fmt.Sprintf("input %d %.60q", i, inputs[i]), b)
+				}
+				ast.ReleaseAST(tree)
+			}
+		})
 	}
-	if blocks < 2000 {
-		t.Fatalf("only %d typed blocks in the inputs", blocks)
+	wg.Wait()
+	if n := blocks.Load(); n < 2000 {
+		t.Fatalf("only %d typed blocks in the inputs", n)
 	}
-	t.Logf("%d typed blocks", blocks)
+	t.Logf("%d typed blocks", blocks.Load())
 }
 
 func utilityLeaf(text string) *ast.UtilityStatement {

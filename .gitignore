@@ -23,6 +23,9 @@ coverage.html
 !**/testdata/*.sarif
 gosec-*.json
 
+# GoReleaser output
+/dist/
+
 # Test directories
 test-action/
 
@@ -90,6 +93,12 @@ api-reference-*.png
 
 # Built by `make -C wasm build`; not used by the website (see website/scripts/build-wasm.sh)
 /wasm/playground/gosqlx.wasm
+
+# Built npm package assets and local tarballs
+/npm/dist/
+/npm/LICENSE
+/npm/NOTICE
+/npm/*.tgz
 
 # Internal, non-user-facing material (#772): keep local, never track
 .claude/settings.json

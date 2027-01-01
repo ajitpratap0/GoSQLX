@@ -35,6 +35,13 @@ import (
 // parseSelectStatement parses a SELECT statement.
 // It delegates each clause to a focused helper method.
 func (p *Parser) parseSelectStatement() (ast.Statement, error) {
+	return p.parseSelectBody(nil)
+}
+
+// parseSelectBody is parseSelectStatement for a SELECT whose FROM clause may
+// have been read before it: fromFirst is that clause (ClickHouse
+// FROM t SELECT a), nil otherwise.
+func (p *Parser) parseSelectBody(fromFirst *fromFirstClause) (ast.Statement, error) {
 	// We've already consumed the SELECT token in matchType; remember where it
 	// was so every SELECT (CTE bodies, set-operation branches, subqueries)
 	// carries its own position, not just the statement's first one.
@@ -43,6 +50,14 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		selectPos = p.tokens[p.currentPos-1].Start
 	}
 
+	// BigQuery: SELECT WITH DIFFERENTIAL_PRIVACY OPTIONS (...).
+	var privacy *bigQueryPrivacy
+	if p.IsBigQuery() && p.isType(models.TokenTypeWith) && p.peekTypeAt(1) != models.TokenTypeLParen {
+		var err error
+		if privacy, err = p.parseBigQueryPrivacy(); err != nil {
+			return nil, err
+		}
+	}
 	// DISTINCT / ALL modifier
 	isDistinct, distinctWord, distinctOnColumns, err := p.parseDistinctModifier()
 	if err != nil {
@@ -91,11 +106,8 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 
 	// BigQuery SELECT [DISTINCT] AS STRUCT / AS VALUE.
 	var selectAs ast.SelectShape
-	if p.dialectTyped == dialect.BigQuery && p.isType(models.TokenTypeAs) &&
-		(p.peekValueIs(1, "STRUCT") || p.peekValueIs(1, "VALUE")) {
-		p.advance() // AS
-		selectAs = ast.SelectShapeOf(p.currentToken.Token.Value)
-		p.advance()
+	if p.dialectTyped == dialect.BigQuery {
+		selectAs = p.parseSelectShape()
 	}
 
 	// Column list
@@ -109,6 +121,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		p.exprDrop(colBase)
 		return nil, err
 	}
+	bulkCollect := p.oracleBulkCollect()
+	if bulkCollect {
+		p.advance() // BULK
+		p.advance() // COLLECT
+	}
 	selectStmt, fromBuf := newSelectStatement(p.exprScratch[colBase:], p.isType(models.TokenTypeFrom) || p.isType(models.TokenTypeInto))
 	p.exprDrop(colBase)
 	selectStmt.Pos = selectPos
@@ -119,11 +136,22 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 		if into, err = p.parseSelectInto(false); err != nil {
 			return nil, err
 		}
+		if bulkCollect && into.Kind != ast.SelectIntoVariables {
+			return nil, p.expectedError("variable target after BULK COLLECT INTO")
+		}
+		into.BulkCollect = bulkCollect
 	}
 
 	// FROM … JOIN clauses
-	tableName, tables, joins, err := p.parseFromClause(fromBuf)
-	if err != nil {
+	if fromFirst != nil && p.isType(models.TokenTypeFrom) {
+		return nil, p.expectedError("one FROM clause")
+	}
+	var tableName string
+	var tables []ast.TableReference
+	var joins []ast.JoinClause
+	if fromFirst != nil {
+		tableName, tables, joins = fromFirst.tableName, fromFirst.tables, fromFirst.joins
+	} else if tableName, tables, joins, err = p.parseFromClause(fromBuf, false); err != nil {
 		return nil, err
 	}
 
@@ -137,9 +165,20 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	selectStmt.From = tables
 	selectStmt.Joins = joins
 	selectStmt.TableName = tableName
+	if privacy != nil {
+		selectStmt.Privacy, selectStmt.Settings = privacy.mode, privacy.options
+	}
 	if len(selectModifiers) > 0 || into != nil || selectAs != ast.SelectAsNone {
 		selectStmt.Extras = &ast.SelectExtras{SelectModifiers: selectModifiers, Into: into, SelectAs: selectAs}
 	}
+	selectStmt.FromFirst = fromFirst != nil
+	return p.parseSelectRest(selectStmt)
+}
+
+// parseSelectRest parses the clauses that follow the FROM clause of selectStmt.
+func (p *Parser) parseSelectRest(selectStmt *ast.SelectStatement) (ast.Statement, error) {
+	var err error
+	tables, joins := selectStmt.From, selectStmt.Joins
 	// The SAMPLE of a lone FROM table is the statement's SAMPLE clause.
 	if len(tables) == 1 && len(joins) == 0 && tables[0].Modifiers != nil && tables[0].Modifiers.Sample != nil {
 		selectStmt.Sample = tables[0].Modifiers.Sample
@@ -176,6 +215,12 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// preserving the exact previous behaviour.
 	if capabilities.SupportsPrewhere {
 		if selectStmt.PrewhereClause, err = p.parsePrewhereClause(); err != nil {
+			return nil, err
+		}
+	}
+
+	if p.duckDB() && p.isUsingSample() {
+		if err = p.parseDuckDBUsingSample(selectStmt); err != nil {
 			return nil, err
 		}
 	}
@@ -220,6 +265,15 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// Appears between HAVING and ORDER BY. Tokenizes as identifier or
 	// keyword depending on dialect tables; detect by value.
 	// Gated by Capabilities.SupportsQualify.
+	if p.duckDB() && p.isUnquotedWord("WINDOW") {
+		// DuckDB reads WINDOW before QUALIFY.
+		if err = p.parseWindowClause(selectStmt); err != nil {
+			return nil, err
+		}
+		if p.isUnquotedWord("QUALIFY") {
+			selectStmt.EnsureDuckDB().WindowFirst = true
+		}
+	}
 	if capabilities.SupportsQualify && p.isUnquotedWord("QUALIFY") {
 		if p.dialectTyped == dialect.Redshift && qualifiesBareTable(selectStmt) {
 			return nil, p.redshiftQualifyNeedsAlias()
@@ -248,7 +302,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	// SQL:2003 WINDOW clause: WINDOW w AS (spec), w2 AS (spec2), ...
 	// Only the ASCII letters fold to those of WINDOW, so a word of another
 	// length cannot match and skips the EqualFold call.
-	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && p.isUnquotedWord("WINDOW") {
+	if v := p.currentToken.Token.Value; len(v) == len("WINDOW") && p.isUnquotedWord("WINDOW") && !p.duckDB() {
 		if err = p.parseWindowClause(selectStmt); err != nil {
 			return nil, err
 		}
@@ -283,6 +337,11 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 			return nil, err
 		}
 	}
+	if p.duckDB() && p.isUsingSample() {
+		if err = p.parseDuckDBUsingSample(selectStmt); err != nil {
+			return nil, err
+		}
+	}
 	// None of the trailing clauses below (FETCH, PROCEDURE, INTO, the
 	// locking clauses, FOR JSON / OPTION / FORMAT) starts at the end.
 	if p.atSelectEnd() {
@@ -311,7 +370,7 @@ func (p *Parser) parseSelectStatement() (ast.Statement, error) {
 	}
 
 	// FOR UPDATE / SHARE / …, MySQL LOCK IN SHARE MODE
-	if p.isType(models.TokenTypeFor) && !p.isForOutputStart() {
+	if p.isType(models.TokenTypeFor) && !p.duckDB() && !p.isForOutputStart() {
 		if selectStmt.For, err = p.parseForClause(); err != nil {
 			return nil, err
 		}
@@ -400,8 +459,8 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		p.advance() // Consume BY
 		cb := &ast.ConnectByClause{}
 		cb.Pos = connectPos
-		// Redshift documents no NOCYCLE.
-		if p.dialectTyped != dialect.Redshift && strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
+		// Neither Snowflake nor Redshift accepts NOCYCLE.
+		if !p.IsSnowflake() && p.dialectTyped != dialect.Redshift && strings.EqualFold(p.currentToken.Token.Value, "NOCYCLE") {
 			cb.NoCycle = true
 			p.advance() // Consume NOCYCLE
 		}
@@ -420,7 +479,7 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 		selectStmt.ConnectBy = cb
 
 		// Oracle also accepts START WITH after CONNECT BY.
-		if selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
+		if !p.IsSnowflake() && selectStmt.StartWith == nil && p.isMariaDBClauseStart() &&
 			equalsUpper(p.currentToken.Token.Value, "START") {
 			p.advance() // START
 			p.advance() // WITH
@@ -431,6 +490,9 @@ func (p *Parser) parseHierarchicalClauses(selectStmt *ast.SelectStatement) error
 			selectStmt.StartWith = startExpr
 			cb.StartWithAfter = true
 		}
+	}
+	if p.IsSnowflake() && selectStmt.ConnectBy == nil {
+		return p.expectedError("CONNECT BY")
 	}
 	if p.dialectTyped == dialect.Redshift && selectStmt.ConnectBy != nil {
 		return redshiftHierarchyRefusal(selectStmt)
@@ -495,6 +557,28 @@ func (p *Parser) atSelectEnd() bool {
 	return t == models.TokenTypeEOF || t == models.TokenTypeSemicolon || t == models.TokenTypeRParen
 }
 
+// selectListEndTypes holds the token types that may follow a comma that ends a
+// SELECT list. None of them starts an expression.
+var selectListEndTypes = newTokenTypeSet(
+	models.TokenTypeFrom, models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen,
+	models.TokenTypePipeInput, models.TokenTypeWhere, models.TokenTypeGroup, models.TokenTypeHaving,
+	models.TokenTypeOrder, models.TokenTypeLimit, models.TokenTypeUnion, models.TokenTypeExcept,
+	models.TokenTypeIntersect,
+)
+
+// trailingSelectCommaAllowed reports whether a comma may end the SELECT list
+// before the current token: anywhere in BigQuery, before FROM in Snowflake and
+// ClickHouse (SELECT user_id, FROM events).
+func (p *Parser) trailingSelectCommaAllowed() bool {
+	switch p.dialectTyped {
+	case dialect.BigQuery:
+		return true
+	case dialect.ClickHouse, dialect.Snowflake:
+		return p.isType(models.TokenTypeFrom)
+	}
+	return false
+}
+
 // isOrderSiblingsBy reports whether the current tokens are Oracle
 // ORDER SIBLINGS BY.
 func (p *Parser) isOrderSiblingsBy() bool {
@@ -545,6 +629,9 @@ func (p *Parser) parseDistinctModifier() (isDistinct bool, word string, distinct
 					break
 				}
 				p.advance()
+				if p.duckDB() && p.isType(models.TokenTypeRParen) {
+					break
+				}
 			}
 
 			if !p.isType(models.TokenTypeRParen) {
@@ -686,6 +773,22 @@ func (p *Parser) pushSelectColumns() error {
 	for {
 		var expr ast.Expression
 
+		if p.duckDB() {
+			var err error
+			if expr, err = p.parseDuckDBSelectItem(); err != nil {
+				return err
+			}
+			p.exprPush(expr)
+			if !p.isType(models.TokenTypeComma) {
+				return nil
+			}
+			p.advance() // Consume comma
+			if p.atDuckDBSelectListEnd() {
+				return nil // SELECT a, b, FROM t
+			}
+			continue
+		}
+
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
 			// Both TokenTypeAsterisk and TokenTypeMul represent '*' in SQL.
 			// The tokenizer may produce either depending on context.
@@ -739,6 +842,8 @@ func (p *Parser) pushSelectColumns() error {
 					p.advance()
 				}
 				expr = &ast.AliasedExpression{Expr: expr, Alias: alias, AliasQuote: aliasQuote, AliasLiteral: aliasLiteral}
+			case p.oracleBulkCollect():
+				// The PL/SQL INTO clause follows the select list.
 			case p.canBeAlias() && !p.isSelectAliasRefused():
 				// Implicit alias: SELECT expr name. canBeAlias refuses the
 				// words that end the item or start the next statement.
@@ -759,9 +864,7 @@ func (p *Parser) pushSelectColumns() error {
 			break
 		}
 		p.advance() // Consume comma
-		if p.isType(models.TokenTypeFrom) && p.dialect == string(keywords.DialectClickHouse) {
-			// ClickHouse accepts a trailing comma before FROM:
-			// SELECT user_id, FROM events.
+		if selectListEndTypes.has(p.currentToken.Token.Type) && p.trailingSelectCommaAllowed() {
 			break
 		}
 	}

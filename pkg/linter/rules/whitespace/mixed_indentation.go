@@ -51,6 +51,7 @@ import (
 type MixedIndentationRule struct {
 	linter.BaseRule
 	dialect sqlkeywords.SQLDialect
+	host    models.HostSyntax
 }
 
 // NewMixedIndentationRule creates a new L002 rule instance.
@@ -93,7 +94,7 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 	if !indentsWithBoth(ctx.Lines) {
 		return violations, nil
 	}
-	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect)
+	kept, _ := findLiterals(ctx.SQL, ctx.Tokens, r.dialect, r.host)
 	lineStart, next := 0, 0
 	for lineNum, line := range ctx.Lines {
 		lineStart, next = next, next+len(line)+1
@@ -169,7 +170,12 @@ func (r *MixedIndentationRule) Check(ctx *linter.Context) ([]linter.Violation, e
 //
 // Returns the fixed content with consistent space-based indentation, and nil error.
 func (r *MixedIndentationRule) Fix(content string, violations []linter.Violation) (string, error) {
-	kept, ok := findLiterals(content, nil, r.dialect)
+	return r.FixLines(content, func(int) bool { return true })
+}
+
+// FixLines implements linter.LineFixer.
+func (r *MixedIndentationRule) FixLines(content string, include func(line int) bool) (string, error) {
+	kept, ok := findLiterals(content, nil, r.dialect, r.host)
 	if !ok {
 		return content, nil
 	}
@@ -179,7 +185,7 @@ func (r *MixedIndentationRule) Fix(content string, violations []linter.Violation
 	for i, line := range lines {
 		lineStart := next
 		next += len(line) + 1
-		if kept.inside(lineStart) {
+		if kept.inside(lineStart) || !include(i+1) {
 			continue
 		}
 		// Replace tabs with 4 spaces in leading whitespace only
@@ -226,5 +232,13 @@ func indentsWithBoth(lines []string) bool {
 func (r *MixedIndentationRule) WithDialect(dialect sqlkeywords.SQLDialect) linter.Rule {
 	c := *r
 	c.dialect = dialect
+	return &c
+}
+
+// WithHostSyntax implements linter.HostSyntaxAware: text that does not
+// tokenize is not fixed.
+func (r *MixedIndentationRule) WithHostSyntax(host models.HostSyntax) linter.Rule {
+	c := *r
+	c.host = host
 	return &c
 }

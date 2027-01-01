@@ -18,37 +18,27 @@ import (
 // produces, in no defined order: exactly what a row limit (LIMIT n, FETCH
 // FIRST n ROWS ONLY, TOP n) does. rownumToFetch rewrites that one form into
 // the statement's FETCH clause, which the row-limit rule and the formatter
-// write in the target's spelling. Every other use of ROWNUM stays and is
-// refused by the hazard check (hzRownum).
+// write in the target's spelling. The projection and pagination rules are in
+// row_number_forms.go.
+// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/ROWNUM-Pseudocolumn.html
 //
 // The form is checked on live Oracle 23ai, PostgreSQL 17, MySQL 8.4,
 // MariaDB 11, SQL Server (Azure SQL Edge) and SQLite: the source and the
 // translation return the same number of rows, all satisfying the other
 // predicates (#1047).
 
-// rownumToFetch rewrites a top-level conjunct ROWNUM <= n or ROWNUM < n of
-// the WHERE clause of an Oracle root SELECT into FETCH FIRST n ROWS ONLY,
+// rownumToFetch rewrites the upper bounds on ROWNUM in
+// the WHERE clause of an Oracle SELECT into FETCH FIRST n ROWS ONLY,
 // when the translation is exact. It reports whether it changed the tree.
 func rownumToFetch(stmt ast.Statement) bool {
 	s, ok := stmt.(*ast.SelectStatement)
 	if !ok || s == nil || s.Where == nil || !rownumLimitable(s) {
 		return false
 	}
-	conjuncts := splitAnd(s.Where, nil)
-	at, n := -1, int64(0)
-	for i, c := range conjuncts {
-		if v, ok := rownumBound(c); ok {
-			if at >= 0 {
-				return false // two ROWNUM bounds: leave them to the refusal
-			}
-			at, n = i, v
-		}
+	n, ok := takeRownumBounds(s)
+	if !ok || n < 1 {
+		return ok
 	}
-	if at < 0 || n < 1 {
-		return false
-	}
-	conjuncts = append(conjuncts[:at], conjuncts[at+1:]...)
-	s.Where = joinAnd(conjuncts)
 	s.Fetch = &ast.FetchClause{FetchValue: &n, FetchType: "FIRST"}
 	return true
 }
@@ -200,10 +190,11 @@ var oracleScalarFunctions = map[string]bool{
 	"TRIM": true, "TRUNC": true, "UPPER": true,
 }
 
-// rownumBound returns the row count a conjunct ROWNUM <= n or ROWNUM < n
-// (or n >= ROWNUM, n > ROWNUM) keeps, for a decimal integer literal n.
+// rownumBound returns the row count for an upper bound or ROWNUM = 1.
+// Equality to any larger number cannot accept the first row.
+// https://docs.oracle.com/en/database/oracle/oracle-database/23/sqlrf/ROWNUM-Pseudocolumn.html
 func rownumBound(e ast.Expression) (int64, bool) {
-	b, ok := e.(*ast.BinaryExpression)
+	b, ok := withoutParens(e).(*ast.BinaryExpression)
 	if !ok || b == nil || b.Not || b.CustomOp != nil {
 		return 0, false
 	}
@@ -230,6 +221,8 @@ func rownumBound(e ast.Expression) (int64, bool) {
 		return 0, false
 	}
 	switch op {
+	case "=":
+		return n, n == 1
 	case "<=":
 		return n, true
 	case "<":
@@ -251,7 +244,7 @@ func isRownum(e ast.Expression) bool {
 	return id.Table == "" && id.QuoteStyle == 0 && !id.Quoted && strings.EqualFold(id.Name, "ROWNUM")
 }
 
-// decimalInt returns the value of a decimal integer literal.
+// decimalInt returns the value of a decimal integer literal that fits an int.
 func decimalInt(e ast.Expression) (int64, bool) {
 	l, ok := e.(*ast.LiteralValue)
 	if !ok || l == nil || l.Type != "int" {
@@ -266,13 +259,13 @@ func decimalInt(e ast.Expression) (int64, bool) {
 			return 0, false
 		}
 	}
-	n, err := strconv.ParseInt(s, 10, 64)
+	n, err := strconv.ParseInt(s, 10, strconv.IntSize)
 	return n, err == nil
 }
 
 // splitAnd appends the top-level AND conjuncts of e to out.
 func splitAnd(e ast.Expression, out []ast.Expression) []ast.Expression {
-	if b, ok := e.(*ast.BinaryExpression); ok && b != nil && !b.Not && strings.EqualFold(b.Operator, "AND") {
+	if b, ok := withoutParens(e).(*ast.BinaryExpression); ok && b != nil && !b.Not && strings.EqualFold(b.Operator, "AND") {
 		out = splitAnd(b.Left, out)
 		return splitAnd(b.Right, out)
 	}

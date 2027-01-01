@@ -52,6 +52,8 @@ func (v *ScopedCatalogValidator) ValidateAST(tree *ast.AST) []ValidationError {
 			check.query(s, nil)
 		case *ast.SetOperation:
 			check.incomplete("set operation")
+		case *ast.PipeQuery:
+			check.incomplete("pipe query")
 		case *ast.InsertStatement, *ast.UpdateStatement, *ast.DeleteStatement:
 			check.errs = append(check.errs, NewCatalogValidator(v.catalog).validateStatement(stmt)...)
 		default:
@@ -285,7 +287,7 @@ func hasAggregate(e ast.Node) bool {
 	found := false
 	ast.Inspect(e, func(node ast.Node) bool {
 		switch x := node.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
+		case *ast.SelectStatement, *ast.SetOperation, *ast.PipeQuery:
 			return false
 		case *ast.FunctionCall:
 			if x.Over == nil && aggregateFunctions[strings.ToLower(x.Name)] {
@@ -308,7 +310,7 @@ func columnArguments(f *ast.FunctionCall) []ast.Expression {
 	case "datepart", "datename":
 		want = 2
 	}
-	if want != len(f.Arguments) {
+	if want == 0 || want != len(f.Arguments) {
 		return nil
 	}
 	if id, ok := f.Arguments[0].(*ast.Identifier); ok && id.Table == "" && !id.Quoted && id.QuoteStyle == 0 && dateParts[strings.ToLower(id.Name)] {
@@ -442,7 +444,7 @@ func (c *scopeCheck) bind(scope *queryScope, ref *ast.TableReference) {
 		}
 		c.query(ref.Subquery, parent)
 		c.incomplete("derived table columns")
-	case ref.Name == "" || ref.TableFunc != nil || ref.Stage || n > 2:
+	case ref.Name == "" || ref.TableFunc != nil || ref.Stage || ref.IsFlowResult() || n > 2:
 		c.incomplete("unsupported FROM source")
 		// Keep the exposed name even when the catalog cannot resolve the
 		// prefix. Parts returns at most three components, starting at the left.
@@ -539,7 +541,7 @@ func (c *scopeCheck) checkGrouping(scope *queryScope, s *ast.SelectStatement, gr
 	aggregate := false
 	visit := func(node ast.Node) bool {
 		switch x := node.(type) {
-		case *ast.SelectStatement, *ast.SetOperation:
+		case *ast.SelectStatement, *ast.SetOperation, *ast.PipeQuery:
 			return false
 		case *ast.FunctionCall:
 			if x.Over == nil && aggregateFunctions[strings.ToLower(x.Name)] {
@@ -621,6 +623,9 @@ func (c *scopeCheck) expr(scope *queryScope, e ast.Node) {
 			return false
 		case *ast.SetOperation:
 			c.incomplete("set operation")
+			return false
+		case *ast.PipeQuery:
+			c.incomplete("pipe query")
 			return false
 		case *ast.Identifier:
 			if _, d := scope.column(x); d != nil {

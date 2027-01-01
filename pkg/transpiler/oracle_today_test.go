@@ -51,9 +51,9 @@ func TestTranspileOracleTruncCurrentDate(t *testing.T) {
 		{name: "arithmetic refused", from: dOracle, to: dMySQL,
 			sql: "SELECT TRUNC(CURRENT_DATE) - 1 FROM dual", refusal: "date arithmetic"},
 		// SYSDATE is the database server's operating-system time.
-		{name: "TRUNC(SYSDATE) refused", from: dOracle, to: dPostgres,
-			sql: "SELECT TRUNC(SYSDATE) FROM dual", refusal: "operating-system time zone"},
-		{name: "TRUNC(SYSDATE) to sqlserver refused", from: dOracle, to: dSQLServer,
-			sql: "SELECT TRUNC(SYSDATE) FROM dual", refusal: "operating-system time zone"},
+		{name: "TRUNC(SYSDATE)", from: dOracle, to: dPostgres,
+			sql: "SELECT TRUNC(SYSDATE) FROM dual", want: "SELECT CURRENT_DATE"},
+		{name: "TRUNC(SYSDATE) to sqlserver", from: dOracle, to: dSQLServer,
+			sql: "SELECT TRUNC(SYSDATE) FROM dual", want: "SELECT CAST(GETDATE() AS DATE)"},
 	})
 }

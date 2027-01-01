@@ -131,6 +131,9 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.OrReplace {
 		st.writeKw(buf, "OR REPLACE ")
 	}
+	if c.OrAlter {
+		st.writeKw(buf, "OR ALTER ")
+	}
 	if k := TableKindText(c.Kind); k != "" {
 		st.writeKw(buf, k)
 		buf.WriteByte(' ')
@@ -143,6 +146,10 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	}
 	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
+	if c.OfType != "" {
+		st.writeKw(buf, " OF ")
+		writeQualifiedNameDots(buf, c.OfType, st.nq(c.SourceQuote), c.SourceDots())
+	}
 	if len(c.AsColumns) > 0 && (c.AsQuery != nil || c.AsTableKeyword) {
 		buf.WriteString(" (")
 		writeColumnNameListQ(buf, c.AsColumns, st.nqList(c.AsColumnQuotes, len(c.AsColumns)))
@@ -155,9 +162,19 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		writeQualifiedNameDots(buf, c.Like, st.nq(c.SourceQuote), c.SourceDots())
 	case c.Clone != nil:
 		buf.WriteByte(' ')
-		st.writeKw(buf, "CLONE ")
+		switch {
+		case c.Clone.Copy:
+			st.writeKw(buf, "COPY ")
+		case c.Clone.As:
+			st.writeKw(buf, "CLONE AS ")
+		default:
+			st.writeKw(buf, "CLONE ")
+		}
 		writeQualifiedNameDots(buf, c.Clone.Source, st.nq(c.SourceQuote), c.SourceDots())
-		if at := keywordOneOf(c.Clone.At, []string{"AT", "BEFORE"}); at != "" && c.Clone.Point != nil {
+		if c.Clone.SystemTime && c.Clone.Point != nil {
+			st.writeKw(buf, " FOR SYSTEM_TIME AS OF ")
+			st.writeExpr(buf, c.Clone.Point)
+		} else if at := keywordOneOf(c.Clone.At, []string{"AT", "BEFORE"}); at != "" && c.Clone.Point != nil {
 			if kind := keywordOneOf(c.Clone.PointKind, clonePointKeywords); kind != "" {
 				buf.WriteByte(' ')
 				st.writeKw(buf, at)
@@ -244,6 +261,13 @@ func writeBoundValue(buf *bytes.Buffer, e Expression, st DDLStyle) {
 }
 
 func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyle) {
+	if c.ClusterName != nil {
+		st.writeKw(buf, " CLUSTER ")
+		st.writeExpr(buf, c.ClusterName)
+		buf.WriteString(" (")
+		st.writeExprList(buf, c.ClusterColumns)
+		buf.WriteByte(')')
+	}
 	if len(c.Inherits) > 0 {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "INHERITS (")
@@ -285,12 +309,29 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
+	c.RowAccess.writeRowAccess(buf, st)
+	if c.Tags != nil {
+		buf.WriteByte(' ')
+		writeColumnConstraint(buf, c.Tags)
+	}
+	if c.UsingTemplate {
+		st.writeKw(buf, " USING TEMPLATE (")
+		st.writeStmt(buf, c.AsQuery)
+		buf.WriteByte(')')
+		return
+	}
 	if c.AsTableKeyword {
 		writeWithData(buf, c.WithData, st)
 	}
 	if c.AsQuery != nil {
-		buf.WriteByte(' ')
-		st.writeKw(buf, "AS")
+		if c.AsConflict == "IGNORE" || c.AsConflict == "REPLACE" {
+			buf.WriteByte(' ')
+			st.writeKw(buf, c.AsConflict)
+		}
+		if !c.OmitQueryAS {
+			buf.WriteByte(' ')
+			st.writeKw(buf, "AS")
+		}
 		buf.WriteString(st.sep())
 		st.writeStmt(buf, c.AsQuery)
 		writeWithData(buf, c.WithData, st)
@@ -464,14 +505,18 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 		n := 0
 		for i := range o.Sub {
 			sub := &o.Sub[i]
-			if !isOptionWords(sub.Name) {
+			if !sub.StringName && !isOptionWords(sub.Name) {
 				continue
 			}
 			if n > 0 {
 				buf.WriteString(", ")
 			}
 			n++
-			buf.WriteString(sub.Name)
+			if sub.StringName {
+				writeStringLiteral(buf, sub.Name)
+			} else {
+				buf.WriteString(sub.Name)
+			}
 			if sub.HasValue {
 				buf.WriteString(" = ")
 				writeOptionValueKind(buf, sub.Value, sub.ValueKind)
@@ -637,6 +682,13 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 		buf.WriteByte(' ')
 		st.writeKw(buf, typ)
 	}
+	if engine := d.Engine.String(); engine != "" {
+		if d.Storage {
+			st.writeKw(buf, " STORAGE")
+		}
+		st.writeKw(buf, " ENGINE = ")
+		buf.WriteString(engine)
+	}
 	if d.Tablespace != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
@@ -793,20 +845,66 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 
 	// A columnstore index may omit the column list.
-	if len(c.Columns) > 0 || !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
+	if c.AllColumns {
+		st.writeKw(buf, " (ALL COLUMNS)")
+	} else if len(c.Columns) > 0 || c.Fulltext == nil && !strings.HasSuffix(strings.ToUpper(IndexKindText(c.Kind)), "COLUMNSTORE") {
 		buf.WriteString(" (")
 		for i := range c.Columns {
 			if i > 0 {
 				buf.WriteString(", ")
 			}
 			writeIndexColumn(buf, &c.Columns[i], st)
+			if lang := c.Columns[i].Language; lang != nil {
+				st.writeKw(buf, " LANGUAGE ")
+				st.writeExpr(buf, lang)
+			}
 		}
 		buf.WriteByte(')')
 	}
 
+	if x := c.Fulltext; x != nil {
+		st.writeKw(buf, " KEY INDEX ")
+		st.writeExpr(buf, x.Key)
+		if x.Catalog != nil {
+			st.writeKw(buf, " ON ")
+			st.writeExpr(buf, x.Catalog)
+		}
+		if mode := keywordOneOf(x.ChangeTracking, []string{"AUTO", "MANUAL", "OFF"}); mode != "" {
+			st.writeKw(buf, " WITH CHANGE_TRACKING ")
+			if x.Equals {
+				buf.WriteString("= ")
+			}
+			st.writeKw(buf, mode)
+		}
+	}
+	if c.IndexType != nil {
+		st.writeKw(buf, " INDEXTYPE IS ")
+		st.writeExpr(buf, c.IndexType)
+		if c.IndexParameters != nil {
+			st.writeKw(buf, " PARAMETERS (")
+			st.writeExpr(buf, c.IndexParameters)
+			buf.WriteByte(')')
+		}
+	}
+	if v := c.Vector; v != nil {
+		if org := keywordOneOf(v.Organization, []string{"INMEMORY NEIGHBOR GRAPH", "NEIGHBOR PARTITIONS"}); org != "" {
+			st.writeKw(buf, " ORGANIZATION "+org)
+		}
+		if d := keywordOneOf(v.Distance, []string{"COSINE", "DOT", "EUCLIDEAN", "EUCLIDEAN_SQUARED", "MANHATTAN", "HAMMING", "JACCARD"}); d != "" {
+			st.writeKw(buf, " DISTANCE "+d)
+		}
+		if v.Accuracy != nil {
+			st.writeKw(buf, " WITH TARGET ACCURACY ")
+			st.writeExpr(buf, v.Accuracy)
+		}
+	}
 	if len(c.Include) > 0 {
 		buf.WriteByte(' ')
-		st.writeKw(buf, "INCLUDE (")
+		if c.Storing {
+			st.writeKw(buf, "STORING (")
+		} else {
+			st.writeKw(buf, "INCLUDE (")
+		}
 		writeColumnNameListQ(buf, c.Include, st.nqList(c.IncludeQuotes, len(c.Include)))
 		buf.WriteByte(')')
 	}
@@ -920,6 +1018,9 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	} else if c.Temporary {
 		st.writeKw(buf, "TEMPORARY ")
 	}
+	if c.Duality {
+		st.writeKw(buf, "JSON RELATIONAL DUALITY ")
+	}
 	st.writeKw(buf, "VIEW ")
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
@@ -928,15 +1029,46 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	writeOnCluster(buf, c.OnCluster, st)
 	if len(c.Columns) > 0 {
 		buf.WriteString(" (")
-		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
+		qs := st.nqList(c.ColumnQuotes, len(c.Columns))
+		for i, name := range c.Columns {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			writeNameQ(buf, name, nameQuoteAt(qs, i))
+			if i < len(c.ColumnOptions) {
+				writeTableOptions(buf, c.ColumnOptions[i], st)
+			}
+			policies := c.ColumnPolicies[i]
+			for j := range policies {
+				buf.WriteByte(' ')
+				writeColumnConstraint(buf, &policies[j])
+			}
+			if comment, ok := c.ColumnComments[i]; ok {
+				st.writeKw(buf, " COMMENT ")
+				writeStringLiteral(buf, comment)
+			}
+		}
 		buf.WriteByte(')')
 	}
 	writeViewAttributes(buf, c.Attributes, st)
+	c.RowAccess.writeRowAccess(buf, st)
+	if c.Tags != nil {
+		buf.WriteByte(' ')
+		writeColumnConstraint(buf, c.Tags)
+	}
 	writeTableOptions(buf, c.Options, st)
 	buf.WriteByte(' ')
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if c.Duality && len(c.DualityActions) > 0 {
+		st.writeKw(buf, " WITH")
+		for _, a := range c.DualityActions {
+			if v := keywordOneOf(a, []string{"INSERT", "UPDATE", "DELETE"}); v != "" {
+				st.writeKw(buf, " "+v)
+			}
+		}
+	}
 	opt := ViewWithOptionText(c.WithOption)
 	if c.ReadOnly {
 		buf.WriteString(st.sep())
@@ -1009,6 +1141,12 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	}
 	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
 	writeOnCluster(buf, c.OnCluster, st)
+	if r := c.RefreshEvery; r != nil {
+		st.writeKw(buf, " REFRESH EVERY ")
+		st.writeExpr(buf, r.Count)
+		buf.WriteByte(' ')
+		writeNameQ(buf, r.Unit, 0)
+	}
 	if c.To != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TO ")
@@ -1033,6 +1171,14 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
 		writeColumnName(buf, c.Tablespace)
+	}
+	if c.PartitionExpr != nil {
+		st.writeKw(buf, " PARTITION BY ")
+		st.writeExpr(buf, c.PartitionExpr)
+	}
+	if len(c.ClusterBy) > 0 {
+		st.writeKw(buf, " CLUSTER BY ")
+		st.writeExprList(buf, c.ClusterBy)
 	}
 	writeTableOptions(buf, c.Options, st)
 	writeTableOptions(buf, c.EngineOptions, st)
@@ -1078,7 +1224,9 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	}
 	// An unknown object type is left out: "DROP  name" does not parse.
 	st.writeKw(buf, objType)
-	buf.WriteByte(' ')
+	if len(d.Names) > 0 {
+		buf.WriteByte(' ')
+	}
 	if d.Concurrently {
 		st.writeKw(buf, "CONCURRENTLY ")
 	}
@@ -1132,6 +1280,20 @@ func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
 			}
 			writeQualifiedNameDots(buf, name, nameQuoteAt(quotes, i), t.TableDots(i))
 		}
+	}
+	if len(t.Partitions) > 0 {
+		st.writeKw(buf, " WITH (PARTITIONS (")
+		for i, r := range t.Partitions {
+			if i > 0 {
+				buf.WriteString(", ")
+			}
+			buf.WriteString(r.Start.SQL())
+			if r.End != nil {
+				st.writeKw(buf, " TO ")
+				buf.WriteString(r.End.SQL())
+			}
+		}
+		buf.WriteString("))")
 	}
 	if t.RestartIdentity {
 		buf.WriteByte(' ')

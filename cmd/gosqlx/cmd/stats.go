@@ -39,18 +39,18 @@ Examples:
 	RunE: func(cmd *cobra.Command, args []string) error {
 		jsonOutput, _ := cmd.Flags().GetBool("json")
 		stats := metrics.GetPoolStats()
+		out, finish := outputSink(cmd)
 
 		if jsonOutput {
 			b, err := json.MarshalIndent(stats, "", "  ")
 			if err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(b))
-			return nil
+			fmt.Fprintln(out, string(b))
+			return finish()
 		}
 
 		// Human-readable table
-		out := cmd.OutOrStdout()
 		fmt.Fprintf(out, "%-20s %10s %10s %10s\n", "POOL", "GETS", "PUTS", "ACTIVE")
 		fmt.Fprintf(out, "%-20s %10s %10s %10s\n", "----", "----", "----", "------")
 
@@ -64,7 +64,7 @@ Examples:
 			s := stats[name]
 			fmt.Fprintf(out, "%-20s %10d %10d %10d\n", name, s.Gets, s.Puts, s.Active())
 		}
-		return nil
+		return finish()
 	},
 }
 

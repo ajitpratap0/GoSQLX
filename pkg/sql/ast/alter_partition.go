@@ -89,6 +89,12 @@ func (w alterWriter) writePartitionAction(op *AlterTableOperation) {
 }
 
 func releaseAlterPartitionFields(op *AlterTableOperation, mode releaseMode) {
+	for _, part := range op.MorePartitions {
+		putExpressions(part.Values, mode)
+	}
+	op.MorePartitions = nil
+	putExpressions(op.PartitionValues, mode)
+	op.PartitionValues = nil
 	if op.Partitioning != nil {
 		for _, expr := range op.Partitioning.Boundary {
 			releaseExpression(expr, mode)

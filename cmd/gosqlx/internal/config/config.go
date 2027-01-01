@@ -28,6 +28,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	lintconfig "github.com/ajitpratap0/GoSQLX/pkg/linter/config"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -65,11 +66,34 @@ import (
 //	  performance: true
 //	  complexity: true
 //	  all: false
+//
+//	rules:
+//	  L005:
+//	    params:
+//	      max_length: 120
+//	ignore:
+//	  - "vendor/**"
+//	default_severity: warning
 type Config struct {
 	Format     FormatConfig     `yaml:"format"`
 	Validation ValidationConfig `yaml:"validate"`
 	Output     OutputConfig     `yaml:"output"`
 	Analyze    AnalyzeConfig    `yaml:"analyze"`
+
+	// Lint settings, documented in pkg/linter/config. LintSettings returns
+	// them in the form that package applies.
+	Rules           map[string]lintconfig.RuleConfig `yaml:"rules,omitempty"`
+	Ignore          []string                         `yaml:"ignore,omitempty"`
+	DefaultSeverity string                           `yaml:"default_severity,omitempty"`
+
+	// path is the file the configuration was read from; ignore patterns also
+	// match relative to its directory.
+	path string
+}
+
+// LintSettings returns the rules, ignore and default_severity settings.
+func (c *Config) LintSettings() *lintconfig.Config {
+	return &lintconfig.Config{Rules: c.Rules, Ignore: c.Ignore, DefaultSeverity: c.DefaultSeverity, Path: c.path}
 }
 
 // FormatConfig holds SQL formatting options.
@@ -79,7 +103,7 @@ type Config struct {
 // Fields:
 //   - Indent: Number of spaces for indentation (0-8, default: 2)
 //   - UppercaseKeywords: Convert SQL keywords to uppercase (default: true)
-//   - MaxLineLength: Maximum line length for wrapping (0-500, default: 80)
+//   - MaxLineLength: Longest line of formatted SQL (0-500, default: 0 = no limit)
 //   - Compact: Use compact format with minimal whitespace (default: false)
 type FormatConfig struct {
 	Indent            int  `yaml:"indent"`
@@ -95,12 +119,16 @@ type FormatConfig struct {
 // Fields:
 //   - Dialect: SQL dialect for validation (any name from keywords.DialectNames())
 //   - StrictMode: Enable strict validation rules (default: false)
+//   - Params: Read application parameters (?, :name, %s, %(name)s) in every
+//     dialect; every command that parses SQL applies it (default: false)
 //   - Recursive: Recursively process directories (default: false)
 //   - Pattern: File pattern for recursive processing (default: "*.sql")
 //   - Security: Security-related limits (file size, etc.)
 type ValidationConfig struct {
 	Dialect    string         `yaml:"dialect"`
 	StrictMode bool           `yaml:"strict_mode"`
+	Params     bool           `yaml:"params"`
+	Jinja      bool           `yaml:"jinja"`
 	Recursive  bool           `yaml:"recursive"`
 	Pattern    string         `yaml:"pattern"`
 	Security   SecurityConfig `yaml:"security"`
@@ -177,7 +205,7 @@ func DefaultConfig() *Config {
 		Format: FormatConfig{
 			Indent:            2,
 			UppercaseKeywords: true,
-			MaxLineLength:     80,
+			MaxLineLength:     0,
 			Compact:           false,
 		},
 		Validation: ValidationConfig{
@@ -264,7 +292,15 @@ func LoadWith(path string, warn *Warnings) (*Config, error) {
 	// Unknown keys are ignored, as they always were, so an existing file
 	// keeps working; a warning names each one so that a misspelled section
 	// (validation: instead of validate:) does not go unnoticed.
-	warn.report(path, unknown)
+	config.path = path
+	settingWarnings, err := config.LintSettings().Validate()
+	if err != nil {
+		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	for i, key := range unknown {
+		unknown[i] = fmt.Sprintf("unknown configuration key %s ignored", key)
+	}
+	warn.report(path, append(unknown, settingWarnings...))
 
 	// Validate configuration values after unmarshaling
 	if err := config.Validate(); err != nil {
@@ -396,12 +432,12 @@ func yamlField(typ reflect.Type, name string) (reflect.StructField, bool) {
 	return reflect.StructField{}, false
 }
 
-// Warnings reports the unknown keys of configuration files, each file at most
-// once, to a writer. It is safe for concurrent use. Create one per unit of
-// work that should report a file once (the CLI uses one per command run); a
-// long-lived process such as an editor integration should create a fresh one
-// per load so that a file edited between loads is reported again. A nil
-// *Warnings discards every warning.
+// Warnings reports the unknown keys and ineffective lint settings of
+// configuration files, each file at most once, to a writer. It is safe for
+// concurrent use. Create one per unit of work that should report a file once
+// (the CLI uses one per command run); a long-lived process such as an editor
+// integration should create a fresh one per load so that a file edited between
+// loads is reported again. A nil *Warnings discards every warning.
 type Warnings struct {
 	mu       sync.Mutex
 	out      io.Writer
@@ -416,10 +452,10 @@ func NewWarnings(w io.Writer) *Warnings {
 	return &Warnings{out: w, reported: map[string]bool{}}
 }
 
-// report prints one warning per unknown key of the file at path, unless this
-// Warnings has already reported that file.
-func (w *Warnings) report(path string, unknown []string) {
-	if w == nil || len(unknown) == 0 {
+// report prints the warnings about the file at path, unless this Warnings has
+// already reported that file.
+func (w *Warnings) report(path string, warnings []string) {
+	if w == nil || len(warnings) == 0 {
 		return
 	}
 	w.mu.Lock()
@@ -428,15 +464,15 @@ func (w *Warnings) report(path string, unknown []string) {
 		return
 	}
 	w.reported[path] = true
-	for _, key := range unknown {
-		_, _ = fmt.Fprintf(w.out, "warning: %s: unknown configuration key %s ignored\n", path, key)
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintf(w.out, "warning: %s: %s\n", path, warning)
 	}
 }
 
 // EnvConfigPath is the environment variable that names the configuration file
 // to load instead of searching for one. An explicit --config or --file flag
 // takes precedence over it.
-const EnvConfigPath = "GOSQLX_CONFIG"
+const EnvConfigPath = lintconfig.EnvPath
 
 // LoadDefault loads the file named by GOSQLX_CONFIG when it is set, else the
 // first configuration file found in the search path, or
@@ -467,31 +503,13 @@ func LoadDefaultWith(warn *Warnings) (*Config, string, error) {
 		return config, path, nil
 	}
 
-	searchPaths := []string{
-		".gosqlx.yml",
-		"~/.gosqlx.yml",
-		"/etc/gosqlx.yml",
-	}
-
-	for _, path := range searchPaths {
-		// Expand home directory
-		expandedPath := path
-		if len(path) > 0 && path[0] == '~' {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				continue
-			}
-			expandedPath = filepath.Join(home, path[1:])
+	// The editor uses the same search (pkg/lsp).
+	if path := lintconfig.Find(""); path != "" {
+		config, err := LoadWith(path, warn)
+		if err != nil {
+			return nil, path, fmt.Errorf("%s: %w", path, err)
 		}
-
-		// Check if file exists
-		if _, err := os.Stat(expandedPath); err == nil {
-			config, err := LoadWith(expandedPath, warn)
-			if err != nil {
-				return nil, expandedPath, fmt.Errorf("%s: %w", expandedPath, err)
-			}
-			return config, expandedPath, nil
-		}
+		return config, path, nil
 	}
 
 	// No config file found, return defaults
@@ -581,6 +599,8 @@ func (c *Config) Merge(other *Config) {
 		c.Validation.Pattern = other.Validation.Pattern
 	}
 	c.Validation.StrictMode = other.Validation.StrictMode
+	c.Validation.Params = other.Validation.Params
+	c.Validation.Jinja = other.Validation.Jinja
 	c.Validation.Recursive = other.Validation.Recursive
 
 	// Output settings
@@ -594,4 +614,15 @@ func (c *Config) Merge(other *Config) {
 	c.Analyze.Performance = other.Analyze.Performance
 	c.Analyze.Complexity = other.Analyze.Complexity
 	c.Analyze.All = other.Analyze.All
+
+	// Lint settings
+	if other.Rules != nil {
+		c.Rules = other.Rules
+	}
+	if other.Ignore != nil {
+		c.Ignore = other.Ignore
+	}
+	if other.DefaultSeverity != "" {
+		c.DefaultSeverity = other.DefaultSeverity
+	}
 }

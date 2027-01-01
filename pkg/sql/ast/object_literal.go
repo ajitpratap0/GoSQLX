@@ -26,6 +26,11 @@ import (
 //
 // It is the constant form of OBJECT_CONSTRUCT.
 type ObjectLiteral struct {
+	Wildcard Expression // * or * EXCLUDE ... instead of key-value pairs
+	JSON     bool       // Oracle JSON {...}
+	// Map marks DuckDB's map literal, MAP {'k': v}; without it a DuckDB
+	// {'k': v} is a struct.
+	Map     bool
 	Entries []ObjectEntry
 	Pos     models.Location // Source position of the opening brace
 }
@@ -41,6 +46,9 @@ func (o ObjectLiteral) TokenLiteral() string { return "{" }
 
 // Children returns the keys and values in source order.
 func (o ObjectLiteral) Children() []Node {
+	if o.Wildcard != nil {
+		return []Node{o.Wildcard}
+	}
 	nodes := make([]Node, 0, 2*len(o.Entries))
 	for _, e := range o.Entries {
 		if e.Key != nil {
@@ -68,7 +76,16 @@ func (o *ObjectLiteral) writeSQL(buf *bytes.Buffer) {
 	if o == nil {
 		return
 	}
+	if o.Map {
+		buf.WriteString("MAP ")
+	}
+	if o.JSON {
+		buf.WriteString("JSON ")
+	}
 	buf.WriteByte('{')
+	if o.Wildcard != nil {
+		writeExpr(buf, o.Wildcard)
+	}
 	for i, e := range o.Entries {
 		if i > 0 {
 			buf.WriteString(", ")

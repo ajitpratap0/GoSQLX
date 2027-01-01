@@ -268,9 +268,6 @@ func allDigits(s string) bool {
 //   - MySQL / MariaDB DATE_FORMAT(d, 'format') to ClickHouse, when the
 //     format is a string literal that uses only the specifiers below:
 //     ClickHouse DATE_FORMAT (formatDateTime) writes them identically.
-//   - PostgreSQL STRING_AGG(x, 'sep') to ClickHouse, without ORDER BY in
-//     the call and without OVER: both skip NULLs, return NULL for no rows
-//     and leave the order unspecified.
 func sameMeaningCall(f *ast.FunctionCall, from, to keywords.SQLDialect) bool {
 	if to != dClickHouse || len(f.Arguments) != 2 || len(f.OrderBy) > 0 || len(f.WithinGroup) > 0 ||
 		len(f.Parameters) > 0 || f.Over != nil || f.NullTreatment != "" {
@@ -280,13 +277,8 @@ func sameMeaningCall(f *ast.FunctionCall, from, to keywords.SQLDialect) bool {
 	if !ok {
 		return false
 	}
-	switch {
-	case mysqlFamily(from) && strings.EqualFold(f.Name, "DATE_FORMAT"):
-		return !f.Distinct && f.Filter == nil && sameDateFormat(arg)
-	case from == dPostgres && strings.EqualFold(f.Name, "STRING_AGG"):
-		return true
-	}
-	return false
+	return mysqlFamily(from) && strings.EqualFold(f.Name, "DATE_FORMAT") &&
+		!f.Distinct && f.Filter == nil && sameDateFormat(arg)
 }
 
 func stringLiteral(e ast.Expression) (string, bool) {

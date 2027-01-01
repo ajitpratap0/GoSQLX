@@ -28,10 +28,39 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
+// stageAliasAhead reports whether the word after "@stage/path/ " is the alias
+// of the stage and not a further path segment: it ends the table reference.
+func (p *Parser) stageAliasAhead() bool {
+	next := p.peekToken().Token.Type
+	end := tableRefEndTypes.has(next) || next.IsJoinKeyword() || next == models.TokenTypeFetch
+	if p.isType(models.TokenTypeAs) {
+		return !end && next != models.TokenTypePeriod && next != models.TokenTypeDiv
+	}
+	if !p.isTableAliasToken() {
+		return false
+	}
+	// A column alias list can follow the alias. Stage options instead
+	// start with a named argument such as (FILE_FORMAT => ...).
+	if next == models.TokenTypeLParen {
+		return p.peekTypeAt(3) == models.TokenTypeComma || p.peekTypeAt(3) == models.TokenTypeRParen
+	}
+	for _, w := range [...]string{"FOR", "START", "CONNECT", "QUALIFY", "WINDOW", "ASOF", "SAMPLE", "TABLESAMPLE", "PIVOT", "UNPIVOT", "MATCH_RECOGNIZE"} {
+		end = end || p.peekValueIs(1, w)
+	}
+	return end || p.isMinusSetOpToken(p.peekToken().Token)
+}
+
 // parseFromTableReference parses a single table reference in a FROM clause,
 // including derived tables (subqueries), LATERAL, and optional aliases.
 func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	var tableRef ast.TableReference
+
+	if p.duckDB() && p.isParenthesizedJoinStart() {
+		return p.parseJoinGroup()
+	}
+	if p.duckDB() && p.isAliasPrefix() {
+		return p.parseDuckDBPrefixedTable(p.parseFromTableReference)
+	}
 
 	// Check for LATERAL keyword (PostgreSQL)
 	isLateral := false
@@ -41,7 +70,11 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 	}
 
 	// Check for derived table (subquery in parentheses)
-	if p.isRowsFromStart() {
+	if (p.IsRedshift() || p.scope == scopeFlowStep) && p.isWarehouseTable() {
+		if err := p.parseWarehouseTable(&tableRef); err != nil {
+			return tableRef, err
+		}
+	} else if p.isRowsFromStart() {
 		ref, err := p.parseRowsFrom()
 		if err != nil {
 			return tableRef, err
@@ -74,6 +107,10 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		if err := p.setDerivedQuery(&tableRef, subquery); err != nil {
 			return tableRef, err
 		}
+	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
+		// DuckDB reads a file: FROM 'data.parquet'.
+		tableRef = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
+		p.advance() // Consume the file name
 	} else if p.isSnowflakeStageStart() {
 		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
 		// stage) or @%table (table stage), with an optional /path.
@@ -83,7 +120,13 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		// Slash tokenizes as TokenTypeDiv.
 		for p.isType(models.TokenTypeDiv) {
 			stageName += "/"
+			adjacent := p.nextAdjacent(1)
 			p.advance()
+			// A separated alias belongs to FROM. Keep accepting spaced
+			// path segments when another segment or alias follows.
+			if !adjacent && p.names != namesStable && p.stageAliasAhead() {
+				break
+			}
 			stageName += p.parseStagePathSegment()
 		}
 		tableRef = ast.TableReference{
@@ -101,7 +144,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 			tableRef.TableFunc = funcCall
 		}
-	} else if p.IsSnowflake() && p.isType(models.TokenTypeValues) &&
+	} else if (p.duckDB() || p.IsSnowflake()) && p.isType(models.TokenTypeValues) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
 		// Snowflake: FROM VALUES (1, 'a'), (2, 'b') AS v (id, name)
 		values, err := p.parseValuesQuery()
@@ -179,10 +222,15 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && p.aliasKeepsAS()
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
+			if p.IsRedshift() {
+				if err := p.redshiftAtAlias(&tableRef, as); err != nil {
+					return tableRef, err
+				}
+			}
 			if err := p.parseTableColumnAliases(&tableRef); err != nil {
 				return tableRef, err
 			}
@@ -280,8 +328,14 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 		ref.SetSubquery = s
 	case *ast.Values:
 		ref.EnsureModifiers().Values = s
+	case *ast.PipeQuery:
+		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
 	default:
-		return p.expectedError("SELECT statement in derived table")
+		if !p.duckDB() {
+			return p.expectedError("SELECT statement in derived table")
+		}
+		// FROM (PIVOT t ON a), FROM (DESCRIBE t), FROM (SUMMARIZE t)
+		ref.EnsureModifiers().Dialect = &ast.DialectTable{Query: s}
 	}
 	return nil
 }
@@ -289,6 +343,10 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 // parseJoinedTableRef parses the table reference on the right-hand side of a JOIN.
 func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error) {
 	var ref ast.TableReference
+
+	if p.duckDB() && p.isAliasPrefix() {
+		return p.parseDuckDBPrefixedTable(func() (ast.TableReference, error) { return p.parseJoinedTableRef(joinType) })
+	}
 
 	// Optional LATERAL (PostgreSQL)
 	isLateral := false
@@ -332,6 +390,15 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		if err := p.setDerivedQuery(&ref, subquery); err != nil {
 			return ref, err
 		}
+	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
+		ref = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
+		p.advance() // Consume the file name
+	} else if p.duckDB() && p.isType(models.TokenTypeValues) && p.peekTypeAt(1) == models.TokenTypeLParen {
+		values, err := p.parseValuesQuery()
+		if err != nil {
+			return ref, err
+		}
+		ref = ast.TableReference{Lateral: isLateral, Modifiers: &ast.TableModifiers{Values: values, ValuesBare: true}}
 	} else {
 		only := p.parseTableOnly()
 		from, noted := p.currentPos, p.hasLostDelimiter
@@ -383,7 +450,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && p.aliasKeepsAS()
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref))
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -440,6 +507,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
 	}
+	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
+		return p.snowflakeSemanticView(ref)
+	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
 		return err
@@ -453,13 +523,13 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	// PostgreSQL: unnest(arr) WITH ORDINALITY. The other table-function
 	// dialects have no such modifier (BigQuery spells it WITH OFFSET after
 	// the alias), so it stays PostgreSQL-only.
-	if p.IsPostgreSQL() && p.isType(models.TokenTypeWith) &&
+	if p.pgOperators() && p.isType(models.TokenTypeWith) &&
 		strings.EqualFold(p.peekToken().Token.Value, "ORDINALITY") {
 		p.advance() // Consume WITH
 		p.advance() // Consume ORDINALITY
 		ref.WithOrdinality = true
 	}
-	return nil
+	return p.parseOpenXMLColumns(ref)
 }
 
 // parseTableHints parses SQL Server table hints: WITH (NOLOCK), WITH (ROWLOCK, UPDLOCK), etc.
@@ -497,8 +567,8 @@ func (p *Parser) parseTableHints() ([]string, error) {
 			p.advance()
 		}
 	}
-	if !p.isType(models.TokenTypeRParen) {
-		return nil, p.expectedError(") after table hints")
+	if len(hints) == 0 {
+		return nil, p.expectedError("table hint inside WITH (...)")
 	}
 	p.advance() // Consume )
 	return hints, nil
@@ -539,13 +609,13 @@ func (p *Parser) isBareTableHintToken() bool {
 // Unlike a group at the left-most position of a FROM clause, which
 // parseParenthesizedJoin flattens, the group is kept whole: the ON condition
 // after it may only see the group as a unit, and outer joins inside and
-// outside it do not associate freely. It takes no alias.
+// outside it do not associate freely. DuckDB also permits an alias.
 func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	p.depth++
 	defer func() { p.depth-- }()
 	if p.depth > MaxRecursionDepth {
 		return ast.TableReference{}, goerrors.RecursionDepthLimitError(
-			p.depth, MaxRecursionDepth, p.currentLocation(), "")
+			int(p.depth), MaxRecursionDepth, p.currentLocation(), "")
 	}
 
 	p.advance() // Consume (
@@ -553,7 +623,7 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	if err != nil {
 		return ast.TableReference{}, err
 	}
-	tables, joins, err := p.parseTableListAndJoins(&first, joins, nil)
+	tables, joins, err := p.parseTableListAndJoins(&first, joins, nil, false)
 	if err != nil {
 		return ast.TableReference{}, err
 	}
@@ -562,6 +632,9 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	}
 	p.advance() // Consume )
 
+	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
+		return p.parseDuckDBJoinAlias(tables, joins)
+	}
 	if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
 		return ast.TableReference{}, goerrors.UnsupportedFeatureError(
 			"alias after a parenthesized join group",

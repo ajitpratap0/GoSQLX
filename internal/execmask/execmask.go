@@ -55,16 +55,16 @@ func (m *Masked) Restore(out string) (string, bool) {
 // sql has no executable comment, or sql does not parse with its executable
 // comments run as SQL. Callers use it only after sql failed to parse with the
 // executable comments kept as comments.
-func Mask(sql string, dialect keywords.SQLDialect) (*Masked, bool) {
+func Mask(sql string, dialect keywords.SQLDialect, host models.HostSyntax) (*Masked, bool) {
 	if (dialect != keywords.DialectMySQL && dialect != keywords.DialectMariaDB) ||
 		(!strings.Contains(sql, "/*!") && !strings.Contains(sql, "/*M!")) {
 		return nil, false
 	}
-	execs := executableComments(sql, dialect)
+	execs := executableComments(sql, dialect, host)
 	if len(execs) == 0 {
 		return nil, false
 	}
-	spans, ok := statementSpans(sql, dialect, execs)
+	spans, ok := statementSpans(sql, dialect, host, execs)
 	if !ok || len(spans) == 0 {
 		return nil, false
 	}
@@ -90,11 +90,12 @@ func Mask(sql string, dialect keywords.SQLDialect) (*Masked, bool) {
 
 // executableComments returns the executable comments of sql as the
 // formatters see them (comments, executable ones kept).
-func executableComments(sql string, dialect keywords.SQLDialect) []models.Comment {
+func executableComments(sql string, dialect keywords.SQLDialect, host models.HostSyntax) []models.Comment {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.KeepExecutableComments(true)
 	tkz.SetDialect(dialect)
+	tkz.SetHostSyntax(host)
 	if _, err := tkz.TokenizeString(sql); err != nil {
 		return nil
 	}
@@ -111,10 +112,11 @@ func executableComments(sql string, dialect keywords.SQLDialect) []models.Commen
 // in source order, the byte ranges of the statements that overlap an
 // executable comment: from the first of the statement's tokens and comments
 // to the last, without the ';' that ends it.
-func statementSpans(sql string, dialect keywords.SQLDialect, execs []models.Comment) ([][2]int, bool) {
+func statementSpans(sql string, dialect keywords.SQLDialect, host models.HostSyntax, execs []models.Comment) ([][2]int, bool) {
 	tkz := tokenizer.GetTokenizer()
 	defer tokenizer.PutTokenizer(tkz)
 	tkz.SetDialect(dialect)
+	tkz.SetHostSyntax(host)
 	tokens, err := tkz.TokenizeString(sql)
 	if err != nil {
 		return nil, false

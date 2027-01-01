@@ -295,8 +295,8 @@ func TestTranspileLeavesUncheckedTargetsDDLOptions(t *testing.T) {
 		{"CREATE TEMP TABLE c (a INT)", pg, "CREATE TEMP TABLE c (a INT)"},
 		{"CREATE GLOBAL TEMPORARY TABLE c (a INT)", ora, "CREATE GLOBAL TEMPORARY TABLE c (a INT)"},
 		{"CREATE TABLE c (id INT) PARTITION BY RANGE (id)", pg, "CREATE TABLE c (id INT) PARTITION BY RANGE (id)"},
-		{"CREATE TABLE c (r VARCHAR2(10)) PARTITION BY HASH (r) PARTITIONS 4", ora,
-			"CREATE TABLE c (r VARCHAR2(10)) PARTITION BY HASH (r) PARTITIONS 4"},
+		{"CREATE TABLE c (r INT) PARTITION BY HASH (r) PARTITIONS 4", ora,
+			"CREATE TABLE c (r INT) PARTITION BY HASH (r) PARTITIONS 4"},
 	}
 	for _, to := range []keywords.SQLDialect{keywords.DialectBigQuery, keywords.DialectRedshift, gen, sf} {
 		for _, tc := range cases {

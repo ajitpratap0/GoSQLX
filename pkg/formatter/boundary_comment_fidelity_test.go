@@ -135,7 +135,7 @@ func TestInnerCommentsStayInPlace(t *testing.T) {
 			"SELECT a -- one\nFROM t;\nSELECT b /* two */\nFROM u"},
 		{"sqlserver procedure body", keywords.DialectSQLServer,
 			"CREATE PROCEDURE dbo.p AS BEGIN -- step 1\n SELECT 1; /* step 2 */ SELECT 2; END",
-			"CREATE PROCEDURE dbo.p AS BEGIN -- step 1\n SELECT 1; /* step 2 */ SELECT 2; END"},
+			"CREATE PROCEDURE dbo.p\nAS\nBEGIN -- step 1\n  SELECT 1; /* step 2 */\n  SELECT 2;\nEND"},
 		{"oracle procedure body", keywords.DialectOracle,
 			"CREATE OR REPLACE PROCEDURE p IS BEGIN -- step 1\n NULL; -- trailing\n NULL; END;",
 			"CREATE OR REPLACE PROCEDURE p IS BEGIN -- step 1\n NULL; -- trailing\n NULL; END"},

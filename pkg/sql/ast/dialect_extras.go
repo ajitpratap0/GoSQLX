@@ -102,13 +102,16 @@ type StringPieces struct {
 
 // FunctionExtras holds dialect aggregate clauses.
 type FunctionExtras struct {
-	Separator *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
-	Keep      *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
+	OpenXML      []OpenXMLColumn
+	OpenXMLTable Expression    // alternative schema source for OPENXML
+	Separator    *LiteralValue // MySQL/MariaDB GROUP_CONCAT(... SEPARATOR 'str'); nil when absent
+	Keep         *KeepClause   // Oracle KEEP (DENSE_RANK FIRST|LAST ORDER BY ...); nil when absent
 	// All is set for the ALL set quantifier written before the arguments:
 	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
 	All bool
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
 	Approximate bool
+	LimitComma  bool // MariaDB aggregate LIMIT offset, count
 	// Tail holds the clauses written after the arguments (and any ORDER BY)
 	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
 	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
@@ -127,13 +130,20 @@ type FunctionExtras struct {
 	// an aggregate's parentheses, after the arguments:
 	// ARRAY_AGG(x IGNORE NULLS). Other values are not written.
 	NullsInside string
+	// NullsAfterOrder marks a NullsInside written after the ORDER BY of the
+	// call, its place in DuckDB: first(x ORDER BY y IGNORE NULLS).
+	NullsAfterOrder bool
+	// FilterBare marks a Filter written without WHERE, as DuckDB allows:
+	// count(*) FILTER (a > 1).
+	FilterBare bool
 	// HavingKind (MAX or MIN) and Having are the BigQuery
 	// ANY_VALUE(x HAVING MAX y) clause; Having is nil when absent.
 	HavingKind string
 	Having     Expression
-	// Limit is the BigQuery LIMIT n after an aggregate's ORDER BY:
+	// Limit is the BigQuery or MariaDB LIMIT n after an aggregate's ORDER BY:
 	// ARRAY_AGG(x ORDER BY y LIMIT 10). nil when absent.
-	Limit Expression
+	Limit  Expression
+	Offset Expression // MariaDB aggregate LIMIT n OFFSET m
 	// DBLink is the Oracle database link of a call in an expression,
 	// pkg.f@remote_db(1), without the "@". Empty when absent. The link of a
 	// table function in FROM is TableModifiers.DBLink.
@@ -142,12 +152,16 @@ type FunctionExtras struct {
 
 // BinaryExtras holds dialect pattern-matching metadata.
 type BinaryExtras struct {
+	SpacedNotNull bool // SQLite postfix NOT NULL
 	// Escape is the ESCAPE character expression of a LIKE / ILIKE /
 	// SIMILAR TO pattern match (a LIKE 'x!%' ESCAPE '!'); nil when absent.
 	Escape Expression
 	// CompoundAssignment marks the value of SQL Server's SET a += b, held as
 	// a + b (see NewCompoundAssignment).
 	CompoundAssignment bool
+	// LambdaKeyword records a Lambda written in DuckDB's keyword form,
+	// LAMBDA x, y: x + y, instead of (x, y) -> x + y.
+	LambdaKeyword bool
 }
 
 // rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are

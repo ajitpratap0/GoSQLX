@@ -282,8 +282,20 @@ type nilSafeNode struct{}
 func (*nilSafeNode) TokenLiteral() string { return "" }
 func (*nilSafeNode) Children() []ast.Node { return nil }
 
+// growStack makes the goroutine's stack large. Windows delivers the fault of a
+// nil dereference on the goroutine's own stack, and its context record can be
+// larger than the space Go keeps free there: the process then dies with
+// "exception dispatched below goroutine stack bottom" instead of panicking.
+//
+//go:noinline
+func growStack() {
+	var frame [64 << 10]byte
+	runtime.KeepAlive(&frame)
+}
+
 // panics reports whether f panics.
 func panics(f func()) (p bool) {
+	growStack()
 	defer func() { p = recover() != nil }()
 	f()
 	return false

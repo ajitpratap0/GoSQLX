@@ -37,6 +37,7 @@ func TestParse(t *testing.T) {
 		{"sqlite", SQLite},
 		{"snowflake", Snowflake},
 		{"clickhouse", ClickHouse},
+		{"duckdb", DuckDB},
 		{"bigquery", BigQuery},
 		{"redshift", Redshift},
 		{"generic", Generic},
@@ -105,7 +106,7 @@ func TestDialect_IsValid(t *testing.T) {
 
 	valid := []Dialect{
 		PostgreSQL, MySQL, MariaDB, SQLServer, Oracle, SQLite,
-		Snowflake, ClickHouse, BigQuery, Redshift, Generic,
+		Snowflake, ClickHouse, BigQuery, Redshift, Generic, DuckDB,
 	}
 	for _, d := range valid {
 		if !d.IsValid() {
@@ -133,7 +134,7 @@ func TestCapabilities_PerDialectDiffersFromUnknown(t *testing.T) {
 	def := Unknown.Capabilities()
 	known := []Dialect{
 		PostgreSQL, MySQL, MariaDB, SQLServer, Oracle, SQLite,
-		Snowflake, ClickHouse, BigQuery, Redshift, Generic,
+		Snowflake, ClickHouse, BigQuery, Redshift, Generic, DuckDB,
 	}
 
 	for _, d := range known {
@@ -172,6 +173,16 @@ func TestCapabilities_KnownFlags(t *testing.T) {
 				{"Top", func(c Capabilities) bool { return c.SupportsTop }, false},
 				{"ArrayJoin", func(c Capabilities) bool { return c.SupportsArrayJoin }, false},
 				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, false},
+			},
+		},
+		{
+			dialect: DuckDB,
+			flags: []flag{
+				{"Qualify", func(c Capabilities) bool { return c.SupportsQualify }, true},
+				{"DistinctOn", func(c Capabilities) bool { return c.SupportsDistinctOn }, true},
+				{"TimeTravel", func(c Capabilities) bool { return c.SupportsTimeTravel }, true},
+				{"Top", func(c Capabilities) bool { return c.SupportsTop }, false},
+				{"MatchRecognize", func(c Capabilities) bool { return c.SupportsMatchRecognize }, false},
 			},
 		},
 		{

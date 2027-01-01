@@ -101,6 +101,13 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 	// The configured style (format.*) is the one format applies.
 	formatterOpts := FormatterOptionsFromConfig(cfg, nil, FormatterFlags{})
 	formatterOpts.Dialect = dialect
+	host, err := hostSyntax(cmd, cfg)
+	if err != nil {
+		return nil, err
+	}
+	validatorOpts.HostSyntax, formatterOpts.HostSyntax = host, host
+	validatorOpts.Jinja = jinjaEnabled(cmd, cfg)
+	formatterOpts.Jinja = validatorOpts.Jinja
 	fw, err := NewFileWatcher(WatchOptions{
 		ValidatorOpts: &validatorOpts,
 		FormatterOpts: &formatterOpts,
@@ -120,6 +127,8 @@ func newWatcherFromCommand(cmd *cobra.Command) (*FileWatcher, error) {
 
 func init() {
 	watchCmd.Flags().String("dialect", "", dialectFlagUsage(noDialectDefault))
+	addHostSyntaxFlags(watchCmd)
+	addJinjaFlag(watchCmd)
 	watchCmd.Flags().String("mode", "validate", "watch mode: validate or format")
 	watchCmd.Flags().Int("debounce", 300, "debounce delay in milliseconds")
 	watchCmd.Flags().Bool("clear", false, "clear screen before each re-run")

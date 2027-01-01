@@ -52,6 +52,8 @@ type selectCtx struct {
 	// wrapped in, where only the result column names bind: every key is
 	// rewritten to the name of the column it sorts.
 	derived bool
+	// grouped reports a GROUP BY.
+	grouped bool
 }
 
 // setOrderBy returns the ORDER BY that sorts the whole set operation s: its
@@ -209,7 +211,7 @@ func (w *nullOrderWalk) wrapSelect(s *ast.SelectStatement) {
 // query and so cannot move into a derived table.
 func hasTrailingExtras(x *ast.SelectExtras) bool {
 	return x != nil && (x.Into != nil || x.Interpolate != nil || x.LimitBy != nil || x.ForOutput != nil ||
-		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.RowsExamined != nil || x.Procedure != nil || x.OrderSiblings)
+		len(x.QueryHints) > 0 || x.OutputFormat != "" || x.MySQL != nil || x.OrderSiblings)
 }
 
 // clearTail removes the ORDER BY and row-limit clauses from s.
@@ -384,7 +386,7 @@ func (w *nullOrderWalk) placeNulls(list []ast.OrderByExpression, ctx *selectCtx)
 			out = append(out, list[:i]...)
 		}
 		if key != nil {
-			out = append(out, ast.OrderByExpression{Expression: key, Ascending: true})
+			out = append(out, ast.OrderByExpression{Expression: key, Ascending: repl.Ascending || !w.alignKey})
 		}
 		out = append(out, repl)
 	}
@@ -437,8 +439,19 @@ func (w *nullOrderWalk) item(it ast.OrderByExpression, ctx *selectCtx) (ast.Orde
 	if key == nil {
 		return it, nil
 	}
+	// Under ONLY_FULL_GROUP_BY MySQL accepts a grouped expression as a whole
+	// sort key but not inside another expression. The MIN of a key in its
+	// group is the key.
+	// https://dev.mysql.com/doc/refman/8.4/en/group-by-handling.html
+	if w.to == dMySQL && ctx != nil && ctx.grouped {
+		if _, column := key.(*ast.Identifier); !column {
+			if agg, win, sub := exprKinds(key); !agg && !win && !sub {
+				key = call("MIN", key)
+			}
+		}
+	}
 	nullRank, otherRank := "1", "0"
-	if want {
+	if want == (it.Ascending || !w.alignKey) {
 		nullRank, otherRank = "0", "1"
 	}
 	return it, &ast.CaseExpression{

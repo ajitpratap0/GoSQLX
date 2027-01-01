@@ -16,6 +16,27 @@ package ast
 
 import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
+func releaseWithClause(w *WithClause, mode releaseMode) {
+	if x := w.Prefix; x != nil {
+		releaseExpression(x.ChangeTrackingContext, mode)
+		for _, ns := range x.XMLNamespaces {
+			releaseExpression(ns.URI, mode)
+		}
+		w.Prefix = nil
+	}
+	for _, cte := range w.CTEs {
+		if cte == nil {
+			continue
+		}
+		releaseStatement(cte.Statement, mode)
+		cte.Statement = nil
+		releaseExpression(cte.ScalarExpr, mode)
+		cte.ScalarExpr = nil
+		releaseCTEUsingKey(cte, mode)
+	}
+	w.CTEs = nil
+}
+
 // GetInsertStatement gets an InsertStatement from the pool
 func GetInsertStatement() *InsertStatement {
 	return insertStmtPool.Get().(*InsertStatement)
@@ -46,16 +67,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -99,22 +111,7 @@ func releaseInsertStatement(stmt *InsertStatement, mode releaseMode) {
 
 	// ── ON CONFLICT (PostgreSQL) ──────────────────────────────────────
 	if stmt.OnConflict != nil {
-		for i := range stmt.OnConflict.Target {
-			releaseExpression(stmt.OnConflict.Target[i], mode)
-			stmt.OnConflict.Target[i] = nil
-		}
-		stmt.OnConflict.Target = nil
-		for i := range stmt.OnConflict.Action.DoUpdate {
-			releaseExpression(stmt.OnConflict.Action.DoUpdate[i].Column, mode)
-			releaseExpression(stmt.OnConflict.Action.DoUpdate[i].Value, mode)
-			stmt.OnConflict.Action.DoUpdate[i].Column = nil
-			stmt.OnConflict.Action.DoUpdate[i].Value = nil
-		}
-		stmt.OnConflict.Action.DoUpdate = nil
-		releaseExpression(stmt.OnConflict.Action.Where, mode)
-		stmt.OnConflict.Action.Where = nil
-		releaseExpression(stmt.OnConflict.TargetWhere, mode)
-		stmt.OnConflict.TargetWhere = nil
+		releaseConflict(stmt.OnConflict, mode)
 		stmt.OnConflict = nil
 	}
 
@@ -173,16 +170,7 @@ func releaseUpdateStatement(stmt *UpdateStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -255,16 +243,7 @@ func releaseDeleteStatement(stmt *DeleteStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -360,16 +339,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 
 	// ── WITH clause / CTEs ────────────────────────────────────────────
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
@@ -529,7 +499,8 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 		releaseExpression(stmt.Settings[i].Value, mode)
 		stmt.Settings[i] = QuerySetting{}
 	}
-	stmt.Settings = nil // nil, as from the pool's New
+	stmt.Settings = nil
+	stmt.Privacy = NoPrivacyMode
 
 	// ── Scalars ────────────────────────────────────────────────────────
 	stmt.TableName = ""
@@ -577,8 +548,10 @@ func releaseTableReference(tr *TableReference, mode releaseMode) {
 		tr.Pivot.ExtraAggregates = nil
 		tr.Pivot = nil
 	}
-	// Unpivot holds only strings — drop the struct.
-	tr.Unpivot = nil
+	if tr.Unpivot != nil {
+		releaseExpressionList(tr.Unpivot.InExpressions, mode)
+		tr.Unpivot = nil
+	}
 	// MatchRecognize carries PartitionBy / OrderBy / Measures / Definitions.
 	if tr.MatchRecognize != nil {
 		mr := tr.MatchRecognize
@@ -646,6 +619,8 @@ func releaseSetOperationOperands(s *SetOperation, mode releaseMode) {
 	for s != nil {
 		s.Tail.release(mode)
 		s.Tail = nil
+		releaseSetColumnMatch(s.ColumnMatch, mode)
+		s.ColumnMatch = nil
 		if right, ok := s.Right.(*SetOperation); ok {
 			releaseSetOperationOperands(right, mode)
 		} else {
@@ -721,6 +696,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Columns[i].Name = ""
 		stmt.Columns[i].Type = ""
 		stmt.Columns[i].NameQuote = 0
+		stmt.Columns[i].WithOptions = false
 	}
 	stmt.Columns = stmt.Columns[:0]
 
@@ -765,6 +741,8 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Partitions[i].NameQuote = 0
 		stmt.Partitions[i].Type = ""
 		stmt.Partitions[i].Tablespace = ""
+		stmt.Partitions[i].Engine = PartitionEngineDefault
+		stmt.Partitions[i].SubPartitions = nil
 	}
 	stmt.Partitions = stmt.Partitions[:0]
 
@@ -851,19 +829,14 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	}
 
 	if stmt.With != nil {
-		for _, cte := range stmt.With.CTEs {
-			if cte == nil {
-				continue
-			}
-			releaseStatement(cte.Statement, mode)
-			cte.Statement = nil
-			releaseExpression(cte.ScalarExpr, mode)
-			cte.ScalarExpr = nil
-		}
-		stmt.With.CTEs = nil
+		releaseWithClause(stmt.With, mode)
 		stmt.With = nil
 	}
 
+	if stmt.Top != nil {
+		releaseExpression(stmt.Top.Count, mode)
+		stmt.Top = nil
+	}
 	// Release OnCondition
 	releaseExpression(stmt.OnCondition, mode)
 	stmt.OnCondition = nil
@@ -894,6 +867,10 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
 			stmt.WhenClauses[i].Action.InsertRow = false
+			if d := stmt.WhenClauses[i].Action.DuckDB; d != nil {
+				releaseExpression(d.ErrorMessage, mode)
+				stmt.WhenClauses[i].Action.DuckDB = nil
+			}
 			releaseExpression(stmt.WhenClauses[i].Action.Where, mode)
 			stmt.WhenClauses[i].Action.Where = nil
 			releaseExpression(stmt.WhenClauses[i].Action.DeleteWhere, mode)
@@ -904,6 +881,12 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		stmt.WhenClauses[i] = nil
 	}
 	stmt.WhenClauses = stmt.WhenClauses[:0]
+	if stmt.Using != nil {
+		for _, c := range stmt.Using.Columns {
+			releaseExpression(c, mode)
+		}
+		stmt.Using = nil
+	}
 
 	// Release OUTPUT expressions
 	for i, expr := range stmt.Output {
@@ -923,6 +906,8 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	}
 	stmt.Returning = nil // nil, as from the pool's New: callers see a fresh statement
 
+	stmt.ReturningAliases = nil
+
 	// Release and reset TargetTable / SourceTable. A derived-table source
 	// (USING (SELECT ...) AS s) owns a subquery statement.
 	releaseTableReference(&stmt.TargetTable, mode)
@@ -934,6 +919,7 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 	stmt.TargetAliasQuote = 0
 	stmt.SourceAliasQuote = 0
 	stmt.TargetAliasAS, stmt.SourceAliasAS = false, false
+	stmt.RemoveDuplicates = false
 
 	if mode == releaseAll {
 		mergeStmtPool.Put(stmt)
@@ -1015,4 +1001,26 @@ func releaseTimeTravelClause(c *TimeTravelClause, mode releaseMode) {
 	c.Chained = nil
 	c.Named = nil
 	c.Kind = ""
+}
+
+func releaseConflict(c *OnConflict, mode releaseMode) {
+	if c == nil {
+		return
+	}
+	for i := range c.Target {
+		releaseExpression(c.Target[i], mode)
+		c.Target[i] = nil
+	}
+	c.Target = nil
+	for i := range c.Action.DoUpdate {
+		releaseExpression(c.Action.DoUpdate[i].Column, mode)
+		releaseExpression(c.Action.DoUpdate[i].Value, mode)
+		c.Action.DoUpdate[i].Column = nil
+		c.Action.DoUpdate[i].Value = nil
+	}
+	c.Action.DoUpdate = nil
+	releaseExpression(c.Action.Where, mode)
+	c.Action.Where = nil
+	releaseExpression(c.TargetWhere, mode)
+	c.TargetWhere = nil
 }

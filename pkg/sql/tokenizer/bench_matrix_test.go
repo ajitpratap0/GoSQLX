@@ -245,8 +245,8 @@ func BenchmarkTokenizeLarge(b *testing.B) {
 func TestBenchMatrixRWGridIsComplete(t *testing.T) {
 	set := loadCorpus(t)
 	dialects := rwDialects(set)
-	if len(dialects) != 8 {
-		t.Fatalf("real-world dialects = %v, want 8", dialects)
+	if len(dialects) != 9 {
+		t.Fatalf("real-world dialects = %v, want 9", dialects)
 	}
 	cells := rwCells(set)
 	if want := len(dialects) * len(benchcorpus.Buckets); len(cells) != want {

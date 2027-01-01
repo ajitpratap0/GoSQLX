@@ -67,6 +67,12 @@ func replaceTSQLSlot(slot *ast.Statement, slots *[]tsqlControlFlowSlot, trigger 
 		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
 	case *ast.ExecStatement:
 		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.BreakStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.ContinueStatement:
+		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
+	case *ast.CreateRoutineStatement:
+		opaque = &ast.UtilityStatement{Kind: routineKind(s), Text: s.Text, Pos: s.Pos}
 	case *ast.CreateTriggerStatement:
 		if s.TableFirst {
 			replaceTSQLControlFlow(s.Body, slots, true)
@@ -98,4 +104,13 @@ func replaceTSQLSlot(slot *ast.Statement, slots *[]tsqlControlFlowSlot, trigger 
 		*slots = append(*slots, tsqlControlFlowSlot{slot: slot, typed: *slot, opaque: opaque})
 		*slot = opaque
 	}
+}
+
+// routineKind is the kind a routine definition is refused by. PROC is only a
+// spelling of PROCEDURE, so both get the same refusal.
+func routineKind(s *ast.CreateRoutineStatement) string {
+	if s.Alter {
+		return "ALTER " + s.Kind
+	}
+	return "CREATE " + s.Kind
 }

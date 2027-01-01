@@ -101,6 +101,10 @@ func writeSelectPrologue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 // selectIntoSQL renders "INTO ..." (without a leading separator).
 func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 	var sb strings.Builder
+	if in.BulkCollect {
+		sb.WriteString(f.kw("BULK COLLECT"))
+		sb.WriteByte(' ')
+	}
 	sb.WriteString(f.kw("INTO"))
 	sb.WriteString(" ")
 	switch in.Kind {
@@ -357,6 +361,12 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 		default:
 			sb.WriteString(f.kw("ALL"))
 		}
+		if duck := duckDBSelect(s); duck.PercentSign {
+			sb.WriteString("%")
+		} else if duck.LimitPercent {
+			sb.WriteString(" ")
+			sb.WriteString(f.kw("PERCENT"))
+		}
 		if selectExtras(s).LimitWithTies {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("WITH TIES"))
@@ -365,13 +375,13 @@ func writeLimitOffsetClauses(sb *strings.Builder, s *ast.SelectStatement, f *nod
 	if s.HasOffset() && !comma && !offsetFirst {
 		writeOffsetClause(sb, s, f)
 	}
-	if x := s.Extras; x != nil && x.RowsExamined != nil {
+	if x := mysqlSelect(s); x.RowsExamined != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("ROWS EXAMINED"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(x.RowsExamined))
 	}
-	if x := s.Extras; x != nil && x.Procedure != nil {
+	if x := mysqlSelect(s); x.Procedure != nil {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("PROCEDURE"))
 		sb.WriteString(" ")
@@ -495,7 +505,7 @@ func writeSelectEpilogue(sb *strings.Builder, s *ast.SelectStatement, f *nodeFor
 	if x.ForOutput != nil {
 		sb.WriteString(forOutputSQL(x.ForOutput, f))
 	}
-	if len(s.Settings) > 0 {
+	if s.Privacy == ast.NoPrivacyMode && len(s.Settings) > 0 {
 		sb.WriteString(f.clauseSep())
 		sb.WriteString(f.kw("SETTINGS"))
 		sb.WriteString(" ")

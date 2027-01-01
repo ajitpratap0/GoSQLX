@@ -2,7 +2,7 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
-## [1.21.0] - 2026-12-31
+## [1.21.0] - 2027-01-01
 
 Bundles the GoSQLX v1.21.0 language server. See the
 [main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
@@ -10,7 +10,12 @@ for the full list.
 
 ### Added
 - **Lint diagnostics**: set `gosqlx.lintProfile` to `core` (ten style rules) or
-  `full` (all 30 rules). The default, `off`, checks syntax only.
+  `full` (all 30 rules). The default, `off`, checks syntax only. The `rules`,
+  `ignore` and `default_severity` settings of `.gosqlx.yml` apply, and
+  `-- gosqlx:ignore L016` silences one finding.
+- **Navigation and rename**: go to definition, find references and rename for
+  tables, views, table aliases and common table expressions in the open file.
+- **DuckDB**: set `gosqlx.dialect` to `duckdb`.
 
 ### Fixed
 - **Settings that had no effect**: `gosqlx.validation.enable`,

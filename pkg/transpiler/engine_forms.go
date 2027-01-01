@@ -37,7 +37,7 @@ var (
 	hzFetchPercent = &hazard{name: "FETCH ... PERCENT", accepts: []keywords.SQLDialect{dOracle},
 		hint: "compute the number of rows first"}
 	hzLockWait    = &hazard{name: "FOR UPDATE WAIT n", accepts: []keywords.SQLDialect{dOracle, dMariaDB}, hint: "set the target's lock timeout"}
-	hzDeleteUsing = &hazard{name: "DELETE with several tables", accepts: []keywords.SQLDialect{dPostgres, dSnowflake},
+	hzDeleteUsing = &hazard{name: "DELETE with several tables", accepts: []keywords.SQLDialect{dPostgres, dSnowflake, dRedshift},
 		hint: "use WHERE EXISTS (SELECT ...)"}
 	hzOverriding = &hazard{name: "INSERT ... OVERRIDING SYSTEM | USER VALUE", accepts: []keywords.SQLDialect{dPostgres},
 		hint: "use the target's own way to insert identity values"}
@@ -102,14 +102,8 @@ func (w *hazardWalk) checkEngineForms(n engineNode, v reflect.Value, pos models.
 		}
 	case engineDelete:
 		if s := addr[ast.DeleteStatement](v); s != nil {
-			// MySQL and MariaDB repeat the target in USING and join it there,
-			// which PostgreSQL and Snowflake reject; theirs leave it out,
-			// which MySQL rejects (Unknown table in MULTI DELETE).
-			switch {
-			case len(s.Using) == 0 || sameFamily(w.from, w.to):
-			case mysqlFamily(w.from) && w.to == dPostgres:
-				w.syntaxError("MySQL multi-table DELETE", "leave the target table out of USING and move its join condition to WHERE", pos)
-			default:
+			// The DML stage has already removed any repeated target.
+			if len(s.Using) > 0 && !sameFamily(w.from, w.to) {
 				w.requireChecked(hzDeleteUsing, pos)
 			}
 			w.checkDMLTarget(s.Extras, pos)
@@ -153,7 +147,7 @@ func (w *hazardWalk) checkDMLTarget(x *ast.DMLTargetFields, pos models.Location)
 // one table qualified with that table's own name or alias, where the two
 // mean the same, and refuses every other qualified column.
 func (w *hazardWalk) unqualifySetTargets(s *ast.UpdateStatement, pos models.Location) {
-	if w.to != dPostgres && w.to != dSQLite || !w.checksTarget() {
+	if w.from == dPostgres || w.to != dPostgres && w.to != dSQLite || !w.checksTarget() {
 		return
 	}
 	single := len(s.From) == 0 && (s.Extras == nil || len(s.Extras.Tables) == 0 && len(s.Extras.Joins) == 0)
@@ -250,11 +244,6 @@ func (w *hazardWalk) checkCallName(f *ast.FunctionCall, pos models.Location) {
 					w.syntaxError("CONVERT with a parameterized type", "use CAST with the intended PostgreSQL type and check truncation and rounding", pos)
 				}
 			}
-		}
-	case "ANY":
-		// The aggregate ClickHouse's any(x); ANY is a keyword elsewhere.
-		if w.to != dClickHouse {
-			w.syntaxError("ClickHouse any()", "use ANY_VALUE() where the target has it", pos)
 		}
 	case "DEFAULT":
 		if !mysqlFamily(w.to) {

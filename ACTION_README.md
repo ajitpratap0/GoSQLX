@@ -139,7 +139,7 @@ To try the rules before upgrading, run `go run ./cmd/gosqlx lint --profile full 
 Use this example with `latest`, or set `gosqlx-version` to v1.21.0 or later.
 
 ```yaml
-- uses: ajitpratap0/GoSQLX@5887dfbd7627a3bfeeaa60e8fe488ad35ca2038d
+- uses: ajitpratap0/GoSQLX@718e4a6ae49b0bdb799402ffc2c06e947ec459e9
   with:
     lint: true
     lint-profile: full

@@ -1,1 +1,0 @@
-- A severity override in `pkg/linter/config` no longer makes L007 forget the dialect.

@@ -518,7 +518,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **PERIOD FOR** | ✅ Full | ✅ Full | 85% | Application-time period definitions in CREATE TABLE and `ALTER TABLE ADD/DROP PERIOD FOR` |
 | **DESCRIBE / DESC** | ✅ Full | ✅ Full | 95% | `DESCRIBE t`, `DESC db.t`, the column argument (`DESC t col`, `DESC t 'c%'`) and `DESCRIBE <statement>` (parsed as `EXPLAIN`) |
 | **CONNECT BY** (Oracle-style) | ❌ Not a MariaDB feature | 🔧 Syntax | 90% | MariaDB servers have no `START WITH ... CONNECT BY` hierarchical query (recursive CTEs are the MariaDB way). GoSQLX accepts the Oracle form under `--dialect mariadb` (`START WITH`, `CONNECT BY [NOCYCLE] PRIOR`), so a script that parses here can still fail on a real MariaDB server |
-| **Stored procedures, functions, triggers, events** | ✅ Full | 🔧 Syntax | — | Procedures, functions and events are accepted as verbatim text (`UtilityStatement`); the body is not parsed. `CREATE TRIGGER` parses to `CreateTriggerStatement` with a single-statement body parsed and a `BEGIN ... END` body kept as text. `validate` reports verbatim bodies as not fully checked, and `validate --strict` fails. See [Verbatim procedural code](#verbatim-procedural-code) |
+| **Stored procedures, functions, triggers, events** | ✅ Full | 🔧 Syntax | — | The bodies of procedures, functions, events and triggers are parsed since v1.21.0. Procedures, functions and events are `UtilityStatement` with a `Body`, and `CREATE TRIGGER` is `CreateTriggerStatement`. `validate` reports a body statement the parser does not model as not fully checked, and `validate --strict` fails. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **Dynamic-column values** | ✅ Full | ✅ Full | — | `COLUMN_CREATE('a', 1, 'b', 'x' AS CHAR)`, `COLUMN_ADD(d, 'a', 1 AS INTEGER)`, `COLUMN_GET(d, 'a' AS CHAR)`; the `AS type` is kept |
 | **PREVIOUS VALUE FOR** | ✅ Full | ✅ Full | — | `PREVIOUS VALUE FOR seq` (`NextValueForExpression.Previous`); a column named `previous` stays an identifier. Parse and format only: `transpile` refuses it for other targets |
 | **ODBC escapes** | ✅ Full | ✅ Full | — | `{d '...'}`, `{t '...'}`, `{ts '...'}`, `{fn NOW()}` (MySQL and MariaDB). Parse and format only: `transpile` refuses them for other targets |
@@ -535,7 +535,7 @@ MariaDB inherits all MySQL features (SHOW, DESCRIBE, REPLACE INTO, ON DUPLICATE 
 | **Procedures, functions, triggers** | ✅ Full | ✅ Full | — | `CREATE [OR ALTER]` and `ALTER` `PROCEDURE`, `PROC` and `FUNCTION` parse to `ast.CreateRoutineStatement` since v1.21.0, with typed parameters and body statements, inline table-valued functions and `EXTERNAL NAME` included. `CREATE TRIGGER` parses to `ast.CreateTriggerStatement` since v1.19.0. A body statement the parser does not model stays verbatim text. See [Verbatim procedural code](#verbatim-procedural-code) |
 | **HierarchyID** | ✅ Full | 🔧 Syntax | 20% | Data type recognition |
 | **T-SQL functions** | ✅ Full | ⚠️ Partial | 40% | Subset of T-SQL functions |
-| **Procedural statements** | ✅ Full | ✅ Full | — | `IF`/`ELSE`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR DELAY\|TIME` and `EXEC` parse to typed nodes since v1.20.0, and `BREAK` and `CONTINUE` since v1.21.0. A form outside the typed grammar stays verbatim text, as do cursor operations, `GOTO` and labels |
+| **Procedural statements** | ✅ Full | ✅ Full | — | `IF`/`ELSE`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR DELAY\|TIME` and `EXEC` parse to typed nodes since v1.20.0, and `BREAK` and `CONTINUE` since v1.21.0. Cursor operations and labels are checked since v1.21.0. A form outside the typed grammar stays verbatim text, as does `GOTO` |
 | **BEGIN ... END blocks** | ⚠️ Partial | ⚠️ Partial | — | Parsed to `ast.BlockStatement` since v1.19.0, with the statements inside parsed as ordinary statements. `BEGIN TRAN[SACTION]` is unchanged |
 | **Static and method calls** | ✅ Full | ✅ Full | — | `geography::Point(1, 2, 4326).STDistance(g)`, `dbo.MyType::Parse('x')`, CLR properties such as `geography::Point(1, 2, 4326).Lat`, `@g.Lat` and `(t.geo).Lat`, `@x.value('(/a)[1]', 'int')`, `CAST(x AS xml).value(...)` are written back as they were; `type::Member(args)` is no longer rewritten to a `CAST`. SQL Server has no `::` cast, so `x::int`, `x::varchar(10)` and `t.x::Foo(1)` are static members of the type named before `::` and are written back as written. Parse and format only: `transpile` refuses it for other targets |
 | **$PARTITION, TOP (subquery)** | ✅ Full | ✅ Full | — | `$PARTITION.pf(x)` and `TOP (SELECT ...)` |
@@ -640,7 +640,7 @@ procedural leaf) instead of being parsed into an AST:
 |---------|----------------------------------|
 | MySQL, MariaDB | `ALTER/DROP EVENT`, `HANDLER`, `XA`, JavaScript routines, MariaDB `CREATE PACKAGE [BODY]`, and body statements the parser does not model |
 | BigQuery | `BEGIN ... END` blocks, `IF`, `LOOP`, `WHILE`, `REPEAT`, `FOR`, `CASE` statements, `DECLARE`, `RAISE`, `RETURN` |
-| SQL Server | `ALTER TRIGGER`, cursor operations, `GOTO`, labels, and statements of a procedure, function, trigger or block that the parser does not model |
+| SQL Server | `ALTER TRIGGER`, `GOTO`, and statements of a procedure, function, trigger or block that the parser does not model |
 | Oracle | `CREATE PACKAGE` (specification), `CREATE TYPE [BODY]`, `AS LANGUAGE` call specifications, body statements and declarations the parser does not model (`GOTO`, `PIPE ROW`, `SUBTYPE`, ...), `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query (the query is parsed) |
 | SQLite | `ATTACH`, `DETACH`, `VACUUM`, `REINDEX`, `ANALYZE`, `CREATE VIRTUAL TABLE` |
 | PostgreSQL | `CREATE EVENT TRIGGER`, functions and `DO` blocks in languages other than `sql` and `plpgsql`, and body statements the parser does not model |
@@ -652,6 +652,7 @@ What this means in practice:
   MariaDB routines (`UtilityStatement.Body`) are for analysis: the text is still what is
   written back. By design, `format` keeps such a body's source
   layout: typed statements get the canonical layout, opaque text is never re-flowed.
+  The exception is a `BEGIN ... END` body of `CREATE TRIGGER`, whose line breaks are not kept.
 - `gosqlx validate` exits 0 and reports how many statements were accepted but not
   fully checked, with their line numbers, instead of a plain "Valid SQL".
   Of the statements that are not procedural code (`HANDLER`, `XA`, `ATTACH`, `SET`,
@@ -884,7 +885,7 @@ gosqlx format --dialect mysql query.sql
 ### Known Gaps by Dialect
 
 #### PostgreSQL (default, best supported)
-- PL/pgSQL and `LANGUAGE sql` bodies are parsed since v1.21.0 (`UtilityStatement.Body`); a body statement the parser does not model, such as `COPY` or `COMMIT`, stays verbatim text
+- PL/pgSQL and `LANGUAGE sql` bodies are parsed since v1.21.0 (`UtilityStatement.Body`); a body statement the parser does not model stays verbatim text
 - Some advanced array operations limited
 - Full-text search `tsvector`/`tsquery` syntax-only recognition
 - `CREATE TABLE t (LIKE src [INCLUDING ...], col type, ...)`: `LIKE` items mix with column definitions in any order and keep their place (also Redshift)
@@ -898,19 +899,19 @@ gosqlx format --dialect mysql query.sql
 
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
-- `IF`/`ELSE`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR` and `EXEC` parse to typed nodes since v1.20.0, at top level and inside blocks; `BREAK` and `CONTINUE` do since v1.21.0. Cursor operations (`OPEN`, `FETCH`, `CLOSE`, `DEALLOCATE`), `GOTO` and labels stay `UtilityStatement` leaves
+- `IF`/`ELSE`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`, `RAISERROR`, `WAITFOR` and `EXEC` parse to typed nodes since v1.20.0, at top level and inside blocks; `BREAK` and `CONTINUE` do since v1.21.0. Cursor operations (`OPEN`, `FETCH`, `CLOSE`, `DEALLOCATE`) and labels are checked since v1.21.0, inside a `UtilityStatement`. `GOTO` stays an unchecked `UtilityStatement`
 - `CREATE [OR ALTER]` and `ALTER` `PROCEDURE`, `PROC` and `FUNCTION` parse to `CreateRoutineStatement` since v1.21.0. A procedure or trigger body written without an enclosing `BEGIN ... END` runs to the end of the batch (`GO` or the end of the input), as on the server, so its `;` do not end the definition. A body that is one `BEGIN ... END` block ends with that block: SQL Server would also read what follows it, up to `GO`, as part of the body, but GoSQLX parses it as the next statement
 - A statement inside a BEGIN ... END or TRY/CATCH block that cannot be parsed is kept as a `UtilityStatement` leaf, and a block that cannot be completed falls back to a top-level verbatim `UtilityStatement` (`Kind` `BEGIN`). `AST.HasOpaqueTSQL` reports only the leaves below a typed block; it does not report a top-level fallback, so check for a top-level `*ast.UtilityStatement` (or use `ast.UncheckedStatements`) to detect one
 - Blocks nested to the parser's depth limit (100): blocks within the limit are typed, and the innermost block that reaches it (or holds a statement that reaches it) is kept verbatim and reported by `HasOpaqueTSQL`; nothing that parsed before is rejected
 - `CROSS APPLY` / `OUTER APPLY` parse (derived tables, table-valued functions, `OPENJSON ... WITH`)
 - `TRY ... CATCH` parses; `OPENROWSET` and `OPENQUERY` parse as table functions
 - Temporal tables: `ALTER TABLE t ADD PERIOD FOR SYSTEM_TIME (s, e)` (alone or after the column definitions of one `ADD`) and `DROP PERIOD FOR SYSTEM_TIME`
-- Procedures and functions are accepted as verbatim text and reported by `validate` as not fully checked; `CREATE TRIGGER` parses to `ast.CreateTriggerStatement` (since v1.19.0)
+- Procedures and functions parse to `ast.CreateRoutineStatement` with their bodies since v1.21.0; `CREATE TRIGGER` parses to `ast.CreateTriggerStatement` (since v1.19.0)
 - The project-corpus pass rate (277/277) is a project metric, not a statement about real-world T-SQL
 
 #### Oracle
 - CONNECT BY / START WITH / PRIOR parsed (PRIOR is a prefix operator, since v1.16.0)
-- PL/SQL is written back as it was, and its declarations, statements and exception handlers are parsed into `UtilityStatement.Body` (since v1.21.0): anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, also labelled (`<<outer>> BEGIN ... END outer;`), `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE BODY/TRIGGER`. `CREATE PACKAGE` and `CREATE TYPE [BODY]` stay verbatim text. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. Still unsupported: keeping the `/` terminator line when formatting
+- PL/SQL is written back as it was, and its declarations, statements and exception handlers are parsed into `UtilityStatement.Body` (since v1.21.0): anonymous `BEGIN ... END;` and `DECLARE ... BEGIN ... END;` blocks, also labelled (`<<outer>> BEGIN ... END outer;`), `CREATE [OR REPLACE] PROCEDURE/FUNCTION/PACKAGE BODY/TRIGGER`. `CREATE PACKAGE` and `CREATE TYPE [BODY]` stay verbatim text. `WITH FUNCTION` / `WITH PROCEDURE` declarations before a query are kept verbatim while the query itself is parsed; `validate` reports them as not fully checked. `format` keeps the `/` terminator line
 - DECODE and NVL are recognized as generic functions only
 - The MODEL clause parses after WHERE / GROUP BY / HAVING / CONNECT BY and is kept as text (`ast.ModelClause`); transpiling it to another dialect is refused
 - Column options: `ENCRYPT [USING '..'] [IDENTIFIED BY ..] ['..'] [[NO] SALT]`, `DEFAULT ON NULL [FOR INSERT ONLY | FOR INSERT AND UPDATE]`, `VISIBLE` / `INVISIBLE`, and a virtual column without a data type (`b AS (a * 2) [VIRTUAL]`)
@@ -940,7 +941,7 @@ gosqlx format --dialect mysql query.sql
 - Inherits the MySQL gaps: `HANDLER` and `XA` are accepted as verbatim text and reported by `validate` as not fully checked, and so are packages
 - Sequences: common options parse; `ENGINE=`/`COMMENT` table options, `AS <type>`, `TEMPORARY` and `PREVIOUS VALUE FOR` do not (see [MariaDB-Specific Features](#mariadb-specific-features))
 - `FOR SYSTEM_TIME` with an arithmetic expression or `TRANSACTION n`, and `FOR PORTION OF`, do not parse
-- Blocks: `BEGIN NOT ATOMIC ... END`, and the `sql_mode=ORACLE` forms `BEGIN stmt; ... END`, `DECLARE ...; BEGIN ... END` and `CREATE TRIGGER ... FOR EACH ROW DECLARE ...; BEGIN ... END`, with `<<label>>` labels inside, are kept as one verbatim statement by the parser and the splitter. `BEGIN [WORK]` stays a transaction; `BEGIN TRANSACTION`, `BEGIN TRY` and a `DECLARE` without a block are errors, as on the server
+- Blocks: `BEGIN NOT ATOMIC ... END`, and the `sql_mode=ORACLE` forms `BEGIN stmt; ... END`, `DECLARE ...; BEGIN ... END` and `CREATE TRIGGER ... FOR EACH ROW DECLARE ...; BEGIN ... END`, with `<<label>>` labels inside, are kept as one statement by the parser and the splitter, and their bodies are parsed since v1.21.0. `BEGIN [WORK]` stays a transaction; `BEGIN TRANSACTION`, `BEGIN TRY` and a `DECLARE` without a block are errors, as on the server
 - `IF`, `WHILE`, `LOOP`, `REPEAT`, `FOR` and `CASE` statements outside a stored program are kept as one verbatim statement, as MariaDB runs them; a label there is an error, as on the server
 - In these blocks and compound statements each statement must start with a MariaDB statement word. The parser does not know the session's `sql_mode`, so the text is accepted when either `sql_mode=DEFAULT` or `sql_mode=ORACLE` accepts it: `WHILE ... DO`, `ELSEIF` and `lbl:` labels are default mode; `WHILE ... LOOP`, `ELSIF`, `NULL;`, `EXIT`, `<<lbl>>` labels and procedure calls (`p;`, `x := 1`) are `sql_mode=ORACLE`; mixing the two is an error, as on the server. Names are not resolved, so an unknown procedure or a `LEAVE` to a missing label is not reported
 - `sql_mode=ORACLE` routines and packages (`CREATE FUNCTION f(a IN INT) RETURN INT AS|IS ...`, `CREATE PROCEDURE p(a IN OUT INT) AS|IS ...`, `CREATE PACKAGE [BODY] p AS|IS ... END`) and default-mode packages (`CREATE PACKAGE p FUNCTION f() RETURNS INT; END`) are one statement each. The `sql_mode=ORACLE` headers do not parse in default mode, so the two never overlap. A label before the top-level `BEGIN` is an error, as on the server

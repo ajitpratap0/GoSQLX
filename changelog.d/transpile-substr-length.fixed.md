@@ -1,2 +1,0 @@
-- Translate a computed length of `SUBSTR`, `LEFT` and `RIGHT` that is below 0 on some rows. MySQL and Snowflake return an empty string for it, SQLite the characters before the start, PostgreSQL's `LEFT` and `RIGHT` leave characters out, and `SUBSTR` in PostgreSQL reports an error. `transpile` copied the call. `SUBSTR(s, 1, LOCATE(',', s) - 1)` from MySQL now returns `''` on PostgreSQL when there is no comma, as in MySQL.
-- Write `LEFT` and `RIGHT` as `SUBSTR` for SQLite and Oracle, which have neither.

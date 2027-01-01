@@ -1,7 +1,0 @@
-- `transpile` keeps the result of functions that two engines have under one name with another meaning. They were copied and returned other rows without an error:
-  - `STDDEV(x)` and `VARIANCE(x)` to MySQL and MariaDB are written as `STDDEV_SAMP(x)` and `VAR_SAMP(x)`; the short names are population values there.
-  - `LOG(x)` is base 10 in PostgreSQL, Redshift and SQLite and base e in MySQL, SQL Server, BigQuery and ClickHouse; it becomes `LOG10(x)`, `LN(x)` or `LOG(10, x)`. `LOG` with a base gets its arguments in the target's order.
-  - `CONCAT` with a NULL argument gives the same result on both sides: `COALESCE(a, '')` for each argument that may be NULL, or `a || b`.
-  - `SUBSTR(s, -2)` to PostgreSQL and Redshift returns the end of the text, and a start of 0 or less from PostgreSQL, Redshift and SQL Server returns the start of it.
-  - A backslash in a literal `LIKE` pattern escapes, or does not, as in the source: `ESCAPE '\'` is added or the backslash doubled.
-- `transpile` from PostgreSQL to ClickHouse no longer refuses `BOOL_AND` and `BOOL_OR`, which ClickHouse has.

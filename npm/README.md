@@ -58,6 +58,10 @@ only choose rows, as in `WHERE` and `ON`, are not listed.
 Check `complete` before you use a lineage report, and `resolved` before you use
 the `inputs` of an output.
 
+`checkSchema` does not notice a name in the wrong letter case, or a wrong source
+column in `INSERT ... SELECT` and `UPDATE ... SET`. An ambiguous column is a
+warning, so `valid` stays true: read `issues` too.
+
 ## Browser assets and custom WASM sources
 
 With a bundler that handles `new URL(..., import.meta.url)` assets, use the

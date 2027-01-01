@@ -1,7 +1,0 @@
-- `transpile` keeps the order of `STRING_AGG(x, ',' ORDER BY k DESC)` and similar aggregates for MySQL. MySQL 8.4 gave the wrong direction to the key after the added NULL key when the column is `NOT NULL`.
-- `transpile` keeps the rounding of a cast to an integer when the operand shows a fraction: `CAST(3.7 AS INT)` is 3 in SQL Server, SQLite and ClickHouse and 4 in the other engines.
-- `transpile` writes the fields of a date (`YEAR(d)`, `MONTH(d)`, `QUARTER(d)`, `DAYOFWEEK(d)`, `WEEKDAY(d)`, `EXTRACT(DOW FROM d)`) in the target's form, with the source's first day of the week. They were copied.
-- `transpile` writes MySQL and MariaDB `CAST(x AS CHAR)` as a type without a length limit. `CHAR` is one character in PostgreSQL and Oracle and 30 in SQL Server.
-- `transpile` puts a default on a `TEXT`, `BLOB` or `JSON` column in parentheses for MySQL, which rejects it otherwise.
-- `transpile` between MySQL and MariaDB copies date arithmetic, `DATE_FORMAT` and `CURDATE()` as written, and no longer refuses intervals such as `INTERVAL '1:30' HOUR_MINUTE`.
-- `transpile --schema` reads the output of `pg_dump`, treats `public.t` and `t` as one table, follows `ALTER TABLE`, `DROP TABLE`, renames and views, knows the types of more functions, and reports a file without tables as an error. Such files were ignored without a word.

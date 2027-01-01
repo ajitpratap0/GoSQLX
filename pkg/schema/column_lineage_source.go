@@ -4,7 +4,6 @@
 package schema
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -283,7 +282,7 @@ func (t *columnTracer) table(ref *ast.TableReference, env *lineageCTE) (schema, 
 		return schema, name, unknownRelation(caseIssue(ref.Name))
 	}
 	if table == nil {
-		return schema, name, unknownRelation(&ValidationError{Severity: "error", Message: fmt.Sprintf("table %q does not exist in schema", ref.Name)})
+		return schema, name, unknownRelation(&ValidationError{Severity: "error", Message: missingTable(ref.Name)})
 	}
 	return owner.Name, name, t.physical(owner, table)
 }

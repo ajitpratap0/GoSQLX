@@ -1,7 +1,0 @@
-- `transpile` writes these in a form the target reads instead of copying them (#1149):
-  - `UPDATE ... FROM` as `UPDATE t, u SET ...` (MySQL, MariaDB), and with an alias as `UPDATE x ... FROM t x, u` (SQL Server).
-  - Oracle's `NUMBER`, `VARCHAR2`, `CLOB`, `BLOB`, `RAW`, `BINARY_FLOAT` and `BINARY_DOUBLE`, MySQL's `DATETIME`, Snowflake's timestamps and `VARCHAR` without a length as the target's type.
-  - `DATEDIFF`, `DATE(x)`, `POSITION`, `SUBSTR`, `ROUND(x)`, `TRIM(LEADING | TRAILING FROM x)`, `GROUPING(a, b)` and `COUNT_BIG` for SQL Server or Oracle, or from them.
-  - `bool_and`, `bool_or` and `every` as `MIN` and `MAX`, and SQLite's `max(a, b)` and `min(a, b)` as `GREATEST` and `LEAST` (MySQL, MariaDB).
-  - Ranking functions without `ORDER BY` in their window (SQL Server, Oracle), `SELECT a, *` (MySQL, MariaDB), `(a, b)` in a join, MySQL's row alias in `ON DUPLICATE KEY UPDATE` and `TABLE t` (MariaDB), and sequence calls (MariaDB).
-  - Reserved words used as the name of a CTE or of the table a statement changes are quoted.

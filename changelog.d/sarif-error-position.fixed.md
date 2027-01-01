@@ -1,1 +1,0 @@
-- `gosqlx validate --output-format sarif` gives the line and column of each error instead of always line 1. Columns, also those of unchecked procedural statements, count UTF-16 code units instead of bytes, and the run says so in `columnKind`. Errors without a position stay on line 1.

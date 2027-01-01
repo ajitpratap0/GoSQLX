@@ -1,2 +1,0 @@
-- Python: `pygosqlx.lint(sql, profile="full")` runs all 30 lint rules, including safety, performance and naming checks such as `DELETE` without `WHERE`. The default stays the ten style rules.
-- C binding: `gosqlx_lint` accepts `"profile": "core"` or `"full"` in `options_json`.

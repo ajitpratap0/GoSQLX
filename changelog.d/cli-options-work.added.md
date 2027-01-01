@@ -1,3 +1,0 @@
-- `gosqlx format --max-line N`, `format.max_line_length` and `gosqlx.FormatOptions.SingleLineLimit` now work: a line longer than `N` characters is broken after a comma or before `AND` / `OR`. They used to be accepted and ignored. `formatter.Options` and `ast.FormatOptions` have the same setting as `LineWidth`.
-- `gosqlx parse --ast` prints the full AST: a `Tree:` block in text, `tree` in YAML and `results.ast.tree` in JSON. It used to print the same summary as without the flag.
-- `gosqlx config init --force` replaces an existing file.

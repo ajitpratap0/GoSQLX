@@ -186,7 +186,7 @@ func dialectKeywordHover(upperWord string, d keywords.SQLDialect) string {
 func (h *Handler) handleDidChangeConfiguration(params json.RawMessage) {
 	var p DidChangeConfigurationParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("workspace/didChangeConfiguration: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("workspace/didChangeConfiguration: failed to parse params: %v (%d bytes)", err, len(params))
 		h.sendParseError("didChangeConfiguration", err)
 		return
 	}

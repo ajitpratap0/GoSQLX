@@ -15,7 +15,7 @@ GoSQLX ships 30 linting rules in six categories: whitespace, style, keywords, sa
 | Performance | L016, L017, L018, L019, L020, L021, L022, L023 | 8 rules |
 | Naming | L024, L025, L026, L027, L028, L029, L030 | 7 rules |
 
-5 of the 30 rules (L001, L002, L003, L007 and L010) support automatic fixes. The other 25 report violations and a suggestion only.
+9 of the 30 rules (L001, L002, L003, L006, L007, L008, L009, L010 and L021) support automatic fixes. L009 fixes only the `AS` check of `as: explicit`. The other 21 report violations and a suggestion only.
 
 ### Which rules run where
 
@@ -103,7 +103,7 @@ gosqlx lint query.sql
 gosqlx lint --auto-fix query.sql
 ```
 
-The whitespace rules (L001, L002, L003, L010) neither report nor change whitespace inside string literals and quoted identifiers, including strings that span lines. Their fixes leave content that does not tokenize unchanged.
+The whitespace rules (L001, L002, L003, L010) neither report nor change whitespace inside string literals and quoted identifiers, including strings that span lines. Their fixes leave a file with an unterminated string unchanged. They do change whitespace inside comments.
 
 ---
 

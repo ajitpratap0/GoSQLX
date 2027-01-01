@@ -1,1 +1,0 @@
-- Formatting keeps a reserved word that was written bare as a column name in INSERT, UPDATE SET, ON DUPLICATE KEY UPDATE, MERGE, USING, key and index column lists (`offset`, `end`, `first`, `last`). It used to write `"offset"`, which is a string in MySQL and a different, lower-case column in Oracle and Snowflake.

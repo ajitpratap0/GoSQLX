@@ -286,6 +286,10 @@ without `dialect=` keep working, while `dialect=`, `lint()`,
 you to rebuild the library. `optimize()`, `check_schema()` and `lineage()` need
 1.21.0 in the same way.
 
+`check_schema()` does not notice a name in the wrong letter case, or a wrong source
+column in `INSERT ... SELECT` and `UPDATE ... SET`. An ambiguous column is a
+warning, so `valid` stays true: read `issues` too.
+
 ### Error Handling
 
 ```python
@@ -378,6 +382,23 @@ All exceptions have `message`, `code`, `line`, and `column` attributes.
 Invalid SQL arguments are rejected before they reach the library: a value that
 is not a `str` raises `TypeError`, and a string with an embedded NUL character
 or a lone surrogate raises `ValueError`.
+
+### Changes in 1.21.0
+
+- Error messages no longer show passwords and keys written in the SQL.
+- A call in a process forked after the library was first used raises
+  `GoSQLXError` instead of hanging. Start workers with the `spawn` method, or
+  make the first call after forking.
+- `transpile` raises an error for more statements that the target would reject
+  or read differently, and names every problem it finds. It keeps comments.
+- New functions: `optimize()` returns optimizer advice, `check_schema()` checks
+  tables and columns against `CREATE TABLE` statements, and `lineage()` finds the
+  table columns behind each result column.
+- `lint(sql, profile="full")` runs all 30 rules. The default stays the ten style
+  rules.
+- `dialect="duckdb"` works everywhere except in `transpile`.
+- With `dialect="mysql"` or `"mariadb"`, `$$text$$` is a syntax error, as it is
+  in those databases.
 
 ### Changes in 1.20.0
 

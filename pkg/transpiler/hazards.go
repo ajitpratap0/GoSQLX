@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/credmask"
 	gerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/internal/reflplan"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -1722,8 +1723,8 @@ func verifyTarget(out string, to keywords.SQLDialect) error {
 	if errors.As(err, &pe) {
 		uc.Pos = pe.Location
 		uc.Construct = pe.Message
-		if tok := outputWordAt(out, pe.Location); tok != "" {
-			uc.Construct = fmt.Sprintf("%s near %q", pe.Message, tok)
+		if start, end := outputWordSpan(out, pe.Location); start < end {
+			uc.Construct = fmt.Sprintf("%s near %q", pe.Message, credmask.Mask(out, start, end))
 		}
 	}
 	return uc
@@ -1731,29 +1732,34 @@ func verifyTarget(out string, to keywords.SQLDialect) error {
 
 // outputWordAt returns the run of non-space bytes starting at loc in s.
 func outputWordAt(s string, loc models.Location) string {
+	start, end := outputWordSpan(s, loc)
+	return s[start:end]
+}
+
+func outputWordSpan(s string, loc models.Location) (start, end int) {
 	if loc.Line < 1 || loc.Column < 1 {
-		return ""
+		return 0, 0
 	}
 	line := 1
 	i := 0
 	for line < loc.Line {
 		n := strings.IndexByte(s[i:], '\n')
 		if n < 0 {
-			return ""
+			return 0, 0
 		}
 		i += n + 1
 		line++
 	}
 	i += loc.Column - 1
 	if i >= len(s) {
-		return ""
+		return 0, 0
 	}
-	end := i
+	end = i
 	for end < len(s) && s[end] != ' ' && s[end] != '\n' && s[end] != '\t' && s[end] != ';' && s[end] != ',' && s[end] != '(' && s[end] != ')' {
 		end++
 	}
 	if end == i {
 		end = i + 1
 	}
-	return s[i:end]
+	return i, end
 }

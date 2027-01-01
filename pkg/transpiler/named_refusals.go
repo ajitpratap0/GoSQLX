@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ajitpratap0/GoSQLX/internal/credmask"
 	"github.com/ajitpratap0/GoSQLX/internal/parsehook"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -209,6 +210,7 @@ func sourceNear(tree *ast.AST, i int, sql, out string, from, to keywords.SQLDial
 		hi = offset(sql, lines, tree.StatementStarts[i+1])
 	}
 	src := sql[lo:max(lo, hi)]
+	shown := credmask.Mask(src, 0, len(src))
 	tokens := refusalTokens(src, from)
 	rendered := refusalTokens(out, to)
 	at, first := 0, 0
@@ -260,7 +262,8 @@ func sourceNear(tree *ast.AST, i int, sql, out string, from, to keywords.SQLDial
 	if match.Line > 0 {
 		src = src[offset(src, lineOffsets(src), match):]
 	}
-	src = strings.TrimSpace(src)
+	// The text goes into an error message, which callers log.
+	src = strings.TrimSpace(shown[len(shown)-len(src):])
 	if src == "" {
 		src = tree.Statements[i].TokenLiteral()
 	}

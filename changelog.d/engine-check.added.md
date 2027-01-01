@@ -1,1 +1,0 @@
-- Translated SQL now runs on PostgreSQL, MySQL, MariaDB, SQLite and ClickHouse every night and on each pull request that changes the transpiler. The run fails when a translation returns other rows, or is rejected or refused where it worked before. `task engines` runs the same check locally with Docker.

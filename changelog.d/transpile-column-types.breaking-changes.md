@@ -1,3 +1,0 @@
-- `transpile` from MySQL and MariaDB to PostgreSQL writes only `TINYINT(1)` as `BOOLEAN`; a `TINYINT` without a width holds numbers and becomes `SMALLINT`. To migrate, declare flags as `TINYINT(1)` or `BOOLEAN` in the source.
-- `transpile` writes other column types than before: PostgreSQL and Oracle `TIMESTAMP` columns become `DATETIME(6)` for MySQL and MariaDB instead of `TIMESTAMP`, and SQL Server `DATETIME2` becomes `DATETIME(6)`. Compare the new output if you match translated SQL by text.
-- `transpile` returns an `*UnsupportedConstructError` for a cast to `BOOLEAN` to Oracle, for a MySQL `SERIAL` column to SQL Server, Oracle, Snowflake and Redshift, and for `MODIFY COLUMN` from every source to Oracle. To migrate, follow the error's `Hint`.

@@ -1,1 +1,0 @@
-- Formatting a line comment that holds a lone carriage return no longer turns the text after it into SQL: `-- a\rDROP TABLE t` was written as a comment followed by a `DROP TABLE` statement. The carriage return is now written as a space, also in `#` comments.

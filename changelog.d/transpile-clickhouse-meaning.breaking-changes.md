@@ -1,1 +1,0 @@
-- `transpile` to ClickHouse returns an `*UnsupportedConstructError` for Oracle and BigQuery `INSTR` with a start position, and for a correlated subquery that computes with a count or replaces NULL by a value it cannot repeat, such as `(SELECT COUNT(*) + 1 FROM o WHERE o.user_id = u.id)`. To migrate, follow the error's `Hint`.

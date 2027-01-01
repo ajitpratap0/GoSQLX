@@ -1,1 +1,0 @@
-- MySQL and MariaDB partition definitions accept `ENGINE`, as in `PARTITION p0 VALUES LESS THAN (5) ENGINE = InnoDB`. It was accepted in subpartitions only.

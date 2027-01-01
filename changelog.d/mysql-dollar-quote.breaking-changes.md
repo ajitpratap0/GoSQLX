@@ -1,1 +1,0 @@
-- MySQL and MariaDB no longer read `$$text$$` or `$tag$text$tag$` as a string value; it is now a syntax error (`SELECT $$binary$$ 'x'` used to become `SELECT BINARY 'x'`). Migration: write a string as `'text'`, and a column name that holds `$` between backticks. JavaScript routine bodies (`AS $$ .. $$`) are unchanged.

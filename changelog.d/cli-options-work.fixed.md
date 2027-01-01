@@ -1,2 +1,0 @@
-- `gosqlx analyze --security`, `--performance`, `--complexity` and `--all`, and the `analyze.*` configuration keys, now choose the parts of the report. They used to have no effect.
-- `gosqlx stats -o FILE` and `gosqlx config show -o FILE` write to the file instead of standard output.

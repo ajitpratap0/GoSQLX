@@ -1,1 +1,0 @@
-- Add the npm package `gosqlx` for Node.js 20+ and browsers, with TypeScript types. `await load()` gives `parse`, `validate`, `format`, `lint`, `analyze`, `highlight`, `transpile`, `optimize`, `checkSchema` and `lineage`, all running in WebAssembly. It is built and tested in this repository and is not published to npm yet.

@@ -1,6 +1,0 @@
-- Tools now see into SQL Server procedure and function bodies.
-  - `gosqlx analyze` and the `Extract*` functions list the tables, columns and functions the body uses, and lint rules that walk the tree, such as L016 (`SELECT *`), report on it.
-  - `format` lays the definition out: the header, `AS`, then one statement per line, indented inside blocks. It used to keep the source text. A comment keeps its place.
-  - `validate` no longer counts a definition whose body is fully parsed as not fully checked, so `validate --strict` accepts it.
-  - Formatting can drop an `AS` before a table alias in the body, as it does in a trigger. The fingerprint of a `CREATE` statement keeps that `AS`, so it differs before and after formatting. Fingerprints of unchanged SQL text are the same as before in every mode.
-- In SQL Server, a procedure or trigger body written without an enclosing `BEGIN ... END` now runs to the end of the batch (`GO` or the end of the input), as on the server. `CREATE PROC p AS SELECT 1; SELECT 2` is one statement; the parser and `SplitStatements` used to return two. A body that is one `BEGIN ... END` block still ends with that block. Put `GO` before a statement that follows such a definition.

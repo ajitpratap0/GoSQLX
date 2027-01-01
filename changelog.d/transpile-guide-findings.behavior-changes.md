@@ -1,2 +1,0 @@
-- `transpile` from MySQL and MariaDB to PostgreSQL writes `BIGSERIAL` instead of `SERIAL` for `BIGINT UNSIGNED` and `INT UNSIGNED AUTO_INCREMENT` columns, and `BIGSERIAL UNIQUE` for a `SERIAL` column. Widen the keys of tables created from the earlier output, and the columns that refer to them.
-- `transpile` refuses `MEDIAN` for SQLite and BigQuery and `MEDIAN ... OVER` for PostgreSQL, a MySQL `SERIAL` column that is not the primary key for SQLite, and date functions of MySQL on a text with a time-zone offset. They were copied or gave another result.

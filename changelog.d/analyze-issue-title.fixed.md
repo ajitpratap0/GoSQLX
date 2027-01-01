@@ -1,1 +1,0 @@
-- `gosqlx analyze` no longer prints an empty title for security and performance issues in its text report.

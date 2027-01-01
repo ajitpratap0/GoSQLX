@@ -1,2 +1,0 @@
-- Quote reserved words in the `SET` and `INSERT` column lists of `MERGE`, such as `[key]` for SQL Server, and read keywords such as `KEY` in that `INSERT` list.
-- Keep a bare alias such as `AS key` bare for Oracle and Snowflake. Quoted in lower case it was not the `x.key` that referred to it.

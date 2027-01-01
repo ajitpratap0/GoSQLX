@@ -314,7 +314,7 @@ func (h *Handler) handleExit() {
 func (h *Handler) handleDidOpen(params json.RawMessage) {
 	var p DidOpenTextDocumentParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("textDocument/didOpen: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("textDocument/didOpen: failed to parse params: %v (%d bytes)", err, len(params))
 		h.sendParseError("didOpen", err)
 		return
 	}
@@ -354,7 +354,7 @@ func (h *Handler) handleDidOpen(params json.RawMessage) {
 func (h *Handler) handleDidChange(params json.RawMessage) {
 	var p DidChangeTextDocumentParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("textDocument/didChange: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("textDocument/didChange: failed to parse params: %v (%d bytes)", err, len(params))
 		h.sendParseError("didChange", err)
 		return
 	}
@@ -427,7 +427,7 @@ func (h *Handler) cancelValidation(uri string) {
 func (h *Handler) handleDidClose(params json.RawMessage) {
 	var p DidCloseTextDocumentParams
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("textDocument/didClose: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("textDocument/didClose: failed to parse params: %v (%d bytes)", err, len(params))
 		h.sendParseError("didClose", err)
 		return
 	}
@@ -452,7 +452,7 @@ func (h *Handler) handleDidSave(params json.RawMessage) {
 		Text         *string                `json:"text"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
-		h.server.Logger().Printf("textDocument/didSave: failed to parse params: %v (raw: %s)", err, truncateForLog(params))
+		h.server.Logger().Printf("textDocument/didSave: failed to parse params: %v (%d bytes)", err, len(params))
 		h.sendParseError("didSave", err)
 		return
 	}
@@ -2026,16 +2026,6 @@ func (h *Handler) getCodeActionsForDiagnostic(uri string, diag Diagnostic) []Cod
 	}
 
 	return actions
-}
-
-// truncateForLog truncates raw JSON for logging purposes to avoid overly verbose logs
-func truncateForLog(data json.RawMessage) string {
-	const maxLen = 200
-	s := string(data)
-	if len(s) > maxLen {
-		return s[:maxLen] + "..."
-	}
-	return s
 }
 
 // handleSemanticTokensFull handles textDocument/semanticTokens/full requests.

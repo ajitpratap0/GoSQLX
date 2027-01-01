@@ -1,1 +1,0 @@
-- Statements that end in an incomplete clause are refused. They were accepted and lost the clause: `CREATE VIEW ... WITH` without `CHECK OPTION`, `CREATE` or `REFRESH MATERIALIZED VIEW ... WITH` without `DATA`, `ON DELETE` or `ON UPDATE` without an action, and an empty SQL Server hint list `WITH ()`. To migrate, complete the clause or remove it.

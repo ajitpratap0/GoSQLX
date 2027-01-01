@@ -1,4 +1,0 @@
-- `Transpile` and `gosqlx transpile` keep the comments of the source, which they used to drop without a word. The SQL itself is unchanged.
-  - Comments are written in the target's form: MySQL `# note` becomes `-- note`, and nested block comments are unnested for targets that do not nest them.
-  - For another dialect, optimizer hints (`/*+ */`) and MySQL and MariaDB executable comments (`/*! */`) become plain comments that do nothing. With the same source and target dialect they are kept as written, and one that cannot be put back at its place is an error (`formatter.ErrUnplaceableComment`), as in `gosqlx format`.
-  - Migration: code that compares transpiled text, or puts it on one line, should expect comments. Remove them from the source first if they are not wanted.

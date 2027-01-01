@@ -135,7 +135,7 @@ gosqlx validate [file...] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb) |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb) |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `-r, --recursive` | bool | false | Recursively process directories |
@@ -288,7 +288,7 @@ gosqlx format [file...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `-i, --in-place` | bool | false | Edit files in place (not supported with stdin) |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--indent` | int | 2 | Indentation size in spaces (0-8) |
@@ -527,7 +527,7 @@ gosqlx parse [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--ast` | bool | false | Print the full AST after the statement summary |
 | `--tokens` | bool | false | Show tokenization output |
@@ -613,7 +613,7 @@ gosqlx analyze [file|query] [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--security` | bool | false | Show only the security part |
 | `--performance` | bool | false | Show only the performance part |
@@ -718,7 +718,7 @@ gosqlx lint [file...] [flags]
 |------|------|---------|-------------|
 | `-r, --recursive` | bool | false | Recursively process directories |
 | `-p, --pattern` | string | `*.sql` | File pattern for recursive processing |
-| `--dialect` | string | postgresql | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
+| `--dialect` | string | none | SQL dialect (generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb); unknown names are rejected |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--auto-fix` | bool | false | Automatically fix violations where possible |
@@ -730,7 +730,8 @@ gosqlx lint [file...] [flags]
 For files that parse successfully, `lint --security` merges findings from the
 AST scanner (`Scan`) and the full-input text scanner (`ScanSQL`), removing
 duplicates with the same pattern, severity and description. Security findings
-cause a non-zero exit status.
+cause a non-zero exit status. Known limit: with `-o file`, the file does not hold
+the security findings. Redirect the output instead: `gosqlx lint --security query.sql > file`.
 
 #### Core Lint Rules
 
@@ -1982,7 +1983,7 @@ gosqlx watch [file|dir...] [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--mode` | string | validate | `validate` or `format`; any other value is an error |
-| `--dialect` | string | `validate.dialect`, else postgresql | SQL dialect used to parse (and format) files |
+| `--dialect` | string | `validate.dialect`, else none | SQL dialect used to parse (and format) files |
 | `--params` | bool | false | Read [application parameters](#application-parameters) (`?`, `:name`, `%s`, `%(name)s`) in every dialect |
 | `--jinja` | bool | false | Read [Jinja and dbt templates](#jinja-and-dbt-templates) and keep every construct as written |
 | `--debounce` | int | 300 | Delay in milliseconds before a change event is handled |
@@ -2249,22 +2250,19 @@ Unknown names are rejected with an error that lists the valid names.
 
 ### Configuration File Locations
 
-GoSQLX searches for configuration files in this order:
+GoSQLX reads one configuration file, the first one it finds:
 
-1. CLI flags (highest priority)
+1. The file the `GOSQLX_CONFIG` environment variable names. It is an error if that file is missing or invalid
 2. Current directory: `.gosqlx.yml`
 3. Home directory: `~/.gosqlx.yml`
 4. System-wide: `/etc/gosqlx.yml`
-5. Built-in defaults (lowest priority)
 
 ### Configuration Precedence
 
-Settings are merged in priority order:
+Files are not merged. For each setting, the first of these that sets it applies:
 1. CLI flags
-2. Current directory `.gosqlx.yml`
-3. Home directory `~/.gosqlx.yml`
-4. System-wide `/etc/gosqlx.yml`
-5. Built-in defaults
+2. The configuration file that was found
+3. Built-in defaults
 
 ### Example Configuration
 

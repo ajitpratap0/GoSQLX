@@ -1,3 +1,0 @@
-- `gosqlx lint`, `gosqlx action` and the language server now obey the `rules`, `ignore` and `default_severity` settings of `.gosqlx.yml`. `enabled: true` adds a rule to the profile, and L003, L004, L005, L007 and L008 take `params`, for example `max_length` for L005. Editors check open documents again when the file changes.
-- A `-- gosqlx:ignore L016` comment silences a finding on its line, or on the next line of SQL when it stands alone. `-- gosqlx:ignore-file L016` covers the file. Every linter obeys the comments, and `--auto-fix` leaves silenced findings alone.
-- `linter.Linter.Fix(sql)` applies every automatic fix. `config.Find`, `Config.BuiltinRules`, `Config.Select` and `Config.Validate` give Go programs the settings the command uses.

@@ -8,7 +8,7 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 
 **Requirements**: Go 1.27+ (the module tracks the latest Go release and uses Go 1.27 APIs)
 
-**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.20.0)
+**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.21.0)
 - Thread-safe with zero race conditions (20,000+ concurrent operations tested)
 - 1.38M+ ops/sec sustained, 1.5M peak with memory-efficient object pooling
 - ~80-85% SQL-99 compliance (window functions, CTEs, set operations, MERGE, etc.)
@@ -94,7 +94,7 @@ Clean hierarchy with minimal coupling (verified against production imports):
 ```
 # Core parsing chain
 models     → (no deps)
-errors     → models
+errors     → models, internal/credmask
 metrics    → (no deps)
 keywords   → (no deps)
 token      → (no deps)
@@ -106,8 +106,8 @@ parser     → models, errors, keywords, token, tokenizer, ast
 formatter  → models, sql/ast, sql/parser, sql/tokenizer
 transform  → formatter, sql/ast, sql/keywords, sql/parser, sql/tokenizer
 fingerprint→ formatter, sql/ast, sql/parser, sql/tokenizer
-security   → sql/ast            (scanner; tests also pull parser, tokenizer)
-linter     → sql/parser, sql/tokenizer
+security   → internal/credmask, sql/ast (scanner; tests also pull parser, tokenizer)
+linter     → internal/credmask, sql/parser, sql/tokenizer
            # rule sub-packages additionally import: linter, models, sql/ast
 highlight  → models, errors, sql/keywords, sql/tokenizer
 lsp        → errors, models, gosqlx, sql/keywords, sql/parser, sql/tokenizer
@@ -282,7 +282,7 @@ uses the files at the tag.
    - `performance_baselines.json` (the `version` field only)
    - `python/pyproject.toml`, `__version__` in `python/pygosqlx/__init__.py`,
      and the changes section of `python/README.md`
-   - version notes in `cmd/gosqlx/cmd/doc.go`, `cmd/gosqlx/cmd/root.go` and this
+   - version notes in `cmd/gosqlx/doc.go`, `cmd/gosqlx/cmd/doc.go`, `cmd/gosqlx/cmd/root.go` and this
      file's "Production Status"; the Supported Versions table in `SECURITY.md`
 
    Do **not** bump `doc.go`, `pkg/gosqlx/doc.go`, `docs/*.md` banners or
@@ -358,8 +358,7 @@ Open it right after the tag: until it merges, the README metrics check fails on
 PRs.
 
 1. Pins:
-   - version history in `doc.go`; version banners in `pkg/gosqlx/doc.go` and
-     `cmd/gosqlx/doc.go`
+   - version history in `doc.go`; version banner in `pkg/gosqlx/doc.go`
    - `task docs:metrics` (README block, `docs/*.md` banners, website
      `PROJECT.version`)
    - the version line in `llms.txt`, `examples/README.md`, install pins in

@@ -475,6 +475,16 @@ verify which columns it exposes. Dialect-specific clauses and complex ambiguity
 rules are outside these checks. INSERT, UPDATE and DELETE use the existing
 catalog validator. An empty diagnostic list does not guarantee database acceptance.
 
+The validator gives no diagnostic for these mistakes:
+
+- A name in the wrong letter case where the database is strict, such as
+  `SELECT "X"` for a column `x` in PostgreSQL.
+- A wrong column or table in the SELECT of `INSERT ... SELECT`, or a wrong
+  source column in `UPDATE ... SET x = c.bad`. The target columns are checked.
+
+An ambiguous column is a warning here, in Python (`check_schema`) and in npm
+(`checkSchema`), so those report the query as valid. `gosqlx review` reports it as broken.
+
 ### Tracing SELECT output columns
 
 With the same catalog, `schema.TraceSelectLineage` identifies the physical
@@ -587,7 +597,8 @@ counts each physical input toward the per-expression visit limit.
 ### Tracing columns through a whole query
 
 Use `schema.TraceColumnLineage` when you only need the columns behind each
-output, whatever the shape of the query. It follows CTEs (recursive ones too),
+output of a query. It does not trace INSERT, CREATE TABLE AS, CREATE VIEW,
+MERGE or UPDATE: for those the report has a diagnostic and no `Outputs`. It follows CTEs (recursive ones too),
 derived and LATERAL tables, VALUES, set operations, USING and NATURAL joins,
 functions, window functions, CASE, scalar subqueries and `*`.
 

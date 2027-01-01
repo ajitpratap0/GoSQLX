@@ -1,4 +1,0 @@
-- A `.gosqlx.yml` with `rules`, `ignore` or `default_severity` now changes what `gosqlx lint`, `gosqlx action` and the editors report. Before, the command warned about these keys and ignored them.
-- `params` under a rule now take effect in `pkg/linter/config`, and a value the rule cannot use is an error from `config.Load`.
-- `config.Load` in `pkg/linter/config` reports an unknown key in `Config.Warnings` instead of failing, and accepts the `format`, `validate`, `output` and `analyze` sections of the command.
-- The `RULES` setting of `gosqlx action` accepts all 30 rules. Before, it ignored L011-L030.

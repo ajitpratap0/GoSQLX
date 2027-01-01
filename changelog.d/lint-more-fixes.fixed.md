@@ -1,2 +1,0 @@
-- L021 no longer reports `a.id = 1 OR b.id = 2 OR a.id = 3` as a chain on one column.
-- L008 no longer reports commas inside comments and multi-line strings.

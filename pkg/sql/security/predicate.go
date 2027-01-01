@@ -20,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/ajitpratap0/GoSQLX/internal/credmask"
 )
 
 // constKind classifies a constant operand of a comparison.
@@ -1045,7 +1047,7 @@ func (t *textScan) findTautologies(lo, hi int) {
 		return
 	}
 	at := l.toks[best.inLo].start
-	snippet := clip(t.sql[at:l.toks[best.inHi-1].end], 60)
+	snippet := excerpt(t.sql[at:l.toks[best.inHi-1].end])
 	desc := "Always-true condition detected (tautology): " + snippet
 	risk := "Authentication bypass via always-true condition"
 	if bestAnd {
@@ -1060,6 +1062,13 @@ const (
 	andTautologyRisk    = "Boolean-based blind injection probe, or a bypass of the conditions before it"
 	tautologySuggestion = "Use parameterized queries to prevent tautology injection"
 )
+
+// excerpt returns the start of s for a finding. Findings go to reports and CI
+// logs, so it hides credentials.
+func excerpt(s string) string {
+	s = clip(s, 60)
+	return credmask.Mask(s, 0, len(s))
+}
 
 // clip shortens s to at most n bytes on a rune boundary.
 func clip(s string, n int) string {

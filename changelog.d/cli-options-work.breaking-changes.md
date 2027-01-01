@@ -1,3 +1,0 @@
-- `gosqlx parse` accepts only one of `--ast`, `--tokens` and `--tree`; two of them together are now an error. Before, one was silently ignored. Migration: run the command once for each view.
-- `gosqlx.DefaultFormatOptions().SingleLineLimit` and `ast.ReadableStyle().LineWidth` are `0` instead of `80`, because the limit now has an effect. Migration: set the field to `80` to get lines of at most 80 characters where a break is possible.
-- The `FormatterOptions.AlignColumns` field of `cmd/gosqlx/cmd`, which was ignored, is removed. Migration: delete it.

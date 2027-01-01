@@ -1,1 +1,0 @@
-- Rework the docs pages on gosqlx.dev: the docs home lists every page with a description and all 15 packages, the menu keeps its place between pages, and the page contents stay one tap away on phones.

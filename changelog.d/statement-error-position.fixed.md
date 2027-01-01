@@ -1,1 +1,0 @@
-- `gosqlx validate` reports where an error is in the file, not in its statement, for scripts it can only check statement by statement (more than 1,000,000 tokens). This corrects the text message and the JSON `position`. "starting at line" now names the line the statement starts on, not the line before.

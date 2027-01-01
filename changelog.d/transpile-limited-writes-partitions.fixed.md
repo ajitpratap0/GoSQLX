@@ -1,1 +1,0 @@
-- `transpile` of `UPDATE` and `DELETE` with `LIMIT`, `ORDER BY` or `TOP` to PostgreSQL selects rows by `(tableoid, ctid)`. With `ctid` alone, `LIMIT 2` could change more than two rows of a partitioned or inherited table.

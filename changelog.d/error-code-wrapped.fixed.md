@@ -1,3 +1,0 @@
-- `gosqlx validate` and `gosqlx parse` fill in `code` in their JSON errors, such as `"code": "E2002"`. It was documented but always missing, because the lookup did not see through wrapped errors.
-  - `type` follows the code, so a few errors that were reported as `tokenization` because of their wording are now `parsing`.
-  - `errors.ExtractErrorCode` and `errors.ExtractLocation` accept a wrapped `*errors.Error`.

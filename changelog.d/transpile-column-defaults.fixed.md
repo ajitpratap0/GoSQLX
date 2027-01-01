@@ -1,1 +1,0 @@
-- `transpile` puts a column `DEFAULT` in parentheses where the target requires them: an expression with `AT TIME ZONE` for PostgreSQL, such as the translation of SQL Server's `DEFAULT SYSUTCDATETIME()`, and any call or operator other than the current timestamp for MySQL. The databases rejected such a `CREATE TABLE`.

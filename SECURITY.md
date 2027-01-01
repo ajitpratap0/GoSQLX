@@ -8,8 +8,8 @@ We release patches for security vulnerabilities. Currently supported versions:
 
 | Version | Supported          | Security Updates                                  |
 | ------- | ------------------ | ------------------------------------------------- |
-| 1.21.x  | :white_check_mark: | Active from the v1.21.0 release (not yet released) |
-| 1.20.x  | :white_check_mark: | Active; after v1.21.0 ships, critical and high severity fixes for three months |
+| 1.21.x  | :white_check_mark: | Active                                            |
+| 1.20.x  | :warning:          | Critical and high severity fixes until 2027-04-02 |
 | 1.19.x  | :warning:          | Critical and high severity fixes until 2027-03-25 |
 | 1.18.x  | :warning:          | Critical and high severity fixes until 2027-03-17 |
 | 1.17.x  | :warning:          | Critical and high severity fixes until 2027-02-28 |

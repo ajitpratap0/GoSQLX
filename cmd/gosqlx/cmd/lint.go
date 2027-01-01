@@ -420,8 +420,8 @@ func lintFromStdin(cmd *cobra.Command, l *linter.Linter) error {
 	}
 
 	fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
-	for i, violation := range result.Violations {
-		fmt.Fprintf(outWriter, "%d. %s\n", i+1, linter.FormatViolation(violation))
+	for i, report := range result.FormatViolations() {
+		fmt.Fprintf(outWriter, "%d. %s\n", i+1, report)
 	}
 
 	return finishLintText(cmd, l, &outputBuf, outWriter, string(content), "stdin", result.Violations, synErr)
@@ -497,8 +497,8 @@ func lintInlineSQL(cmd *cobra.Command, l *linter.Linter, sql string) error {
 	switch {
 	case len(result.Violations) > 0:
 		fmt.Fprintf(outWriter, "Found %d violation(s):\n\n", len(result.Violations))
-		for i, violation := range result.Violations {
-			fmt.Fprintf(outWriter, "%d. %s\n", i+1, linter.FormatViolation(violation))
+		for i, report := range result.FormatViolations() {
+			fmt.Fprintf(outWriter, "%d. %s\n", i+1, report)
 		}
 	case synErr == nil:
 		fmt.Fprintln(outWriter, "No violations found.")

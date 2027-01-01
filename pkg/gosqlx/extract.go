@@ -184,9 +184,9 @@ func (q QualifiedName) FullName() string {
 //
 // Known limitation: statements the parser keeps as unparsed utility text
 // report no tables, columns or functions. These include COPY and Snowflake
-// COPY INTO, CREATE TRIGGER (in every dialect) and Snowflake CREATE TASK, so
-// the table a trigger is defined on and the tables a COPY or a task's body
-// reads or writes are not returned.
+// COPY INTO and CREATE TASK, so the tables a COPY or a task's body reads or
+// writes are not returned. CREATE TRIGGER reports the table it is defined on,
+// and the tables in its body where the body was parsed.
 //
 // Returns a deduplicated slice of table names, sorted in ascending byte order.
 //

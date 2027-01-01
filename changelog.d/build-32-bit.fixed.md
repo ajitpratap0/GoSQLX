@@ -1,1 +1,0 @@
-- The module builds for 32-bit platforms again (`GOARCH=386`, `arm`). CI now checks it.

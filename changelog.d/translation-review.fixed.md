@@ -1,6 +1,0 @@
-- A limited `UPDATE` or `DELETE` for SQLite selects its rows by `_rowid_`. A column named `rowid` hid the row identifier, so more rows could change.
-- `GROUP_CONCAT(DISTINCT n ORDER BY n)` for PostgreSQL sorts numbers as numbers, and `GROUP_CONCAT(... ORDER BY 1)` sorts by the first argument instead of a constant.
-- `x NOT IN (1, NULL)` for ClickHouse no longer returns rows. From ClickHouse, which skips the NULL, the list is written without it; a list of only NULL is refused.
-- Shifts for ClickHouse keep the width of the source for negative numbers, computed literals, literals with leading zeros and casts from SQLite.
-- `transpile --schema` keeps the whole-number division of a `SUM` over `BIGINT` in PostgreSQL and Redshift, refuses `COALESCE(decimal, 0) / n` from SQLite like `decimal / n`, and a ClickHouse alias matches a name in `QUALIFY` only in the same letter case.
-- `B'101'` for SQLite and SQL Server is refused. It was read as a column `B` with an alias. The `TO_CHAR` element `SSSS` (seconds past midnight) is refused; it was read as the seconds twice.

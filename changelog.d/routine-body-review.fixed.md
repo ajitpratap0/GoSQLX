@@ -1,3 +1,0 @@
-- **The formatter keeps the delimiters of a table name that starts with `@`**, such as SQL Server `DELETE FROM [@t]` or Snowflake `SELECT * FROM "@s"`. Without them the statement names a table variable or a stage instead of the table.
-- **A MySQL or MariaDB condition handler whose statement is an `IF`, `WHILE` or `REPEAT`** (`DECLARE CONTINUE HANDLER FOR NOT FOUND IF ... END IF;`) no longer ends the procedure at the inner `END`: `SplitStatements` split it there, and parsing failed.
-- **Column extraction lists the columns a MySQL trigger assigns** (`SET NEW.cost = ...`).

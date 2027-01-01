@@ -1,1 +1,0 @@
-- Each GitHub release now includes the `gosqlx` command for Linux, macOS and Windows (x86_64 and arm64) as `gosqlx_<version>_<os>_<arch>`, so installing the CLI no longer needs a Go toolchain. The `gosqlx_tools_*` archives are unchanged.

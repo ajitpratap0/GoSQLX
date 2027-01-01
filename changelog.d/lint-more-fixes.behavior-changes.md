@@ -1,3 +1,0 @@
-- `gosqlx lint --auto-fix` and the `Fix` methods of L006, L008 and L021 change SQL that earlier versions only reported. Set `enabled: false` for a rule in `.gosqlx.yml` to keep it out of the fixes.
-- L008 no longer reports commas in SQL that does not tokenize, such as an unterminated string.
-- L008 finds a misplaced comma that has a comment next to it, such as `a, -- note` with the leading style. Before, it looked only at the first and last character of a line.

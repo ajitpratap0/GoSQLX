@@ -1,6 +1,6 @@
 {
   "name": "gosqlx",
-  "version": "1.20.0",
+  "version": "1.21.0",
   "description": "Parse, validate, format, lint and translate SQL, check it against a schema and trace columns, with GoSQLX in WebAssembly",
   "license": "Apache-2.0",
   "type": "module",

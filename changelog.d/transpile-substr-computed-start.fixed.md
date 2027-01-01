@@ -1,2 +1,0 @@
-- Translate `SUBSTR` / `SUBSTRING` with a start that is only known when the query runs. PostgreSQL, Redshift and SQL Server count the positions before the string, and the other engines count a negative start from the end, so the copied call gave other text on the rows with a start below 1. The start is now written in a `CASE`, as in `SUBSTR(s, CASE WHEN n < 1 THEN 1 ELSE n END)`. A start that is never below 1, such as `INSTR(s, 'x') + 1`, is kept.
-  - A negative start further from the end than the string is long is translated too, as is MySQL and MariaDB `MID`.

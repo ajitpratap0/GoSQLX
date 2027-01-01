@@ -1,5 +1,0 @@
-- `gosqlx format` breaks long lines when the configuration file sets `format.max_line_length`, so `format --check` can ask to reformat files that passed before. Files written by `gosqlx config init` before this release hold `max_line_length: 80`.
-  - The default is now `0` (no limit), so output without the setting is unchanged. `config init` writes `0`.
-  - Migration: set `max_line_length: 0` to keep the old output, or run `gosqlx format -i` once. A Go caller that sets `SingleLineLimit` gets wrapped lines too: set it to `0` to keep the old output.
-- `gosqlx analyze` with a focus flag, or with an `analyze.*` key set to `false`, shows only the chosen parts. The overall score, grade and issue counts cover those parts, and JSON and YAML leave out `security_score`, `performance_score` or `complexity_metrics` of the others.
-  - Migration: scripts that read those fields should drop the focus flag or pass `--all`.

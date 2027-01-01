@@ -93,13 +93,14 @@ default_severity: <string>      # Severity of the rules that do not set one
 
 ## Configuration Locations & Precedence
 
-GoSQLX searches for configuration files in this order:
+GoSQLX reads one configuration file, the first one it finds:
 
-1. **CLI Flags** (highest priority)
+1. **Environment**: the file `GOSQLX_CONFIG` names. It is an error if that file is missing or invalid
 2. **Current Directory**: `.gosqlx.yml`
 3. **Home Directory**: `~/.gosqlx.yml`
 4. **System-wide**: `/etc/gosqlx.yml`
-5. **Built-in Defaults** (lowest priority)
+
+Files are not merged. CLI flags override the file, and built-in defaults fill in what the file does not set.
 
 ---
 
@@ -118,7 +119,7 @@ GoSQLX searches for configuration files in this order:
 
 | Option | Default | Type | Options |
 |--------|---------|------|---------|
-| `validate.dialect` | `postgresql` | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb |
+| `validate.dialect` | none | string | generic, postgresql, mysql, mariadb, sqlserver, oracle, sqlite, snowflake, bigquery, redshift, clickhouse, duckdb |
 | `validate.strict_mode` | `false` | bool | - |
 | `validate.params` | `false` | bool | - |
 | `validate.jinja` | `false` | bool | - |

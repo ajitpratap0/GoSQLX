@@ -115,3 +115,18 @@ func TestClickHouseTableAliasAS(t *testing.T) {
 	const sample = "SELECT count() FROM t AS sample"
 	checkNameFormat(t, keywords.DialectClickHouse, sample, sample, strings.ToLower(sample))
 }
+
+func TestClickHouseQuantifierColumns(t *testing.T) {
+	for _, args := range []string{"sum(distinct)", "sum(all)", "f(distinct, x)", "f(all, x)", "f(x, DiStInCt, All)", "quantile(0.5)(distinct)"} {
+		t.Run(args, func(t *testing.T) {
+			sql := "SELECT " + args + " FROM t"
+			checkNameFormat(t, keywords.DialectClickHouse, sql, sql, "select "+args+" from t")
+		})
+	}
+	// A following operand, including unary +, still makes DISTINCT a
+	// quantifier. SELECT's own ALL also keeps its existing interpretation.
+	checkNameFormat(t, keywords.DialectClickHouse,
+		"SELECT all - used, sum(distinct), sum(distinct x), sum(distinct + 1) FROM t",
+		"SELECT -used, sum(distinct), sum(DISTINCT x), sum(DISTINCT +1) FROM t",
+		"select -used, sum(distinct), sum(distinct x), sum(distinct +1) from t")
+}

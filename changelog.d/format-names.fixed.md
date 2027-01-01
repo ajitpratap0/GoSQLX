@@ -1,0 +1,4 @@
+- Keep bare keywords bare after quoted qualifiers and preserve quoted column names.
+- Separate Snowflake stage paths ending in a slash from their aliases, including in `COPY INTO` queries.
+- Keep `AS` before ClickHouse table aliases that can introduce a join or `SAMPLE` clause.
+- Treat ClickHouse function arguments named `distinct` or `all` as columns when followed by a comma or closing parenthesis.

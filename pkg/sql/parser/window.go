@@ -45,7 +45,21 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 
 	// Check for DISTINCT keyword
 	var allQuantifier bool
-	if p.isType(models.TokenTypeDistinct) {
+	var funcCall *ast.FunctionCall
+	if p.isClickHouseQuantifierColumn() {
+		if p.peekTypeAt(1) == models.TokenTypeRParen {
+			// Keep the single allocation of sum(distinct) by storing the
+			// column with the call and its argument slot.
+			b := &struct {
+				functionCall1
+				id ast.Identifier
+			}{}
+			b.id.Name, b.id.Pos = p.currentToken.Token.Value, p.currentLocation()
+			b.a[0], b.fc.Arguments = &b.id, b.a[:]
+			funcCall = &b.fc
+			p.advance()
+		}
+	} else if p.isType(models.TokenTypeDistinct) {
 		distinct = true
 		distinctPos = p.currentLocation()
 		p.advance()
@@ -61,7 +75,6 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 	}
 
 	// Parse arguments if not empty
-	var funcCall *ast.FunctionCall
 	if form := p.specialFormFor(funcName); form != formNone && !p.isType(models.TokenTypeRParen) {
 		// Keyword-introduced arguments: SUBSTRING(s FROM 1 FOR 2), TRIM(BOTH ' ' FROM s), ...
 		args, err := p.parseSpecialFormArgs(form)
@@ -88,7 +101,7 @@ func (p *Parser) parseFunctionCall(funcName string) (*ast.FunctionCall, error) {
 				arg, form, err = p.parseSpecialArg(funcName, quirky, argBase)
 			}
 			if form == argPlain && err == nil {
-				arg, err = p.parseExpression()
+				arg, err = p.parseCallExpression()
 			}
 			if err == nil && (quirky || p.IsSnowflake() || p.duckDB()) && form <= argPushed && !p.isType(models.TokenTypeComma) && !p.isType(models.TokenTypeRParen) {
 				arg, err = p.finishSpecialArg(funcName, quirky, form == argPushed, arg)

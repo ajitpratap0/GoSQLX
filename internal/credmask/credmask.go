@@ -143,6 +143,8 @@ type mask struct {
 	from int
 	out  []byte // masked copy of sql[from:], nil until a byte is hidden
 
+	crEndsLine bool // a lone carriage return ends a line comment
+
 	// State of the current statement.
 	armed      bool   // a credential was named
 	identified bool   // IDENTIFIED was read
@@ -216,11 +218,34 @@ func maskSuspect(sql string, from, to int) string {
 	for i := 0; i < to; {
 		i = m.step(i)
 	}
+	if loneCR(m.sql) {
+		// Some dialects end a line comment at a lone carriage return, others
+		// read on to the line feed. Hide what either reading finds.
+		m = mask{sql: m.sql, from: from, out: m.out, crEndsLine: true}
+		for i := 0; i < to; {
+			i = m.step(i)
+		}
+	}
 	m.maskURLs()
 	if m.out == nil {
 		return sql[from:to]
 	}
 	return string(m.out)
+}
+
+// loneCR reports whether sql has a carriage return without a line feed.
+func loneCR(sql string) bool {
+	for i := strings.IndexByte(sql, '\r'); i >= 0; {
+		if i+1 == len(sql) || sql[i+1] != '\n' {
+			return true
+		}
+		n := strings.IndexByte(sql[i+1:], '\r')
+		if n < 0 {
+			break
+		}
+		i += n + 1
+	}
+	return false
 }
 
 // hide masks sql[start:end], leaving white space alone.
@@ -264,7 +289,7 @@ func (m *mask) step(i int) int {
 		m.word(i, end)
 		return end
 	case c == ';' && m.depth <= 0:
-		*m = mask{sql: m.sql, from: m.from, out: m.out}
+		*m = mask{sql: m.sql, from: m.from, out: m.out, crEndsLine: m.crEndsLine}
 	case c == '(':
 		m.depth++
 		m.push("(")
@@ -327,6 +352,12 @@ func (m *mask) comment(i int, closer string) int {
 	if n := strings.Index(m.sql[i+2:], closer); n >= 0 {
 		end = i + 2 + n
 		next = end + len(closer)
+	}
+	if m.crEndsLine && closer == "\n" {
+		if n := strings.IndexByte(m.sql[i:end], '\r'); n >= 0 {
+			end = i + n
+			next = end + 1
+		}
 	}
 	for j := i; j < end; j++ {
 		if isMaskWordByte(m.sql[j]) && credentialWordAt(m.sql[j:]) {

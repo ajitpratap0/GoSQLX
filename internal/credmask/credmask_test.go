@@ -157,3 +157,27 @@ func BenchmarkMaskNothing(b *testing.B) {
 		Mask(sql, 0, len(sql))
 	}
 }
+
+// PostgreSQL, Redshift and DuckDB end a line comment at a lone carriage
+// return; other dialects read on. Both readings are masked.
+func TestMaskLoneCarriageReturn(t *testing.T) {
+	const secret = "Zq7XsecV9k"
+	for _, sql := range []string{
+		"CREATE USER a PASSWORD -- c\r'" + secret,
+		"CREATE USER a PASSWORD -- it's\r'" + secret,
+		"CREATE USER a -- c\rPASSWORD '" + secret,
+		"CREATE USER a PASSWORD -- c\r'" + secret + "' x",
+		"ALTER USER a IDENTIFIED BY -- c\r" + secret + " QUOTA 1M",
+		"SELECT 1 -- c\r; SET @pw = '" + secret,
+		"SELECT 1; -- c\r it's\nCREATE USER a IDENTIFIED BY '" + secret + "' )",
+		"SELECT 1; -- c\r it's\nCREATE USER a IDENTIFIED BY '" + secret,
+	} {
+		if got := Mask(sql, 0, len(sql)); strings.Contains(got, secret) {
+			t.Errorf("%q shows the secret: %q", sql, got)
+		}
+	}
+	const clean = "SELECT password -- c\rFROM t"
+	if got := Mask(clean, 0, len(clean)); got != clean {
+		t.Errorf("%q became %q", clean, got)
+	}
+}

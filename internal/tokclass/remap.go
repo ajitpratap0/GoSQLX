@@ -22,11 +22,47 @@ import "github.com/ajitpratap0/GoSQLX/pkg/models"
 // table entry fits. Longer values cannot be keywords and are rejected early.
 const MaxKeywordLen = 16
 
+// identifierFirst and identifierLast screen IdentifierKeywordType, which runs
+// for every name: entry n holds a bit for each letter (its value modulo 32,
+// which folds the case) that a keyword of n bytes starts or ends with. Nearly
+// all names fail it. TestIdentifierScreen derives both from the keywords.
+var identifierFirst = [MaxKeywordLen + 1]uint32{
+	3:  0x2c0802,
+	4:  0xcc8218,
+	5:  0x74820a,
+	6:  0x652238,
+	7:  0x15058,
+	8:  0x90,
+	9:  0x250248,
+	10: 0x44008,
+	11: 0x4000,
+	12: 0x4010,
+	13: 0x2,
+	14: 0x2,
+}
+
+var identifierLast = [MaxKeywordLen + 1]uint32{
+	3:  0x2901010,
+	4:  0x8d8120,
+	5:  0x11c58b0,
+	6:  0x21d0020,
+	7:  0x2105000,
+	8:  0x100080,
+	9:  0x1440b0,
+	10: 0x180004,
+	11: 0x40000,
+	12: 0x80020,
+	13: 0x100000,
+	14: 0x100000,
+}
+
 // IdentifierKeywordType remaps identifiers that carry SQL keyword values to
 // their specific models.TokenType. This is conservative: only keywords that
 // the parser dispatches on by type are included.
 func IdentifierKeywordType(value string) models.TokenType {
-	if len(value) > MaxKeywordLen {
+	n := len(value)
+	if n == 0 || n > MaxKeywordLen ||
+		identifierFirst[n]>>(value[0]&31)&1 == 0 || identifierLast[n]>>(value[n-1]&31)&1 == 0 {
 		return models.TokenTypeUnknown
 	}
 	// ASCII upper-case into a local buffer. The loop is intentionally inline

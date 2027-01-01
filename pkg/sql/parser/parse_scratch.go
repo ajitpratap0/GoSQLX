@@ -125,6 +125,10 @@ func (p *Parser) prepareLent(tokens []models.TokenWithSpan) (ready []models.Toke
 	compounds, size := 0, len(tokens)
 	for i := range tokens {
 		t := &tokens[i]
+		if t.Token.Type == models.TokenTypeIdentifier {
+			tokclass.NormalizeInPlace(t) // never a compound
+			continue
+		}
 		if !tokclass.Gate(t.Token.Type) {
 			continue
 		}

@@ -4,6 +4,7 @@
 package transpiler
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
@@ -43,6 +44,11 @@ func TestTextUnits(t *testing.T) {
 		// ClickHouse reads a NULL in the list as no match.
 		{dPostgres, dClickHouse, "n NOT IN (1, NULL), n IN (1, NULL)", "CASE WHEN n IN (1) THEN 0 ELSE NULL END, CASE WHEN n IN (1) THEN 1 ELSE NULL END"},
 		{dSQLite, dClickHouse, "n NOT IN (1, NULL), n IN (1, NULL)", "CASE WHEN n IN (1) THEN 0 ELSE NULL END, CASE WHEN n IN (1) THEN 1 ELSE NULL END"},
+		{dPostgres, dClickHouse, "n IN (7, b, NULL), n NOT IN (b + 1, (NULL))", "CASE WHEN n IN (7, b) THEN 1 ELSE NULL END, CASE WHEN n IN (b + 1) THEN 0 ELSE NULL END"},
+		{dSQLite, dClickHouse, "n IN (7, b, NULL)", "CASE WHEN n IN (7, b) THEN 1 ELSE NULL END"},
+		{dMySQL, dClickHouse, "n IN (7, b, NULL), n IN (NULL)", "CASE WHEN n IN (7, b) THEN 1 ELSE NULL END, NULL"},
+		{dPostgres, dClickHouse, "n = ANY(ARRAY[7, -NULL])", "CASE WHEN n IN (7) THEN 1 ELSE NULL END"},
+		{dClickHouse, dPostgres, "n NOT IN (7, b, NULL)", "n NOT IN (7, b)"},
 		{dClickHouse, dPostgres, "n NOT IN (1, NULL), n IN (NULL, 1, 2)", "n NOT IN (1), n IN (1, 2)"},
 		{dClickHouse, dSQLite, "n NOT IN (NULL, 1)", "n NOT IN (1)"},
 		{dClickHouse, dMySQL, "(a, b) IN ((1, NULL), (2, 3))", "(a, b) IN ((1, NULL), (2, 3))"},
@@ -71,6 +77,9 @@ func TestTextUnits(t *testing.T) {
 		if got, err := Transpile(tt.sql, dPostgres, tt.to); err == nil {
 			t.Errorf("postgresql -> %s %q: got %q, want a refusal", tt.to, tt.sql, got)
 		}
+	}
+	if got, err := Transpile("SELECT 1 FROM t WHERE n NOT IN (1, /* none */ NULL)", dSQLite, dClickHouse); err != nil || !strings.Contains(got, "THEN 0 ELSE NULL END") {
+		t.Errorf("sqlite -> clickhouse: got %q, %v, want the NULL handled behind a comment", got, err)
 	}
 	if got, err := Transpile("SELECT 1 FROM t WHERE n NOT IN (NULL)", dClickHouse, dPostgres); err == nil {
 		t.Errorf("clickhouse -> postgresql: got %q, want a refusal", got)

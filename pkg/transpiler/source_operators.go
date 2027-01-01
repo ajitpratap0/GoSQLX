@@ -429,12 +429,16 @@ func arrayMembership(a *ast.AnyAllExpression, to keywords.SQLDialect) (ast.Expre
 	return nil, &UnsupportedConstructError{Construct: hzArrayQuantifier.name, Pos: a.Pos, Target: to, Hint: "use = ANY or <> ALL with an ARRAY of constants, or write a subquery"}
 }
 
-// listsNull reports whether sql writes NULL as an item between commas or
-// parentheses.
+// listsNull reports whether sql may write NULL as an item between commas or
+// parentheses. A comment can stand between them.
 func listsNull(sql string) bool {
+	commented := strings.Contains(sql, "--") || strings.Contains(sql, "/*") || strings.IndexByte(sql, '#') >= 0
 	for i := 0; i+4 <= len(sql); i++ {
 		if sql[i]|0x20 != 'n' || !strings.EqualFold(sql[i:i+4], "null") {
 			continue
+		}
+		if commented {
+			return true
 		}
 		before := strings.TrimRight(sql[:i], " \t\r\n")
 		after := strings.TrimLeft(sql[i+4:], " \t\r\n")
@@ -447,23 +451,39 @@ func listsNull(sql string) bool {
 
 func hasNullLiteral(list []ast.Expression) bool {
 	for _, e := range list {
-		if l, ok := withoutParens(e).(*ast.LiteralValue); ok && l.Type == "null" {
+		if isNull(e) {
 			return true
 		}
 	}
 	return false
 }
 
+// isNull reports whether e is NULL, also in parentheses or with a sign.
+func isNull(e ast.Expression) bool {
+	switch x := withoutParens(e).(type) {
+	case *ast.LiteralValue:
+		return x.Type == "null"
+	case *ast.UnaryExpression:
+		return (x.Operator == ast.Minus || x.Operator == ast.Plus) && isNull(x.Expr)
+	}
+	return false
+}
+
+func listWithoutNull(list []ast.Expression) []ast.Expression {
+	kept := make([]ast.Expression, 0, len(list))
+	for _, e := range list {
+		if !isNull(e) {
+			kept = append(kept, e)
+		}
+	}
+	return kept
+}
+
 // ClickHouse skips a NULL in the list, where other engines return unknown
 // unless another value matches.
 // https://clickhouse.com/docs/sql-reference/operators/in#null-processing
 func membershipWithoutNull(in *ast.InExpression, to keywords.SQLDialect) (ast.Expression, error) {
-	kept := in.List[:0]
-	for _, e := range in.List {
-		if l, ok := withoutParens(e).(*ast.LiteralValue); !ok || l.Type != "null" {
-			kept = append(kept, e)
-		}
-	}
+	kept := listWithoutNull(in.List)
 	if len(kept) == 0 {
 		return nil, &UnsupportedConstructError{Construct: "IN (NULL)", Pos: in.Pos, Target: to, Hint: "ClickHouse finds no match in this list; write IS NULL or IS NOT NULL"}
 	}
@@ -476,17 +496,13 @@ func membershipWithoutNull(in *ast.InExpression, to keywords.SQLDialect) (ast.Ex
 // https://clickhouse.com/docs/sql-reference/operators/in#null-processing
 func clickHouseMembership(in *ast.InExpression) (ast.Expression, error) {
 	null := &ast.LiteralValue{Type: "null"}
-	kept := in.List[:0]
-	for _, e := range in.List {
-		if neverNull(e, false) {
-			kept = append(kept, e)
-		}
-	}
+	kept := listWithoutNull(in.List)
 	if len(kept) == 0 {
 		return null, nil
 	}
 	if len(kept) != len(in.List) {
-		// Only a definite match can give a non-NULL result.
+		// Only a definite match can give a non-NULL result. A column or
+		// parameter stays in the list: it can be that match.
 		result := "1"
 		if in.Not {
 			result = "0"

@@ -192,7 +192,7 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw("FOR"))
-	if len(p.Columns) > 0 {
+	if len(p.Columns) > 0 && !p.InAny && p.InSubquery == nil {
 		for i := range p.Columns {
 			w.WriteByte(' ')
 			p.Columns[i].write(w, kw)
@@ -224,7 +224,11 @@ func writePivot(w textWriter, p *PivotClause, kw func(string) string) {
 // writePivotIn writes " column IN (values)".
 func writePivotIn(w textWriter, p *PivotClause, kw func(string) string) {
 	w.WriteByte(' ')
-	w.WriteString(QuotePivotColumn(p.PivotColumn))
+	if len(p.Columns) > 0 {
+		w.WriteString(exprSQL(p.Columns[0].Column))
+	} else {
+		w.WriteString(quotePivotForColumn(p.PivotColumn))
+	}
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
 	w.WriteString(" (")
@@ -239,10 +243,22 @@ func writePivotIn(w textWriter, p *PivotClause, kw func(string) string) {
 				if i > 0 {
 					w.WriteString(", ")
 				}
-				w.WriteString(exprSQL(p.InAnyOrderBy[i].Expression))
-				if !p.InAnyOrderBy[i].Ascending {
+				o := &p.InAnyOrderBy[i]
+				w.WriteString(exprSQL(o.Expression))
+				if !o.Ascending {
 					w.WriteByte(' ')
 					w.WriteString(kw("DESC"))
+				} else if o.ExplicitAsc {
+					w.WriteByte(' ')
+					w.WriteString(kw("ASC"))
+				}
+				if o.NullsFirst != nil {
+					w.WriteByte(' ')
+					if *o.NullsFirst {
+						w.WriteString(kw("NULLS FIRST"))
+					} else {
+						w.WriteString(kw("NULLS LAST"))
+					}
 				}
 			}
 		}
@@ -287,7 +303,7 @@ func writeUnpivot(w textWriter, u *UnpivotClause, kw func(string) string) {
 	w.WriteByte(' ')
 	w.WriteString(kw("FOR"))
 	w.WriteByte(' ')
-	w.WriteString(QuotePivotColumn(u.NameColumn))
+	w.WriteString(quotePivotForColumn(u.NameColumn))
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
 	w.WriteString(" (")

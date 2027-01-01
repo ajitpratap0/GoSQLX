@@ -27,6 +27,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -281,7 +282,7 @@ func (p *Parser) parseAdditiveExpression() (ast.Expression, error) {
 func (p *Parser) parseAdditiveTail(left ast.Expression) (ast.Expression, error) {
 	// Handle + and - operators (left-associative)
 	// (SQL Server treats the bitwise &, | like + and -.)
-	for p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus) || p.sqlServerBitwise() {
+	for p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus) || p.sqlServerBitwise() || p.oracleConcat() {
 		opPos := p.currentLocation()
 		operator := p.currentToken.Token.Value
 		p.advance() // Consume operator
@@ -454,6 +455,15 @@ func (p *Parser) parseJSONExpression() (ast.Expression, error) {
 		}
 	}
 
+	if p.dialectTyped == dialect.SQLite {
+		if t := p.currentToken.Token.Type; t == models.TokenTypeCollate || t == models.TokenTypeArrow || t == models.TokenTypeLongArrow {
+			return p.sqliteJSONTail(left)
+		}
+		if p.sqliteConcatStart() {
+			return p.parseSQLiteConcat(left)
+		}
+	}
+
 	// PostgreSQL JSON operators share the lower "any other operator"
 	// precedence handled by parseBitwiseExpression. Other dialects keep
 	// their existing JSON precedence.
@@ -574,22 +584,30 @@ func (p *Parser) parseLambdaBody(params ast.Expression) (ast.Expression, error) 
 
 // isJSONOperator checks if current token is a JSON/JSONB operator
 func (p *Parser) isJSONOperator() bool {
-	switch p.currentToken.Token.Type {
-	case models.TokenTypeArrow, // ->
-		models.TokenTypeLongArrow,     // ->>
-		models.TokenTypeHashArrow,     // #>
-		models.TokenTypeHashLongArrow, // #>>
-		models.TokenTypeAtArrow,       // @>
-		models.TokenTypeArrowAt,       // <@
-		models.TokenTypeHashMinus,     // #-
-		models.TokenTypeQuestionPipe,  // ?|
-		models.TokenTypeQuestionAnd:   // ?&
-		return true
-	case models.TokenTypeQuestion: // ? (the conditional operator in ClickHouse)
-		return !p.IsClickHouse()
-	}
-	return false
+	return jsonOperatorTypes.has(p.currentToken.Token.Type) && p.isJSONOperatorHere()
 }
+
+// isJSONOperatorHere is isJSONOperator for a token of a jsonOperatorTypes type.
+//
+//go:noinline
+func (p *Parser) isJSONOperatorHere() bool {
+	return !p.isType(models.TokenTypeQuestion) || p.questionIsJSON()
+}
+
+// jsonOperatorTypes are the token types of the JSON operators. ? is also the
+// conditional operator of ClickHouse.
+var jsonOperatorTypes = newTokenTypeSet(
+	models.TokenTypeArrow,         // ->
+	models.TokenTypeLongArrow,     // ->>
+	models.TokenTypeHashArrow,     // #>
+	models.TokenTypeHashLongArrow, // #>>
+	models.TokenTypeAtArrow,       // @>
+	models.TokenTypeArrowAt,       // <@
+	models.TokenTypeHashMinus,     // #-
+	models.TokenTypeQuestionPipe,  // ?|
+	models.TokenTypeQuestionAnd,   // ?&
+	models.TokenTypeQuestion,      // ?
+)
 
 // parseSnowflakeVariantPath parses the tail of a Snowflake VARIANT path
 // expression. The current token must be `:`. Returns a VariantPath with
@@ -656,7 +674,7 @@ func (p *Parser) parseVariantFieldName() (string, error) {
 		name := tok.Value
 		p.advance()
 		return name, nil
-	case p.isType(models.TokenTypeKeyword):
+	case p.isFieldLabelWord():
 		// Keywords may appear as field names (e.g. TYPE, VALUE, STATUS).
 		name := tok.Value
 		p.advance()

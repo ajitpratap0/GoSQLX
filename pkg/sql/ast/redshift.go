@@ -176,6 +176,7 @@ type DatashareFunction struct {
 // DatashareStatement manages a share, its members and access grants.
 type DatashareStatement struct {
 	Verb               string
+	IfExists           bool
 	Name               ObjectName
 	Set                bool
 	Equals             bool
@@ -189,6 +190,8 @@ type DatashareStatement struct {
 	Objects            []ObjectName
 	RecipientKind      string
 	Recipient          Expression
+	OriginAccount      Expression // optional DESC DATASHARE account
+	OriginNamespace    Expression // optional DESC DATASHARE namespace
 }
 
 func (s *DatashareStatement) TokenLiteral() string { return KeywordWordsText(s.Verb) }
@@ -201,10 +204,9 @@ func (s *DatashareStatement) Children() []Node {
 	for i := range s.Functions {
 		out = append(out, &s.Functions[i].Name)
 	}
-	if s.Recipient != nil {
-		out = append(out, s.Recipient)
-	}
-	return out
+	out = appendExprChild(out, s.Recipient)
+	out = appendExprChild(out, s.OriginAccount)
+	return appendExprChild(out, s.OriginNamespace)
 }
 
 func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
@@ -214,8 +216,20 @@ func (s *DatashareStatement) RenderSQL(st DDLStyle) string {
 		b.WriteString(st.kw(" USAGE ON"))
 	}
 	b.WriteString(st.kw(" DATASHARE "))
+	if s.IfExists {
+		b.WriteString(st.kw("IF EXISTS "))
+	}
 	writeObjectName(&b, s.Name, st)
 	switch {
+	case s.OriginNamespace != nil:
+		b.WriteString(st.kw(" OF "))
+		if s.OriginAccount != nil {
+			b.WriteString(st.kw("ACCOUNT "))
+			b.WriteString(st.exprText(s.OriginAccount))
+			b.WriteByte(' ')
+		}
+		b.WriteString(st.kw("NAMESPACE "))
+		b.WriteString(st.exprText(s.OriginNamespace))
 	case s.PublicAccessible != nil || s.IncludeNew != nil:
 		if s.Set {
 			b.WriteString(st.kw(" SET"))

@@ -35,11 +35,7 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 	for _, e := range d.Output {
 		releaseExpression(e, mode)
 	}
-	if d.OutputInto != nil {
-		for _, e := range d.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-	}
+	releaseOutputInto(d.OutputInto, mode)
 	for i := range d.OrderBy {
 		releaseExpression(d.OrderBy[i].Expression, mode)
 	}
@@ -56,6 +52,12 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 		releaseExpression(d.PortionOf.From, mode)
 		releaseExpression(d.PortionOf.To, mode)
 	}
+	d.OraclePartition.release(mode)
+	if opts := d.ClickHouseDelete; opts != nil {
+		releaseExpression(opts.OnCluster, mode)
+		releaseExpression(opts.PartitionExpr, mode)
+		releaseStatementSettings(&opts.Settings, mode)
+	}
 	*d = DMLTargetFields{}
 }
 
@@ -71,16 +73,13 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	if d.Top != nil {
 		releaseExpression(d.Top.Count, mode)
 	}
-	if d.OutputInto != nil {
-		for _, e := range d.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-	}
+	releaseOutputInto(d.OutputInto, mode)
 	for _, e := range d.ReturningInto {
 		releaseExpression(e, mode)
 	}
 	if d.TableFunction != nil {
 		releaseExpression(d.TableFunction, mode)
+		releaseExpression(d.FunctionPartitionBy, mode)
 	}
 	releaseExpression(d.Infile, mode)
 	releaseExpression(d.Compression, mode)
@@ -92,6 +91,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 			b := &m.Branches[i]
 			releaseExpression(b.When, mode)
 			for j := range b.Into {
+				b.Into[j].Partition.release(mode)
 				for _, e := range b.Into[j].Columns {
 					releaseExpression(e, mode)
 				}
@@ -107,5 +107,16 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	for _, partition := range d.Partitions {
 		releaseExpression(partition, mode)
 	}
+	d.OraclePartition.release(mode)
 	*d = InsertDialectFields{}
+}
+
+func releaseOutputInto(o *OutputInto, mode releaseMode) {
+	if o == nil {
+		return
+	}
+	releaseExpressionList(o.Columns, mode)
+	if o.Following != nil {
+		releaseExpressionList(o.Following.Items, mode)
+	}
 }

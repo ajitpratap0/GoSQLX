@@ -19,6 +19,9 @@ import "strings"
 // a verbatim UtilityStatement. Its StatementKind is "COPY", as before.
 type CopyIntoStatement struct {
 	StmtSpan
+	// SQLServer supplies the source locations and column mappings of the
+	// Azure Synapse / Fabric COPY INTO form.
+	SQLServer *SQLServerCopySource
 	// Into is the target table, when the target is not a location.
 	Into ObjectName
 	// IntoLocation is the target stage or external location as written,
@@ -46,10 +49,14 @@ func (c *CopyIntoStatement) statementNode()      {}
 func (c CopyIntoStatement) TokenLiteral() string { return "COPY" }
 
 // Children returns the source query and the expression values of options.
-func (c CopyIntoStatement) Children() []Node {
-	var children []Node
+func (c CopyIntoStatement) Children() []Node { return c.appendChildren(nil) }
+
+func (c *CopyIntoStatement) appendChildren(children []Node) []Node {
 	if c.FromQuery != nil {
 		children = append(children, c.FromQuery)
+	}
+	if c.SQLServer != nil {
+		children = c.SQLServer.children(children)
 	}
 	return optionsChildren(children, c.Options)
 }
@@ -70,6 +77,9 @@ func (c *CopyIntoStatement) SQL() string { return c.RenderSQL(DDLStyle{}) }
 func (c *CopyIntoStatement) RenderSQL(r DDLStyle) string {
 	if c == nil {
 		return ""
+	}
+	if c.SQLServer != nil {
+		return c.renderSQLServerCopy(r)
 	}
 	var sb strings.Builder
 	sb.WriteString(r.kw("COPY INTO"))
@@ -100,6 +110,75 @@ func (c *CopyIntoStatement) RenderSQL(r DDLStyle) string {
 	if len(c.Options) > 0 {
 		sb.WriteByte(' ')
 		writeOptions(&sb, c.Options, false, r)
+	}
+	return sb.String()
+}
+
+// SQLServerCopySource is a list of external files with optional per-column
+// defaults and source ordinals (parallel to CopyIntoStatement.Columns).
+type SQLServerCopySource struct {
+	Locations      []Expression
+	ColumnMappings []SQLServerCopyColumn
+}
+
+// SQLServerCopyColumn maps a source field to a target column.
+type SQLServerCopyColumn struct {
+	Default Expression
+	Ordinal *LiteralValue
+}
+
+func (x *SQLServerCopySource) children(out []Node) []Node {
+	out = append(out, nodifyExpressions(x.Locations)...)
+	for _, col := range x.ColumnMappings {
+		if col.Default != nil {
+			out = append(out, col.Default)
+		}
+		if col.Ordinal != nil {
+			out = append(out, col.Ordinal)
+		}
+	}
+	return out
+}
+
+func (c *CopyIntoStatement) renderSQLServerCopy(st DDLStyle) string {
+	x := c.SQLServer
+	var sb strings.Builder
+	sb.WriteString(st.kw("COPY INTO "))
+	writeObjectName(&sb, c.Into, st)
+	if len(c.Columns) > 0 {
+		sb.WriteString(" (")
+		for i, col := range c.Columns {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			writeObjectName(&sb, col, st)
+			if i >= len(x.ColumnMappings) {
+				continue
+			}
+			m := x.ColumnMappings[i]
+			if m.Default != nil {
+				sb.WriteString(st.kw(" DEFAULT "))
+				sb.WriteString(st.exprText(m.Default))
+			}
+			if m.Ordinal != nil {
+				sb.WriteByte(' ')
+				sb.WriteString(st.exprText(m.Ordinal))
+			}
+		}
+		sb.WriteByte(')')
+	}
+	sb.WriteString(st.kw(" FROM "))
+	for i, loc := range x.Locations {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(st.exprText(loc))
+	}
+	if len(c.Options) > 0 {
+		sb.WriteString(st.kw(" WITH "))
+		sb.WriteByte('(')
+		writeOptions(&sb, c.Options, true, st)
+		sb.WriteByte(')')
 	}
 	return sb.String()
 }

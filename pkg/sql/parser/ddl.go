@@ -38,7 +38,8 @@ import (
 // (needed because some keywords like DATA, NO may be tokenized as identifiers)
 func (p *Parser) isTokenMatch(keyword string) bool {
 	// Check if token literal matches the keyword (case-insensitive)
-	return strings.EqualFold(p.currentToken.Token.Value, keyword)
+	v := p.currentToken.Token.Value
+	return len(v) == len(keyword) && strings.EqualFold(v, keyword)
 }
 
 // parseCreateStatement parses CREATE statements. TABLE, VIEW, MATERIALIZED
@@ -47,6 +48,9 @@ func (p *Parser) isTokenMatch(keyword string) bool {
 // UtilityStatement so it round-trips unchanged.
 func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	createIdx := p.currentPos - 1 // the CREATE token
+	if p.isUnquotedWord("MODEL") && p.isRedshiftModelForm() && !p.anyEngine() {
+		return nil, p.expectedError("the Redshift dialect for CREATE MODEL with IAM_ROLE")
+	}
 	if p.duckDB() {
 		if kind := p.duckDBObjectKind(); kind != "" {
 			return p.parseVerbatimFrom(createIdx, "CREATE "+kind)
@@ -58,7 +62,24 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if p.dialectTyped == dialect.Oracle && p.peekTypeAt(1) == models.TokenTypeTable && p.isUnquotedWord("BLOCKCHAIN") {
+		return p.parseCoverageOracleBlockchainTable()
+	}
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("CREATE"); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	if p.dialectTyped == dialect.ClickHouse && p.isClickHouseSchedulerCreate() {
+		return p.parseClickHouseSchedulerCreate()
+	}
+	if p.dialectTyped == dialect.SQLServer && p.sqlServerXMLIndexAhead() {
+		return p.parseSQLServerXMLIndex()
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
+		if kind == "CREATE RESOURCE" && p.isClickHouseResourceOperations() {
+			return nil, p.expectedError("CREATE RESOURCE clause")
+		}
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
 
@@ -120,6 +141,9 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 
 	if p.IsOracle() && !orAlter && modText == "" && p.takeWords("JSON", "RELATIONAL", "DUALITY", "VIEW") {
 		return p.parseCreateView(orReplace, false, true)
+	}
+	if p.IsSnowflake() && !orAlter && modText == "" && p.acceptWords("SEMANTIC", "VIEW") {
+		return p.parseSnowflakeCreateSemanticView(orReplace)
 	}
 	// Determine object type
 	switch {
@@ -209,6 +233,7 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	indexKind := ""
 	if k := ast.IndexKindText(p.wordAt(0)); k != "" && p.wordAt(1) == "INDEX" &&
 		(k != "COLUMNSTORE" || p.alterDialect(dialectSQLServer)) &&
+		k != "XML" &&
 		(k != "SEARCH" || p.IsBigQuery() && !unique) &&
 		(k != "VECTOR" || p.IsBigQuery() && !unique || p.IsSQLServer() || p.IsOracle()) {
 		indexKind = k
@@ -260,17 +285,10 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		stmt.IfNotExists = true
 	}
 
-	// Parse table name (supports schema.table qualification and double-quoted identifiers)
-	from, noted := p.currentPos, p.hasLostDelimiter
-	createTableName, createTableQuote, err := p.parseQualifiedNameRules(true, true)
-	if err != nil {
-		return nil, p.qualifiedNameError(err, "table name")
+	if err := p.parseCreateTableName(stmt); err != nil {
+		return nil, err
 	}
-	stmt.Name = createTableName
-	stmt.NameQuote = createTableQuote
-	if p.hasLostDelimiter != noted {
-		stmt.SetNameDots(p.recoverNameDots(from))
-	}
+	var err error
 
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
@@ -309,7 +327,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 			return nil, err
 		}
 	} else if !hasSource && !p.mysqlCTASConflict() && !p.mysqlBareQuery() && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
-		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
+		!(p.dialect == string(keywords.DialectClickHouse) && (p.isEngineClauseStart() || p.isUnquotedWord("EMPTY"))) &&
 		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
 	}
@@ -327,8 +345,11 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
-	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword &&
+	if !hasSource && stmt.AsQuery == nil && stmt.AsTable == "" && !stmt.AsTableKeyword && !stmt.HasClickHouseTableFunction() && !stmt.EmptyColumns &&
 		len(stmt.Columns)+len(stmt.Constraints)+len(stmt.PeriodDefinitions) == 0 {
+		if p.dialectTyped == dialect.ClickHouse && inferClickHouseTableSchema(stmt) {
+			return stmt, nil
+		}
 		return nil, p.expectedError("( or AS")
 	}
 	return stmt, nil
@@ -377,14 +398,14 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 		}
 		p.advance()
 		if !p.isType(models.TokenTypeAs) {
-			return false
+			return p.IsPostgreSQL() && p.postgresCTASOptionAhead()
 		}
 		switch p.tokenAt(1).Token.Type {
 		case models.TokenTypeTable, models.TokenTypeSelect, models.TokenTypeWith,
 			models.TokenTypeValues, models.TokenTypeLParen:
 			return true
 		}
-		return p.duckDB() && p.isQueryWordAt(1)
+		return p.duckDB() && p.isQueryWordAt(1) || p.IsPostgreSQL() && p.peekValueIs(1, "EXECUTE")
 	}
 	return false
 }
@@ -393,6 +414,12 @@ func (p *Parser) skipCTASColumnNames(cols *[]string, quotes *[]ast.NameQuote) bo
 // table constraints and MariaDB PERIOD FOR clauses of CREATE TABLE.
 func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error {
 	p.advance() // Consume (
+	if p.isType(models.TokenTypeRParen) && p.IsPostgreSQL() {
+		p.markPostgreSQLForm()
+		stmt.EmptyColumns = true
+		p.advance()
+		return nil
+	}
 	columns := p.columnDefsCap()
 
 	// Parse column definitions and constraints
@@ -430,7 +457,7 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 			// object per column); the list keeps a copy.
 			var colDef ast.ColumnDef
 			var err error
-			if stmt.OfType != "" && p.IsPostgreSQL() {
+			if (stmt.OfType != "" || stmt.PartitionOf != "") && p.IsPostgreSQL() {
 				err = p.postgresTypedColumn(&colDef)
 			} else {
 				err = p.parseColumnOrAttribute(&colDef, stmt.OfType != "")
@@ -447,6 +474,10 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 		// Check for more definitions
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
+			if p.isType(models.TokenTypeRParen) && p.dialectTyped == dialect.ClickHouse {
+				stmt.EnsureClickHouse().TrailingComma = true
+				break
+			}
 			continue
 		}
 		break
@@ -503,6 +534,9 @@ func (p *Parser) parsePartitionByClause() (*ast.PartitionBy, error) {
 // parses the SUBPARTITION BY form: the count keyword is SUBPARTITIONS and a
 // further SUBPARTITION BY is not allowed.
 func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
+	if !sub && p.coverageOracleAutomaticListAhead() {
+		return p.parseCoverageOracleAutomaticList()
+	}
 	partitionBy := &ast.PartitionBy{}
 
 	if p.wordAt(0) == "LINEAR" {
@@ -558,6 +592,11 @@ func (p *Parser) parsePartitionByMethod(sub bool) (*ast.PartitionBy, error) {
 			e, err := p.parseExpression()
 			if err != nil {
 				return nil, err
+			}
+			if p.isIdentifier() && p.IsPostgreSQL() {
+				if e, err = p.postgresIndexKey(e); err != nil {
+					return nil, err
+				}
 			}
 			plain = false
 			exprs = append(exprs, e)
@@ -670,6 +709,11 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 			return nil, err
 		}
 	}
+	if p.dialectTyped.IsMySQLFamily() {
+		if err := p.mysqlMariaDBPartitionOptions(partDef); err != nil {
+			return nil, err
+		}
+	}
 	// Parse optional TABLESPACE
 	if p.isTokenMatch("TABLESPACE") {
 		p.advance() // Consume TABLESPACE
@@ -677,6 +721,9 @@ func (p *Parser) parsePartitionDef(sub bool) (*ast.PartitionDefinition, error) {
 			return nil, p.expectedError("tablespace name")
 		}
 		partDef.Tablespace = p.currentToken.Token.Value
+		if p.dialectTyped == dialect.Oracle && p.isQuotedIdentifierToken() {
+			partDef.TablespaceQuote = ast.QuotedName(p.currentIdentQuote())
+		}
 		p.advance()
 	}
 
@@ -789,19 +836,32 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
 	}
-	if kind := p.dropVerbatimKind(); kind != "" {
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("DROP"); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	kind := p.dropVerbatimKind()
+	structured, err := p.clickHouseDropKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	if kind != "" && structured == "" {
 		return p.parseVerbatimFrom(dropIdx, kind)
 	}
 	stmt := &ast.DropStatement{}
 
 	// MySQL: DROP TEMPORARY TABLE
-	if p.wordAt(0) == "TEMPORARY" && p.peekToken().Token.Type == models.TokenTypeTable {
+	if p.wordAt(0) == "TEMPORARY" && (p.peekToken().Token.Type == models.TokenTypeTable || p.mysqlMariaDBDropTablesAt(1)) {
 		p.advance()
 		stmt.Temporary = true
 	}
 
 	// Determine object type
-	if p.IsBigQuery() && p.bigQueryDropStart() {
+	if structured != "" {
+		p.advance()
+		stmt.ObjectType = structured
+	} else if p.IsBigQuery() && p.bigQueryDropStart() {
 		return p.parseBigQueryDrop(stmt)
 	} else if p.isType(models.TokenTypeMaterialized) {
 		p.advance() // Consume MATERIALIZED
@@ -821,6 +881,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	} else if p.isType(models.TokenTypeTable) {
 		p.advance() // Consume TABLE
 		stmt.ObjectType = "TABLE"
+	} else if p.mysqlMariaDBDropTablesAt(0) {
+		p.advance() // TABLES
+		stmt.ObjectType, stmt.PluralTables = "TABLE", true
 	} else if p.isType(models.TokenTypeIndex) {
 		p.advance() // Consume INDEX
 		stmt.ObjectType = "INDEX"
@@ -844,16 +907,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 
 	// Parse object names (can be comma-separated, supports schema.name qualification)
 	for {
-		from, noted := p.currentPos, p.hasLostDelimiter
-		dropName, dropQuote, err := p.parseQualifiedNameQuoted()
-		if err != nil {
-			return nil, p.qualifiedNameError(err, "object name")
+		if err := p.parseDropName(stmt); err != nil {
+			return nil, err
 		}
-		stmt.NameQuotes = nameQuoteList(stmt.NameQuotes, len(stmt.Names), dropQuote)
-		if p.hasLostDelimiter != noted {
-			stmt.SetNameDots(len(stmt.Names), p.recoverNameDots(from))
-		}
-		stmt.Names = append(stmt.Names, dropName)
 
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
@@ -862,7 +918,6 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		break
 	}
 
-	var err error
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
 	}
@@ -879,6 +934,13 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		if p.hasLostDelimiter != noted {
 			stmt.SetOnTableDots(p.recoverNameDots(from))
 		}
+		if p.dialectTyped == dialect.SQLServer && (p.isType(models.TokenTypeComma) || p.isType(models.TokenTypeWith) && p.peekTypeAt(1) == models.TokenTypeLParen) {
+			return stmt, p.parseSQLServerDropIndexes(stmt)
+		}
+	}
+
+	if stmt.OnTable != "" && p.dialectTyped == dialect.MySQL && (p.isUnquotedWord("ALGORITHM") || p.isUnquotedWord("LOCK")) {
+		return stmt, p.mysqlDropIndexOptions(stmt)
 	}
 
 	// Parse optional CASCADE [CONSTRAINTS] / RESTRICT
@@ -897,11 +959,14 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		stmt.Purge = true
 		p.advance()
 	}
-	if p.dialect == string(keywords.DialectClickHouse) && p.wordAt(0) == "SYNC" {
+	if p.dialectTyped == dialect.ClickHouse && clickHouseDropWithSettings(stmt.ObjectType) {
+		return p.finishClickHouseDrop(stmt)
+	}
+	// Preserve the established spelling for existing DROP kinds.
+	if p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SYNC") {
 		stmt.Sync = true
 		p.advance()
 	}
-
 	return stmt, nil
 }
 
@@ -919,6 +984,9 @@ func (p *Parser) nextIsTruncateName() bool {
 // parseTruncateStatement parses TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
+	if p.IsSnowflake() && p.isType(models.TokenTypeMaterialized) && p.peekTypeAt(1) == models.TokenTypeView {
+		return p.parseSnowflakeTruncateMaterializedView()
+	}
 	stmt := &ast.TruncateStatement{}
 
 	// Optional TABLE keyword
@@ -943,6 +1011,7 @@ func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
 				stmt.Only = append(stmt.Only, false)
 			}
 			stmt.Only = append(stmt.Only, true)
+			p.markPostgreSQLForm()
 		}
 		from, noted := p.currentPos, p.hasLostDelimiter
 		truncTableName, truncQuote, err := p.parseQualifiedNameQuoted()

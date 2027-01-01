@@ -81,6 +81,8 @@ func (p *Parser) parseSpecialArg(funcName string, quirky bool, argBase int) (ast
 	}
 	first := len(p.exprScratch) == argBase
 	switch {
+	case first && p.isJSONArrayQuery(funcName):
+		return p.parseJSONArrayQuery()
 	case p.isBareSubqueryArg(funcName):
 		// Oracle CURSOR/MULTISET and ClickHouse view: the query is
 		// the argument, with no parentheses of its own.
@@ -126,10 +128,11 @@ func (p *Parser) pushNamedArgument() error {
 	arg := &ast.NamedArgument{
 		Name: p.currentToken.Token.Value,
 		Pos:  p.currentLocation(),
-		Bare: p.currentToken.Token.Quote == 0,
+		Bare: p.currentToken.Token.Quote == 0 && !p.isType(models.TokenTypeDoubleQuotedString),
 	}
 	p.advance() // name
 	arg.ColonEquals = p.isType(models.TokenTypeAssignment)
+	arg.Equals = p.isType(models.TokenTypeEq)
 	p.advance() // =>
 	value, err := p.parseExpression()
 	if err != nil {
@@ -140,9 +143,16 @@ func (p *Parser) pushNamedArgument() error {
 	return nil
 }
 
+func (p *Parser) mayFinishSpecialArg(quirky bool) bool {
+	return quirky || p.IsSnowflake() || p.duckDB() || p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse
+}
+
 // finishSpecialArg reads what may follow an argument of a Snowflake or DuckDB
 // call or of a function with quirky arguments, and returns the finished argument.
 func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.Expression) (ast.Expression, error) {
+	if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseExpressionAlias(arg)
+	}
 	if p.duckDB() && isStarArg(arg) && p.isStarModifierStart() {
 		// COLUMNS(* EXCLUDE (a)), struct_pack(t.* EXCLUDE (a))
 		var err error
@@ -158,6 +168,9 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 	}
 	if !quirky {
 		return arg, nil
+	}
+	if p.isWord("FORMAT") && p.jsonFormatAllowed(funcName) {
+		return p.jsonArgumentFormat(funcName, arg)
 	}
 	if p.isType(models.TokenTypeAs) && (isXMLNamedArgFunc(funcName) || p.isBigQueryStruct(funcName)) {
 		// XMLATTRIBUTES(col AS "name") / XMLFOREST(col AS name) /
@@ -181,16 +194,17 @@ func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.
 // endArguments accepts the argument list when something other than , ) or
 // ORDER follows its last argument arg, which is on top of the scratch stack:
 // a clause that parseFunctionCall reads next, or one that belongs to arg.
-func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression) error {
+func (p *Parser) endArguments(funcName string, quirky bool, arg ast.Expression, argBase int) error {
 	switch {
+	case p.isType(models.TokenTypeUsing) && p.mysqlMariaDBCharUsing(funcName):
 	case p.isWord("SEPARATOR"): // MySQL GROUP_CONCAT SEPARATOR clause
 	case p.jsonTailAllowed(funcName) && p.isJSONTailStart(): // JSON_VALUE(doc, path RETURNING type ...)
-	case p.isBigQueryAggregateClause(), p.isType(models.TokenTypeLimit) && p.mariaAggregateLimit(funcName):
+	case p.isBigQueryAggregateClause(), p.isType(models.TokenTypeLimit) && (p.bigQueryAggregateLimit(funcName) || p.mariaAggregateLimit(funcName)):
 	case quirky && p.isClauseArgument(funcName):
 		// JSON_TABLE(doc, path COLUMNS (...)), XMLTABLE(xpath PASSING x
 		// COLUMNS ...): the argument and its clause words are one
 		// argument.
-		last, err := p.parseClauseArgument(funcName, arg)
+		last, err := p.parseClauseArgument(funcName, arg, len(p.exprScratch)-argBase)
 		if err != nil {
 			return err
 		}
@@ -237,6 +251,9 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 	}
 	p.advance() // Consume BY
 
+	if p.isType(models.TokenTypeAll) && !withinGroup && p.dialectTyped == dialect.DuckDB {
+		return p.duckDBAggregateOrderAll()
+	}
 	var list []ast.OrderByExpression
 	for {
 		expr, err := p.parseExpression()
@@ -245,11 +262,15 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 		}
 		item := ast.OrderByExpression{Expression: expr, Ascending: true}
 		if p.isType(models.TokenTypeAsc) {
-			item.ExplicitAsc = p.duckDB()
+			item.ExplicitAsc = p.duckDB() || p.dialectTyped == dialect.BigQuery || equalsUpper(funcName, "JSON_ARRAYAGG")
 			p.advance() // Consume ASC
 		} else if p.isType(models.TokenTypeDesc) {
 			item.Ascending = false
 			p.advance() // Consume DESC
+		} else if p.isType(models.TokenTypeUsing) && p.IsPostgreSQL() {
+			if err = p.readPostgresSortOperator(&item); err != nil {
+				return nil, err
+			}
 		}
 		if item.NullsFirst, err = p.parseNullsClause(); err != nil {
 			return nil, err
@@ -280,6 +301,9 @@ func (p *Parser) parseCallOrderBy(funcName string, withinGroup bool) ([]ast.Orde
 // parseCallTail parses the clauses between a call's arguments and its closing
 // parenthesis into call.
 func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
+	if p.isType(models.TokenTypeUsing) && p.mysqlMariaDBCharUsing(funcName) {
+		return p.parseMySQLMariaDBCharUsing(call)
+	}
 	// BigQuery ARRAY_AGG / STRING_AGG(... LIMIT n).
 	if p.isType(models.TokenTypeLimit) && p.dialectTyped == dialect.BigQuery {
 		p.advance() // LIMIT
@@ -293,15 +317,7 @@ func (p *Parser) parseCallTail(funcName string, call *ast.FunctionCall) error {
 	// JSON function clauses after the arguments: RETURNING type, WRAPPER,
 	// ON EMPTY / ON ERROR handlers, PRETTY.
 	if !p.isType(models.TokenTypeRParen) && p.jsonTailAllowed(funcName) && p.isJSONTailStart() {
-		var err error
-		if p.IsPostgreSQL() && postgresConstructor(funcName) {
-			err = p.postgresConstructorOptions(funcName, call)
-		} else {
-			err = p.parseJSONTailInto(call)
-		}
-		if err != nil {
-			return err
-		}
+		return p.parseJSONTailInto(funcName, call)
 	}
 
 	// Handle MySQL SEPARATOR clause (GROUP_CONCAT). It is kept apart from the

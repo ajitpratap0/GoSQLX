@@ -17,6 +17,7 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 // parseAlterStatement parses ALTER statements. ALTER TABLE, ROLE, POLICY and
@@ -29,6 +30,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 	}
 	if p.IsMySQL() && p.isWord("INSTANCE") {
 		return p.mysqlAlterInstance()
+	}
+	if p.isUnquotedWord("ROLE") && p.dialectTyped != dialect.ClickHouse && p.hasForeignRoleSettings() {
+		return nil, p.expectedError("ALTER ROLE clause")
 	}
 	var parse func(*ast.AlterStatement) (*ast.AlterStatement, error)
 	var typ ast.AlterType
@@ -47,7 +51,7 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 	switch {
 	case p.matchType(models.TokenTypeTable):
 		typ, parse = ast.AlterTypeTable, p.parseAlterTableStatement
-	case p.matchType(models.TokenTypeRole):
+	case p.matchType(models.TokenTypeRole) || p.consumeClickHouseRole():
 		typ, parse = ast.AlterTypeRole, p.parseAlterRoleStatement
 	case p.matchType(models.TokenTypePolicy):
 		typ, parse = ast.AlterTypePolicy, p.parseAlterPolicyStatement
@@ -60,6 +64,9 @@ func (p *Parser) parseAlterStatement() (ast.Statement, error) {
 		}
 		if p.duckDB() && (p.utilityWord(p.currentPos) == "VIEW" || p.utilityWord(p.currentPos) == "SEQUENCE") {
 			return p.parseAlterVerbatim(p.utilityWord(p.currentPos))
+		}
+		if stmt, err := p.parseAdministrativeDDL("ALTER"); stmt != nil || err != nil {
+			return stmt, err
 		}
 		if word, ok := p.alterObjectWord(); ok {
 			return p.parseAlterVerbatim(word)
@@ -144,6 +151,9 @@ func (p *Parser) alterModifierFollows(i int) bool {
 
 // parseAlterRoleStatement parses ALTER ROLE statements
 func (p *Parser) parseAlterRoleStatement(stmt *ast.AlterStatement) (*ast.AlterStatement, error) {
+	if p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseAlterRole(stmt)
+	}
 	stmt.Name, stmt.NameQuote = p.parseIdentAsStringQuoted()
 	op := &ast.AlterRoleOperation{}
 

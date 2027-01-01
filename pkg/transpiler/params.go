@@ -132,7 +132,7 @@ func paramPrefilter(from keywords.SQLDialect) string {
 	case dSnowflake:
 		return "?:$@"
 	case dClickHouse:
-		return "{"
+		return "{@"
 	}
 	return ""
 }
@@ -203,11 +203,11 @@ func newParamStage(sql string, from, to keywords.SQLDialect, prefilter bool) *pa
 
 // classifyParam returns what a token means in the source dialect.
 func classifyParam(from keywords.SQLDialect, typ models.TokenType, text string) paramClass {
-	// System variables: MySQL, MariaDB and BigQuery tokenize @@ on its own,
+	// System variables: MySQL, MariaDB, ClickHouse and BigQuery tokenize @@ on its own,
 	// SQL Server reads @@NAME as one identifier.
 	if typ == models.TokenTypeAtAt || (typ == models.TokenTypeIdentifier && strings.HasPrefix(text, "@@")) {
 		switch from {
-		case dMySQL, dMariaDB, dSQLServer, dBigQuery:
+		case dMySQL, dMariaDB, dSQLServer, dBigQuery, dClickHouse:
 			return pcVariable
 		}
 		return pcNone

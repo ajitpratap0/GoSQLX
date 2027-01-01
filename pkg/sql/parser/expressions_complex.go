@@ -184,6 +184,13 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	var interval *ast.IntervalTypeModifier
+	if len(dataType) == len("INTERVAL") && p.IsPostgreSQL() && equalsUpper(dataType, "INTERVAL") {
+		if interval, err = p.postgresIntervalCast(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Multi-word types and array suffixes: DOUBLE PRECISION,
 	// TIMESTAMP WITH TIME ZONE, SIGNED INTEGER, int[], text[][].
 	dataType, err = p.parseCastTypeSuffix(dataType)
@@ -191,6 +198,9 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		return nil, err
 	}
 
+	if !try && !p.isType(models.TokenTypeRParen) && p.startsCastCharset() {
+		return p.parseCastCharset(expr, dataType)
+	}
 	array := p.scope == scopeIndexKey && p.IsMySQL() && p.isWord("ARRAY") && isMySQLJSONValueType(dataType)
 	if array {
 		p.advance()
@@ -213,6 +223,10 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		}
 	}
 
+	if !p.isType(models.TokenTypeRParen) && !try && p.dialectTyped == dialect.Snowflake {
+		return p.parseCoverageObjectCast(expr, dataType)
+	}
+
 	// Expect closing parenthesis of CAST
 	if !p.isType(models.TokenTypeRParen) {
 		return nil, p.expectedError(")")
@@ -226,6 +240,7 @@ func (p *Parser) parseCastLike(try bool) (*ast.CastExpression, error) {
 		Try:               try,
 		ConversionDefault: fallback,
 		Format:            format,
+		Interval:          interval,
 	}, nil
 }
 
@@ -259,6 +274,9 @@ func (p *Parser) parseIntervalExpression() (ast.Expression, error) {
 		p.advance()
 		if p.IsOracle() && p.isUnquotedWord("YEAR") && p.peekTypeAt(1) == models.TokenTypeLParen {
 			return p.parseOracleYearInterval(value)
+		}
+		if p.IsPostgreSQL() {
+			return p.postgresQuotedInterval(value)
 		}
 		return &ast.IntervalExpression{Value: value, Qualifier: p.parseIntervalQualifier()}, nil
 	}
@@ -497,11 +515,11 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 		p.advance() // Consume (
 
 		// Expect a subquery
-		if !p.isSubqueryStart() {
+		if !p.isSubqueryStart() && !(p.isType(models.TokenTypeLParen) && p.dialectTyped.WrappedArrayQuery()) {
 			return nil, p.expectedError("SELECT in ARRAY subquery")
 		}
 
-		subquery, err := p.parseSubquery()
+		subquery, err := p.subqueryBody(p.dialectTyped.WrappedArrayQuery())
 		if err != nil {
 			return nil, err
 		}
@@ -546,6 +564,12 @@ func (p *Parser) parseBracketArrayLiteral() (*ast.ArrayConstructorExpression, er
 			}
 			if err != nil {
 				return nil, err
+			}
+			if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+				elem, err = p.parseClickHouseExpressionAlias(elem)
+				if err != nil {
+					return nil, err
+				}
 			}
 			arrayExpr.Elements = append(arrayExpr.Elements, elem)
 

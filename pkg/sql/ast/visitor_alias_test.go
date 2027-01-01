@@ -38,6 +38,9 @@ var aliasCheckTypes = []any{
 	(*AlterTableOperation)(nil),
 	(*AlterTableStatement)(nil),
 	(*AnyExpression)(nil),
+	(*Annotation)(nil),
+	(*AnnotationsClause)(nil),
+	(*BlockchainTableOptions)(nil),
 	(*ArrayConstructorExpression)(nil),
 	(*ArraySliceExpression)(nil),
 	(*ArraySubscriptExpression)(nil),
@@ -59,6 +62,7 @@ var aliasCheckTypes = []any{
 	(*CreateTableStatement)(nil),
 	(*CreateViewStatement)(nil),
 	(*CubeExpression)(nil),
+	(*DatetimeDifference)(nil),
 	(*Delete)(nil),
 	(*DeleteStatement)(nil),
 	(*DescribeStatement)(nil),
@@ -82,6 +86,11 @@ var aliasCheckTypes = []any{
 	(*JoinClause)(nil),
 	(*JoinGroup)(nil),
 	(*ClauseArgument)(nil),
+	(*JSONBehavior)(nil),
+	(*JSONFormat)(nil),
+	(*JSONObjectEntry)(nil),
+	(*JSONTable)(nil),
+	(*JSONTableColumn)(nil),
 	(*LogErrorsClause)(nil),
 	(*ListComprehension)(nil),
 	(*ListExpression)(nil),
@@ -100,6 +109,7 @@ var aliasCheckTypes = []any{
 	(*OrderByExpression)(nil),
 	(*ParenthesizedExpression)(nil),
 	(*PartitionBy)(nil),
+	(*PartitionExtension)(nil),
 	(*PartitionDefinition)(nil),
 	(*PeriodDefinition)(nil),
 	(*PivotClause)(nil),
@@ -219,6 +229,7 @@ func aliasCollect(v reflect.Value, ranges *[]aliasRange, ptrs map[uintptr]bool) 
 		if !v.IsNil() {
 			if !ptrs[v.Pointer()] && v.Elem().Kind() == reflect.Struct && !v.Type().Implements(reflect.TypeFor[Node]()) {
 				ptrs[v.Pointer()] = true
+				*ranges = append(*ranges, aliasRange{v.Pointer(), v.Pointer() + v.Type().Elem().Size()})
 				aliasCollect(v.Elem(), ranges, ptrs)
 			}
 			ptrs[v.Pointer()] = true

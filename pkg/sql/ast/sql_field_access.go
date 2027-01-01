@@ -35,7 +35,7 @@ func (f *FieldAccessExpression) writeSQL(buf *bytes.Buffer) {
 	if f == nil {
 		return
 	}
-	if f.DynamicType || f.Subobject || f.Bare && IsBareAccessBase(f.Expr) {
+	if f.DynamicType || f.Subobject || f.AtPath || f.Bare && IsBareAccessBase(f.Expr) {
 		writeExpr(buf, f.Expr)
 	} else {
 		f.writeBase(buf)
@@ -51,7 +51,7 @@ func IsBareAccessBase(e Expression) bool {
 	case *FunctionCall, *CastExpression, *StaticMemberExpression, *FieldAccessExpression:
 		return true
 	case *ListComprehension, *ArrayConstructorExpression, *ObjectLiteral, *ArraySubscriptExpression, *ArraySliceExpression,
-		*PositionalReference, *CaseExpression, *Identifier:
+		*PositionalReference, *CaseExpression, *Identifier, *JSONArrayPathExpression:
 		return true // DuckDB: [1, 2].len(), a.b.c.d.e
 	case *LiteralValue:
 		return x != nil && (x.Type == "placeholder" || strings.EqualFold(x.Type, "string"))
@@ -82,6 +82,8 @@ func (f *FieldAccessExpression) writeMember(buf *bytes.Buffer) {
 	}
 	if f.Subobject {
 		buf.WriteByte('^')
+	} else if f.AtPath {
+		buf.WriteByte('@')
 	}
 	// Any keyword, reserved or not, is a valid field label after the dot
 	// ((a).order), so an unquoted field is quoted only when its characters
@@ -111,4 +113,23 @@ func isTupleElementNumber(field string) bool {
 		}
 	}
 	return true
+}
+
+// AfterSubscript reports a field of an indexed or sliced value.
+func (f *FieldAccessExpression) AfterSubscript() bool {
+	switch f.Expr.(type) {
+	case *ArraySubscriptExpression, *ArraySliceExpression:
+		return true
+	}
+	return false
+}
+
+// AfterPosition reports the first field of a Snowflake stage column.
+func (f *FieldAccessExpression) AfterPosition() bool {
+	lit, ok := f.Expr.(*LiteralValue)
+	if !ok || lit.Type != "placeholder" {
+		return false
+	}
+	name, _ := lit.Value.(string)
+	return isPositionalColumnName(name)
 }

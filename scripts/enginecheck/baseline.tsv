@@ -154,7 +154,7 @@ mariadb	same	same	-	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * 
 mariadb	same	same	-	same	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
 mariadb	same	same	-	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
 mariadb	same	same	-	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
-mariadb	failed	same	-	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
+mariadb	refused	same	-	refused	same	SELECT COUNT(DISTINCT dept, active) FROM users
 mariadb	different	same	-	different	different	SELECT COUNT(DISTINCT s) FROM nums
 mariadb	failed	same	-	same	same	SELECT SUM(active), AVG(active) FROM users
 mariadb	failed	same	-	same	same	SELECT SUM(dept = 'eng') FROM users
@@ -281,7 +281,7 @@ mysql	same	-	same	same	same	SELECT POW(b, 2), SQRT(b * b), LN(b * b), LOG(b * b)
 mysql	same	-	same	same	same	SELECT GREATEST(a, b), LEAST(a, b) FROM nums ORDER BY k
 mysql	same	-	same	same	same	SELECT NULLIF(a, 7), COALESCE(a, b) FROM nums ORDER BY k
 mysql	same	-	same	failed	same	SELECT STDDEV(salary), VARIANCE(salary), STD(salary) FROM users
-mysql	failed	-	same	failed	same	SELECT COUNT(DISTINCT dept, active) FROM users
+mysql	refused	-	same	refused	same	SELECT COUNT(DISTINCT dept, active) FROM users
 mysql	different	-	same	different	different	SELECT COUNT(DISTINCT s) FROM nums
 mysql	failed	-	same	same	same	SELECT SUM(active), AVG(active) FROM users
 mysql	failed	-	same	same	same	SELECT SUM(dept = 'eng') FROM users

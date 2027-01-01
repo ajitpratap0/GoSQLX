@@ -281,22 +281,36 @@ func (p *Parser) parseStringLiteralExpr() ast.Expression {
 	value := p.currentToken.Token.Value
 	first := p.currentPos
 	p.advance()
-	var pieces []string
-	onLines := false
-	if (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) &&
-		p.concatsAdjacentStrings() {
-		var sb strings.Builder
-		sb.WriteString(value)
-		pieces = append(pieces, value)
-		for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
-			onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
-			sb.WriteString(p.currentToken.Token.Value)
-			pieces = append(pieces, p.currentToken.Token.Value)
-			p.advance()
+	switch p.currentToken.Token.Type {
+	case models.TokenTypeDoubleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() {
+			return p.mysqlMariaDBStringPieces(value, first, "")
 		}
-		value = sb.String()
+	case models.TokenTypeString, models.TokenTypeSingleQuotedString:
+		if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBStringPieceAt(0) {
+			return p.mysqlMariaDBStringPieces(value, first, "")
+		}
+		if !p.concatsAdjacentStrings() {
+			break
+		}
+		return p.stringPieces(value, first)
 	}
-	lit := p.newStringLiteralFrom(value, first)
+	return p.newStringLiteralFrom(value, first)
+}
+
+// stringPieces reads the literals that continue the one just read.
+func (p *Parser) stringPieces(value string, first int) *ast.LiteralValue {
+	onLines := false
+	var sb strings.Builder
+	sb.WriteString(value)
+	pieces := []string{value}
+	for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+		onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
+		sb.WriteString(p.currentToken.Token.Value)
+		pieces = append(pieces, p.currentToken.Token.Value)
+		p.advance()
+	}
+	lit := p.newStringLiteralFrom(sb.String(), first)
 	if len(pieces) > 1 {
 		// Formatting writes the literals back as written.
 		lit.EnsureExtras().Pieces = &ast.StringPieces{Texts: pieces, OnLines: onLines}
@@ -392,7 +406,7 @@ func (p *Parser) parseSystemVariable() ast.Expression {
 	p.advance() // Consume @@
 	name := p.currentToken.Token.Value
 	p.advance()
-	if p.isType(models.TokenTypePeriod) && ast.SystemVariableScopeText(name) != "" {
+	if p.isType(models.TokenTypePeriod) && (ast.SystemVariableScopeText(name) != "" || p.bigQueryErrorScope(name)) {
 		next := p.peekToken().Token
 		if next.Quote == 0 && isBareWord(next.Value) {
 			p.advance() // Consume .
@@ -501,7 +515,13 @@ func (p *Parser) parsePrimaryFallback() (ast.Expression, error) {
 	case p.isNextValueFor():
 		return p.parseNextValueFor()
 	case p.isSystemVariable():
-		return p.parseSystemVariable(), nil
+		v := p.parseSystemVariable()
+		if p.isType(models.TokenTypeLBracket) && p.dialectTyped == dialect.BigQuery {
+			return p.parseArrayAccessExpression(v) // @@error.stack_trace[OFFSET(0)]
+		}
+		return v, nil
+	case p.isUnreservedWord():
+		return p.parseSharedName()
 	}
 	return nil, nil
 }

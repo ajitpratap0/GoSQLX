@@ -182,7 +182,7 @@ func (p *Parser) Reset() {
 	p.strict = false
 	p.pipesAsConcat = false
 	p.legacyShapes = false
-	p.skipFormChecks = false
+	p.formFlags = 0
 	p.dialect = ""
 	// INVARIANT: p.dialectTyped must always equal dialect.Parse(p.dialect).
 	// Reset clears both fields in lockstep; see WithDialect for the active path.
@@ -376,7 +376,7 @@ func WithLegacyExpressionShapes() ParserOption {
 // reports procedural code. Use it where that report is not needed: the check
 // reads each of those statements a second time. The linter uses it.
 func WithoutStatementChecks() ParserOption {
-	return func(p *Parser) { p.skipFormChecks = true }
+	return func(p *Parser) { p.formFlags |= skipStatementChecks }
 }
 
 // Dialect returns the SQL dialect configured for this parser.
@@ -402,10 +402,11 @@ const (
 type parseScope uint8
 
 const (
-	scopeNone     parseScope = iota
-	scopeFlowStep            // Snowflake ->> step: FROM $n names an earlier result
-	scopeIndexKey            // MySQL functional key part: CAST(... AS type ARRAY)
-	scopePLSQL               // PL/SQL routine body, read for Body only: PL/SQL operands
+	scopeNone      parseScope = iota
+	scopeFlowStep             // Snowflake ->> step: FROM $n names an earlier result
+	scopeIndexKey             // MySQL functional key part: CAST(... AS type ARRAY)
+	scopePLSQL                // PL/SQL routine body, read for Body only: PL/SQL operands
+	scopeJSONArray            // PostgreSQL JSON_ARRAY query, followed by FORMAT or RETURNING
 )
 
 // flavor names the dialects that the expression levels and the string
@@ -532,10 +533,7 @@ type Parser struct {
 	// oracleNames is set for the Oracle dialect, whose bare names may carry
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
-	oracleNames bool
-	// freeFormType is set by parseColumnType when a SQLite type used free-form
-	// type words (a INTEGER name TEXT).
-	freeFormType     bool
+	oracleNames      bool
 	hasLostDelimiter bool
 	// names selects the name-mark rules (see nameRules).
 	names nameRules
@@ -568,9 +566,8 @@ type Parser struct {
 	// target is the engine a tree is rendered for with namesRetarget. It sits
 	// here to use the padding.
 	target namequote.Engine
-	// skipFormChecks is the opt-in set by WithoutStatementChecks. It sits
-	// here to use the padding.
-	skipFormChecks bool
+	// formFlags holds the statement-check option and parse annotations.
+	formFlags parseFormFlags
 	// viewEnd is one more than the index of the token a T-SQL body's token
 	// view hides behind an EOF token (0: no view), and viewEndLine is that
 	// hidden token's source line. See enterTokenView.
@@ -658,6 +655,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.formFlags &^= postgresExtendedForms | sourceForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -711,8 +709,8 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.formFlags&(postgresExtendedForms|sourceForms) != 0 {
+		p.writeParseAnnotations(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
@@ -736,6 +734,9 @@ func (p *Parser) parseScriptItem(result *ast.AST) error {
 	stmt, err := p.parseStatement()
 	if err == nil && p.IsSnowflake() && p.isType(models.TokenTypeLongArrow) {
 		stmt, err = p.snowflakeFlow(stmt)
+	}
+	if err == nil && p.dialectTyped.SupportsParallelWith() && p.isType(models.TokenTypeIdentifier) && p.parallelWithAhead() {
+		stmt, err = p.parseParallelWith(stmt)
 	}
 	if err == nil {
 		result.Statements = append(result.Statements, stmt)
@@ -933,6 +934,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.formFlags &^= postgresExtendedForms | sourceForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -989,8 +991,8 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.formFlags&(postgresExtendedForms|sourceForms) != 0 {
+		p.writeParseAnnotations(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
@@ -1148,7 +1150,11 @@ func (p *Parser) warehouseStatement() (ast.Statement, error) {
 			p.advance()
 			return p.parseBigQueryModel(true)
 		}
+		return p.bigQueryScriptStatement()
 	case dialect.Snowflake:
+		if p.isUnquotedWord("RM") {
+			return p.parseAdministrativeUtility("RM", p.currentPos, p.currentPos+1)
+		}
 		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
 			return p.snowflakeProcedure()
 		}
@@ -1225,11 +1231,22 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			return nil, p.expectedError("statement")
 		}
 		return p.parseFromQuery()
+	case models.TokenTypeTable:
+		if p.dialectTyped.SupportsTableQuery(true) {
+			return p.parseMySQLMariaDBTableQuery(true)
+		}
+		if p.mysqlMariaDBTableFileTailAhead() && !p.anyEngine() {
+			return nil, p.expectedError("TABLE query without INTO OUTFILE or INTO DUMPFILE")
+		}
 	case models.TokenTypeLParen:
 		// Parenthesized query expression: (SELECT 1) UNION (SELECT 2),
 		// (SELECT 1) ORDER BY 1. Any other "(" keeps the generic error.
 		switch p.peekToken().Token.Type {
 		case models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
+		case models.TokenTypeTable:
+			if !p.dialectTyped.SupportsTableQuery(false) && !(p.duckDB() && p.isQueryWordAt(1)) {
+				return nil, p.expectedError("statement")
+			}
 		case models.TokenTypeValues:
 			// (VALUES (1), (2)): PostgreSQL 17, MariaDB 11 and MySQL 8.4
 			// (with ROW(...) rows) run a parenthesized table value
@@ -1260,6 +1277,9 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// The statement starts at "(", not at the inner SELECT that
 			// parseSelectStatement positioned.
 			ss.Pos = stmtPos
+			if p.dialectTyped == dialect.ClickHouse && (p.isSettingsKeyword() || p.isFormatClauseStart()) {
+				return ss, p.clickHouseParenSelectTail(ss)
+			}
 		}
 		return stmt, nil
 	case models.TokenTypeValues:
@@ -1857,8 +1877,7 @@ func (p *Parser) isWindowClauseKeywordAt() bool {
 // isSettingsKeyword returns true if the current token is the ClickHouse
 // SETTINGS keyword. Must not be consumed as a table alias.
 func (p *Parser) isSettingsKeyword() bool {
-	return p.dialect == string(keywords.DialectClickHouse) &&
-		p.isUnquotedWord("SETTINGS")
+	return len(p.currentToken.Token.Value) == len("SETTINGS") && p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SETTINGS")
 }
 
 // isReturningKeyword reports whether the current token is an unquoted
@@ -1908,6 +1927,9 @@ func (p *Parser) isDMLReturningKeyword() bool {
 
 // isDMLReturningKeywordAt is isDMLReturningKeyword past its inline screen (only inside an INSERT source or UPDATE FROM).
 func (p *Parser) isDMLReturningKeywordAt() bool {
+	if p.isJSONArrayFormat() {
+		return true
+	}
 	if !p.dmlReturning || !p.isReturningKeyword() {
 		return false
 	}
@@ -1996,10 +2018,8 @@ func (p *Parser) isJoinKeyword() bool {
 func (p *Parser) isDialectJoinKeyword() bool {
 	t := p.currentToken.Token.Type
 	if joinKeywordTypes.has(t) {
-		// ClickHouse: LEFT ARRAY JOIN is not a regular JOIN — exclude it so
-		// the ARRAY JOIN parser handles it separately.
-		return t != models.TokenTypeLeft || p.dialectTyped != dialect.ClickHouse ||
-			p.peekToken().Token.Type != models.TokenTypeArray
+		// ClickHouse ARRAY JOIN is handled along with the SELECT clauses.
+		return p.dialectTyped != dialect.ClickHouse || !p.isClickHouseArrayJoinStart()
 	}
 	switch p.dialectTyped {
 	case dialect.SQLServer:

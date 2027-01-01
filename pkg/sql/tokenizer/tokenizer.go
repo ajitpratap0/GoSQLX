@@ -322,7 +322,8 @@ type Tokenizer struct {
 	// The one-byte fields from strEscape to inExec share one word; keep them
 	// together so the struct stays in the 416-byte allocation class (see
 	// TestTokenizerSize).
-	strEscape sqldialect.StringEscape
+	strEscape         sqldialect.StringEscape
+	postgresOperators bool // Explicit PostgreSQL operator lexing.
 	// legacyBigQuery keeps the pre-v1.19 BigQuery lexing (see
 	// internal/tokhook.SetLegacyBigQueryLexing).
 	legacyBigQuery bool
@@ -386,9 +387,10 @@ type Tokenizer struct {
 	// Forward cursor used by hasCodeBeforeOnLine so that a run of comments
 	// on one line costs time linear in the line length instead of
 	// rescanning the line prefix for every comment. Invalidated by Reset().
-	inlLine int  // index into lineStarts of the cursor's line, plus one; 0 means unset
-	inlScan int  // byte offset the line has been scanned up to
-	inlCode bool // whether a non-whitespace byte was seen in [lineStart, inlScan)
+	inlLine          int    // index into lineStarts of the cursor's line, plus one; 0 means unset
+	inlScan          int    // byte offset the line has been scanned up to
+	inlCode          bool   // whether a non-whitespace byte was seen in [lineStart, inlScan)
+	postgresSignsEnd uint32 // End of an operator run's trimmed trailing signs.
 
 	// tokBuf is the token slice of the internal scratch path (package
 	// internal/tokscratch), which GoSQLX's own parse entry points use
@@ -461,6 +463,7 @@ func (t *Tokenizer) Dialect() keywords.SQLDialect {
 // SetDialect is O(1) and allocation-free; dialect-specific recognition is
 // driven by the configured dialect at tokenize time.
 func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
+	t.postgresOperators = false
 	if dialect == "" || dialect == keywords.DialectUnknown {
 		t.dialect = keywords.DialectPostgreSQL
 		t.strEscape = sqldialect.StringEscapeStrict
@@ -474,6 +477,7 @@ func (t *Tokenizer) SetDialect(dialect keywords.SQLDialect) {
 	}
 	t.dialect = dialect
 	t.strEscape = d.StringEscape()
+	t.postgresOperators = d == sqldialect.PostgreSQL
 }
 
 func init() {
@@ -1197,6 +1201,13 @@ func (t *Tokenizer) nextToken(out *models.Token) error {
 			}
 		}
 
+		if t.postgresOperators && r < utf8.RuneSelf && sqldialect.IsPostgreSQLOperatorByte(byte(r)) && !t.legacyLexing && t.postgresSymbolRun(r) {
+			if (r == '?' || r == '%') && t.host != 0 && t.readHostParam(out) {
+				return nil
+			}
+			return t.readPostgresOperator(out)
+		}
+
 		// Slower path for punctuation and operators
 		return t.readPunctuation(out)
 	}
@@ -1289,6 +1300,11 @@ func (t *Tokenizer) executableCommentOpener() (end int, live bool) {
 	version := 0
 	for _, c := range t.input[i : i+n] {
 		version = version*10 + int(c-'0')
+	}
+	// MariaDB ignores MySQL 5.7 through 9.x directives, even when
+	// numerically older than the server. MariaDB's own /*M! is exempt.
+	if t.dialect == keywords.DialectMariaDB && t.input[t.pos.Index+2] == '!' && version >= 50700 && version <= 99999 {
+		return i + n, false
 	}
 	limit := maxExecutableVersion5
 	if n == 6 {
@@ -1967,6 +1983,9 @@ func (t *Tokenizer) scanBacktickFast() (string, Position, bool) {
 	start := p.Index
 	for p.Index < len(in) {
 		ch := in[p.Index]
+		if ch == '\\' && t.bigQueryLexing() {
+			return "", p, false
+		}
 		if ch == '`' {
 			if p.Index+1 < len(in) && in[p.Index+1] == '`' {
 				return "", p, false
@@ -1991,6 +2010,9 @@ func (t *Tokenizer) scanBacktickFast() (string, Position, bool) {
 // from t.pos (just past the opening backtick) and builds the value in
 // t.litBuf.
 func (t *Tokenizer) readBacktickIdentifierSlow(startPos Position) (models.Token, error) {
+	if t.bigQueryLexing() {
+		return t.readBigQueryBacktickSlow(startPos)
+	}
 	buf := &t.litBuf
 	buf.Reset()
 	for t.pos.Index < len(t.input) {
@@ -2398,6 +2420,11 @@ func (t *Tokenizer) readNumber(out *models.Token, buf []byte) error {
 				t.pos.Column++
 			}
 			t.readNumericDigits(base, separators)
+			if base == 16 && digits < t.pos.Index && t.pos.Index < len(t.input) && t.dialect == keywords.DialectClickHouse {
+				if c := t.input[t.pos.Index]; c == '.' || c|0x20 == 'p' {
+					return t.readClickHouseHexFloat(out, start)
+				}
+			}
 			if digits == t.pos.Index {
 				if mysql {
 					t.scanIdentifierTail()
@@ -2540,6 +2567,10 @@ func (t *Tokenizer) keywordAt() bool {
 }
 
 func (t *Tokenizer) invalidNumeric(out *models.Token, start int) error {
+	if t.digitName(start) {
+		t.scanIdentifierTail()
+		return setToken(out, models.Token{Type: models.TokenTypeIdentifier, Value: t.src[start:t.pos.Index]})
+	}
 	return errors.InvalidNumberError(t.src[start:t.pos.Index]+" (trailing junk after numeric literal)", t.getCurrentPosition(), t.src)
 }
 
@@ -2888,8 +2919,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypeStringConcat, Value: "||"})
 			}
-			// |> starts a step of a BigQuery pipe query.
-			if nxtR == '>' && t.dialect == keywords.DialectBigQuery {
+			// |> starts a step of a BigQuery or ClickHouse pipe query.
+			if nxtR == '>' && (t.dialect == keywords.DialectBigQuery || t.dialect == keywords.DialectClickHouse) {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypePipeInput, Value: "|>"})
 			}
@@ -3102,6 +3133,9 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 		if t.pos.Index < len(t.input) {
 			nextR, nextSize := utf8.DecodeRune(t.input[t.pos.Index:])
 
+			if t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing && t.readGeometricOperator(nextR) {
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.src[qStart:t.pos.Index]})
+			}
 			// Check for ?| (any key exists)
 			if nextR == '|' {
 				t.pos.AdvanceRune(nextR, nextSize)
@@ -3248,8 +3282,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nextR, nextSize)
 				return setToken(out, models.Token{Type: models.TokenTypeTildeAsterisk, Value: "~*"})
 			}
-			if nextR == '~' && t.dialect == keywords.DialectDuckDB {
-				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.readDuckDBTildes()})
+			if nextR == '~' && (t.dialect == keywords.DialectDuckDB || t.dialect == keywords.DialectPostgreSQL && !t.legacyLexing) {
+				return setToken(out, models.Token{Type: models.TokenTypeCustomBinaryOperator, Value: t.readLikeOperator()})
 			}
 		}
 		// Just ~ (case-sensitive regex match)

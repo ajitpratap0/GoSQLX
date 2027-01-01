@@ -35,11 +35,19 @@ var bareNameDialects = map[string][]keywords.SQLDialect{
 
 // bareFunctionDialects lists the keywords a dialect calls as functions
 // (ClickHouse like(s, p) and ilike(s, p), Snowflake FILTER(array, lambda)).
-// SQL() writes them quoted, which those dialects accept as the same call.
+// Other dialects still require delimiters. The parser retains the bare
+// spelling of dialect-specific calls using FunctionExtras.BareName.
 var bareFunctionDialects = map[string][]keywords.SQLDialect{
-	"LIKE":   {keywords.DialectClickHouse},
-	"ILIKE":  {keywords.DialectClickHouse},
+	"LIKE":   {keywords.DialectClickHouse, keywords.DialectSnowflake, keywords.DialectSQLite},
+	"ILIKE":  {keywords.DialectClickHouse, keywords.DialectSnowflake},
+	"AND":    {keywords.DialectClickHouse},
+	"OR":     {keywords.DialectClickHouse},
+	"NOT":    {keywords.DialectClickHouse},
+	"ARRAY":  {keywords.DialectClickHouse, keywords.DialectRedshift},
 	"FILTER": {keywords.DialectSnowflake},
+	// ClickHouse reads explain(1) as a call; only (EXPLAIN SELECT ...) is a
+	// query there.
+	"EXPLAIN": {keywords.DialectClickHouse},
 }
 
 func dialectListed(list []keywords.SQLDialect, d keywords.SQLDialect) bool {
@@ -55,9 +63,8 @@ func dialectListed(list []keywords.SQLDialect, d keywords.SQLDialect) bool {
 // quote_names.go: every word must be rejected bare by the parser in every
 // position it is listed for, in every dialect, so quoting it on output always
 // reproduces the source. The double-quoted form must parse and its SQL()
-// must re-parse. If this test fails because the parser started accepting a
-// word bare, remove that word from reservedNameWords (or demote it from
-// true to false when it is now accepted only as a table name).
+// must re-parse. A dialect whose engine does not reserve the word may read it
+// bare; the parser marks the name then, and SQL() writes it bare again.
 func TestReservedNameWordsRejectedBare(t *testing.T) {
 	words := ast.ReservedNameWordsForTest()
 	if len(words) == 0 {
@@ -84,9 +91,12 @@ func TestReservedNameWordsRejectedBare(t *testing.T) {
 			for _, d := range quotedRenderDialects {
 				bare := fmt.Sprintf(f.tmpl, w)
 				if tree, err := gosqlx.ParseWithDialect(bare, d); err == nil {
+					// The engine does not reserve the word: the bare
+					// spelling must come back bare.
+					out := tree.SQL()
 					ast.ReleaseAST(tree)
-					if !dialectListed(bareNameDialects[word], d) {
-						t.Errorf("%s/%s: bare %q parsed; remove %s from reservedNameWords", f.name, d, bare, word)
+					if !dialectListed(bareNameDialects[word], d) && !strings.EqualFold(out, bare) {
+						t.Errorf("%s/%s: bare %q is written as %q", f.name, d, bare, out)
 						continue
 					}
 				}
@@ -114,7 +124,8 @@ func TestReservedNameWordsRejectedBare(t *testing.T) {
 
 // TestKeywordFunctionNames guards keywordFunctionNames in quote_names.go: a
 // reserved word the parser accepts bare as a function name must be listed
-// (so SQL() keeps IF(a, b, c) bare), and every other reserved word must be
+// (so SQL() keeps IF(a, b, c) bare), unless the call itself records the bare
+// spelling (FunctionExtras.BareName), and every other reserved word must be
 // rejected bare as a scalar or table function name in every dialect, so the quoted
 // "select"(x) that SQL() writes for it is the only spelling that re-parses.
 func TestKeywordFunctionNames(t *testing.T) {
@@ -132,7 +143,7 @@ func TestKeywordFunctionNames(t *testing.T) {
 			// As a scalar function in the select list.
 			if tree, err := gosqlx.ParseWithDialect("SELECT "+w+"(1) FROM t", d); err == nil {
 				if sel, ok := tree.Statements[0].(*ast.SelectStatement); ok && len(sel.Columns) == 1 {
-					if fc, ok := sel.Columns[0].(*ast.FunctionCall); ok && strings.EqualFold(fc.Name, word) {
+					if fc, ok := sel.Columns[0].(*ast.FunctionCall); ok && strings.EqualFold(fc.Name, word) && !fc.DialectExtras().BareName {
 						parsedAsCall = true
 					}
 				}
@@ -141,7 +152,7 @@ func TestKeywordFunctionNames(t *testing.T) {
 			// As a table function in FROM.
 			if tree, err := gosqlx.ParseWithDialect("SELECT * FROM "+w+"(1)", d); err == nil {
 				if sel, ok := tree.Statements[0].(*ast.SelectStatement); ok && len(sel.From) == 1 &&
-					sel.From[0].TableFunc != nil && strings.EqualFold(sel.From[0].TableFunc.Name, word) {
+					sel.From[0].TableFunc != nil && strings.EqualFold(sel.From[0].TableFunc.Name, word) && !sel.From[0].TableFunc.DialectExtras().BareName {
 					parsedAsCall = true
 				}
 				ast.ReleaseAST(tree)
@@ -155,5 +166,28 @@ func TestKeywordFunctionNames(t *testing.T) {
 		if inAll, ok := ast.ReservedNameWordsForTest()[word]; !ok || !inAll {
 			t.Errorf("keywordFunctionNames lists %s, which is not reserved in every name position", word)
 		}
+	}
+}
+
+// TestSharedQueryBareCalls checks the dialect-specific spellings separately
+// from the portable keywordFunctionNames table.
+func TestSharedQueryBareCalls(t *testing.T) {
+	for _, tc := range []struct {
+		d   keywords.SQLDialect
+		sql string
+	}{
+		{keywords.DialectClickHouse, "SELECT and(a, b), or(a, b), array(a) FROM t"},
+		{keywords.DialectRedshift, "SELECT ARRAY(1, 2)"},
+		{keywords.DialectSnowflake, "SELECT LIKE(a, 'x'), ILIKE(a, 'x') FROM t"},
+		{keywords.DialectSQLite, "SELECT LIKE('x', a) FROM t"},
+	} {
+		tree, err := gosqlx.ParseWithDialect(tc.sql, tc.d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tree.SQL(); got != tc.sql {
+			t.Errorf("%s: got %q, want %q", tc.d, got, tc.sql)
+		}
+		ast.ReleaseAST(tree)
 	}
 }

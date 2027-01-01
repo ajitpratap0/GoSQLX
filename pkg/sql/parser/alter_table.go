@@ -26,6 +26,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -41,6 +42,7 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		if next := p.utilityWord(p.currentPos + 1); !p.alterActionWord(next) {
 			p.advance() // ONLY
 			stmt.Only = true
+			p.markPostgreSQLForm()
 		}
 	}
 	from, noted := p.currentPos, p.hasLostDelimiter
@@ -52,6 +54,11 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 	stmt.NameQuote = nameQuote
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
+	}
+	if p.isType(models.TokenTypeMul) && p.IsPostgreSQL() && !stmt.Only {
+		p.markPostgreSQLForm()
+		stmt.InheritStar = true
+		p.advance()
 	}
 	if p.alterDialect(dialectClickHouse) && p.isType(models.TokenTypeOn) && p.utilityWord(p.currentPos+1) == "CLUSTER" {
 		p.advance() // ON
@@ -76,8 +83,17 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		}
 	}
 
+	if (p.isType(models.TokenTypeEOF) || p.isType(models.TokenTypeSemicolon)) && p.dialectTyped.IsMySQLFamily() {
+		return stmt, nil
+	}
+	noComma := false
 	for {
 		opPos, opStart := p.currentLocation(), p.currentPos
+		wrapped := p.isType(models.TokenTypeLParen) && p.dialectTyped == dialect.ClickHouse
+		if wrapped {
+			p.advance()
+			opStart = p.currentPos
+		}
 		var op *ast.AlterTableOperation
 		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
 			op, err = p.parseAlterDrop(&ast.AlterTableOperation{DropContinuation: true})
@@ -87,21 +103,38 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		if err != nil {
 			return nil, err
 		}
-		op.Pos = opPos
+		op.Pos, op.NoComma = opPos, noComma
+		opEnd := p.currentPos
+		if wrapped {
+			if !p.matchType(models.TokenTypeRParen) {
+				return nil, p.expectedError(") after ALTER TABLE action")
+			}
+			op.ActionParens = true
+		}
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
-			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
+			op.Unchecked = p.unchecked("ALTER TABLE", opStart, opEnd)
 		}
 		stmt.Operations = append(stmt.Operations, op)
-		if !p.isType(models.TokenTypeComma) {
+		if p.matchType(models.TokenTypeComma) {
+			noComma = false
+		} else if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBAlterContinues(op) {
+			noComma = true
+		} else {
 			break
 		}
-		p.advance()
 	}
 	stmt.Operation = stmt.Operations[0]
+	if p.hasClickHouseSettingsOrFormat() {
+		stmt.Settings, stmt.OutputFormat, err = p.parseClickHouseStatementTail()
+		if err != nil {
+			return nil, err
+		}
+	}
 	// The statement ends at ';', EOF, or (as for every other statement, and
 	// as T-SQL scripts without semicolons rely on) the next statement keyword.
 	if !p.isType(models.TokenTypeSemicolon) && !p.isType(models.TokenTypeEOF) &&
-		!p.isStatementStartingKeyword() && !p.statementMayEndAt(p.currentPos) {
+		!p.isStatementStartingKeyword() && !p.statementMayEndAt(p.currentPos) &&
+		!(p.dialectTyped == dialect.ClickHouse && p.parallelWithAhead()) {
 		return nil, p.expectedError("end of ALTER TABLE action")
 	}
 	return stmt, nil
@@ -111,6 +144,17 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if p.dialectTyped == dialect.ClickHouse {
+		if handled, err := p.parseClickHouseAlterAction(op, word); handled {
+			return op, err
+		}
+	}
+	if (word == "OF" || word == "NOT" && p.peekValueIs(1, "OF")) && p.IsPostgreSQL() {
+		return p.postgresAlterOf(op, word == "NOT")
+	}
+	if (word == "ALTER" || word == "DROP") && p.IsRedshift() && p.redshiftWarehouseAlterStart(word) {
+		return p.parseRedshiftWarehouseAlter(op, word)
+	}
 	if p.redshiftActionStart(word) {
 		if !p.IsRedshift() {
 			return nil, p.expectedError("Redshift table action")
@@ -126,13 +170,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 		}
 	}
 
-	// SQL Server: WITH CHECK | WITH NOCHECK ADD CONSTRAINT ...
-	if word == "WITH" && p.dialect == string(keywords.DialectSQLServer) {
-		if w := p.utilityWord(p.currentPos + 1); (w == "CHECK" || w == "NOCHECK") && p.utilityWord(p.currentPos+2) == "ADD" {
-			op.Modifier = "WITH " + w
-			p.advance()
-			p.advance()
-			word = "ADD"
+	if word == "WITH" || p.dialectTyped == dialect.SQLServer && (word == "CHECK" || word == "NOCHECK") {
+		if done, err := p.parseSQLServerAlterHead(op, &word); done || err != nil {
+			return op, err
 		}
 	}
 
@@ -158,6 +198,16 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "INMEMORY", "FLASHBACK":
+		return p.parseOracleAdministrativeTableAction(op, word)
+	case "NO":
+		if p.wordAt(1) == "INMEMORY" || p.wordAt(1) == "FLASHBACK" && p.wordAt(2) == "ARCHIVE" {
+			return p.parseOracleAdministrativeTableAction(op, word)
+		}
+	case "RESET":
+		if p.utilityWord(p.currentPos+1) == "SETTING" {
+			return nil, p.expectedError("ALTER TABLE action")
+		}
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
@@ -214,6 +264,9 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 			p.advance()
 			return p.parseAlterMutation(op, ast.DeleteMutation)
 		}
+	}
+	if name := p.mysqlMariaDBAlterStatsName(); name != "" {
+		return p.mysqlMariaDBAlterStats(op, name)
 	}
 	if word != "" && p.alterGenericAllowed("", word) {
 		return p.parseAlterGeneric(op, "")
@@ -282,6 +335,10 @@ func (p *Parser) parseAlterAdd(op *ast.AlterTableOperation) (*ast.AlterTableOper
 		}
 	case "CONSTRAINT", "PRIMARY", "FOREIGN", "CHECK":
 		return p.parseAlterAddConstraint(op)
+	case "CONNECTION":
+		if p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeLParen {
+			return p.parseAlterAddConstraint(op)
+		}
 	case "DEFAULT":
 		if p.alterDialect(dialectSQLServer) {
 			return p.parseAlterAddConstraint(op)
@@ -331,9 +388,12 @@ func (p *Parser) parseAlterAddColumns(op *ast.AlterTableOperation, withIfNotExis
 // comma-separated list that follows ADD without repeating it.
 func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 	if p.isType(models.TokenTypeLParen) {
+		if op.Type == ast.AddColumn && p.dialectTyped.IsMySQLFamily() {
+			return p.mysqlMariaDBAlterAddElements(op)
+		}
 		p.advance()
 		for {
-			def, err := p.parseColumnDef()
+			def, err := p.parseAlterAddColumnDef(op)
 			if err != nil {
 				return err
 			}
@@ -351,7 +411,10 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		op.ColumnDef = op.ColumnDefs[0]
 		return nil
 	}
-	def, err := p.parseColumnDef()
+	if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseNestedColumnDef(op)
+	}
+	def, err := p.parseAlterAddColumnDef(op)
 	if err != nil {
 		return err
 	}
@@ -370,7 +433,7 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 			op.Period = pd
 			break
 		}
-		more, err := p.parseColumnDef()
+		more, err := p.parseAlterAddColumnDef(op)
 		if err != nil {
 			return err
 		}
@@ -395,6 +458,11 @@ func (p *Parser) parseAlterColumnPosition() *ast.ColumnPosition {
 	case "AFTER":
 		saved, savedTok := p.currentPos, p.currentToken
 		p.advance()
+		if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+			if pos := p.parseClickHouseAfterPath(); pos != nil {
+				return pos
+			}
+		}
 		if name := p.parseColumnName(); name != nil {
 			return &ast.ColumnPosition{After: &ast.Ident{Name: name.Name, Quote: name.Quotes}}
 		}
@@ -413,45 +481,18 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 	var nameQuote ast.NameQuote
 	if !op.BareConstraint {
 		p.advance() // CONSTRAINT
-		if p.isIdentifier() && !p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) {
+		if p.isIdentifier() && !p.isAnyType(models.TokenTypePrimary, models.TokenTypeForeign, models.TokenTypeUnique, models.TokenTypeCheck) &&
+			!(p.dialectTyped == dialect.SQLServer && p.isUnquotedWord("CONNECTION")) {
 			name = p.currentToken.Token.Value
 			nameQuote = p.currentNameQuote()
 			p.advance()
 		}
 	}
-	var c *ast.TableConstraint
-	if i := p.clusteringWordAt(); i > 0 {
-		op.Clustering = p.utilityWord(i)
-		c = &ast.TableConstraint{Name: name, NameQuote: nameQuote}
-		if p.isType(models.TokenTypePrimary) {
-			c.Type = "PRIMARY KEY"
-			p.advance() // PRIMARY
-		} else {
-			c.Type = "UNIQUE"
-		}
-		p.advance() // KEY or UNIQUE
-		p.advance() // CLUSTERED / NONCLUSTERED
-		cols, colQuotes, err := p.parseConstraintColumnListQuoted()
-		if err != nil {
-			return nil, err
-		}
-		c.Columns = cols
-		c.ColumnQuotes = colQuotes
-	} else {
-		var err error
-		if p.isType(models.TokenTypeDefault) && p.alterDialect(dialectSQLServer) {
-			c, err = p.parseDefaultForConstraint()
-		} else {
-			c, err = p.parseTableConstraintMode(false)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if name != "" {
-			c.Name = name
-			c.NameQuote = nameQuote
-		}
+	c, err := p.parseAlterConstraintBody(name, nameQuote)
+	if err != nil {
+		return nil, err
 	}
+	op.Clustering, c.Cluster = c.Cluster, ""
 	op.Constraint = c
 	if p.alterConstraintSuffixStarts() {
 		end, err := p.alterActionEnd(false)
@@ -462,25 +503,6 @@ func (p *Parser) parseAlterAddConstraint(op *ast.AlterTableOperation) (*ast.Alte
 		p.seek(end)
 	}
 	return op, nil
-}
-
-// clusteringWordAt returns the token index of a CLUSTERED / NONCLUSTERED
-// word that follows PRIMARY KEY or UNIQUE at the current position (SQL
-// Server), or 0.
-func (p *Parser) clusteringWordAt() int {
-	i := p.currentPos
-	switch {
-	case p.isType(models.TokenTypePrimary):
-		i += 2
-	case p.isType(models.TokenTypeUnique):
-		i++
-	default:
-		return 0
-	}
-	if w := p.utilityWord(i); w == "CLUSTERED" || w == "NONCLUSTERED" {
-		return i
-	}
-	return 0
 }
 
 // alterConstraintSuffixStarts reports whether the current token starts a
@@ -665,6 +687,9 @@ func isTSQLReservedWord(w string) bool {
 // after DROP [COLUMN].
 func (p *Parser) parseAlterDropColumn(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
 	op.Type = ast.DropColumn
+	if p.dialectTyped == dialect.ClickHouse && p.clickHouseDropPathAhead() {
+		return p.parseClickHouseDropNestedColumn(op)
+	}
 	return p.parseAlterDropNames(op, "column name", func(i *ast.Ident) { op.ColumnName = i })
 }
 
@@ -705,12 +730,16 @@ func (p *Parser) parseAlterDropNames(op *ast.AlterTableOperation, what string, s
 func (p *Parser) parseAlterRename(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
 	word := p.utilityWord(p.currentPos)
 	switch {
+	case p.isType(models.TokenTypeEq) && p.dialectTyped.IsMySQLFamily():
+		return p.mysqlMariaDBAlterRenameEquals(op)
 	case p.isType(models.TokenTypeTo) || (word == "AS" && p.alterDialect(dialectMySQLFamily)):
 		p.advance()
 		return p.parseAlterRenameTable(op)
 	case word == "COLUMN":
 		p.advance()
 		return p.parseAlterRenameColumn(op)
+	case (word == "PARTITION" || word == "SUBPARTITION") && p.IsOracle():
+		return p.parseCoverageOracleRenamePartition(op, word)
 	case word == "CONSTRAINT":
 		p.advance()
 		op.Type = ast.RenameConstraint
@@ -794,6 +823,9 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 		}
 		return op, nil
 	}
+	if typ == ast.ModifyColumn && p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseModifyNestedColumn(op)
+	}
 	start, startTok := p.currentPos, p.currentToken
 	name := p.parseColumnName()
 	if name == nil {
@@ -812,12 +844,15 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 	}
 	// A full column definition: ALTER COLUMN c INT NOT NULL, MODIFY c INT.
 	p.currentPos, p.currentToken = start, startTok
-	def, err := p.parseColumnDef()
+	def, err := p.parseAlterDefinition(typ)
 	if err != nil {
 		return nil, err
 	}
 	op.ColumnDef = def
 	op.ColumnName = &ast.Ident{Name: def.Name, Quote: def.NameQuote}
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekTypeAt(1) == models.TokenTypeLParen {
+		return op, p.parseSQLServerAlterColumnOptions(op)
+	}
 	op.ColumnPosition = p.parseAlterColumnPosition()
 	return op, nil
 }
@@ -832,6 +867,10 @@ func (p *Parser) parseAlterColumnSub(op *ast.AlterTableOperation) (bool, error) 
 	w3 := p.utilityWord(p.currentPos + 2)
 	var sub ast.AlterColumnOperation
 	switch {
+	case w1 == "SET" && (w2 == "VISIBLE" || w2 == "INVISIBLE"):
+		return p.mysqlAlterColumnVisibility(op, w2)
+	case (w1 == "ADD" || w1 == "DROP") && (w2 == "MASKED" || w2 == "SPARSE" || w2 == "ROWGUIDCOL"):
+		return true, p.parseSQLServerAlterColumnProperty(op, w1, w2)
 	case w1 == "ENCODE":
 		return p.redshiftEncoding(op)
 	case w1 == "SET" && w2 == "DEFAULT", w1 == "DROP" && w2 == "DEFAULT":
@@ -961,14 +1000,10 @@ func (p *Parser) parseAlterMutation(op *ast.AlterTableOperation, typ ast.AlterTa
 			return nil, err
 		}
 	}
-	if p.isType(models.TokenTypeIn) && p.utilityWord(p.currentPos+1) == "PARTITION" {
-		p.advance()
-		p.advance()
-		part, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		op.PartitionExpr = part
+	if part, id, err := p.parseClickHousePartition(); err != nil {
+		return nil, err
+	} else {
+		op.PartitionExpr, op.PartitionMode = part, id
 	}
 	if !p.isType(models.TokenTypeWhere) {
 		return nil, p.expectedError("WHERE")
@@ -996,13 +1031,15 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 		if w == "" || p.tokenIsEq(p.currentPos+1) {
 			break
 		}
-		if len(kw) > 0 && !isAlterKeywordWord(w) {
+		if len(kw) > 0 && (!isAlterKeywordWord(w) || p.hasStatementSettings() && p.peekTypeAt(2) == models.TokenTypeEq) {
 			break
 		}
 		kw = append(kw, w)
 		p.advance()
 	}
-	commaInside := false
+	// MODIFY QUERY: the commas and the SETTINGS that follow belong to the query.
+	modifyQuery := p.dialectTyped == dialect.ClickHouse && len(kw) == 1 && kw[0] == "MODIFY" && p.utilityWord(p.currentPos) == "QUERY"
+	commaInside := modifyQuery
 	switch {
 	case len(kw) > 0 && p.dialect == string(keywords.DialectSnowflake) && (kw[0] == "SET" || kw[0] == "UNSET"):
 		commaInside = true
@@ -1020,6 +1057,9 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 	end, err := p.alterActionEnd(commaInside)
 	if err != nil {
 		return nil, err
+	}
+	if p.dialectTyped == dialect.ClickHouse && !modifyQuery {
+		end = p.clickHouseGenericActionEnd(end)
 	}
 	op.Keyword = strings.Join(kw, " ")
 	op.Text = p.renderTokenRange(p.currentPos, end)
@@ -1066,6 +1106,9 @@ func (p *Parser) alterActionEnd(commaInside bool) (int, error) {
 		case models.TokenTypeRParen:
 			depth--
 			if depth < 0 {
+				if p.dialectTyped == dialect.ClickHouse {
+					return i, nil
+				}
 				p.seek(i)
 				return 0, p.expectedError("end of ALTER TABLE action")
 			}
@@ -1140,9 +1183,9 @@ func (p *Parser) mutationClauseStart() int {
 // parseMutationAssignments parses col = expr [, col = expr ...].
 func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 	for {
-		col := p.parseColumnName()
-		if col == nil {
-			return p.expectedError("column name")
+		col, err := p.parseAssignmentColumn()
+		if err != nil {
+			return err
 		}
 		if !p.matchType(models.TokenTypeEq) {
 			return p.expectedError("=")
@@ -1152,7 +1195,7 @@ func (p *Parser) parseMutationAssignments(op *ast.AlterTableOperation) error {
 			return err
 		}
 		op.Assignments = append(op.Assignments, ast.UpdateExpression{
-			Column: &ast.Identifier{Name: col.Name, Pos: col.Pos},
+			Column: col,
 			Value:  val,
 		})
 		if !p.isType(models.TokenTypeComma) {
@@ -1181,5 +1224,8 @@ func (p *Parser) parseDefaultForConstraint() (*ast.TableConstraint, error) {
 	c := &ast.TableConstraint{Type: "DEFAULT", DefaultFor: &ast.DefaultForConstraint{Default: expr}}
 	c.DefaultFor.Column, c.DefaultFor.ColumnQuote = p.currentToken.Token.Value, p.currentNameQuote()
 	p.advance()
+	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer && p.peekValueIs(1, "VALUES") {
+		p.parseSQLServerDefaultForValues(c)
+	}
 	return c, nil
 }

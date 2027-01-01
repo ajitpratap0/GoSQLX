@@ -129,8 +129,8 @@ func stableUncheckedKind(kind string) string {
 //     reported once per WITH clause, at its WITH keyword, with kind
 //     "WITH FUNCTION" or "WITH PROCEDURE" after its first declaration.
 //
-// A statement kept as written in a known form, such as GRANT or LOAD DATA
-// INFILE 'f' INTO TABLE t, is not reported. The traversal is iterative; shared or cyclic pointer nodes are visited once per context.
+// A statement kept as written in a known form, such as GRANT, ALTER PROCEDURE
+// with an owner clause, or LOAD DATA INFILE 'f' INTO TABLE t, is not reported. The traversal is iterative; shared or cyclic pointer nodes are visited once per context.
 // A nil AST returns nil.
 func (a *AST) UncheckedStatements() []UncheckedStatement {
 	if a == nil {
@@ -166,7 +166,7 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		}
 		if u, ok := current.node.(*UtilityStatement); ok && u.Body == nil {
 			topLevel := a.Statements[current.index] == Statement(u)
-			always := current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u)
+			always := !u.Administrative && (current.typed || topLevel && uncheckedProceduralKinds[u.Kind] || isProceduralDo(u))
 			if (always || u.Unchecked) && !reported[u] {
 				if reported == nil {
 					reported = make(map[*UtilityStatement]bool)
@@ -200,14 +200,20 @@ func (a *AST) UncheckedStatements() []UncheckedStatement {
 		if w, ok := current.node.(*WithClause); ok && w.Declarations != "" {
 			out = append(out, UncheckedStatement{Index: current.index, Kind: withDeclarationsKind(w.Declarations), Pos: w.Pos, Procedural: true})
 		}
-		switch current.node.(type) {
-		case *RoutineBody:
+		switch n := current.node.(type) {
+		case *CreateRoutineStatement:
+			if n.BigQuery != nil {
+				current.routine = true
+			} else {
+				current.typed = true
+			}
+		case *ProcedureStatement, *RoutineBody:
 			current.routine = true
 		case *BlockStatement, *TryCatchStatement, *IfStatement, *WhileStatement,
 			*DeclareStatement, *SetVariableStatement, *PrintStatement, *ReturnStatement,
 			*ThrowStatement, *RaiserrorStatement, *WaitForStatement, *ExecStatement,
 			*CursorOpStatement, *BreakStatement, *ContinueStatement, *GotoStatement,
-			*LabelStatement, *CreateRoutineStatement, *CreateTriggerStatement, *CreateTaskStatement:
+			*LabelStatement, *CreateTriggerStatement, *CreateTaskStatement:
 			current.typed = true
 		}
 		kids = appendChildren(kids[:0], current.node)

@@ -43,7 +43,7 @@ func TestTranspileRefusesEnginePredicates(t *testing.T) {
 	} {
 		if out, err := transpiler.Transpile(tc.sql, tc.from, tc.to); err == nil {
 			t.Errorf("%s -> %s %q: want an error, got %q", tc.from, tc.to, tc.sql, out)
-		} else if !strings.Contains(err.Error(), "cannot be transpiled") {
+		} else if !strings.Contains(err.Error(), "cannot be transpiled") && !strings.Contains(err.Error(), "is not supported in") {
 			t.Errorf("%s -> %s %q: unexpected error %v", tc.from, tc.to, tc.sql, err)
 		}
 	}

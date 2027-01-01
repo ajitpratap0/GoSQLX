@@ -410,6 +410,8 @@ func (p *Parser) beginOpensBlockAt(i int) bool {
 		"BETWEEN", "LIKE", "ILIKE", "THEN", "WHEN", "ELSE", "COLLATE", "OVER",
 		"ISNULL", "NOTNULL", "TO", "BY":
 		return false
+	case "CONVERSATION":
+		return !p.sqlServerTimerStartAt(i)
 	case "NOT":
 		// BEGIN NOT ATOMIC (MariaDB) is a block; BEGIN NOT DEFERRABLE (PG)
 		// is a transaction.

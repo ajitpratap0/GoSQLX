@@ -186,7 +186,7 @@ var grammarGapRows = []struct {
 	{`SELECT CAST(a AS STRING FORMAT 'YYYY') FROM t`, "...........", "........1.."},
 	{`SELECT SAFE.SUBSTR('a', 1)`, "11111111111", "11111111111"},
 	{`SELECT x, off FROM UNNEST([1, 2]) AS x WITH OFFSET AS off`, "........1..", "........1.."},
-	{`SELECT * FROM t |> WHERE a > 1`, "...........", "........1.."},
+	{`SELECT * FROM t |> WHERE a > 1`, "...........", "........1.1"},
 
 	// MariaDB blocks: BEGIN NOT ATOMIC (default mode) and the sql_mode=ORACLE
 	// anonymous blocks, with or without a leading DECLARE section.

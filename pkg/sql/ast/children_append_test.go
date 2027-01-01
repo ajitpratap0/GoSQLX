@@ -41,7 +41,9 @@ var appendChildrenHandled = []reflect.Type{
 	reflect.TypeFor[IfBranch](), reflect.TypeFor[WhileStatement](),
 	reflect.TypeFor[DeclareStatement](), reflect.TypeFor[VariableDecl](), reflect.TypeFor[SetVariableStatement](),
 	reflect.TypeFor[PrintStatement](), reflect.TypeFor[ThrowStatement](), reflect.TypeFor[RaiserrorStatement](),
-	reflect.TypeFor[WaitForStatement](),
+	reflect.TypeFor[WaitForStatement](), reflect.TypeFor[ExplainStatement](),
+	reflect.TypeFor[CopyIntoStatement](), reflect.TypeFor[SnowflakeShowTablesStatement](),
+	reflect.TypeFor[JSONTable](), reflect.TypeFor[JSONTableColumn](), reflect.TypeFor[JSONBehavior](),
 	reflect.TypeFor[ExecStatement](), reflect.TypeFor[ExecArg](),
 }
 

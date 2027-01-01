@@ -16,9 +16,10 @@ package ast
 
 // ColumnPosition represents the position of a column in a table
 type ColumnPosition struct {
-	First    bool
-	After    *Ident
-	Position int
+	First     bool
+	After     *Ident
+	AfterPath *ObjectName // ClickHouse AFTER Nested.column
+	Position  int
 }
 
 // Partition represents table partitioning information
@@ -62,7 +63,11 @@ func (a *AlterColumnOperation) TokenLiteral() string {
 		return "DROP NOT NULL"
 	case AlterColumnSetDataType:
 		return "SET DATA TYPE"
-	case AlterColumnOther:
+	case AlterColumnSetVisible:
+		return "SET VISIBLE"
+	case AlterColumnSetInvisible:
+		return "SET INVISIBLE"
+	case AlterColumnOther, AlterColumnSQLServerProperty:
 		return "ALTER COLUMN"
 	default:
 		return "UNKNOWN"

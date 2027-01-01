@@ -27,6 +27,8 @@ package ast
 type DMLTargetFields struct {
 	IndexedBy  string // SQLite DELETE FROM ... INDEXED BY
 	IndexQuote NameQuote
+	// Only is the PostgreSQL ONLY modifier (UPDATE ONLY t, DELETE FROM ONLY t).
+	Only bool `astjson:"after=Top"`
 	// Modifiers are the keywords written between the verb and the target,
 	// upper-cased and in source order: MySQL LOW_PRIORITY, QUICK, IGNORE;
 	// SQLite OR ROLLBACK / OR ABORT / OR REPLACE / OR FAIL / OR IGNORE.
@@ -34,8 +36,6 @@ type DMLTargetFields struct {
 	Modifiers []string
 	// Top is the SQL Server TOP (n) [PERCENT] row limit.
 	Top *TopClause
-	// Only is the PostgreSQL ONLY modifier (UPDATE ONLY t, DELETE FROM ONLY t).
-	Only bool
 	// Tables are the targets after TableName/Alias (see the type comment).
 	Tables []TableReference
 	// Joins are the JOIN clauses of a multi-table statement: MySQL
@@ -59,6 +59,55 @@ type DMLTargetFields struct {
 	// PortionOf is the MariaDB FOR PORTION OF period FROM x TO y clause of
 	// an UPDATE or DELETE; nil for every other statement.
 	PortionOf *ForPortionOf
+	// OraclePartition selects an Oracle UPDATE or DELETE partition.
+	OraclePartition *PartitionExtension
+	// ClickHouseDelete holds the cluster and settings clauses of DELETE.
+	ClickHouseDelete *ClickHouseDeleteOptions
+	// MySQL holds the extra target modifiers of MySQL and MariaDB.
+	MySQL *MySQLDMLTargets
+	// SQLServerHints is WITH (table_hint_limited, ...) on the target.
+	SQLServerHints *SQLServerTargetHints
+}
+
+// ClickHouseDeleteOptions holds the optional clauses of a lightweight DELETE.
+type ClickHouseDeleteOptions struct {
+	OnCluster     Expression // cluster identifier or string literal
+	PartitionExpr Expression
+	PartitionMode ClickHousePartitionMode
+	Settings      []QuerySetting
+}
+
+func (d *DMLTargetFields) EnsureClickHouseDelete() *ClickHouseDeleteOptions {
+	if d.ClickHouseDelete == nil {
+		d.ClickHouseDelete = &ClickHouseDeleteOptions{}
+	}
+	return d.ClickHouseDelete
+}
+
+// MySQLDMLTargets extends the ordinary named targets of UPDATE and DELETE.
+type MySQLDMLTargets struct {
+	// Stars records which DELETE targets end in .* (including the first).
+	Stars []bool
+	// IndexHints belongs to the first UPDATE target. Later hints are carried
+	// by the corresponding TableReference.
+	IndexHints []IndexHint
+}
+
+func (d *DMLTargetFields) HasTargetStar(i int) bool {
+	return d.MySQL != nil && i < len(d.MySQL.Stars) && d.MySQL.Stars[i]
+}
+
+func (d *DMLTargetFields) FirstIndexHints() []IndexHint {
+	if d.MySQL != nil {
+		return d.MySQL.IndexHints
+	}
+	return nil
+	// SQLServerHints is WITH (table_hint_limited, ...) on the target.
+}
+
+// SQLServerTargetHints is the limited table-hint list on an UPDATE or DELETE.
+type SQLServerTargetHints struct {
+	Items []string
 }
 
 // ReturningAlias names the OLD or NEW row in PostgreSQL RETURNING WITH.
@@ -130,8 +179,8 @@ func (d *DeleteStatement) EnsureExtras() *DMLTargetFields {
 // IsZero reports whether no field of d is set.
 func (d *DMLTargetFields) IsZero() bool {
 	return len(d.Modifiers) == 0 && d.Top == nil && !d.Only && len(d.Tables) == 0 &&
-		len(d.Joins) == 0 && len(d.Output) == 0 && d.OutputInto == nil &&
-		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil
+		len(d.Joins) == 0 && d.SQLServerHints == nil && len(d.Output) == 0 && d.OutputInto == nil &&
+		len(d.OrderBy) == 0 && d.Limit == nil && len(d.ReturningInto) == 0 && len(d.ReturningAliases) == 0 && d.IndexedBy == "" && d.History == nil && d.PortionOf == nil && d.OraclePartition == nil && d.ClickHouseDelete == nil && d.MySQL == nil
 }
 
 // dmlTargetChildren appends the nodes of d to children.
@@ -156,8 +205,16 @@ func (d *DMLTargetFields) dmlTargetChildren(children []Node) []Node {
 		children = append(children, d.Limit)
 	}
 	children = append(children, nodifyExpressions(d.ReturningInto)...)
+	if d.OraclePartition != nil {
+		children = append(children, d.OraclePartition)
+	}
 	if d.PortionOf != nil {
 		children = append(children, nodifyExpressions([]Expression{d.PortionOf.From, d.PortionOf.To})...)
+	}
+	if opts := d.ClickHouseDelete; opts != nil {
+		children = appendExprChild(children, opts.OnCluster)
+		children = appendExprChild(children, opts.PartitionExpr)
+		children = appendSettingValues(children, opts.Settings)
 	}
 	return children
 }
@@ -169,11 +226,26 @@ type OutputInto struct {
 	Target string
 	// Columns is the optional column list.
 	Columns []Expression
+	// Following holds a second OUTPUT clause returning rows to the caller.
+	Following *OutputAfterInto
+}
+
+// OutputAfterInto describes OUTPUT ... INTO target OUTPUT items.
+type OutputAfterInto struct {
+	Items       []Expression
+	TargetQuote NameQuote
+	TargetDots  NameDots
 }
 
 func (o *OutputInto) expressionNode()     {}
 func (o OutputInto) TokenLiteral() string { return "INTO" }
-func (o OutputInto) Children() []Node     { return nodifyExpressions(o.Columns) }
+func (o OutputInto) Children() []Node {
+	nodes := nodifyExpressions(o.Columns)
+	if o.Following != nil {
+		nodes = append(nodes, nodifyExpressions(o.Following.Items)...)
+	}
+	return nodes
+}
 
 // InsertDialectFields holds the dialect-specific parts of INSERT. It is
 // held behind InsertStatement.Extras, allocated only for dialect clauses.
@@ -203,7 +275,8 @@ type InsertDialectFields struct {
 	ReturningAliases []ReturningAlias
 	// TableFunction is the ClickHouse INSERT INTO FUNCTION f(...) target;
 	// TableName is empty when it is set.
-	TableFunction *FunctionCall
+	TableFunction       *FunctionCall
+	FunctionPartitionBy Expression // PARTITION BY for a ClickHouse table-function target
 	// Settings is the ClickHouse INSERT ... SETTINGS name = value list.
 	Settings []QuerySetting
 	// DataFormat is the ClickHouse FORMAT name of the inserted data
@@ -235,20 +308,34 @@ type InsertDialectFields struct {
 	TableAliasBare bool
 	// By is DuckDB's INSERT INTO t BY {NAME | POSITION}.
 	By ColumnMatchBy `astjson:"after=Overriding"`
-	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
-	// follows the table name.
-	Partitions []*Identifier
 	// ValuesRow marks the MySQL VALUES ROW(...), ROW(...) row spelling.
-	ValuesRow bool
+	ValuesRow bool `astjson:"after=Partitions"`
+	// SingularValue keeps the MySQL/MariaDB spelling VALUE.
+	SingularValue bool
+	// SetColons marks the assignments written with := within INSERT ... SET.
+	SetColons []bool
 	// ValuesParam marks VALUES followed by one application parameter that
 	// the driver replaces by all the rows (psycopg2 execute_values: VALUES
 	// %s). Values then holds that parameter as its single row.
-	ValuesParam bool
+	ValuesParam bool `astjson:"after=ValuesRow"`
+	// Partitions is the MySQL / MariaDB PARTITION (p0, p1) list that
+	// follows the table name.
+	Partitions []*Identifier
+	// OraclePartition selects the target partition before the alias.
+	OraclePartition *PartitionExtension
 	// InlineData is the data that follows a ClickHouse FORMAT name in the
 	// statement text, as written. Its first byte is the separator between
 	// the format name and the data: a space, or a line feed when the data
 	// started on a later line.
 	InlineData string
+}
+
+// InsertSetOperator returns the operator written for one INSERT or REPLACE SET assignment.
+func InsertSetOperator(colons []bool, index int) string {
+	if index < len(colons) && colons[index] {
+		return ":="
+	}
+	return "="
 }
 
 // LogErrorsClause is the Oracle DML error logging clause:
@@ -289,6 +376,7 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 	}
 	if d.TableFunction != nil {
 		children = append(children, d.TableFunction)
+		children = appendExprChild(children, d.FunctionPartitionBy)
 	}
 	if d.OutputInto != nil {
 		children = append(children, d.OutputInto)
@@ -311,6 +399,9 @@ func (d InsertDialectFields) insertDialectChildren(children []Node) []Node {
 	}
 	if d.LogErrors != nil {
 		children = append(children, d.LogErrors)
+	}
+	if d.OraclePartition != nil {
+		children = append(children, d.OraclePartition)
 	}
 	for _, partition := range d.Partitions {
 		if partition != nil {
@@ -351,6 +442,9 @@ func (m MultiTableInsert) Children() []Node {
 			children = append(children, b.When)
 		}
 		for j := range b.Into {
+			if p := b.Into[j].Partition; p != nil {
+				children = append(children, p)
+			}
 			children = append(children, nodifyExpressions(b.Into[j].Columns)...)
 			children = append(children, nodifyExpressions(b.Into[j].Values)...)
 		}
@@ -374,6 +468,7 @@ type MultiInsertInto struct {
 	tableDots  NameDots
 	Columns    []Expression
 	Values     []Expression // nil when the clause has no VALUES list
+	Partition  *PartitionExtension
 }
 
 // DefaultExpr is the DEFAULT keyword used as a value: INSERT ... VALUES

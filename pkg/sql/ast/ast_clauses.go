@@ -311,10 +311,15 @@ type ColumnAliasList struct {
 	UsingAlias      string
 	UsingAliasQuote NameQuote
 
+	// AnonymousRecord marks AS (typed columns) with no table alias.
+	AnonymousRecord bool
+
 	Names []string
 	// Types holds a column type per name for PostgreSQL record-returning
 	// functions (jsonb_to_recordset(j) AS t(a int, b text)); nil otherwise.
 	Types []string
+	// Collations holds an optional collation for each typed definition.
+	Collations []*CollateExpression
 	// Quotes holds the NameQuote of each name by index; it is nil when no
 	// name keeps delimiters.
 	Quotes []NameQuote
@@ -328,69 +333,12 @@ func (t TableReference) TokenLiteral() string {
 	if t.Alias != "" {
 		return t.Alias
 	}
+	if t.Stage && t.Modifiers != nil && t.Modifiers.Dialect != nil && t.Modifiers.Dialect.StageLocation != nil {
+		return "@"
+	}
 	return "subquery"
 }
-func (t TableReference) Children() []Node {
-	var nodes []Node
-	if t.Subquery != nil {
-		nodes = append(nodes, t.Subquery)
-	}
-	if t.SetSubquery != nil {
-		nodes = append(nodes, t.SetSubquery)
-	}
-	if t.TableFunc != nil {
-		nodes = append(nodes, t.TableFunc)
-	}
-	if t.TimeTravel != nil {
-		nodes = append(nodes, t.TimeTravel)
-	}
-	if t.Pivot != nil {
-		nodes = append(nodes, t.Pivot)
-	}
-	if t.Unpivot != nil {
-		nodes = append(nodes, t.Unpivot)
-	}
-	if t.MatchRecognize != nil {
-		nodes = append(nodes, t.MatchRecognize)
-	}
-	if t.ForSystemTime != nil {
-		nodes = append(nodes, t.ForSystemTime)
-	}
-	if m := t.Modifiers; m != nil {
-		for i := range m.RowsFrom {
-			if m.RowsFrom[i].Function != nil {
-				nodes = append(nodes, m.RowsFrom[i].Function)
-			}
-		}
-		if m.TableSample != nil {
-			nodes = append(nodes, m.TableSample)
-		}
-		if m.Sample != nil {
-			nodes = append(nodes, m.Sample)
-		}
-		if m.Flashback != nil {
-			nodes = append(nodes, m.Flashback)
-		}
-		if m.PartitionFor != nil {
-			nodes = append(nodes, m.PartitionFor)
-		}
-		for _, e := range m.QueryPartition {
-			nodes = append(nodes, e)
-		}
-	}
-	if t.modifiersRO().Values != nil {
-		nodes = append(nodes, t.modifiersRO().Values)
-	}
-	if d := t.modifiersRO().dialectTable(); d.Pipe != nil {
-		nodes = append(nodes, d.Pipe)
-	} else if d.Query != nil {
-		nodes = append(nodes, d.Query)
-	}
-	if g := t.Modifiers; g != nil && g.Group != nil {
-		nodes = append(nodes, g.Group)
-	}
-	return nodes
-}
+func (t TableReference) Children() []Node { return t.appendChildren(nil) }
 
 // OrderByExpression represents an ORDER BY clause element with direction and NULL ordering
 type OrderByExpression struct {
@@ -412,12 +360,13 @@ type OrderByExpression struct {
 	Collate *LiteralValue
 }
 
-// WithFillClause — ClickHouse "WITH FILL [FROM x] [TO y] [STEP z]".
+// WithFillClause is ClickHouse WITH FILL [FROM x] [TO y] [STEP z] [STALENESS n].
 type WithFillClause struct {
-	From Expression
-	To   Expression
-	Step Expression
-	Pos  models.Location
+	From      Expression
+	To        Expression
+	Step      Expression
+	Staleness Expression
+	Pos       models.Location
 }
 
 func (w *WithFillClause) expressionNode()     {}
@@ -433,7 +382,7 @@ func (w WithFillClause) Children() []Node {
 	if w.Step != nil {
 		out = append(out, w.Step)
 	}
-	return out
+	return appendExprChild(out, w.Staleness)
 }
 
 func (*OrderByExpression) expressionNode()        {}
@@ -717,7 +666,10 @@ type ColumnDef struct {
 	// identifiers (a INTEGER name TEXT); Type is then rendered verbatim
 	// instead of being quoted as one name.
 	FreeFormType bool
+	NamePath     bool // ClickHouse ALTER TABLE Nested column name
+	nameDots     NameDots
 	WithOptions  bool // PostgreSQL typed table column
+	IfNotExists  bool // Snowflake guard on a subsequent column in ALTER TABLE ADD
 }
 
 func (c *ColumnDef) expressionNode()     {}
@@ -810,6 +762,8 @@ type TableConstraint struct {
 	// parentheses (CHECK a > 0): Check is then the whole expression as
 	// written, parentheses included, and is rendered after CHECK as is.
 	CheckBare bool `astjson:"after=DefaultFor"`
+	// ExplicitConstraint preserves CONSTRAINT without a name.
+	ExplicitConstraint bool `astjson:"after=BeforeColumn"`
 	// BeforeColumn is 1 + the index of the CREATE TABLE column the
 	// constraint was written in front of, so that it is rendered there
 	// (CREATE TABLE t (a INT, CHECK (a > 0), b INT)); 0, or an index past
@@ -908,6 +862,8 @@ type PartitionBy struct {
 	Interval Expression
 	// Linear is MySQL LINEAR HASH / LINEAR KEY.
 	Linear bool
+	// Automatic is Oracle PARTITION BY LIST (...) AUTOMATIC.
+	Automatic bool
 	// Sub is the SUBPARTITION BY clause (MySQL, Oracle); its Partitions is
 	// the SUBPARTITIONS count.
 	Sub *PartitionBy
@@ -939,12 +895,12 @@ type TableOption struct {
 	Form TableOptionForm
 	// ValueKind says how Value is written (zero value: a bare word).
 	ValueKind TableOptionValueKind
+	// ValueQuote records the delimiters of an option value written as a name.
+	ValueQuote NameQuote
 	// Args holds the expressions of a TableOptionArgs option.
 	Args []Expression
-	// ValueArgs holds the argument expressions of a parenthesized word
-	// value (ENGINE = Distributed(cluster, db, t, rand())). Value keeps the
-	// text the renderers write; ValueArgs only lets tree walkers reach the
-	// arguments, so editing it does not change the rendered SQL.
+	// ValueArgs holds the argument expressions of a TableOptionCall
+	// (ENGINE = Distributed(cluster, db, t, rand())). Value is the name.
 	ValueArgs []Expression
 	// Sub holds the entries of a TableOptionList option.
 	Sub []OptionParam
@@ -965,30 +921,46 @@ func (t TableOption) Children() []Node {
 
 // IndexColumn represents a column in an index definition
 type IndexColumn struct {
-	Language Expression // SQL Server full-text language identifier
-	Column   string
-	Collate  string
+	Language  Expression // SQL Server full-text language identifier
+	Column    string
+	Collate   string
+	Direction string // ASC, DESC
 	// CollateQuoted records that the collation name was written as a
 	// double-quoted identifier (COLLATE "C"); it is re-quoted on output
 	// because PostgreSQL folds a bare C to c.
-	CollateQuoted bool
-	Direction     string // ASC, DESC
+	CollateQuoted bool `astjson:"after=Collate"`
 	NullsLast     bool
 	// NullsFirst is NULLS FIRST.
 	NullsFirst bool
+	// PrefixLength is the number of leading characters or bytes indexed
+	// by a MySQL or MariaDB key part. Zero means the entire column.
+	PrefixLength uint32
 	// Expr is the indexed expression when it is not a plain column
-	// (lower(email), (a + b), email(10)); it is written instead of Column.
+	// (lower(email), (a + b)); it is written instead of Column.
 	Expr Expression
 	// OpClass is the PostgreSQL operator class (jsonb_path_ops).
 	OpClass string
 	// ColumnQuote records the delimiters of Column when they must be kept
 	// (see NameQuote).
 	ColumnQuote NameQuote
+	// OpClassDetails is set for a qualified, quoted, or parameterized class.
+	OpClassDetails *IndexOperatorClass
 }
 
 func (i *IndexColumn) expressionNode()     {}
 func (i IndexColumn) TokenLiteral() string { return i.Column }
 func (i IndexColumn) Children() []Node {
+	if i.OpClassDetails != nil {
+		nodes := make([]Node, 0, 3)
+		if i.Expr != nil {
+			nodes = append(nodes, i.Expr)
+		}
+		nodes = append(nodes, i.OpClassDetails)
+		if i.Language != nil {
+			nodes = append(nodes, i.Language)
+		}
+		return nodes
+	}
 	if i.Language != nil {
 		if i.Expr != nil {
 			return []Node{i.Expr, i.Language}
@@ -1037,6 +1009,8 @@ type PartitionDefinition struct {
 	// NameQuote records the delimiters of Name when they must be kept (see
 	// NameQuote).
 	NameQuote NameQuote
+	// TablespaceQuote records the delimiters of Tablespace.
+	TablespaceQuote NameQuote
 	// LessThanBare reports MySQL VALUES LESS THAN MAXVALUE, written without
 	// parentheses. It shares NameQuote's word.
 	LessThanBare bool            `astjson:"after=LessThan"`
@@ -1045,7 +1019,7 @@ type PartitionDefinition struct {
 	Type         string          // FOR VALUES, IN, LESS THAN
 	Values       []Expression    // Partition values or bounds
 	LessThan     Expression      // For RANGE: LESS THAN (value)
-	From         Expression      // For RANGE: FROM (value)
+	From         Expression      // FROM (value), or *PartitionOptions on a MySQL-family partition
 	To           Expression      // For RANGE: TO (value)
 	InValues     []Expression    // For LIST: IN (values)
 	Tablespace   string          // Optional tablespace
@@ -1396,18 +1370,27 @@ func (c ConnectByClause) Children() []Node {
 // via TABLESAMPLE, but this implementation targets SAMPLE).
 // Value is stored as a raw string to preserve the original representation
 // (e.g., "0.1", "1000", "1/10").
-// ArrayJoinClause represents a ClickHouse ARRAY JOIN or LEFT ARRAY JOIN clause.
-// Syntax: [LEFT] ARRAY JOIN expr [AS alias], expr [AS alias], ...
+// ArrayJoinClause represents a ClickHouse [LEFT | INNER] ARRAY JOIN clause.
 type ArrayJoinClause struct {
 	Left     bool               // true for LEFT ARRAY JOIN
+	Inner    bool               // true when INNER was written explicitly
 	Elements []ArrayJoinElement // One or more join elements
 	Pos      models.Location
 }
 
 // ArrayJoinElement is a single expression in an ARRAY JOIN clause with an optional alias.
 type ArrayJoinElement struct {
-	Expr  Expression
-	Alias string
+	Expr       Expression
+	Alias      string
+	AliasQuote NameQuote
+	AliasBare  bool
+}
+
+// ArrayJoinPlacement places an ARRAY JOIN after After regular joins in a
+// SELECT's FROM clause. Zero places it immediately after the table list.
+type ArrayJoinPlacement struct {
+	Clause *ArrayJoinClause
+	After  int
 }
 
 type SampleClause struct {

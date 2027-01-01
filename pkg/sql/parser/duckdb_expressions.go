@@ -448,7 +448,7 @@ func (p *Parser) parseDuckDBArg() (ast.Expression, error) {
 	if next := p.peekTypeAt(1); (next == models.TokenTypeAssignment || next == models.TokenTypeRArrow) && p.isWordToken() {
 		arg := &ast.NamedArgument{
 			Name: p.currentToken.Token.Value, Pos: p.currentLocation(),
-			Bare: p.currentToken.Token.Quote == 0, ColonEquals: next == models.TokenTypeAssignment,
+			Bare: p.currentToken.Token.Quote == 0 && !p.isType(models.TokenTypeDoubleQuotedString), ColonEquals: next == models.TokenTypeAssignment,
 		}
 		p.advance() // Consume the name
 		p.advance() // Consume := or =>

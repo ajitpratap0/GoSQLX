@@ -66,10 +66,10 @@ func TestGrammarGapsRound2Rendering(t *testing.T) {
 // kept as, which the transpiler refusal and the unchecked-code report use.
 func TestGrammarGapsRound2Kinds(t *testing.T) {
 	cases := []struct {
-		d         keywords.SQLDialect
-		sql       string
-		kind      string
-		unchecked bool
+		d          keywords.SQLDialect
+		sql        string
+		kind       string
+		structured bool
 	}{
 		{keywords.DialectBigQuery, `BEGIN SELECT 1; END`, "BEGIN", true},
 		{keywords.DialectBigQuery, `lbl: WHILE TRUE DO LEAVE lbl; END WHILE lbl`, "WHILE", true},
@@ -91,19 +91,20 @@ func TestGrammarGapsRound2Kinds(t *testing.T) {
 			if len(tree.Statements) != 1 {
 				t.Fatalf("got %d statements", len(tree.Statements))
 			}
-			u, ok := tree.Statements[0].(*ast.UtilityStatement)
-			if !ok {
-				t.Fatalf("got %T", tree.Statements[0])
+			stmt := tree.Statements[0]
+			if tc.structured {
+				block, ok := stmt.(*ast.ProcedureStatement)
+				if !ok || !block.BigQuery || len(block.Parts) == 0 || block.Text != "" {
+					t.Fatalf("want structured GoogleSQL block, got %#v", stmt)
+				}
+			} else if _, ok := stmt.(*ast.UtilityStatement); !ok {
+				t.Fatalf("got %T", stmt)
 			}
-			if u.Kind != tc.kind {
-				t.Errorf("kind %q, want %q", u.Kind, tc.kind)
+			if kind := stmt.TokenLiteral(); kind != tc.kind {
+				t.Errorf("kind %q, want %q", kind, tc.kind)
 			}
-			want := 0
-			if tc.unchecked {
-				want = 1
-			}
-			if got := len(tree.UncheckedStatements()); got != want {
-				t.Errorf("unchecked %d, want %d", got, want)
+			if got := len(tree.UncheckedStatements()); got != 0 {
+				t.Errorf("unchecked %d, want 0", got)
 			}
 		})
 	}

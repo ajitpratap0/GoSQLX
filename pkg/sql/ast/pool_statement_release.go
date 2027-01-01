@@ -391,12 +391,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 
 	// ── ARRAY JOIN (ClickHouse) ────────────────────────────────────────
 	if stmt.ArrayJoin != nil {
-		for i := range stmt.ArrayJoin.Elements {
-			releaseExpression(stmt.ArrayJoin.Elements[i].Expr, mode)
-			stmt.ArrayJoin.Elements[i].Expr = nil
-			stmt.ArrayJoin.Elements[i].Alias = ""
-		}
-		stmt.ArrayJoin.Elements = nil
+		releaseArrayJoin(stmt.ArrayJoin, mode)
 		stmt.ArrayJoin = nil
 	}
 
@@ -469,9 +464,7 @@ func releaseSelectStatement(stmt *SelectStatement, mode releaseMode) {
 			stmt.OrderBy[i].Collate = nil
 		}
 		if wf := stmt.OrderBy[i].WithFill; wf != nil {
-			releaseExpression(wf.From, mode)
-			releaseExpression(wf.To, mode)
-			releaseExpression(wf.Step, mode)
+			releaseWithFill(wf, mode)
 			stmt.OrderBy[i].WithFill = nil
 		}
 	}
@@ -645,6 +638,10 @@ func releaseValues(v *Values, mode releaseMode) {
 	if v == nil {
 		return
 	}
+	if v.With != nil {
+		releaseWithClause(v.With, mode)
+		v.With = nil
+	}
 	for _, row := range v.Rows {
 		for i := range row {
 			releaseExpression(row[i], mode)
@@ -697,6 +694,7 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Columns[i].Type = ""
 		stmt.Columns[i].NameQuote = 0
 		stmt.Columns[i].WithOptions = false
+		stmt.Columns[i].IfNotExists = false
 	}
 	stmt.Columns = stmt.Columns[:0]
 
@@ -741,7 +739,9 @@ func releaseCreateTableStatement(stmt *CreateTableStatement, mode releaseMode) {
 		stmt.Partitions[i].NameQuote = 0
 		stmt.Partitions[i].Type = ""
 		stmt.Partitions[i].Tablespace = ""
+		stmt.Partitions[i].TablespaceQuote = 0
 		stmt.Partitions[i].Engine = PartitionEngineDefault
+		releaseNestedPartitionOptions(&stmt.Partitions[i], mode)
 		stmt.Partitions[i].SubPartitions = nil
 	}
 	stmt.Partitions = stmt.Partitions[:0]
@@ -864,9 +864,16 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 			stmt.WhenClauses[i].Action.Values = stmt.WhenClauses[i].Action.Values[:0]
 			stmt.WhenClauses[i].Action.Columns = stmt.WhenClauses[i].Action.Columns[:0]
 			stmt.WhenClauses[i].Action.ColumnQuotes = nil
+			for _, ref := range stmt.WhenClauses[i].Action.InsertColumnRefs {
+				if ref != nil {
+					releaseExpression(ref, mode)
+				}
+			}
+			stmt.WhenClauses[i].Action.InsertColumnRefs = nil
 			stmt.WhenClauses[i].Action.ActionType = ""
 			stmt.WhenClauses[i].Action.DefaultValues = false
 			stmt.WhenClauses[i].Action.InsertRow = false
+			stmt.WhenClauses[i].Action.Overriding = OverrideDefault
 			if d := stmt.WhenClauses[i].Action.DuckDB; d != nil {
 				releaseExpression(d.ErrorMessage, mode)
 				stmt.WhenClauses[i].Action.DuckDB = nil
@@ -894,12 +901,8 @@ func releaseMergeStatement(stmt *MergeStatement, mode releaseMode) {
 		stmt.Output[i] = nil
 	}
 	stmt.Output = stmt.Output[:0]
-	if stmt.OutputInto != nil {
-		for _, e := range stmt.OutputInto.Columns {
-			releaseExpression(e, mode)
-		}
-		stmt.OutputInto = nil
-	}
+	releaseOutputInto(stmt.OutputInto, mode)
+	stmt.OutputInto = nil
 	for i, expr := range stmt.Returning {
 		releaseExpression(expr, mode)
 		stmt.Returning[i] = nil

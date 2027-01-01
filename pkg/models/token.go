@@ -14,6 +14,9 @@
 
 package models
 
+// QuoteBigQueryBacktick marks a BigQuery identifier containing backslash escapes.
+const QuoteBigQueryBacktick = 'G'
+
 // Token represents a SQL token with its value and metadata.
 //
 // Token is the fundamental unit of lexical analysis in GoSQLX. Each token

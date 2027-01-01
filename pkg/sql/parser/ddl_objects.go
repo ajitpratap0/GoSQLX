@@ -201,6 +201,10 @@ func (p *Parser) createVerbatimKind() string {
 // NOTIFICATION and API kinds exist only as ... INTEGRATION.
 func (p *Parser) verbatimKindAllowed(i int) bool {
 	switch p.wordAt(i) {
+	case "FUNCTION":
+		return !p.foreignGoogleSQLFunction(i)
+	case "PROCEDURE":
+		return !p.foreignGoogleSQLProcedure(i)
 	case "STORAGE", "NOTIFICATION", "API":
 		return p.wordAt(i+1) == "INTEGRATION" && p.alterDialect(dialectSnowflake)
 	}
@@ -608,7 +612,7 @@ func (p *Parser) indexSpecs() []optionSpec {
 // matchOptionSpec returns the spec whose words start at the current token.
 func (p *Parser) matchOptionSpec(specs []optionSpec) *optionSpec {
 	first := p.wordAt(0)
-	if first == "" {
+	if first == "" || first == "PARALLEL" && p.peekTypeAt(1) == models.TokenTypeWith {
 		return nil
 	}
 	for i := range specs {
@@ -662,16 +666,24 @@ func (p *Parser) parseOptionValue(opt *ast.TableOption) error {
 		return nil
 	case p.isType(models.TokenTypeNumber):
 		if _, ok := p.isPlainIntToken(); !ok {
+			if p.IsPostgreSQL() {
+				return p.postgresOptionNumber(opt)
+			}
 			return p.expectedError("option value")
 		}
 		opt.ValueKind = ast.TableOptionNumber
 		opt.Value = p.currentToken.Token.Value
 		p.advance()
 		return nil
+	case (p.isType(models.TokenTypePlus) || p.isType(models.TokenTypeMinus)) && p.IsPostgreSQL():
+		return p.postgresOptionNumber(opt)
 	case p.isIdentifier() || p.isWordToken():
 		opt.Value = p.currentToken.Token.Value
 		p.advance()
 		if p.isType(models.TokenTypeLParen) {
+			if opt.Name == "ENGINE" && !p.legacyShapes {
+				return p.parseEngineArguments(opt)
+			}
 			opt.ValueArgs = p.speculativeCallArgs()
 			args, err := p.parseTypeArgsString()
 			if err != nil {
@@ -1203,6 +1215,12 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 		if p.hasLostDelimiter != noted {
 			stmt.SetSourceDots(p.recoverNameDots(from))
 		}
+		if p.isType(models.TokenTypeLParen) && p.IsPostgreSQL() {
+			p.markPostgreSQLForm()
+			if err := p.parseCreateTableElements(stmt); err != nil {
+				return true, err
+			}
+		}
 		bound, err := p.parsePartitionBound()
 		if err != nil {
 			return true, err
@@ -1212,18 +1230,7 @@ func (p *Parser) parseCreateTableSource(stmt *ast.CreateTableStatement) (bool, e
 	case p.isType(models.TokenTypeAs) && p.dialect == string(keywords.DialectClickHouse) &&
 		!p.isSubqueryStartType(p.tokenAt(1).Token.Type) &&
 		p.tokenAt(1).Token.Type != models.TokenTypeLParen:
-		p.advance() // AS
-		from, noted := p.currentPos, p.hasLostDelimiter
-		name, q, err := p.parseQualifiedNameQuoted()
-		if err != nil {
-			return true, p.qualifiedNameError(err, "source table after AS")
-		}
-		stmt.AsTable = name
-		stmt.SourceQuote = q
-		if p.hasLostDelimiter != noted {
-			stmt.SetSourceDots(p.recoverNameDots(from))
-		}
-		return true, nil
+		return true, p.parseClickHouseCreateTableSource(stmt, false)
 	}
 	return false, nil
 }
@@ -1401,11 +1408,19 @@ func (p *Parser) parseEngineClauses(e *ast.TableEngineClauses) error {
 			dst = &e.SampleBy
 		}
 		if dst != nil {
-			if *dst != nil {
+			if *dst != nil || word == "ORDER" && e.StorageOrder != nil {
 				return p.expectedError("a single " + word + " clause")
 			}
 			p.advance() // ORDER / PARTITION / PRIMARY / SAMPLE
 			p.advance() // BY / KEY
+			if word == "ORDER" {
+				order, err := p.parseClickHouseStorageOrder(e)
+				if err != nil {
+					return err
+				}
+				*dst = order
+				continue
+			}
 			x, err := p.parseEngineExpr()
 			if err != nil {
 				return err
@@ -1551,6 +1566,12 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 	clickhouse := p.dialect == string(keywords.DialectClickHouse)
 	for {
 		switch {
+		case p.coverageOracleAnnotationsAhead():
+			opt, err := p.parseCoverageOracleAnnotationOption()
+			if err != nil {
+				return err
+			}
+			stmt.Options = append(stmt.Options, opt)
 		case p.IsOracle() && stmt.ClusterName == nil && p.peekTypeAt(1) != models.TokenTypeBy && p.takeWords("CLUSTER"):
 			if err := p.parseOracleCluster(stmt); err != nil {
 				return err
@@ -1651,6 +1672,11 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				}
 				p.advance()
 			}
+			if pb.Automatic {
+				if err := p.checkCoverageOracleAutomaticList(stmt.Partitions); err != nil {
+					return err
+				}
+			}
 		case p.isType(models.TokenTypeAs) && stmt.GraphKind == "" && stmt.AsQuery == nil &&
 			(p.wordAt(1) == "NODE" || p.wordAt(1) == "EDGE") && p.dialectAllows(dialect.SQLServer) &&
 			p.tokenAt(1).Token.Type != models.TokenTypeSelect:
@@ -1678,6 +1704,12 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 		case stmt.AsConflict == "" && stmt.AsQuery == nil && p.mysqlCTASConflict():
 			stmt.AsConflict = p.wordAt(0)
 			p.advance()
+		case clickhouse && p.isUnquotedWord("EMPTY"):
+			return p.parseClickHouseEmptyTableSource(stmt)
+		case clickhouse && p.isType(models.TokenTypeAs) && !p.isSubqueryStartType(p.peekTypeAt(1)) && p.peekTypeAt(1) != models.TokenTypeLParen:
+			return p.parseClickHouseCreateTableSource(stmt, len(stmt.Columns)+len(stmt.Constraints) > 0)
+		case stmt.AsQuery == nil && p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.peekValueIs(1, "EXECUTE"):
+			return p.postgresExecuteAsQuery(stmt)
 		case stmt.AsQuery == nil && (p.isType(models.TokenTypeAs) || p.mysqlBareQuery()):
 			stmt.OmitQueryAS = !p.isType(models.TokenTypeAs)
 			if !stmt.OmitQueryAS {
@@ -1688,8 +1720,11 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				return err
 			}
 			stmt.AsQuery = q
-			p.parseWithData(stmt)
+			if _, table := stmt.AsQuery.(*ast.TableQuery); !table {
+				p.parseWithData(stmt) // MySQL: AS TABLE t takes no WITH DATA
+			}
 			return nil
+		case stmt.Like != "" && p.dialectTyped == dialect.Snowflake && p.parseCoverageCopyTags(stmt):
 		default:
 			n := len(stmt.Options)
 			opts, err := p.parseTableOptions(p.tableSpecs(), stmt.Options)
@@ -1698,6 +1733,16 @@ func (p *Parser) parseCreateTableTail(stmt *ast.CreateTableStatement) error {
 				return err
 			}
 			if len(opts) == n {
+				if p.dialectTyped.IsMySQLFamily() {
+					var ok bool
+					ok, err = p.mysqlMariaDBCreateTableOption(stmt)
+					if err != nil {
+						return err
+					}
+					if ok {
+						continue
+					}
+				}
 				return nil
 			}
 			for _, o := range opts[n:] {

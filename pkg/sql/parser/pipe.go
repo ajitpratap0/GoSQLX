@@ -36,20 +36,22 @@ func (p *Parser) isFromQueryStart() bool {
 
 // fromQueryAllowed reports whether a query of the dialect may start with FROM.
 func (p *Parser) fromQueryAllowed() bool {
-	return p.duckDB() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse
+	return p.duckDB() || p.dialectTyped.SupportsPipeQueries()
 }
 
 // isSubqueryStart reports whether the current token starts a query other than
 // a parenthesized one or VALUES: SELECT, WITH, or a FROM that may start one.
 func (p *Parser) isSubqueryStart() bool {
 	t := p.currentToken.Token.Type
-	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart()
+	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart() ||
+		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
 }
 
 // isSubqueryStartType is isSubqueryStart for the type of a token further ahead.
 func (p *Parser) isSubqueryStartType(t models.TokenType) bool {
 	return t == models.TokenTypeSelect || t == models.TokenTypeWith ||
-		t == models.TokenTypeFrom && p.fromQueryAllowed()
+		t == models.TokenTypeFrom && p.fromQueryAllowed() ||
+		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
 }
 
 // parseFromQuery parses a query that starts with FROM; isFromQueryStart holds.
@@ -82,16 +84,20 @@ type fromFirstClause struct {
 // parseFromFirstSelect parses ClickHouse FROM t SELECT a [WHERE ...]; the
 // current token is FROM.
 func (p *Parser) parseFromFirstSelect() (ast.Statement, error) {
+	pos := p.currentLocation()
 	from := &fromFirstClause{}
 	var err error
 	if from.tableName, from.tables, from.joins, err = p.parseFromClause(nil, false); err != nil {
 		return nil, err
 	}
 	if !p.isType(models.TokenTypeSelect) {
-		return nil, p.expectedError("SELECT after FROM")
+		return p.parseClickHouseFromPipe(from, pos)
 	}
 	p.advance() // Consume SELECT
 	left, err := p.parseSelectBody(from)
+	if err == nil && p.isSettingsKeyword() {
+		err = p.finishSelectOperandSettings(left)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +175,9 @@ func (p *Parser) parsePipeOperators(q *ast.PipeQuery) error {
 			return p.expectedError("|> or the end of the query")
 		}
 	}
+	if p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHousePipeTail(q)
+	}
 	return nil
 }
 
@@ -180,10 +189,15 @@ func (p *Parser) atPipeOperatorEnd() bool {
 	case models.TokenTypePipeInput, models.TokenTypeEOF, models.TokenTypeSemicolon, models.TokenTypeRParen:
 		return true
 	}
-	return p.statementMayEndAt(p.currentPos)
+	return p.dialectTyped == dialect.ClickHouse && p.isClickHousePipeTail() || p.statementMayEndAt(p.currentPos)
 }
 
 func (p *Parser) parsePipeOperator(op *ast.PipeOperator) error {
+	if p.dialectTyped == dialect.ClickHouse {
+		if handled, err := p.parseClickHousePipeOperator(op); handled {
+			return err
+		}
+	}
 	if p.setOperatorPrecedence() != 0 {
 		return p.parsePipeSetOperation(op)
 	}
@@ -430,6 +444,10 @@ func (p *Parser) parsePipeAggregate(op *ast.PipeOperator) error {
 		return p.expectedError("BY")
 	}
 	p.advance()
+	if p.dialectTyped == dialect.ClickHouse && p.matchType(models.TokenTypeAll) {
+		op.GroupByAll = true
+		return nil
+	}
 	for {
 		it, err := p.parsePipeItem(true)
 		if err != nil {
@@ -510,9 +528,14 @@ func (p *Parser) parsePipeJoin(op *ast.PipeOperator) error {
 	if err != nil {
 		return err
 	}
-	if len(joins) != 1 {
-		// Each join of a pipe query is a step of its own.
-		return goerrors.ExpectedTokenError("|> before the next JOIN", "JOIN", joins[1].Pos, "")
+	if len(joins) == 0 {
+		return p.expectedError("JOIN after |>")
+	}
+	if len(joins) > 1 {
+		if p.dialectTyped != dialect.ClickHouse {
+			return goerrors.ExpectedTokenError("|> before the next JOIN", "JOIN", joins[1].Pos, "")
+		}
+		op.MoreJoins = joins[1:]
 	}
 	op.Join = &joins[0]
 	return nil
@@ -573,11 +596,15 @@ func (p *Parser) parsePipeSetOperation(op *ast.PipeOperator) error {
 	op.SetOperation = &ast.PipeSetOperator{
 		Operator: s.Operator, All: s.All, Distinct: s.Distinct, ColumnMatch: s.ColumnMatch,
 	}
+	return p.parsePipeSetQueries(op, s.Operator)
+}
+
+func (p *Parser) parsePipeSetQueries(op *ast.PipeOperator, operator string) error {
 	for {
 		if !p.isType(models.TokenTypeLParen) {
-			return p.expectedError("( before the query of " + s.Operator)
+			return p.expectedError("( before the query of " + operator)
 		}
-		q, err := p.parseParenthesizedQuery("query after " + s.Operator)
+		q, err := p.parseParenthesizedQuery("query after " + operator)
 		if err != nil {
 			return err
 		}

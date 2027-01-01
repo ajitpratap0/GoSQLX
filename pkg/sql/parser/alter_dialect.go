@@ -315,5 +315,8 @@ func (p *Parser) parseAlterVerbatim(word string) (ast.Statement, error) {
 		return typed, nil
 	}
 	u.Unchecked = p.unchecked(u.Kind, start, end)
+	if p.isMySQLFamily() {
+		p.markMySQLAdministrativeAlter(u, start, end)
+	}
 	return u, nil
 }

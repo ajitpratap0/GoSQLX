@@ -639,6 +639,24 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *CreateWorkloadStatement:
+		releaseExpression(s.Cluster, mode)
+		for _, setting := range s.Settings {
+			releaseExpression(setting.Value, mode)
+		}
+		*s = CreateWorkloadStatement{}
+	case *CreateResourceStatement:
+		releaseExpression(s.Cluster, mode)
+		*s = CreateResourceStatement{}
+	case *ClickHouseExecuteAsStatement:
+		releaseExpression(s.User, mode)
+		releaseStatement(s.Body, mode)
+		*s = ClickHouseExecuteAsStatement{}
+	case *TableQuery:
+		s.Tail.release(mode)
+	case *ParenthesizedQuery:
+		releaseStatement(s.Body, mode)
+		s.Tail.release(mode)
 	case *SignalStatement:
 		for _, item := range s.Items {
 			releaseExpression(item.Value, mode)
@@ -685,6 +703,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		// Name and Protector are inline identifiers.
 		releaseExpression(s.Owner, mode)
 		releaseExpression(s.Password, mode)
+	case *ConversationTimerStatement:
+		releaseExpression(s.Conversation, mode)
+		releaseExpression(s.Timeout, mode)
 	case *SendStatement:
 		releaseExpression(s.Conversation, mode)
 		releaseExpression(s.MessageType, mode)
@@ -723,15 +744,32 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 	case *RefreshMaterializedViewStatement:
 		PutRefreshMaterializedViewStatement(s)
 	case *DropStatement:
-		PutDropStatement(s)
+		releaseDropStatement(s, mode)
 	case *TruncateStatement:
 		PutTruncateStatement(s)
 	case *ShowStatement:
 		PutShowStatement(s)
 	case *DescribeStatement:
 		PutDescribeStatement(s)
+	case *ExplainStatement:
+		for i := range s.Settings {
+			releaseExpression(s.Settings[i].Value, mode)
+		}
+		releaseExpression(s.ConnectionID, mode)
+		releaseStatement(s.Statement, mode)
+		s.Settings, s.ConnectionID, s.Statement, s.StructuredOptions = nil, nil, nil, nil
+	case *PreparedExecuteStatement:
+		putExpressions(s.Args, mode)
+		s.Name, s.Args = nil, nil
 	case *UnsupportedStatement:
 		PutUnsupportedStatement(s)
+	case *MySQLReplaceStatement:
+		for _, partition := range s.Partitions {
+			if partition != nil {
+				releaseExpression(partition, mode)
+			}
+		}
+		releaseReplaceStatement(s.ReplaceStatement, mode)
 	case *ReplaceStatement:
 		releaseReplaceStatement(s, mode)
 	case *AlterStatement:
@@ -742,6 +780,16 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseSetOperationOperands(s, mode)
 	case *Values:
 		releaseValues(s, mode)
+	case *RedshiftUnpivotSource:
+		releaseExpression(s.Path, mode)
+		s.Path = nil
+	case *RedshiftCreateModelStatement:
+		s.release(mode)
+	case *RedshiftIAMGrantStatement:
+		for _, role := range s.Roles {
+			releaseExpression(role, mode)
+		}
+		s.Roles = nil
 	case *RedshiftPolicyStatement:
 		releaseExpression(s.Using, mode)
 		s.Using = nil
@@ -750,7 +798,24 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		s.Message = nil
 	case *DatashareStatement:
 		releaseExpression(s.Recipient, mode)
-		s.Recipient = nil
+		releaseExpression(s.OriginAccount, mode)
+		releaseExpression(s.OriginNamespace, mode)
+		s.Recipient, s.OriginAccount, s.OriginNamespace = nil, nil, nil
+	case *ParallelWithStatement:
+		for _, stmt := range s.Statements {
+			releaseStatement(stmt, mode)
+		}
+		s.Statements = nil
+	case *CallStatement:
+		putExpressions(s.Arguments, mode)
+		if s.ModelMethod != nil {
+			releaseExpression(s.ModelMethod, mode)
+		}
+		*s = CallStatement{}
+	case *SnowflakeShowTablesStatement:
+		s.release(mode)
+	case *CreateSemanticViewStatement:
+		s.release(mode)
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)
@@ -769,7 +834,7 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		releaseExpression(s.Body, mode)
 		s.Body = nil
 		if s.Call != nil {
-			putExpressions(s.Call.Arguments, mode)
+			releaseStatement(s.Call, mode)
 			s.Call = nil
 		}
 	case *PipeQuery:
@@ -902,7 +967,9 @@ func PutCreateMaterializedViewStatement(stmt *CreateMaterializedViewStatement) {
 	stmt.Query = nil
 	stmt.WithData = nil
 	stmt.Tablespace = ""
+	stmt.AccessMethod = nil
 	stmt.OrReplace = false
+	stmt.CopyGrantsBeforeColumns = false
 	releaseExpression(stmt.PartitionExpr, releaseAll)
 	stmt.PartitionExpr = nil
 	putExpressions(stmt.ClusterBy, releaseAll)
@@ -947,8 +1014,21 @@ func GetDropStatement() *DropStatement {
 
 // PutDropStatement returns a DropStatement to the pool.
 func PutDropStatement(stmt *DropStatement) {
+	releaseDropStatement(stmt, releaseAll)
+}
+
+func releaseDropStatement(stmt *DropStatement, mode releaseMode) {
 	if stmt == nil {
 		return
+	}
+	if x := stmt.SQLServerIndexes; x != nil {
+		for _, target := range x.Targets {
+			for _, opt := range target.Options {
+				if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
+					releaseExpression(opt.Placement.PartitionColumn, mode)
+				}
+			}
+		}
 	}
 
 	stmt.Pos = models.Location{}
@@ -956,6 +1036,9 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
 	stmt.CascadeType = ""
+	releaseStatementSettings(&stmt.Settings, releaseAll)
+	resetTableOptions(stmt.IndexOptions, releaseAll)
+	stmt.IndexOptions = nil
 	stmt.DropExtras = DropExtras{}
 	stmt.NameQuotes = nil
 	stmt.nameDots = nil
@@ -982,6 +1065,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.ContinueIdentity = false
 	stmt.CascadeType = ""
 	stmt.Storage = ""
+	stmt.MaterializedView = false
 	for _, r := range stmt.Partitions {
 		if r.Start != nil {
 			releaseExpression(r.Start, releaseAll)
@@ -1008,10 +1092,7 @@ func PutShowStatement(stmt *ShowStatement) {
 		return
 	}
 
-	stmt.ShowType = ""
-	stmt.ObjectName = ""
-	stmt.From = ""
-
+	*stmt = ShowStatement{}
 	showStmtPool.Put(stmt)
 }
 
@@ -1026,12 +1107,9 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 		return
 	}
 
-	stmt.TableName = ""
-	stmt.Keyword = ""
-	stmt.ObjectKind = ""
-	stmt.Filter = ""
 	releaseExpression(stmt.Source, releaseAll)
-	stmt.Source = nil
+	releaseStatementSettings(&stmt.Settings, releaseAll)
+	*stmt = DescribeStatement{}
 	describeStmtPool.Put(stmt)
 }
 
@@ -1064,9 +1142,51 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
-	if op.Type == SetDefaultCollate {
+	if op.SQLServer != nil {
+		releaseExpression(op.SQLServer.Mask, mode)
+	}
+	if op.Constraint != nil && op.Constraint.Tail != nil && op.Constraint.Tail.SQLServer != nil {
+		op.Constraint.Tail.release(mode)
+	}
+	for i := range op.AddedConstraints {
+		releaseTableConstraint(&op.AddedConstraints[i], mode)
+	}
+	if len(op.AddedConstraints) > 0 {
+		for _, def := range op.ColumnDefs {
+			for i := range def.Constraints {
+				releaseColumnConstraint(&def.Constraints[i], mode)
+			}
+		}
+	}
+	if op.TableOption != nil {
+		putExpressions(op.TableOption.Args, mode)
+		putExpressions(op.TableOption.ValueArgs, mode)
+		op.TableOption = nil
+	}
+	op.OfType = nil
+	switch op.Type {
+	case SetDefaultCollate:
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
+	case AlterInMemory, AlterFlashbackArchive:
+		op.Oracle = nil
+	}
+	if op.Type == AddProjection && op.Constraint != nil {
+		releaseTableConstraint(op.Constraint, mode)
+		op.Constraint = nil
+	}
+	if op.PartitionExpr != nil {
+		releaseExpression(op.PartitionExpr, mode)
+		op.PartitionExpr = nil
+	}
+	if x := op.ClickHouse; x != nil {
+		releaseStatementSettings(&x.Settings, mode)
+		putExpressions(x.Statistics, mode)
+		op.ClickHouse = nil
+	}
+	if op.RedshiftLayout != nil {
+		op.RedshiftLayout.release(mode)
+		op.RedshiftLayout = nil
 	}
 	releaseAlterPartitionFields(op, mode)
 }
@@ -1083,6 +1203,8 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 		}
 	} else if op, ok := stmt.Operation.(*AlterTableOperation); ok && op != nil {
 		releaseAlterOperation(op, mode)
+	} else if op, ok := stmt.Operation.(*AlterRoleOperation); ok && op != nil && op.ClickHouse != nil {
+		releaseClickHouseAlterRole(op.ClickHouse, mode)
 	}
 
 	stmt.Type = 0
@@ -1090,9 +1212,12 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Operation = nil
 	stmt.IfExists = false
 	stmt.Only = false
+	stmt.InheritStar = false
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
 	stmt.Wait = ""
+	releaseStatementSettings(&stmt.Settings, mode)
+	stmt.OutputFormat = nil
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

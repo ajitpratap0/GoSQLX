@@ -263,11 +263,11 @@ func TestVariantPath_UnaryRoot_782(t *testing.T) {
 	if !ok {
 		t.Fatalf("expected SelectStatement, got %T", tree.Statements[0])
 	}
-	vp, ok := sel.Columns[0].(*ast.VariantPath)
+	neg, ok := sel.Columns[0].(*ast.UnaryExpression)
 	if !ok {
-		t.Fatalf("expected VariantPath, got %T", sel.Columns[0])
+		t.Fatalf("expected UnaryExpression, got %T", sel.Columns[0])
 	}
-	if _, ok := vp.Root.(*ast.UnaryExpression); !ok {
-		t.Fatalf("expected UnaryExpression root, got %T", vp.Root)
+	if _, ok := neg.Expr.(*ast.VariantPath); !ok {
+		t.Fatalf("expected a VariantPath operand, got %T", neg.Expr)
 	}
 }

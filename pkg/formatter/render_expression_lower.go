@@ -36,6 +36,10 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		} else {
 			out.WriteString(v.SQL())
 		}
+	case *ast.DatetimeDifference:
+		out.WriteString(v.RenderSQL(ast.DDLStyle{Keyword: f.kw, Expr: func(e ast.Expression) string {
+			return formatExpression(e, f.opts)
+		}}))
 	case *ast.ParenthesizedExpression:
 		if v == nil {
 			return
@@ -103,6 +107,12 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 		}
 	case *ast.AliasedExpression:
 		if v == nil {
+			return
+		}
+		if v.AliasEquals {
+			out.WriteString(ast.QuoteNameWith(v.Alias, v.AliasQuote))
+			out.WriteString(" = ")
+			f.writeLowerChild(out, v.Expr)
 			return
 		}
 		if v.AliasFirst {
@@ -204,7 +214,7 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 			}
 		}
 		f.writeLowerFunctionName(out, v)
-		if len(v.Parameters) > 0 {
+		if v.Parameters != nil {
 			out.WriteByte('(')
 			f.writeLowerList(out, v.Parameters)
 			out.WriteByte(')')
@@ -234,6 +244,8 @@ func (f *nodeFormatter) writeLowerExpression(out *strings.Builder, e ast.Express
 				out.WriteByte(')')
 			}
 		}
+	case *ast.OrderByAll:
+		out.WriteString("all")
 	default:
 		f.writeLowerFallback(out, e)
 	}
@@ -351,6 +363,10 @@ func (f *nodeFormatter) writeLowerOrders(out *strings.Builder, orders []ast.Orde
 			if w.Step != nil {
 				out.WriteString(" step ")
 				f.writeLowerExpression(out, w.Step)
+			}
+			if w.Staleness != nil {
+				out.WriteString(" staleness ")
+				f.writeLowerExpression(out, w.Staleness)
 			}
 		}
 	}

@@ -64,6 +64,28 @@ func appendChildren(dst []Node, n Node) []Node {
 	case *SelectStatement:
 		return t.appendChildren(dst)
 
+	case *ExplainStatement:
+		if t != nil {
+			return t.appendChildren(dst)
+		}
+
+	case *CopyIntoStatement:
+		if t != nil {
+			return t.appendChildren(dst)
+		}
+
+	case *SnowflakeShowTablesStatement:
+		return t.appendChildren(dst)
+
+	case *JSONTable:
+		return t.appendChildren(dst)
+
+	case *JSONTableColumn:
+		return t.appendChildren(dst)
+
+	case *JSONBehavior:
+		return appendExprChild(dst, t.Default)
+
 	case *FunctionCall:
 		for _, e := range t.Arguments {
 			dst = append(dst, e)
@@ -253,11 +275,17 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
+		if t.Charset != nil {
+			dst = append(dst, t.Charset)
+		}
 		if t.ConversionDefault != nil {
 			dst = append(dst, t.ConversionDefault)
 		}
 		if t.Format != nil {
 			dst = append(dst, t.Format)
+		}
+		if t.Interval != nil {
+			dst = append(dst, t.Interval)
 		}
 		return dst
 
@@ -266,6 +294,12 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		return append(dst, t.ValueExpr)
+
+	case *FunctionSettingsArgument:
+		return appendSettingValues(dst, t.Settings)
+
+	case *JSONArrayPathExpression:
+		return appendExprChild(dst, t.Expr)
 
 	case *KeywordArgument:
 		if t.Value == nil {
@@ -510,16 +544,14 @@ func (s *SelectStatement) appendChildren(dst []Node) []Node {
 	for i := range s.From {
 		dst = append(dst, &s.From[i])
 	}
-	for i := range s.Joins {
-		dst = append(dst, &s.Joins[i])
-	}
-	if s.ArrayJoin != nil {
-		for i := range s.ArrayJoin.Elements {
-			if e := s.ArrayJoin.Elements[i].Expr; e != nil {
-				dst = append(dst, e)
-			}
+	if arrays := s.extrasRO().InterleavedArrayJoins(); len(arrays) > 0 {
+		dst = s.appendInterleavedJoinChildren(dst, arrays)
+	} else {
+		for i := range s.Joins {
+			dst = append(dst, &s.Joins[i])
 		}
 	}
+	dst = appendArrayJoinChildren(dst, s.ArrayJoin)
 	if s.Sample != nil {
 		dst = append(dst, s.Sample)
 	}
@@ -617,9 +649,21 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 		dst = append(dst, d.Pipe)
 	} else if d.Query != nil {
 		dst = append(dst, d.Query)
+	} else if d.StageLocation != nil {
+		dst = append(dst, d.StageLocation)
+	} else if d.SQLServer != nil {
+		dst = d.SQLServer.children(dst)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)
+	}
+	if t.Modifiers != nil {
+		for _, item := range t.Modifiers.RowsFrom {
+			dst = appendRecordCollationChildren(dst, item.Columns)
+		}
+	}
+	if t.ColumnAliases != nil {
+		dst = appendRecordCollationChildren(dst, t.ColumnAliases)
 	}
 	return dst
 }

@@ -77,7 +77,7 @@ func TestNamedRefusals(t *testing.T) {
 		{pg, sl, "SELECT a::int[] FROM t", "int[]"},
 		{pg, sf, "SELECT a[1:2] FROM t", "array slice"},
 		{pg, bq, "SELECT * FROM unnest(ARRAY[1,2]) WITH ORDINALITY AS t(v, i)", "WITH ORDINALITY"},
-		{pg, my, "SELECT * FROM jsonb_to_recordset('[]'::jsonb) AS t(a int)", "typed column alias"},
+		{pg, my, "SELECT * FROM jsonb_to_recordset('[]'::jsonb) AS t(a int)", "record column definitions"},
 		{sf, pg, "SELECT v:a.b FROM t", "Snowflake : path"},
 		{sf, pg, "SELECT * FROM t AT (OFFSET => -60)", "AT time travel"},
 		{sf, pg, "SELECT * EXCLUDE (v) FROM t", "* EXCLUDE"},

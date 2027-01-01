@@ -55,6 +55,10 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 	first := true
 	if name != "" {
 		sb.WriteString(ast.QuoteQualifiedNameDots(name, f.nq(nameQ), dots))
+		writeDMLPartitionExtension(sb, f, d.OraclePartition)
+		if d.HasTargetStar(0) {
+			sb.WriteString(".*")
+		}
 		if po := d.PortionOf; po != nil {
 			sb.WriteString(" ")
 			sb.WriteString(f.kw("FOR PORTION OF"))
@@ -78,6 +82,22 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 			}
 			sb.WriteString(ast.QuoteTableAliasWith(alias, f.nq(aliasQ)))
 		}
+		if d.MySQL != nil {
+			ast.WriteIndexHints(sb, d.MySQL.IndexHints, f.kw)
+		}
+		if h := d.SQLServerHints; h != nil && len(h.Items) > 0 {
+			sb.WriteString(f.kw(" WITH "))
+			sb.WriteByte('(')
+			for i, hint := range h.Items {
+				if i > 0 {
+					sb.WriteString(", ")
+				}
+				if ast.IsSQLServerTargetHint(hint) {
+					sb.WriteString(f.kw(hint))
+				}
+			}
+			sb.WriteByte(')')
+		}
 		first = false
 	}
 	for i := range d.Tables {
@@ -85,6 +105,9 @@ func writeDMLTargets(sb *strings.Builder, f *nodeFormatter, d *ast.DMLTargetFiel
 			sb.WriteString(", ")
 		}
 		sb.WriteString(tableRefSQL(&d.Tables[i], f))
+		if d.HasTargetStar(i + 1) {
+			sb.WriteString(".*")
+		}
 		first = false
 	}
 }
@@ -112,11 +135,21 @@ func writeDMLOutput(sb *strings.Builder, f *nodeFormatter, output []ast.Expressi
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("INTO"))
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteQualifiedName(into.Target))
+		if x := into.Following; x != nil {
+			sb.WriteString(ast.QuoteQualifiedNameDots(into.Target, f.nq(x.TargetQuote), x.TargetDots))
+		} else {
+			sb.WriteString(ast.QuoteQualifiedName(into.Target))
+		}
 		if len(into.Columns) > 0 {
 			sb.WriteString(" (")
 			sb.WriteString(ast.ColumnRefListSQL(into.Columns))
 			sb.WriteString(")")
+		}
+		if x := into.Following; x != nil {
+			sb.WriteString(f.clauseSep())
+			sb.WriteString(f.kw("OUTPUT"))
+			sb.WriteByte(' ')
+			sb.WriteString(f.exprListSQL(x.Items))
 		}
 	}
 }
@@ -185,9 +218,14 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 		sb.WriteString(f.kw("FUNCTION"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(insertExtras(i).TableFunction))
+		if part := insertExtras(i).FunctionPartitionBy; part != nil {
+			sb.WriteString(f.kw(" PARTITION BY "))
+			sb.WriteString(f.exprSQL(part))
+		}
 		return
 	}
 	sb.WriteString(ast.QuoteQualifiedNameDots(i.TableName, f.nq(insertExtras(i).TableNameQuote), i.TableNameDots()))
+	writeDMLPartitionExtension(sb, f, insertExtras(i).OraclePartition)
 	if x := insertExtras(i); x.TableAlias != "" {
 		sb.WriteString(" ")
 		if !x.TableAliasBare {
@@ -213,20 +251,22 @@ func writeInsertHead(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStateme
 // writeInsertBeforeSource writes ClickHouse SETTINGS and PostgreSQL
 // OVERRIDING ... VALUE, which sit between the column list and the source.
 func writeInsertBeforeSource(sb *strings.Builder, f *nodeFormatter, i *ast.InsertStatement) {
-	if len(insertExtras(i).Settings) > 0 {
-		sb.WriteString(" ")
-		sb.WriteString(f.kw("SETTINGS"))
-		sb.WriteString(" ")
-		for k := range insertExtras(i).Settings {
-			if k > 0 {
-				sb.WriteString(", ")
-			}
-			sb.WriteString(insertExtras(i).Settings[k].SQL())
-		}
+	if settings := insertExtras(i).Settings; len(settings) > 0 {
+		writeInsertSettings(sb, f, settings)
 	}
 	if t := ast.OverridingText(insertExtras(i).Overriding); t != "" {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("OVERRIDING " + t + " VALUE"))
+	}
+}
+
+func writeInsertSettings(sb *strings.Builder, f *nodeFormatter, settings []ast.QuerySetting) {
+	sb.WriteString(f.kw(" SETTINGS "))
+	for i := range settings {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(settings[i].SQL())
 	}
 }
 
@@ -321,5 +361,12 @@ func writeMergeActionWhere(sb *strings.Builder, f *nodeFormatter, a *ast.MergeAc
 		sb.WriteString(f.kw("DELETE WHERE"))
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(a.DeleteWhere))
+	}
+}
+
+func writeDMLPartitionExtension(sb *strings.Builder, f *nodeFormatter, part *ast.PartitionExtension) {
+	if part != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(part.RenderSQL(f.ddlStyle()))
 	}
 }

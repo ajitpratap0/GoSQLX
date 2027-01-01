@@ -49,6 +49,11 @@ func (p *Parser) parseDuckDBStatement() (stmt ast.Statement, ok bool, err error)
 	switch word {
 	case "DESCRIBE", "DESC", "SUMMARIZE", "SHOW", "COPY", "PRAGMA", "ATTACH", "DETACH", "INSTALL", "LOAD",
 		"PREPARE", "EXECUTE", "DEALLOCATE", "COMMENT", "CALL", "RESET", "CONNECT":
+		if word == "DESCRIBE" || word == "DESC" {
+			if err := p.rejectDescribeSettings(); err != nil {
+				return nil, true, err
+			}
+		}
 		if bare && word != "DESCRIBE" && word != "SHOW" {
 			p.advance()
 			return nil, true, p.expectedError("arguments after " + word)
@@ -156,7 +161,7 @@ func (p *Parser) duckDBObjectKind() string {
 		switch w := p.wordAt(i); w {
 		case "OR", "REPLACE", "TEMP", "TEMPORARY", "PERSISTENT", "LOCAL":
 		case "MACRO", "FUNCTION": // synonyms
-			return "MACRO"
+			return p.duckDBMacroKind(w, i)
 		case "TYPE", "SECRET", "SEQUENCE", "SCHEMA", "DATABASE", "TRIGGER":
 			return w
 		default:

@@ -501,6 +501,15 @@ func QuoteNameWith(name string, q NameQuote) string {
 	return quoteWith(name, q, writeNameQ)
 }
 
+// ClickHouseAliasNeedsAS reports whether dropping AS can turn a table
+// alias into a join modifier or the start of a SAMPLE clause.
+func ClickHouseAliasNeedsAS(name string) bool {
+	return strings.EqualFold(name, "ANY") || strings.EqualFold(name, "ALL") ||
+		strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "SEMI") ||
+		strings.EqualFold(name, "ANTI") || strings.EqualFold(name, "GLOBAL") ||
+		strings.EqualFold(name, "SAMPLE")
+}
+
 // TableAliasNeedsAS reports whether a table alias written bare must follow AS
 // to read back as an alias. QUALIFY, PIVOT and UNPIVOT start a clause after a
 // table reference in some dialects (Snowflake, BigQuery, ClickHouse, Redshift,

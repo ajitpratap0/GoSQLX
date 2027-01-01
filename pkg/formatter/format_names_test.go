@@ -99,3 +99,19 @@ func TestSnowflakeStagePathAlias(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseTableAliasAS(t *testing.T) {
+	for _, name := range []string{"any", "asof", "semi", "anti", "global", "all"} {
+		for _, quote := range []string{`"`, "`"} {
+			alias := quote + name + quote
+			sql := "SELECT count() FROM t AS " + alias + " LEFT JOIN u USING (id)"
+			want := sql
+			if name != "all" {
+				want = strings.Replace(sql, alias, name, 1)
+			}
+			checkNameFormat(t, keywords.DialectClickHouse, sql, want, strings.ToLower(want))
+		}
+	}
+	const sample = "SELECT count() FROM t AS sample"
+	checkNameFormat(t, keywords.DialectClickHouse, sample, sample, strings.ToLower(sample))
+}

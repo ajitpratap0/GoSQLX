@@ -25,7 +25,7 @@ import (
 // In a ClickHouse argument list, DISTINCT and ALL without an operand
 // are column names. A following operator can still start an operand (+1).
 func (p *Parser) isClickHouseQuantifierColumn() bool {
-	return p.IsClickHouse() && (p.isType(models.TokenTypeDistinct) || p.isType(models.TokenTypeAll)) &&
+	return (p.isType(models.TokenTypeDistinct) || p.isType(models.TokenTypeAll)) && p.IsClickHouse() && p.names != namesStable &&
 		(p.peekTypeAt(1) == models.TokenTypeRParen || p.peekTypeAt(1) == models.TokenTypeComma)
 }
 

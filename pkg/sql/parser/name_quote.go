@@ -175,6 +175,12 @@ func (p *Parser) appendNamePartQuoted(q ast.NameQuote, quote rune) ast.NameQuote
 // built-in one in PostgreSQL, and delimiting it for MySQL, which reserves
 // REPLACE, would call a stored function.
 func (p *Parser) calledNameQuote(q ast.NameQuote, name string) ast.NameQuote {
+	// ANY needs delimiters as a ClickHouse column. Don't introduce them
+	// on any(x), including when retargeting a MySQL or MariaDB call.
+	if q.Part(0) && equalsUpper(name, "ANY") && (p.target == 0 && p.IsClickHouse() ||
+		p.target == namequote.EngineOf(keywords.DialectClickHouse) && p.isMySQLFamily()) {
+		return 0
+	}
 	if p.target == 0 || !q.Part(0) || p.isMySQLFamily() || namequote.MustStayQuotedForEngine(name, keywords.SQLDialect(p.dialect)) {
 		return q
 	}

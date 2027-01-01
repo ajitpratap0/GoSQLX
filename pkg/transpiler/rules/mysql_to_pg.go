@@ -48,12 +48,7 @@ func MySQLAutoIncrementToSerial(stmt ast.Statement) error {
 		}
 		if hasAutoInc {
 			col.Constraints = newConstraints
-			switch strings.ToUpper(col.Type) {
-			case "BIGINT":
-				col.Type = "BIGSERIAL"
-			default:
-				col.Type = "SERIAL"
-			}
+			col.Type = pgSerialType(col.Type)
 		}
 	}
 	return nil

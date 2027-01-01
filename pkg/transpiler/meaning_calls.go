@@ -119,7 +119,14 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 		case "DATEDIFF", "DATEPART", "DATENAME", "ADD_MONTHS":
 			return datePartsCall(f, name, from, to)
 		case "GREATEST", "LEAST":
-			return translateExtreme(f, from, to)
+			out, err := translateExtreme(f, from, to)
+			if g, ok := out.(*ast.FunctionCall); ok && to == dSQLite && from != dSQLite && from != dGeneric && len(g.Arguments) > 1 {
+				g.Name = "MAX"
+				if name == "LEAST" {
+					g.Name = "MIN"
+				}
+			}
+			return out, err
 		case "REGEXP_REPLACE":
 			return translateRegexpReplace(f, from, to)
 		case "LOG":
@@ -192,12 +199,13 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 //	https://mariadb.com/kb/en/least/
 //	https://docs.snowflake.com/en/sql-reference/functions/greatest
 //	https://docs.cloud.google.com/bigquery/docs/reference/standard-sql/mathematical_functions
+//	https://www.sqlite.org/lang_corefunc.html#max_scalar (MAX and MIN of several values)
 //	Oracle (its SQL reference is silent): https://www.postgresql.org/message-id/20070629224135.GA2150%40wolff.to
 func nullSkipping(d keywords.SQLDialect) (skips, known bool) {
 	switch d {
 	case dPostgres, keywords.DialectRedshift, dSQLServer, dClickHouse:
 		return true, true
-	case dMySQL, dMariaDB, dOracle, dSnowflake, dBigQuery:
+	case dMySQL, dMariaDB, dOracle, dSnowflake, dBigQuery, dSQLite:
 		return false, true
 	}
 	return false, false

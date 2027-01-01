@@ -100,3 +100,4 @@ INSERT INTO users (id, name) VALUES (1, 'Ann'), (8, 'Hal') ON CONFLICT (id) DO N
 SELECT GROUP_CONCAT(name, '|' ORDER BY id) FROM users
 SELECT SUBSTR('éab', 0, 3), LENGTH('éab')
 SELECT CAST(1 AS SMALLINT) << 20
+SELECT time('2024-01-31')

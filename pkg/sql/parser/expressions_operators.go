@@ -25,6 +25,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -317,7 +318,10 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		if err != nil {
 			return nil, suffixNone, err
 		}
-		return is, suffixPredicate, nil
+		if p.isType(models.TokenTypeDoubleColon) && p.duckDB() {
+			is, err = p.parsePostfixCasts(is)
+		}
+		return is, suffixPredicate, err
 	}
 
 	// PostgreSQL / SQLite postfix ISNULL and NOTNULL.
@@ -500,14 +504,16 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
-	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() {
+	if isValues := p.isType(models.TokenTypeValues) && p.valuesSubqueryAllowed(valuesInList); isValues || p.isSubqueryStart() || p.isClickHouseExplain(p.currentToken.Token.Type) {
 		// Parse subquery
 		var subquery ast.Statement
 		var err error
 		if isValues {
 			subquery, err = p.parseValuesSubquery()
+		} else if p.isClickHouseExplain(p.currentToken.Token.Type) {
+			subquery, err = p.parseDerivedTableQuery()
 		} else {
-			subquery, err = p.parseSubquery()
+			subquery, err = p.subqueryBody(false)
 		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
@@ -536,6 +542,9 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	var values []ast.Expression
 	for {
 		value, err := p.parseExpression()
+		if p.dialectTyped == dialect.ClickHouse {
+			value, err = p.finishExpressionAlias(value, err)
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse IN value: %v", err),
@@ -598,8 +607,13 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 	for p.isType(models.TokenTypeLBracket) {
 		p.advance() // Consume [
 
-		// Check for empty brackets [] - this is an error
+		// Empty brackets are only used as part of a ClickHouse JSON path.
 		if p.isType(models.TokenTypeRBracket) {
+			if p.dialectTyped == dialect.ClickHouse {
+				if _, ok := result.(*ast.Identifier); ok {
+					return p.parseClickHouseJSONArrayPath(result)
+				}
+			}
 			return nil, goerrors.InvalidSyntaxError(
 				"empty array subscript [] is not allowed",
 				p.currentLocation(),
@@ -710,6 +724,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 	// BigQuery selects a field of the element, arr[OFFSET(0)].name, and may
 	// subscript again after it.
 	if p.IsBigQuery() && p.isType(models.TokenTypePeriod) {
+		p.marks |= markSourceForms
 		return p.parseCompositeIndirection(result)
 	}
 

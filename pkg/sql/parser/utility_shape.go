@@ -47,6 +47,12 @@ func (p *Parser) verbatimTailError(start, end int) error {
 	default:
 		// END FOR closes a loop: FOR there needs no operand.
 		dangling = danglingWords[p.utilityWord(end-1)] && p.utilityWord(end-2) != "END"
+		if dangling && p.IsPostgreSQL() && p.utilityWord(end-1) == "BY" {
+			switch p.utilityWord(end - 2) { // BY is a name: OWNER TO by
+			case "TO", "SCHEMA", "TRIGGER":
+				dangling = false
+			}
+		}
 	}
 	if !dangling {
 		return nil

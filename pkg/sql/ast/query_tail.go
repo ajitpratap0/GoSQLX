@@ -41,6 +41,10 @@ type QueryTail struct {
 	LimitComma    bool
 	OffsetFirst   bool
 	Fetch         *FetchClause
+	// Settings and OutputFormat are a ClickHouse SETTINGS list and FORMAT
+	// written after the parentheses of the last operand.
+	Settings     []QuerySetting
+	OutputFormat string
 }
 
 // Select returns a SelectStatement that holds only the clauses of t, so the
@@ -49,13 +53,13 @@ func (t *QueryTail) Select() *SelectStatement {
 	if t == nil {
 		return nil
 	}
-	s := &SelectStatement{OrderBy: t.OrderBy, Limit: t.Limit, Offset: t.Offset, Fetch: t.Fetch}
+	s := &SelectStatement{OrderBy: t.OrderBy, Limit: t.Limit, Offset: t.Offset, Fetch: t.Fetch, Settings: t.Settings}
 	if t.LimitExpr != nil || t.LimitAll || t.LimitWithTies || t.OffsetExpr != nil ||
-		t.OffsetRows || t.LimitComma || t.OffsetFirst || t.LimitBy != nil || t.MySQL != nil {
+		t.OffsetRows || t.LimitComma || t.OffsetFirst || t.LimitBy != nil || t.MySQL != nil || t.OutputFormat != "" {
 		s.Extras = &SelectExtras{
 			LimitExpr: t.LimitExpr, LimitAll: t.LimitAll, LimitWithTies: t.LimitWithTies,
 			OffsetExpr: t.OffsetExpr, OffsetRows: t.OffsetRows, LimitComma: t.LimitComma,
-			OffsetFirst: t.OffsetFirst, LimitBy: t.LimitBy, MySQL: t.MySQL,
+			OffsetFirst: t.OffsetFirst, LimitBy: t.LimitBy, MySQL: t.MySQL, OutputFormat: t.OutputFormat,
 		}
 	}
 	if t.LimitPercent || t.PercentSign {
@@ -115,7 +119,7 @@ func (t *QueryTail) Children() []Node {
 	if t.Fetch != nil {
 		nodes = append(nodes, t.Fetch)
 	}
-	return nodes
+	return appendSettingValues(nodes, t.Settings)
 }
 
 // writeQueryTail writes " ORDER BY ... LIMIT ... OFFSET ... FETCH ...".
@@ -131,6 +135,11 @@ func writeQueryTail(buf *bytes.Buffer, t *QueryTail) {
 	if t.Fetch != nil {
 		writeFetch(buf, t.Fetch)
 	}
+	if len(t.Settings) > 0 {
+		buf.WriteString(" SETTINGS ")
+		writeQuerySettings(buf, t.Settings)
+	}
+	writeFormat(buf, t.OutputFormat)
 }
 
 // release returns the pooled expressions of t.
@@ -140,10 +149,12 @@ func (t *QueryTail) release(mode releaseMode) {
 	}
 	for i := range t.OrderBy {
 		releaseExpression(t.OrderBy[i].Expression, mode)
+		releaseWithFill(t.OrderBy[i].WithFill, mode)
 	}
 	x := SelectExtras{LimitExpr: t.LimitExpr, OffsetExpr: t.OffsetExpr, LimitBy: t.LimitBy, MySQL: t.MySQL}
 	releaseSelectExtras(&x, mode)
 	if t.Fetch != nil {
 		releaseExpression(t.Fetch.FetchExpr, mode)
 	}
+	releaseStatementSettings(&t.Settings, mode)
 }

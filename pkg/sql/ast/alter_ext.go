@@ -65,5 +65,14 @@ func (a *AlterTableOperation) extChildren() []Node {
 			children = append(children, v)
 		}
 	}
+	if a.Oracle != nil {
+		children = append(children, a.Oracle)
+	}
+	if a.ColumnPosition != nil && a.ColumnPosition.AfterPath != nil {
+		children = append(children, a.ColumnPosition.AfterPath)
+	}
+	if x := a.ClickHouse; x != nil {
+		children = x.appendChildren(children)
+	}
 	return children
 }

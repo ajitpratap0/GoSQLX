@@ -22,6 +22,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -133,6 +134,12 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	}
 
+	if p.dialectTyped == dialect.ClickHouse && p.isClickHouseDeleteTargetTail() {
+		if err := p.parseClickHouseDeleteTargetTail(stmt, &x); err != nil {
+			return nil, err
+		}
+	}
+
 	// Parse WHERE clause if present
 	if p.isType(models.TokenTypeWhere) {
 		p.advance() // Consume WHERE
@@ -155,6 +162,9 @@ func (p *Parser) parseDeleteStatement() (ast.Statement, error) {
 		}
 	}
 	stmt.Extras = finishDMLExtras(&x)
+	if p.hasStatementSettings() {
+		return p.finishClickHouseDelete(stmt)
+	}
 	return stmt, nil
 }
 

@@ -200,6 +200,9 @@ func (p *Parser) redshiftDatashare() (ast.Statement, error) {
 		p.advance() // ON
 	}
 	p.advance() // DATASHARE
+	if s.Verb == "DROP" {
+		s.IfExists = p.acceptWords("IF", "EXISTS")
+	}
 	var ok bool
 	if s.Name, ok = p.decodeObjectName(); !ok {
 		return nil, p.expectedError("datashare name")
@@ -226,6 +229,8 @@ func (p *Parser) redshiftDatashare() (ast.Statement, error) {
 			s.ViaDataCatalog = p.acceptWords("VIA", "DATA", "CATALOG")
 		}
 	case s.Verb == "DROP":
+	case s.Verb == "DESC":
+		return p.parseDatashareOrigin(s)
 	case p.isUnquotedWord("SET") || s.Verb == "CREATE" && p.isUnquotedWord("PUBLICACCESSIBLE"):
 		s.Set = p.acceptWords("SET")
 		include := s.Verb == "ALTER" && p.acceptWords("INCLUDENEW")

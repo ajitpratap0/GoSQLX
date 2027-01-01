@@ -42,6 +42,13 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 	case *FieldAccessExpression:
 		switch {
 		case x == nil:
+		case x.Bare && !x.IsCall && continuesField(x):
+			// The first field determines which targets can read the chain.
+			return nil
+		case x.Bare && x.AfterSubscript():
+			form, targets = "field after array subscript", " postgresql bigquery snowflake clickhouse redshift duckdb "
+		case x.Bare && x.AfterPosition():
+			form, targets = "Snowflake positional column field", " snowflake "
 		case x.Bare:
 			form, targets = "member access on a call result", " "
 		case x.IsCall:
@@ -88,6 +95,9 @@ func functionFormTargets(x *FunctionCall) (form, targets string) {
 		return "TREAT(x AS type) function", " oracle "
 	}
 	if x.Extras != nil && len(x.Extras.Tail) > 0 {
+		if strings.EqualFold(x.Name, "CHAR") {
+			return "CHAR(n USING charset) function", " mysql mariadb "
+		}
 		if strings.EqualFold(x.Name, "JSON_OBJECT") || strings.EqualFold(x.Name, "JSON_ARRAY") || strings.EqualFold(x.Name, "JSON") {
 			return x.Name + " constructor clause", " postgresql "
 		}
@@ -109,4 +119,9 @@ func functionFormTargets(x *FunctionCall) (form, targets string) {
 		}
 	}
 	return "", ""
+}
+
+func continuesField(f *FieldAccessExpression) bool {
+	_, ok := f.Expr.(*FieldAccessExpression)
+	return ok
 }

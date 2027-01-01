@@ -797,6 +797,15 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Name)
 				e.Name = nil
 			}
+		case *ClickHouseProjection:
+			releaseStatement(e.Query, mode)
+			e.Query = nil
+			for _, setting := range e.Settings {
+				if setting.Value != nil {
+					workQueue = append(workQueue, setting.Value)
+				}
+			}
+			e.Settings = nil
 		case *ObjectLiteral:
 			if e.Wildcard != nil {
 				workQueue = append(workQueue, e.Wildcard)
@@ -844,6 +853,18 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 
 		// Default case - expression type not pooled, just ignore
 		// Unpooled primary-expression nodes: release their children only.
+		case *FunctionSettingsArgument:
+			for i := range e.Settings {
+				if v := e.Settings[i].Value; v != nil {
+					workQueue = append(workQueue, v)
+				}
+			}
+			e.Settings = nil
+		case *JSONArrayPathExpression:
+			if e.Expr != nil {
+				workQueue = append(workQueue, e.Expr)
+				e.Expr = nil
+			}
 		case *KeywordArgument:
 			if e.Value != nil {
 				workQueue = append(workQueue, e.Value)
@@ -920,6 +941,9 @@ func appendOrderByExprs(q []Expression, obs []OrderByExpression) []Expression {
 			}
 			if wf.Step != nil {
 				q = append(q, wf.Step)
+			}
+			if wf.Staleness != nil {
+				q = append(q, wf.Staleness)
 			}
 		}
 	}

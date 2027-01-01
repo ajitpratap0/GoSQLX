@@ -30,13 +30,15 @@ import (
 // casing, formatted nested expressions and queries, and the clause
 // separator.
 func (f *nodeFormatter) ddlStyle() ast.DDLStyle {
-	opts := f.opts
+	// The closures keep their own formatter. Binding f here would move every
+	// formatter that may reach this call, such as a SELECT's, to the heap.
+	g := &nodeFormatter{opts: f.opts}
 	return ast.DDLStyle{
-		Keyword:   f.kw,
-		Expr:      func(e ast.Expression) string { return formatExpression(e, opts) },
-		Stmt:      func(s ast.Statement) string { return formatStatement(s, nestedOpts(opts)) },
+		Keyword:   g.kw,
+		Expr:      func(e ast.Expression) string { return formatExpression(e, g.opts) },
+		Stmt:      func(s ast.Statement) string { return formatStatement(s, nestedOpts(g.opts)) },
 		ClauseSep: f.clauseSep(),
-		NameQuote: f.nq,
+		NameQuote: g.nq,
 	}
 }
 
@@ -73,6 +75,9 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 				parts[i] = f.indentStr() + parts[i]
 			}
 			sb.WriteString(strings.Join(parts, ",\n"))
+			if c.ClickHouse != nil && c.ClickHouse.TrailingComma {
+				sb.WriteByte(',')
+			}
 			f.depth--
 			sb.WriteString("\n")
 			sb.WriteString(f.indentStr())
@@ -80,6 +85,9 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 		} else {
 			sb.WriteString(" (")
 			sb.WriteString(strings.Join(parts, ", "))
+			if c.ClickHouse != nil && c.ClickHouse.TrailingComma {
+				sb.WriteByte(',')
+			}
 			sb.WriteString(")")
 		}
 	}

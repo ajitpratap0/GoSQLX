@@ -333,6 +333,7 @@ type FieldAccessExpression struct {
 	// after .: or the path component after .^ respectively.
 	DynamicType bool
 	Subobject   bool
+	AtPath      bool // ClickHouse .@path
 	// QuoteStyle is the delimiter of a quoted Field: 0 or '"' for "name",
 	// '[' for SQL Server's [name].
 	QuoteStyle rune
@@ -358,6 +359,9 @@ func (f FieldAccessExpression) TokenLiteral() string {
 	}
 	if f.Subobject {
 		return ".^"
+	}
+	if f.AtPath {
+		return ".@"
 	}
 	return "."
 }
@@ -634,9 +638,11 @@ func (l ListExpression) Children() []Node     { return nodifyExpressions(l.Value
 // Used in: WHERE (user_id, status) IN ((1, 'active'), (2, 'pending'))
 type TupleExpression struct {
 	Expressions []Expression
-	// Single records the comma of a DuckDB tuple of one value, (1,), without
+	// Single records the comma of a DuckDB or ClickHouse tuple of one value, (1,), without
 	// which (1) is the value itself.
-	Single bool
+	Single        bool
+	EmptyLiteral  bool // ClickHouse () in an expression, distinct from GROUP BY ()
+	TrailingComma bool // a ClickHouse comma after multiple tuple members
 }
 
 func (t *TupleExpression) expressionNode()     {}
@@ -830,6 +836,7 @@ type AliasedExpression struct {
 	AliasBare bool `astjson:"after=AliasLiteral"`
 	// AliasFirst reports DuckDB's prefix form, total: a + b.
 	AliasFirst bool `astjson:"after=AliasBare"`
+	Nested     bool // ClickHouse AS inside a parenthesized expression or expression list
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.

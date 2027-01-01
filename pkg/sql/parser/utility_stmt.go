@@ -30,6 +30,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -245,6 +246,10 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if word == "" {
 		return nil, false, nil
 	}
+	if word == "EXECUTE" && p.dialectTyped == dialect.ClickHouse && p.peekTypeAt(1) == models.TokenTypeAs {
+		stmt, err := p.parseClickHouseExecuteAs()
+		return stmt, true, err
+	}
 	if m, gated := utilityDialects(word); gated && m&p.alterMask() == 0 {
 		return nil, false, nil // not a statement of this dialect
 	}
@@ -258,6 +263,8 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return p.parseMariaDBBlock(word)
 	}
 	switch word {
+	case "ADMINISTER", "ASSOCIATE":
+		return p.parseOracleAdministrativeCommand(word, next)
 	case "BEGIN":
 		if p.beginIsBlock(next) || p.mariaDBBeginLabelAt(p.currentPos) {
 			if p.IsSQLServer() {
@@ -463,9 +470,11 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 		return p.parseGrammarStatement(word, p.vacuumEnd)
 	case "LISTEN", "UNLISTEN", "NOTIFY":
 		return p.parseGrammarStatement(word, p.listenEnd)
+	case "DECLARE":
+		return p.parseCursorDeclaration()
 	case "LOCK", "UNLOCK", "KILL", "FLUSH", "OPTIMIZE",
 		"CHECK", "REPAIR", "CHECKSUM", "PREPARE",
-		"EXECUTE", "DEALLOCATE", "DECLARE", "RENAME", "REINDEX",
+		"EXECUTE", "DEALLOCATE", "RENAME", "REINDEX",
 		"CLUSTER", "CHECKPOINT", "DISCARD", "RESET", "XA", "BACKUP", "FLASHBACK",
 		"PURGE", "EXCHANGE", "SYSTEM", "ATTACH", "DETACH", "HANDLER",
 		"INSTALL", "UNINSTALL":

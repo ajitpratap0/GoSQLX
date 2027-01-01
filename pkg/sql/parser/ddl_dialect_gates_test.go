@@ -202,7 +202,7 @@ func TestDDLDialectGates(t *testing.T) {
 		{"DROP STORAGE INTEGRATION s", "...........", "1......1..."},
 		{"EXPLAIN FOR CONNECTION 12", "...........", "1.11......."},
 		{"DESC orders status", "...........", "1.11......."},
-		{"DESCRIBE FILE FORMAT f", "...........", "1......1..."},
+		{"DESCRIBE FILE FORMAT f", "...........", "1......1..1"},
 		{"UNDROP TABLE t", "1......1...", "1......1..1"},
 		{"UNDROP TABLE t UUID 'x'", "1......1...", "1......1..1"},
 		{"START TRANSACTION", "1111...1.1.", "1111...1.11"},

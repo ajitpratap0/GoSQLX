@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -147,15 +148,25 @@ func (w *hazardWalk) checkVendorNode(v reflect.Value, pos models.Location) {
 	if !ok {
 		return
 	}
-	var name string
-	if w.from == dBigQuery {
-		name = bigQuerySyntax(n, w.to)
-	} else {
-		name = clickHouseSyntax(n, w.to)
+	name := sharedQuerySyntax(n, dialect.Dialect(w.from), dialect.Dialect(w.to))
+	if name == "" {
+		name = w.vendorSyntaxName(n)
 	}
 	if name != "" {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: name, Target: w.to, Pos: pos})
 	}
+}
+
+// vendorSyntaxName names the form of the source dialect that n holds and the
+// target cannot take as written, or returns "".
+func (w *hazardWalk) vendorSyntaxName(n ast.Node) string {
+	switch w.from {
+	case dBigQuery:
+		return bigQuerySyntax(n, w.to)
+	case dClickHouse:
+		return clickHouseSyntax(n, w.to)
+	}
+	return administrativeVendorConstruct(n, w.from, w.to)
 }
 
 func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
@@ -247,7 +258,14 @@ func bigQuerySyntax(n ast.Node, to keywords.SQLDialect) string {
 }
 
 func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
+	if name := clickHouseStatementSyntax(n); name != "" {
+		return name
+	}
 	switch s := n.(type) {
+	case *ast.PipeQuery:
+		return clickHousePipeSourceSyntax(s, to)
+	case *ast.SelectStatement:
+		return clickHouseSelectQuerySyntax(s)
 	case *ast.JoinClause:
 		if s.Type == "PASTE" {
 			return "ClickHouse PASTE JOIN"
@@ -258,6 +276,22 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 		if s.Subobject {
 			return "ClickHouse JSON .^ subobject access"
+		}
+		if s.AtPath {
+			return "ClickHouse JSON .@ path access"
+		}
+	case *ast.AlterTableOperation:
+		if s.Type == ast.AddProjection && to != dGeneric {
+			if c := s.Constraint; c != nil && len(c.Exprs) == 1 {
+				if p, ok := c.Exprs[0].(*ast.ClickHouseProjection); ok && len(p.Settings) > 0 {
+					return "PROJECTION WITH SETTINGS"
+				}
+			}
+			return "ALTER TABLE ADD PROJECTION"
+		}
+	case *ast.ExplainStatement:
+		if s.InSubquery {
+			return "ClickHouse EXPLAIN subquery"
 		}
 	case *ast.DescribeStatement:
 		if s.Source != nil {
@@ -273,6 +307,14 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			}
 		}
 	case *ast.InsertStatement:
+		if s.Extras != nil {
+			if s.Extras.FunctionPartitionBy != nil {
+				return "INSERT INTO FUNCTION PARTITION BY"
+			}
+			if name := clickHouseMapSettingsSyntax(s.Extras.Settings); name != "" {
+				return name
+			}
+		}
 		if s.Extras != nil && s.Extras.Infile != nil {
 			return "INSERT FROM INFILE"
 		}
@@ -280,8 +322,13 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 			if _, ok := col.(*ast.StarExpression); ok {
 				return "INSERT (* EXCEPT)"
 			}
-			if id, ok := col.(*ast.Identifier); ok && id.Name == "*" && id.Quotes == 0 {
-				return "INSERT (*)"
+			if id, ok := col.(*ast.Identifier); ok {
+				if id.Table != "" {
+					return "dotted ClickHouse INSERT column"
+				}
+				if id.Name == "*" && id.Quotes == 0 {
+					return "INSERT (*)"
+				}
 			}
 		}
 	case *ast.CreateTableStatement:
@@ -294,6 +341,9 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 		}
 	case *ast.LiteralValue:
 		if v, ok := s.Value.(string); ok && (s.Type == "float" || s.Type == "int") {
+			if len(v) > 2 && v[0] == '0' && v[1]|0x20 == 'x' && s.Type == "float" {
+				return "hexadecimal floating-point literal"
+			}
 			if strings.EqualFold(v, "nan") || strings.EqualFold(v, "inf") {
 				return "ClickHouse " + v + " literal"
 			}
@@ -301,6 +351,8 @@ func clickHouseSyntax(n ast.Node, to keywords.SQLDialect) string {
 				return "numeric literal with underscore separators"
 			}
 		}
+	default:
+		return clickHouseQueryExpressionSyntax(n, to)
 	}
 	return ""
 }

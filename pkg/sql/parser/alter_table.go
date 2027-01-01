@@ -26,6 +26,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -78,6 +79,11 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 
 	for {
 		opPos, opStart := p.currentLocation(), p.currentPos
+		wrapped := p.isType(models.TokenTypeLParen) && p.dialectTyped == dialect.ClickHouse
+		if wrapped {
+			p.advance()
+			opStart = p.currentPos
+		}
 		var op *ast.AlterTableOperation
 		if p.IsSQLServer() && p.isDropContinuation(stmt.Operations) {
 			op, err = p.parseAlterDrop(&ast.AlterTableOperation{DropContinuation: true})
@@ -88,8 +94,16 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 			return nil, err
 		}
 		op.Pos = opPos
+		opEnd := p.currentPos
+		if wrapped {
+			if !p.matchType(models.TokenTypeRParen) {
+				return nil, p.expectedError(") after ALTER TABLE action")
+			}
+			p.marks |= markSourceForms
+			op.ActionParens = true
+		}
 		if op.Type == ast.AlterTableOther || op.Text != "" || op.ConstraintSuffix != "" {
-			op.Unchecked = p.unchecked("ALTER TABLE", opStart, p.currentPos)
+			op.Unchecked = p.unchecked("ALTER TABLE", opStart, opEnd)
 		}
 		stmt.Operations = append(stmt.Operations, op)
 		if !p.isType(models.TokenTypeComma) {
@@ -98,6 +112,12 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 		p.advance()
 	}
 	stmt.Operation = stmt.Operations[0]
+	if p.hasClickHouseSettingsOrFormat() {
+		stmt.Settings, stmt.OutputFormat, err = p.parseClickHouseStatementTail()
+		if err != nil {
+			return nil, err
+		}
+	}
 	// The statement ends at ';', EOF, or (as for every other statement, and
 	// as T-SQL scripts without semicolons rely on) the next statement keyword.
 	if !p.isType(models.TokenTypeSemicolon) && !p.isType(models.TokenTypeEOF) &&
@@ -111,6 +131,29 @@ func (p *Parser) parseAlterTableStatement(stmt *ast.AlterStatement) (*ast.AlterS
 func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	op := &ast.AlterTableOperation{}
 	word := p.utilityWord(p.currentPos)
+	if p.dialectTyped == dialect.ClickHouse {
+		start, saved := p.currentPos, p.snapshotState()
+		handled, err := p.parseClickHouseAlterAction(op, word)
+		if handled && err == nil {
+			return op, nil
+		}
+		if handled {
+			// An action with an operand that is not modelled, such as
+			// ADD PROJECTION p (SELECT * APPLY f(1)), is kept as text.
+			p.restoreState(saved)
+			p.seek(start)
+			if generic, genericErr := p.parseAlterTableActionRest(&ast.AlterTableOperation{}, word); genericErr == nil {
+				return generic, nil
+			}
+			return nil, err
+		}
+	}
+	return p.parseAlterTableActionRest(op, word)
+}
+
+// parseAlterTableActionRest parses an action that parseAlterTableAction has
+// not handled. word is its first word.
+func (p *Parser) parseAlterTableActionRest(op *ast.AlterTableOperation, word string) (*ast.AlterTableOperation, error) {
 	if p.redshiftActionStart(word) {
 		if !p.IsRedshift() {
 			return nil, p.expectedError("Redshift table action")
@@ -158,6 +201,16 @@ func (p *Parser) parseAlterTableAction() (*ast.AlterTableOperation, error) {
 	}
 
 	switch word {
+	case "RESET":
+		if p.utilityWord(p.currentPos+1) == "SETTING" {
+			return nil, p.expectedError("ALTER TABLE action")
+		}
+	case "INMEMORY", "FLASHBACK":
+		return p.parseOracleAdministrativeTableAction(op, word)
+	case "NO":
+		if p.wordAt(1) == "INMEMORY" || p.wordAt(1) == "FLASHBACK" && p.wordAt(2) == "ARCHIVE" {
+			return p.parseOracleAdministrativeTableAction(op, word)
+		}
 	case "SET":
 		// Oracle SET UNUSED (c, ...) | COLUMN c
 		if p.alterDialectStrict(dialectOracle) && p.utilityWord(p.currentPos+1) == "UNUSED" {
@@ -351,6 +404,9 @@ func (p *Parser) parseAlterColumnDefs(op *ast.AlterTableOperation) error {
 		op.ColumnDef = op.ColumnDefs[0]
 		return nil
 	}
+	if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseNestedColumnDef(op)
+	}
 	def, err := p.parseColumnDef()
 	if err != nil {
 		return err
@@ -395,6 +451,11 @@ func (p *Parser) parseAlterColumnPosition() *ast.ColumnPosition {
 	case "AFTER":
 		saved, savedTok := p.currentPos, p.currentToken
 		p.advance()
+		if p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+			if pos := p.parseClickHouseAfterPath(); pos != nil {
+				return pos
+			}
+		}
 		if name := p.parseColumnName(); name != nil {
 			return &ast.ColumnPosition{After: &ast.Ident{Name: name.Name, Quote: name.Quotes}}
 		}
@@ -665,6 +726,9 @@ func isTSQLReservedWord(w string) bool {
 // after DROP [COLUMN].
 func (p *Parser) parseAlterDropColumn(op *ast.AlterTableOperation) (*ast.AlterTableOperation, error) {
 	op.Type = ast.DropColumn
+	if p.dialectTyped == dialect.ClickHouse && p.clickHouseDropPathAhead() {
+		return p.parseClickHouseDropNestedColumn(op)
+	}
 	return p.parseAlterDropNames(op, "column name", func(i *ast.Ident) { op.ColumnName = i })
 }
 
@@ -793,6 +857,9 @@ func (p *Parser) parseAlterColumn(op *ast.AlterTableOperation, typ ast.AlterTabl
 			return nil, err
 		}
 		return op, nil
+	}
+	if typ == ast.ModifyColumn && p.peekTypeAt(1) == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseModifyNestedColumn(op)
 	}
 	start, startTok := p.currentPos, p.currentToken
 	name := p.parseColumnName()
@@ -961,14 +1028,10 @@ func (p *Parser) parseAlterMutation(op *ast.AlterTableOperation, typ ast.AlterTa
 			return nil, err
 		}
 	}
-	if p.isType(models.TokenTypeIn) && p.utilityWord(p.currentPos+1) == "PARTITION" {
-		p.advance()
-		p.advance()
-		part, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		op.PartitionExpr = part
+	if part, id, err := p.parseClickHousePartition(); err != nil {
+		return nil, err
+	} else {
+		op.PartitionExpr, op.PartitionMode = part, id
 	}
 	if !p.isType(models.TokenTypeWhere) {
 		return nil, p.expectedError("WHERE")
@@ -996,13 +1059,15 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 		if w == "" || p.tokenIsEq(p.currentPos+1) {
 			break
 		}
-		if len(kw) > 0 && !isAlterKeywordWord(w) {
+		if len(kw) > 0 && (!isAlterKeywordWord(w) || p.hasStatementSettings() && p.peekTypeAt(2) == models.TokenTypeEq) {
 			break
 		}
 		kw = append(kw, w)
 		p.advance()
 	}
-	commaInside := false
+	// MODIFY QUERY: the commas and the SETTINGS that follow belong to the query.
+	modifyQuery := p.dialectTyped == dialect.ClickHouse && len(kw) == 1 && kw[0] == "MODIFY" && p.utilityWord(p.currentPos) == "QUERY"
+	commaInside := modifyQuery
 	switch {
 	case len(kw) > 0 && p.dialect == string(keywords.DialectSnowflake) && (kw[0] == "SET" || kw[0] == "UNSET"):
 		commaInside = true
@@ -1020,6 +1085,9 @@ func (p *Parser) parseAlterGeneric(op *ast.AlterTableOperation, prefix string) (
 	end, err := p.alterActionEnd(commaInside)
 	if err != nil {
 		return nil, err
+	}
+	if p.dialectTyped == dialect.ClickHouse && !modifyQuery {
+		end = p.clickHouseGenericActionEnd(end)
 	}
 	op.Keyword = strings.Join(kw, " ")
 	op.Text = p.renderTokenRange(p.currentPos, end)
@@ -1066,6 +1134,9 @@ func (p *Parser) alterActionEnd(commaInside bool) (int, error) {
 		case models.TokenTypeRParen:
 			depth--
 			if depth < 0 {
+				if p.dialectTyped == dialect.ClickHouse {
+					return i, nil
+				}
 				p.seek(i)
 				return 0, p.expectedError("end of ALTER TABLE action")
 			}

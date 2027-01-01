@@ -143,6 +143,9 @@ func selectFieldSamples() map[string]func(*ast.SelectStatement) {
 		"ArrayJoin": func(s *ast.SelectStatement) {
 			s.ArrayJoin = &ast.ArrayJoinClause{Elements: []ast.ArrayJoinElement{{Expr: ident("arr")}}}
 		},
+		"ClickHouse": func(s *ast.SelectStatement) {
+			s.EnsureExtras().EnsureClickHouse().ArrayJoins = []ast.ArrayJoinPlacement{{Clause: &ast.ArrayJoinClause{Elements: []ast.ArrayJoinElement{{Expr: ident("arr")}}}}}
+		},
 		"PrewhereClause": func(s *ast.SelectStatement) { s.PrewhereClause = ident("pw") },
 		"Sample":         func(s *ast.SelectStatement) { s.Sample = &ast.SampleClause{Value: "0.1"} },
 		"Where":          func(s *ast.SelectStatement) { s.Where = ident("w") },

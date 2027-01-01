@@ -81,6 +81,10 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 	sb := f.sb
 
 	sb.WriteString(f.kw(s.Prefix()))
+	if s.Details != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(s.Details.RenderSQL(f.ddlStyle()))
+	}
 	if s.Source != nil {
 		sb.WriteString(" ")
 		sb.WriteString(f.exprSQL(s.Source))
@@ -93,6 +97,9 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sb.WriteString(s.Filter)
 	}
+	if len(s.Settings) > 0 || s.OutputFormat != nil {
+		writeClickHouseStatementTail(f, s.Settings, s.OutputFormat)
+	}
 	return sb.String()
 }
 
@@ -101,7 +108,24 @@ func renderExplain(s *ast.ExplainStatement, opts ast.FormatOptions) string {
 	f := newNodeFormatter(opts)
 	sb := f.sb
 
+	sb.WriteString(strings.Repeat("(", int(s.Parens)))
 	sb.WriteString(f.kw(s.Keyword))
+	if s.ConnectionID != nil {
+		sb.WriteByte(' ')
+		sb.WriteString(s.ConnectionSQL(f.ddlStyle()))
+	}
+	if mode := s.Mode.String(); mode != "" {
+		sb.WriteByte(' ')
+		sb.WriteString(f.kw(mode))
+	}
+	for i := range s.Settings {
+		if i == 0 {
+			sb.WriteString(" ")
+		} else {
+			sb.WriteString(", ")
+		}
+		sb.WriteString(s.Settings[i].SQL())
+	}
 	if s.Options != "" {
 		sb.WriteString(" ")
 		sb.WriteString(s.Options)
@@ -110,6 +134,7 @@ func renderExplain(s *ast.ExplainStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 		sb.WriteString(formatStatement(s.Statement, opts))
 	}
+	sb.WriteString(strings.Repeat(")", int(s.Parens)))
 	return sb.String()
 }
 

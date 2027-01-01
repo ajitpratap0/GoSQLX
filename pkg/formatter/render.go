@@ -315,6 +315,8 @@ func formatStatementSlow(s ast.Statement, opts ast.FormatOptions) string {
 		return renderTSQLBlock(v, opts)
 	case *ast.CreateTableFunctionStatement:
 		return renderStyled(v, opts)
+	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement:
+		return renderStyled(v.(styledStatement), opts)
 	case *ast.ModelOptionsStatement:
 		return renderStyled(v, opts)
 	case *ast.UndropSchemaStatement:
@@ -397,6 +399,10 @@ func writeFromClause(sb *strings.Builder, s *ast.SelectStatement, f *nodeFormatt
 	}
 	sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(s.Joins)))
 	sb.WriteString(strings.Join(froms, ", "))
+	if arrays := selectExtras(s).InterleavedArrayJoins(); len(arrays) > 0 {
+		writeInterleavedJoins(sb, s.Joins, arrays, f)
+		return
+	}
 	for i := range s.Joins {
 		if !s.Joins[i].Comma {
 			sb.WriteString(f.clauseSep())
@@ -847,6 +853,13 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 		sb.WriteString(" ")
 	}
 	writeDMLTargets(sb, f, x, d.TableName, d.TableNameQuote, d.TableNameDots(), d.Alias, d.AliasQuote)
+	if opts := x.ClickHouseDelete; opts != nil && opts.OnCluster != nil {
+		sb.WriteString(f.kw(" ON CLUSTER "))
+		sb.WriteString(f.exprSQL(opts.OnCluster))
+	}
+	if ext := x.ClickHouseDelete; ext != nil && (ext.PartitionExpr != nil || ext.PartitionMode == ast.CHPartitionAll) {
+		sb.WriteString(ast.ClickHousePartitionSQL(ext.PartitionExpr, ext.PartitionMode, f.ddlStyle()))
+	}
 	if x.IndexedBy != "" {
 		sb.WriteString(f.kw(" INDEXED BY "))
 		sb.WriteString(ast.QuoteTableAliasWith(x.IndexedBy, f.nq(x.IndexQuote)))
@@ -911,6 +924,9 @@ func renderDelete(d *ast.DeleteStatement, opts ast.FormatOptions) string {
 	writeDMLOrderLimit(sb, f, x)
 	writeReturning(sb, f, d.Returning, x.ReturningInto, x.ReturningAliases)
 
+	if ext := x.ClickHouseDelete; ext != nil && len(ext.Settings) > 0 {
+		writeStatementSettings(f, ext.Settings)
+	}
 	if opts.AddSemicolon {
 		sb.WriteString(";")
 	}
@@ -922,7 +938,7 @@ func renderCreateTable(c *ast.CreateTableStatement, opts ast.FormatOptions) stri
 	return renderCreateTableStmt(c, opts)
 }
 
-// renderPipeQuery renders a BigQuery pipe query with one step per clause
+// renderPipeQuery renders a pipe query with one step per clause
 // separator: FROM t, then |> WHERE a > 1, then |> LIMIT 10.
 func renderPipeQuery(q *ast.PipeQuery, opts ast.FormatOptions) string {
 	if q == nil {
@@ -930,13 +946,15 @@ func renderPipeQuery(q *ast.PipeQuery, opts ast.FormatOptions) string {
 	}
 	f := newNodeFormatter(opts)
 	f.sb.WriteString(ast.PipeQuerySQL(q, ast.PipeStyle{
-		DDLStyle: f.ddlStyle(),
-		TableRef: func(t *ast.TableReference) string { return tableRefSQL(t, f) },
-		Join:     func(j *ast.JoinClause) string { return joinSQL(j, f) },
-		With:     func(w *ast.WithClause) string { return renderWith(w, f) },
-		Columns:  func(list []ast.Expression) string { return selectColumnsForDialect(list, f) },
-		OrderBy:  f.orderBySQL,
-		Window:   f.windowSpecSQL,
+		DDLStyle:    f.ddlStyle(),
+		TableRef:    func(t *ast.TableReference) string { return tableRefSQL(t, f) },
+		Join:        func(j *ast.JoinClause) string { return joinSQL(j, f) },
+		With:        func(w *ast.WithClause) string { return renderWith(w, f) },
+		Columns:     func(list []ast.Expression) string { return selectColumnsForDialect(list, f) },
+		OrderBy:     f.orderBySQL,
+		Window:      f.windowSpecSQL,
+		ArrayJoin:   func(a *ast.ArrayJoinClause) string { return arrayJoinSQL(a, f) },
+		Interpolate: func(c *ast.InterpolateClause) string { return interpolateSQL(c, f) },
 	}))
 	return f.finishDDL()
 }
@@ -1089,6 +1107,9 @@ func writeSetOperationTail(f *nodeFormatter, t *ast.QueryTail, opts ast.FormatOp
 	if view.Fetch != nil {
 		sb.WriteString(fetchSQL(view.Fetch, f))
 	}
+	if len(t.Settings) > 0 || t.OutputFormat != "" {
+		writeSelectEpilogue(sb, view, f)
+	}
 }
 
 func renderAlterTable(a *ast.AlterTableStatement, opts ast.FormatOptions) string { //nolint:staticcheck // AlterTableStatement kept for backward compatibility
@@ -1153,6 +1174,11 @@ func renderRefreshMaterializedView(r *ast.RefreshMaterializedViewStatement, opts
 		sb.WriteString(" ")
 	}
 	sb.WriteString(ast.QuoteQualifiedNameDots(r.Name, f.nq(r.NameQuote), r.NameDots()))
+
+	if mode := r.DependencyMode.String(); mode != "" {
+		sb.WriteString(f.clauseSep())
+		sb.WriteString(f.kw(mode))
+	}
 
 	if r.WithData != nil {
 		sb.WriteString(f.clauseSep())
@@ -1574,6 +1600,9 @@ func orderBySQL(orders []ast.OrderByExpression) string {
 			if w.Step != nil {
 				s += " STEP " + exprSQL(w.Step)
 			}
+			if w.Staleness != nil {
+				s += " STALENESS " + exprSQL(w.Staleness)
+			}
 		}
 		parts[i] = s
 	}
@@ -1591,7 +1620,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	if g := ast.TableRefJoinGroup(t); g != nil {
 		if g.ODBC {
 			sb.WriteString(f.kw("{ OJ "))
-		} else {
+		} else if !g.Unwrapped {
 			sb.WriteString("(")
 		}
 		sb.WriteString(strings.Repeat("(", ast.JoinOpenParens(g.Joins)))
@@ -1609,7 +1638,7 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 		}
 		if g.ODBC {
 			sb.WriteString(" }")
-		} else {
+		} else if !g.Unwrapped {
 			sb.WriteString(")")
 		}
 	} else if t.Subquery != nil {

@@ -122,6 +122,9 @@ type AlterStatement struct {
 	// Wait is the MariaDB lock-wait clause written after the table name:
 	// "WAIT n" (n decimal digits) or "NOWAIT"; empty when absent.
 	Wait string
+	// Settings holds ClickHouse ALTER TABLE trailing SETTINGS.
+	Settings     []QuerySetting
+	OutputFormat *ClickHouseStatementFormat
 }
 
 func (a *AlterStatement) statementNode() {}
@@ -137,12 +140,13 @@ func (a AlterStatement) Children() []Node {
 		for i, op := range a.Operations {
 			children[i] = op
 		}
-		return children
+		return appendSettingValues(children, a.Settings)
 	}
+	var children []Node
 	if a.Operation != nil {
-		return []Node{a.Operation}
+		children = append(children, a.Operation)
 	}
-	return nil
+	return appendSettingValues(children, a.Settings)
 }
 
 // AlterType represents the type of object being altered
@@ -261,6 +265,9 @@ type AlterTableOperation struct {
 	Assignments   []UpdateExpression
 	PartitionExpr Expression
 	Where         Expression
+	PartitionMode ClickHousePartitionMode
+	ClickHouse    *ClickHouseAlterFields
+	ActionParens  bool // ClickHouse parenthesized ALTER TABLE action
 
 	// Structured MySQL partition actions; Keyword identifies the action.
 	Partitioning         *PartitionBy
@@ -275,6 +282,9 @@ type AlterTableOperation struct {
 	// t [WITH | WITHOUT VALIDATION]; Validation is "", "WITH" or "WITHOUT".
 	ExchangeTable ObjectName
 	Validation    string
+
+	// Oracle holds INMEMORY or FLASHBACK ARCHIVE options.
+	Oracle *OracleTableAlteration
 
 	// Unchecked is set by the parser when the action is kept as written, in
 	// whole or in part (Text, ConstraintSuffix), and matched none of the
@@ -357,7 +367,10 @@ const (
 	// AlterPartitioning is a structured MySQL partition action.
 	AlterPartitioning
 	AddExternalPartition
-	SetDefaultCollate // BigQuery SET DEFAULT COLLATE string
+	SetDefaultCollate     // BigQuery SET DEFAULT COLLATE string
+	AlterInMemory         // Oracle INMEMORY or NO INMEMORY
+	AlterFlashbackArchive // Oracle FLASHBACK ARCHIVE or NO FLASHBACK ARCHIVE
+	ClickHouseAlterTable  // action described by ClickHouseAlterFields
 )
 
 // RoleOption represents an option in ROLE statement
@@ -459,6 +472,7 @@ type AlterRoleOperation struct {
 	ConfigName      string
 	ConfigValue     Expression
 	InDatabase      string
+	ClickHouse      *ClickHouseAlterRoleOptions
 }
 
 func (a *AlterRoleOperation) alterOperationNode() {}
@@ -473,6 +487,9 @@ func (a AlterRoleOperation) Children() []Node {
 	if a.ConfigValue != nil {
 		children = append(children, a.ConfigValue)
 	}
+	if a.ClickHouse != nil {
+		children = a.ClickHouse.appendChildren(children)
+	}
 	return children
 }
 
@@ -486,6 +503,7 @@ const (
 	SetConfig
 	ResetConfig
 	WithOptions
+	AlterClickHouseRole
 )
 
 // AlterPolicyOperation represents operations that can be performed on a policy

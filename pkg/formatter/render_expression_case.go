@@ -157,6 +157,19 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Value = c.expr(v.Value)
 		return c.result(&copy)
+	case *ast.FunctionSettingsArgument:
+		// Setting names are identifiers; case only the introducer and values.
+		var sb strings.Builder
+		sb.WriteString(f.kw("SETTINGS "))
+		for i, item := range v.Settings {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(ast.QuoteName(item.Name))
+			sb.WriteString(" = ")
+			sb.WriteString(f.exprSQL(item.Value))
+		}
+		return sb.String()
 	case *ast.KeywordArgument:
 		copy := *v
 		copy.Value = c.expr(v.Value)
@@ -257,8 +270,10 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		}
 		copy.Cursor, copy.Quoted = c.slot(name), false
 		return c.result(&copy)
+	case *ast.JSONArrayPathExpression:
+		return f.exprSQL(v.Expr) + "[]"
 	case *ast.FieldAccessExpression:
-		if v.DynamicType || v.Subobject {
+		if v.DynamicType || v.Subobject || v.AtPath {
 			return v.SQL()
 		}
 		copy := *v

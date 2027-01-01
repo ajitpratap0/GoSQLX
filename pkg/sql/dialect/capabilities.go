@@ -562,3 +562,51 @@ func (d Dialect) Capabilities() Capabilities {
 		}
 	}
 }
+
+// SupportsPipeQueries reports whether a dialect uses |> to start query steps.
+func (d Dialect) SupportsPipeQueries() bool {
+	return d == BigQuery || d == ClickHouse
+}
+
+// SupportsStatementSettings reports whether the dialect accepts a trailing
+// SETTINGS clause on supported DDL and DML statements.
+func (d Dialect) SupportsStatementSettings() bool { return d == ClickHouse }
+
+// JoinAlias reports whether an alias may name an entire joined table.
+func (d Dialect) JoinAlias() bool {
+	return d == PostgreSQL || d == DuckDB || d == SQLite
+}
+
+// NestedJoinConditions allows a JOIN inside the right operand before ON.
+func (d Dialect) NestedJoinConditions() bool {
+	return d == PostgreSQL || d == DuckDB || d == SQLServer || d == BigQuery
+}
+
+// ODBCEscapes covers scalar function, datetime and outer join escapes.
+func (d Dialect) ODBCEscapes() bool {
+	return d == MySQL || d == MariaDB || d == SQLServer
+}
+
+// QualifiedPivot permits a dotted column after PIVOT ... FOR.
+func (d Dialect) QualifiedPivot() bool { return d == Snowflake || d == BigQuery }
+
+// WrappedExists permits a parenthesized query expression inside EXISTS.
+func (d Dialect) WrappedExists() bool {
+	switch d {
+	case PostgreSQL, MySQL, MariaDB, ClickHouse, BigQuery, DuckDB:
+		return true
+	}
+	return false
+}
+
+// WrappedArrayQuery permits ARRAY((SELECT ...)).
+func (d Dialect) WrappedArrayQuery() bool { return d == BigQuery || d == PostgreSQL || d == DuckDB }
+
+// SubscriptField permits selecting a named field after an array index.
+func (d Dialect) SubscriptField() bool {
+	switch d {
+	case PostgreSQL, Snowflake, ClickHouse, BigQuery, Redshift, DuckDB:
+		return true
+	}
+	return false
+}

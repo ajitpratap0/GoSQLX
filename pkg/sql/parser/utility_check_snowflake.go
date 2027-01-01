@@ -31,7 +31,7 @@ var snowflakeUtilityForms = []utilityForm{
 	{"EXECUTE", dialectSnowflake, `EXECUTE IMMEDIATE FROM <stage>`},
 	{"EXECUTE", dialectSnowflake, `EXECUTE {TASK <name> [RETRY LAST] | ALERT <name>}`},
 	{"LIST", dialectSnowflake, `{LIST | LS} <stage> [PATTERN = <str>]`},
-	{"REMOVE", dialectSnowflake, `{REMOVE | RM} <stage> [PATTERN = <str>]`},
+	{"REMOVE|RM", dialectSnowflake, `{REMOVE | RM} <stage> [PATTERN = <str>]`},
 	{"PUT", dialectSnowflake, `PUT <stage> <stage> [$SFOPT]...`},
 	{"GET", dialectSnowflake, `GET <stage> <stage> [$SFOPT]...`},
 	{"UNDROP", dialectSnowflake, `UNDROP {TABLE | SCHEMA | DATABASE | ACCOUNT | DYNAMIC TABLE | EXTERNAL VOLUME | ICEBERG TABLE | TAG | NOTEBOOK | VIEW} <name>`},

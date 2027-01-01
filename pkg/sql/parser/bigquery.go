@@ -161,14 +161,14 @@ func (p *Parser) parseBigQueryWithOffset(ref *ast.TableReference) error {
 	switch {
 	case p.isType(models.TokenTypeAs):
 		p.advance() // Consume AS
-		if !p.isIdentifier() || p.isReservedTopName() {
+		if !p.isIdentifier() && !p.sharedColumnWord() {
 			return p.expectedError("alias after WITH OFFSET AS")
 		}
-	case !p.isIdentifier() || p.isReservedTopName():
+	case !p.isIdentifier() && !p.sharedColumnWord():
 		return nil
 	}
 	clause.Alias = p.currentToken.Token.Value
-	clause.AliasQuote = p.currentNameQuote()
+	clause.AliasQuote = p.aliasNameQuote()
 	p.advance()
 	return nil
 }
@@ -242,7 +242,7 @@ func (p *Parser) writeBigQueryTypeArgs(sb *strings.Builder, array bool) (shared 
 	for first := true; ; first = false {
 		if !first {
 			if array {
-				return false, p.expectedError("> after the single ARRAY element type")
+				return false, p.expectedError("> after the single element type")
 			}
 			sb.WriteString(", ")
 		}
@@ -312,12 +312,12 @@ func (p *Parser) writeBigQueryType(sb *strings.Builder) (shared bool, err error)
 	sb.WriteString(word)
 	p.advance()
 	switch {
-	case p.isType(models.TokenTypeLt) && (strings.EqualFold(word, "ARRAY") || strings.EqualFold(word, "STRUCT")):
+	case p.isType(models.TokenTypeLt) && (strings.EqualFold(word, "ARRAY") || strings.EqualFold(word, "STRUCT") || strings.EqualFold(word, "RANGE")):
 		if err := p.enterRecursion(); err != nil {
 			return false, err
 		}
 		defer p.leaveRecursion()
-		return p.writeBigQueryTypeArgs(sb, strings.EqualFold(word, "ARRAY"))
+		return p.writeBigQueryTypeArgs(sb, !strings.EqualFold(word, "STRUCT"))
 	case p.isType(models.TokenTypeLParen):
 		sb.WriteByte('(')
 		p.advance()

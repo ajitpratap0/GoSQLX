@@ -125,8 +125,8 @@ type DialectTable struct {
 	// Pipe is a derived table whose body is a BigQuery pipe query:
 	// FROM (FROM t |> WHERE a > 1) AS s.
 	Pipe *PipeQuery
-	// Query is a DuckDB derived table whose body is neither a SELECT, a set
-	// operation nor VALUES: FROM (PIVOT t ON a), FROM (DESCRIBE t).
+	// Query is a dialect-specific derived table: DuckDB FROM (PIVOT t ON a)
+	// or ClickHouse FROM (EXPLAIN SELECT ...).
 	Query Statement
 	// File marks a file that DuckDB reads directly, FROM 'data.parquet': the
 	// table's name is the text of the string literal.
@@ -249,7 +249,8 @@ func (c PartitionForClause) Children() []Node {
 // for outer joins, the result). Joins at the left-most position of a FROM
 // clause are flattened by the parser instead; there the grouping has no effect.
 type JoinGroup struct {
-	ODBC bool // MySQL and MariaDB { OJ ... } escape
+	ODBC      bool // ODBC { OJ ... } escape
+	Unwrapped bool // joined input of an Oracle PIVOT or UNPIVOT
 	// Tables are the comma-separated table references; at least one.
 	Tables []TableReference
 	// Joins are the JOIN clauses that follow Tables.
@@ -311,7 +312,7 @@ func writeCloseParens(w textWriter, j *JoinClause) {
 func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	if g.ODBC {
 		buf.WriteString("{ OJ ")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte('(')
 	}
 	writeOpenParens(buf, g.Joins)
@@ -324,7 +325,7 @@ func writeJoinGroup(buf *bytes.Buffer, g *JoinGroup) {
 	}
 	if g.ODBC {
 		buf.WriteString(" }")
-	} else {
+	} else if !g.Unwrapped {
 		buf.WriteByte(')')
 	}
 }

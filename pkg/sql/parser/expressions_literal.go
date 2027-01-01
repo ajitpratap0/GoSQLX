@@ -62,6 +62,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.currentToken.Token.Quote != 0 && !p.mayStartPrefixedString() {
 		return p.parseStringLiteralExpr(), nil
 	}
+	if p.currentToken.Token.Type >= models.TokenRangeKeywordStart && p.sharedOperandName() {
+		return p.parseSharedName()
+	}
 	if p.IsBigQuery() {
 		switch p.currentToken.Token.Type {
 		case models.TokenTypeWith:
@@ -207,7 +210,8 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		switch {
 		case p.dialect == string(keywords.DialectSnowflake) || (p.dialect == string(keywords.DialectClickHouse) && p.insertClause == insertClauseValues):
 			return p.parseObjectLiteral()
-		case p.isMySQLFamily():
+		case p.isSharedEscape():
+			p.marks |= markSourceForms
 			return p.parseODBCEscape()
 		}
 	}
@@ -292,7 +296,11 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		if len(value) == 1 && value[0] >= '0' && value[0] <= '9' {
 			return &ast.LiteralValue{Value: digitStrings[value[0]-'0'], Type: "int"}, nil
 		}
-		return &ast.LiteralValue{Value: value, Type: numericLiteralType(value)}, nil
+		kind := numericLiteralType(value)
+		if kind == "float" && len(value) > 2 && value[1]|0x20 == 'x' {
+			p.marks |= markSourceForms // 0x1.8p3
+		}
+		return &ast.LiteralValue{Value: value, Type: kind}, nil
 	}
 
 	if p.isBooleanLiteral() {
@@ -323,6 +331,10 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			return &ast.LiteralValue{Value: value, Type: "money"}, nil
 		}
 		ph := ast.NewPlaceholder(value, pos)
+		if p.isType(models.TokenTypeLBracket) && p.sharedFieldBase(ph) {
+			p.marks |= markSourceForms
+			return p.parseArrayAccessExpression(ph)
+		}
 		// MySQL user-variable assignment: @rownum := @rownum + 1
 		if p.isVariableAssignment() && isUserVariable(ph) {
 			return p.parseVariableAssignment(ph)
@@ -336,7 +348,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		return &ast.LiteralValue{Value: nil, Type: "null"}, nil
 	}
 
-	if p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeDoubleQuotedString) || p.isKeywordColumnName() || ((p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectClickHouse)) && p.isNonReservedKeyword()) {
+	if p.isType(models.TokenTypeIdentifier) || p.isType(models.TokenTypeDoubleQuotedString) || p.isKeywordColumnName() || ((p.dialect == string(keywords.DialectSQLServer) || p.dialect == string(keywords.DialectClickHouse)) && p.isNonReservedKeyword()) || p.isClickHouseExplain(p.currentToken.Token.Type) {
 		return p.parseIdentifierPrimary()
 	}
 
@@ -354,9 +366,9 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 
 		// Check if this is a subquery (starts with SELECT or WITH, or a
 		// MySQL / MariaDB table value constructor)
-		if p.isSubqueryStart() || p.isScalarValuesSubquery() {
+		if p.isSubqueryStart() || p.isScalarValuesSubquery() || p.isClickHouseExplain(p.currentToken.Token.Type) {
 			// Parse subquery
-			subquery, err := p.parseSubquery()
+			subquery, err := p.parseScalarQuery()
 			if err != nil {
 				return nil, goerrors.InvalidSyntaxError(
 					fmt.Sprintf("failed to parse subquery: %v", err),
@@ -372,14 +384,23 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			return p.parseCompositeIndirection(&ast.SubqueryExpression{Subquery: subquery, Pos: parenPos})
 		}
 
+		if p.isType(models.TokenTypeRParen) && p.dialectTyped == dialect.ClickHouse {
+			return p.parseClickHouseEmptyTuple()
+		}
 		// Regular parenthesized expression - could be tuple (a, b, c) or single (expr)
 		expr, err := p.parseExpression()
+		if err == nil && p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+			expr, err = p.parseClickHouseExpressionAlias(expr)
+		}
 		if err != nil {
 			return nil, err
 		}
 
 		// Check if this is a tuple (has comma after first expression)
 		if p.isType(models.TokenTypeComma) {
+			if p.dialectTyped == dialect.ClickHouse {
+				return p.parseClickHouseTuple(expr)
+			}
 			// This is a tuple expression (col1, col2, ...)
 			tuple := ast.GetTupleExpression()
 			p.noteExprDraw(tuple)
@@ -427,7 +448,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 		p.advance() // Consume (
 
 		// Parse the subquery
-		subquery, err := p.parseSubquery()
+		subquery, err := p.subqueryBody(p.dialectTyped.WrappedExists())
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse EXISTS subquery: %v", err),
@@ -460,7 +481,7 @@ func (p *Parser) parsePrimaryExpression() (ast.Expression, error) {
 			}
 			p.advance() // Consume (
 
-			subquery, err := p.parseSubquery()
+			subquery, err := p.subqueryBody(p.dialectTyped.WrappedExists())
 			if err != nil {
 				return nil, goerrors.InvalidSyntaxError(
 					fmt.Sprintf("failed to parse NOT EXISTS subquery: %v", err),
@@ -554,11 +575,11 @@ func (p *Parser) parseNotOperand() (ast.Expression, error) {
 	return operand, err
 }
 
-// parseSubquery parses a nested subquery (SELECT or WITH statement), such as
+// subqueryBody parses a nested subquery (SELECT or WITH statement), such as
 // an IN/EXISTS/scalar subquery. Expects current token to be SELECT or WITH.
 // A nested scope never ends at a DML RETURNING clause, so the INSERT-source
 // RETURNING stop is cleared for its duration (#610).
-func (p *Parser) parseSubquery() (ast.Statement, error) {
+func (p *Parser) subqueryBody(wrapped bool) (ast.Statement, error) {
 	prev := p.dmlReturning
 	p.dmlReturning = false
 	// PRIOR is not valid inside a subquery of a CONNECT BY condition.
@@ -569,6 +590,10 @@ func (p *Parser) parseSubquery() (ast.Statement, error) {
 		p.insertClause = insertClauseNone
 	}
 	defer func() { p.dmlReturning = prev; p.inConnectBy = prevConnectBy; p.insertClause = prevClause }()
+	if wrapped && p.isType(models.TokenTypeLParen) && p.parenOpensQueryExpression() {
+		p.marks |= markSourceForms
+		return p.parseQueryExpression("SELECT or WITH inside parentheses")
+	}
 	return p.parseQuerySource()
 }
 
@@ -580,12 +605,12 @@ func (p *Parser) parseQuerySource() (ast.Statement, error) {
 	}
 	if p.isType(models.TokenTypeWith) {
 		// WITH statement handles its own token consumption
-		return p.parseWithStatement()
+		return p.finishNestedQuerySettings(p.parseWithStatement())
 	}
 
 	if p.isType(models.TokenTypeSelect) {
 		p.advance() // Consume SELECT
-		return p.parseSelectWithSetOperations()
+		return p.finishNestedQuerySettings(p.parseSelectWithSetOperations())
 	}
 
 	if p.isFromQueryStart() {
@@ -811,11 +836,19 @@ func (p *Parser) parseMultiPartColumnRef(ident *ast.Identifier) error {
 // qualified column reference: an identifier, a non-reserved keyword (t.KEY,
 // schema.INDEX), or - in ClickHouse - a numeric tuple element (d.1).
 func (p *Parser) isQualifiedNamePart() bool {
+	t := p.currentToken.Token.Type
+	return t == models.TokenTypeIdentifier || p.isQualifiedNameWord()
+}
+
+// isQualifiedNameWord is isQualifiedNamePart for a token that is no plain identifier.
+//
+//go:noinline
+func (p *Parser) isQualifiedNameWord() bool {
 	return p.isIdentifier() || p.isNonReservedKeyword() || p.isKeywordColumnName() ||
 		(p.isMySQLFamily() && p.isType(models.TokenTypeRow)) || // t.row: any word follows a dot
 		(p.duckDB() && p.isWordToken()) ||
-		(p.dialect == string(keywords.DialectClickHouse) && p.isNumericLiteral()) ||
-		p.isSnowflakePositionalColumn()
+		(p.dialectTyped == dialect.ClickHouse && (p.isNumericLiteral() || p.isFieldLabelWord())) ||
+		p.isSnowflakePositionalColumn() || p.sharedColumnWord()
 }
 
 // pgPrefixOperator reports the PostgreSQL prefix operator that starts at the
@@ -985,12 +1018,12 @@ func (p *Parser) parseObjectLiteral() (ast.Expression, error) {
 	return obj, nil
 }
 
-// digitLeadingQuote returns quote, or MySQL's backtick when quote is zero and
-// name is a bare digit-leading name: MySQL permits those (1col, t.1col), and
+// digitLeadingQuote returns quote, or a backtick when quote is zero and
+// name starts with a digit in MySQL, ClickHouse or a BigQuery path and
 // the dialect-neutral renderer must delimit them with the MySQL delimiter,
 // since "1col" is a string literal in MySQL's default mode.
 func (p *Parser) digitLeadingQuote(name string, quote rune) rune {
-	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && p.isMySQLFamily() {
+	if quote == 0 && name != "" && name[0] >= '0' && name[0] <= '9' && (p.isMySQLFamily() || p.dialectTyped == dialect.BigQuery || p.dialectTyped == dialect.ClickHouse && p.isType(models.TokenTypeIdentifier)) {
 		return '`'
 	}
 	return quote
@@ -1143,7 +1176,7 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 			return p.parseDuckDBField(ident)
 		}
 		if p.clickHouseJSONAccess() {
-			return p.parseClickHouseJSONAccess(ident)
+			return p.parseClickHouseJSONPath(ident)
 		}
 		p.advance() // Consume .
 		if p.isType(models.TokenTypeAsterisk) || p.isType(models.TokenTypeMul) {
@@ -1188,12 +1221,12 @@ func (p *Parser) parseIdentifierPrimary() (ast.Expression, error) {
 				if err := p.parseMultiPartColumnRef(ident); err != nil {
 					return nil, err
 				}
-				if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
-					return p.parseClickHouseJSONAccess(ident)
-				}
 			}
 			if ident.Quotes != 0 && (strings.IndexByte(ident.Table, '.') >= 0 || strings.IndexByte(ident.Name, '.') >= 0) {
 				p.identifierNameDots(ident, identStart) // "a.b".c
+			}
+			if p.isType(models.TokenTypePeriod) && !p.duckDB() { // ClickHouse t.json.^a
+				return p.parseClickHouseJSONPath(ident)
 			}
 			if p.isType(models.TokenTypePlaceholder) {
 				link = p.parseOracleCallLink() // pkg.f@remote_db(1)

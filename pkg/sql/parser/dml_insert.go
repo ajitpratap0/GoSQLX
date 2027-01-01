@@ -24,6 +24,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -82,11 +83,16 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 		if !p.isType(models.TokenTypeLParen) {
 			return nil, p.expectedError("(")
 		}
-		fn, err := p.parseFunctionCall(name)
+		fn, err := p.parseTableFunctionArguments(name)
 		if err != nil {
 			return nil, err
 		}
 		stmt.EnsureExtras().TableFunction = fn
+		if p.isType(models.TokenTypePartition) {
+			if err := p.parseInsertFunctionPartition(stmt); err != nil {
+				return nil, err
+			}
+		}
 	} else {
 		// Parse table name (supports schema.table qualification and double-quoted identifiers)
 		from, noted := p.currentPos, p.hasLostDelimiter
@@ -115,7 +121,7 @@ func (p *Parser) parseInsertStatement() (ast.Statement, error) {
 	// unambiguous and accepted regardless of dialect.
 	if p.isType(models.TokenTypeAs) {
 		p.advance() // Consume AS
-		if !p.isIdentifier() || p.isReservedTopName() {
+		if !p.isIdentifier() && !(p.IsPostgreSQL() && p.isNonReservedAliasKeyword()) || p.isReservedTopName() {
 			return nil, p.expectedError("alias after AS")
 		}
 		x := stmt.EnsureExtras()
@@ -404,7 +410,7 @@ func (p *Parser) parseSettingPairs() ([]ast.QuerySetting, error) {
 			return nil, p.expectedError("=")
 		}
 		p.advance() // Consume =
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, err
 		}
@@ -661,10 +667,14 @@ func (p *Parser) parseInsertColumnList() ([]ast.Expression, error) {
 		if !p.isWordToken() {
 			return nil, p.expectedError("column name")
 		}
-		if p.IsPostgreSQL() && (p.peekTypeAt(1) == models.TokenTypePeriod || p.peekTypeAt(1) == models.TokenTypeLBracket) {
+		if next := p.peekTypeAt(1); next == models.TokenTypePeriod && p.dialectTyped == dialect.ClickHouse ||
+			p.IsPostgreSQL() && (next == models.TokenTypePeriod || next == models.TokenTypeLBracket) {
 			col, err := p.parseAssignmentColumn()
 			if err != nil {
 				return nil, err
+			}
+			if p.dialectTyped == dialect.ClickHouse {
+				p.marks |= markSourceForms
 			}
 			columns = append(columns, col)
 		} else {
@@ -865,6 +875,9 @@ func (p *Parser) parseInsertSourceQuery() (ast.Statement, error) {
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
+	}
+	if parens > 0 && p.hasStatementSettings() {
+		return nil, p.expectedError("end of parenthesized INSERT source")
 	}
 	p.recordQueryParens(stmt, parens)
 	return stmt, nil

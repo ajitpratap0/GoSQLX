@@ -497,11 +497,11 @@ func (p *Parser) parseArrayConstructor() (*ast.ArrayConstructorExpression, error
 		p.advance() // Consume (
 
 		// Expect a subquery
-		if !p.isSubqueryStart() {
+		if !p.isSubqueryStart() && !(p.isType(models.TokenTypeLParen) && p.dialectTyped.WrappedArrayQuery()) {
 			return nil, p.expectedError("SELECT in ARRAY subquery")
 		}
 
-		subquery, err := p.parseSubquery()
+		subquery, err := p.subqueryBody(p.dialectTyped.WrappedArrayQuery())
 		if err != nil {
 			return nil, err
 		}
@@ -546,6 +546,12 @@ func (p *Parser) parseBracketArrayLiteral() (*ast.ArrayConstructorExpression, er
 			}
 			if err != nil {
 				return nil, err
+			}
+			if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+				elem, err = p.parseClickHouseExpressionAlias(elem)
+				if err != nil {
+					return nil, err
+				}
 			}
 			arrayExpr.Elements = append(arrayExpr.Elements, elem)
 

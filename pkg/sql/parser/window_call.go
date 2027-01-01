@@ -42,7 +42,7 @@ func (p *Parser) startsSpecialArg() bool {
 	next := p.peekTypeAt(1)
 	return next == models.TokenTypeRArrow || next == models.TokenTypeAssignment ||
 		p.dialectTyped == dialect.BigQuery ||
-		len(p.currentToken.Token.Value) == len("VARIADIC") && p.dialectTyped == dialect.PostgreSQL
+		len(p.currentToken.Token.Value) == len("VARIADIC") && (p.dialectTyped == dialect.PostgreSQL || p.marks&markTableSettings != 0)
 }
 
 // parseSpecialArg parses the current argument of funcName when it is more
@@ -60,6 +60,9 @@ func (p *Parser) parseSpecialArg(funcName string, quirky bool, argBase int) (ast
 		(p.isIdentifier() || p.isWordToken()) &&
 		(next == models.TokenTypeRArrow || p.duckDB() || p.alterDialect(txnPostgres) && (p.isIdentifier() || p.isNonReservedKeyword())) {
 		return nil, argWhole, p.pushNamedArgument()
+	}
+	if p.marks&markTableSettings != 0 && p.peekTypeAt(2) == models.TokenTypeEq && p.isSettingsKeyword() {
+		return nil, argLast, p.pushClickHouseFunctionSettings()
 	}
 	if p.IsPostgreSQL() && p.postgresVariadicAhead() {
 		return nil, argLast, p.pushPostgresVariadic() // VARIADIC must be the final argument.
@@ -140,9 +143,18 @@ func (p *Parser) pushNamedArgument() error {
 	return nil
 }
 
+// mayFinishSpecialArg reports whether finishSpecialArg can read what follows
+// an argument; the caller has ruled out , and ).
+func (p *Parser) mayFinishSpecialArg(quirky bool) bool {
+	return quirky || p.IsSnowflake() || p.duckDB() || p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse
+}
+
 // finishSpecialArg reads what may follow an argument of a Snowflake or DuckDB
 // call or of a function with quirky arguments, and returns the finished argument.
 func (p *Parser) finishSpecialArg(funcName string, quirky, pushed bool, arg ast.Expression) (ast.Expression, error) {
+	if p.isType(models.TokenTypeAs) && p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseExpressionAlias(arg)
+	}
 	if p.duckDB() && isStarArg(arg) && p.isStarModifierStart() {
 		// COLUMNS(* EXCLUDE (a)), struct_pack(t.* EXCLUDE (a))
 		var err error

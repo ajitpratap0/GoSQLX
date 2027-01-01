@@ -56,6 +56,11 @@ func releaseDMLTargetFields(d *DMLTargetFields, mode releaseMode) {
 		releaseExpression(d.PortionOf.From, mode)
 		releaseExpression(d.PortionOf.To, mode)
 	}
+	if opts := d.ClickHouseDelete; opts != nil {
+		releaseExpression(opts.OnCluster, mode)
+		releaseExpression(opts.PartitionExpr, mode)
+		releaseStatementSettings(&opts.Settings, mode)
+	}
 	*d = DMLTargetFields{}
 }
 
@@ -81,6 +86,7 @@ func releaseInsertDialectFields(d *InsertDialectFields, mode releaseMode) {
 	}
 	if d.TableFunction != nil {
 		releaseExpression(d.TableFunction, mode)
+		releaseExpression(d.FunctionPartitionBy, mode)
 	}
 	releaseExpression(d.Infile, mode)
 	releaseExpression(d.Compression, mode)

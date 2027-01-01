@@ -101,6 +101,33 @@ type SelectExtras struct {
 	Model *ModelClause
 	// DuckDB holds the DuckDB-only parts of the SELECT, nil when absent.
 	DuckDB *DuckDBSelect
+	// ClickHouse holds the ClickHouse-only parts of the SELECT that have no
+	// field of their own, nil when absent.
+	ClickHouse *ClickHouseSelect
+}
+
+// ClickHouseSelect holds the rare ClickHouse parts of a SELECT
+// (SelectExtras.ClickHouse).
+type ClickHouseSelect struct {
+	LocalSettings bool                 // SETTINGS on a nested or INSERT source query
+	ArrayJoins    []ArrayJoinPlacement // ARRAY JOINs interleaved with regular joins
+}
+
+// EnsureClickHouse returns x.ClickHouse, allocating it on first use.
+func (x *SelectExtras) EnsureClickHouse() *ClickHouseSelect {
+	if x.ClickHouse == nil {
+		x.ClickHouse = new(ClickHouseSelect)
+	}
+	return x.ClickHouse
+}
+
+// InterleavedArrayJoins returns the ClickHouse ARRAY JOINs written between
+// regular joins, nil when there are none.
+func (x *SelectExtras) InterleavedArrayJoins() []ArrayJoinPlacement {
+	if x == nil || x.ClickHouse == nil {
+		return nil
+	}
+	return x.ClickHouse.ArrayJoins
 }
 
 // MySQLSelect holds the clauses that follow LIMIT in MySQL and MariaDB only
@@ -676,6 +703,9 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 			releaseExpression(o.Value, mode)
 		}
 	}
+	for _, a := range x.InterleavedArrayJoins() {
+		releaseArrayJoin(a.Clause, mode)
+	}
 	if x.Interpolate != nil {
 		for _, it := range x.Interpolate.Items {
 			releaseExpression(it.Expr, mode)
@@ -839,6 +869,9 @@ func writeIntoFileOptions(buf *bytes.Buffer, clause string, opts []IntoFileOptio
 func writeGroupBy(buf *bytes.Buffer, s *SelectStatement) {
 	m := s.extrasRO().GroupByModifiers
 	if len(s.GroupBy) == 0 && !m.All {
+		if m.WithTotals {
+			buf.WriteString(" WITH TOTALS")
+		}
 		return
 	}
 	buf.WriteString(" GROUP BY ")

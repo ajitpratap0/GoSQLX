@@ -639,6 +639,19 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		return
 	}
 	switch s := stmt.(type) {
+	case *CreateWorkloadStatement:
+		releaseExpression(s.Cluster, mode)
+		for _, setting := range s.Settings {
+			releaseExpression(setting.Value, mode)
+		}
+		*s = CreateWorkloadStatement{}
+	case *CreateResourceStatement:
+		releaseExpression(s.Cluster, mode)
+		*s = CreateResourceStatement{}
+	case *ClickHouseExecuteAsStatement:
+		releaseExpression(s.User, mode)
+		releaseStatement(s.Body, mode)
+		*s = ClickHouseExecuteAsStatement{}
 	case *SignalStatement:
 		for _, item := range s.Items {
 			releaseExpression(item.Value, mode)
@@ -730,6 +743,13 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		PutShowStatement(s)
 	case *DescribeStatement:
 		PutDescribeStatement(s)
+	case *ExplainStatement:
+		for i := range s.Settings {
+			releaseExpression(s.Settings[i].Value, mode)
+		}
+		releaseStatement(s.Statement, mode)
+		releaseExpression(s.ConnectionID, mode)
+		s.Settings, s.Statement, s.ConnectionID = nil, nil, nil
 	case *UnsupportedStatement:
 		PutUnsupportedStatement(s)
 	case *ReplaceStatement:
@@ -750,7 +770,9 @@ func releaseStatement(stmt Statement, mode releaseMode) {
 		s.Message = nil
 	case *DatashareStatement:
 		releaseExpression(s.Recipient, mode)
-		s.Recipient = nil
+		releaseExpression(s.OriginAccount, mode)
+		releaseExpression(s.OriginNamespace, mode)
+		s.Recipient, s.OriginAccount, s.OriginNamespace = nil, nil, nil
 	case *FlowStatement:
 		for _, step := range s.Steps {
 			releaseStatement(step, mode)
@@ -956,7 +978,9 @@ func PutDropStatement(stmt *DropStatement) {
 	stmt.IfExists = false
 	stmt.Names = stmt.Names[:0]
 	stmt.CascadeType = ""
+	releaseStatementSettings(&stmt.Settings, releaseAll)
 	stmt.DropExtras = DropExtras{}
+	stmt.ParameterizedNames = nil
 	stmt.NameQuotes = nil
 	stmt.nameDots = nil
 
@@ -982,6 +1006,7 @@ func PutTruncateStatement(stmt *TruncateStatement) {
 	stmt.ContinueIdentity = false
 	stmt.CascadeType = ""
 	stmt.Storage = ""
+	stmt.MaterializedView = false
 	for _, r := range stmt.Partitions {
 		if r.Start != nil {
 			releaseExpression(r.Start, releaseAll)
@@ -1032,6 +1057,9 @@ func PutDescribeStatement(stmt *DescribeStatement) {
 	stmt.Filter = ""
 	releaseExpression(stmt.Source, releaseAll)
 	stmt.Source = nil
+	releaseStatementSettings(&stmt.Settings, releaseAll)
+	stmt.OutputFormat = nil
+	stmt.Details = nil
 	describeStmtPool.Put(stmt)
 }
 
@@ -1064,9 +1092,25 @@ func PutAlterStatement(stmt *AlterStatement) {
 }
 
 func releaseAlterOperation(op *AlterTableOperation, mode releaseMode) {
-	if op.Type == SetDefaultCollate {
+	switch op.Type {
+	case SetDefaultCollate:
 		releaseExpression(op.DefaultValue, mode)
 		op.DefaultValue = nil
+	case AlterInMemory, AlterFlashbackArchive:
+		op.Oracle = nil
+	}
+	if op.Type == AddProjection && op.Constraint != nil {
+		releaseTableConstraint(op.Constraint, mode)
+		op.Constraint = nil
+	}
+	if op.PartitionExpr != nil {
+		releaseExpression(op.PartitionExpr, mode)
+		op.PartitionExpr = nil
+	}
+	if x := op.ClickHouse; x != nil {
+		releaseStatementSettings(&x.Settings, mode)
+		putExpressions(x.Statistics, mode)
+		op.ClickHouse = nil
 	}
 	releaseAlterPartitionFields(op, mode)
 }
@@ -1083,6 +1127,8 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 		}
 	} else if op, ok := stmt.Operation.(*AlterTableOperation); ok && op != nil {
 		releaseAlterOperation(op, mode)
+	} else if op, ok := stmt.Operation.(*AlterRoleOperation); ok && op != nil && op.ClickHouse != nil {
+		releaseClickHouseAlterRole(op.ClickHouse, mode)
 	}
 
 	stmt.Type = 0
@@ -1093,6 +1139,8 @@ func releaseAlterStatement(stmt *AlterStatement, mode releaseMode) {
 	stmt.Modifiers = nil
 	stmt.OnCluster = ""
 	stmt.Wait = ""
+	releaseStatementSettings(&stmt.Settings, mode)
+	stmt.OutputFormat = nil
 	for i := range stmt.Operations {
 		stmt.Operations[i] = nil
 	}

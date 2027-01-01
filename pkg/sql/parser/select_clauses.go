@@ -115,7 +115,10 @@ func (p *Parser) parseFromClause(buf []ast.TableReference, fromFirst bool) (tabl
 	if err != nil {
 		return "", nil, nil, err
 	}
-	return tableName, tables, joins, nil
+	if len(joins) > 0 && p.dialectTyped == dialect.Oracle && (p.isPivotKeyword() || p.isUnpivotKeyword()) {
+		tables, joins, err = p.pivotJoinedTable(tables, joins)
+	}
+	return tableName, tables, joins, err
 }
 
 // parseTableListAndJoins parses what follows the first table reference of a
@@ -147,7 +150,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		if p.duckDB() && p.atDuckDBSelectListEnd() {
 			return tables, nil, nil // FROM a, b, WHERE ...
 		}
-		ref, e2 := p.parseFromTableReference()
+		ref, e2 := p.commaTable()
 		if e2 != nil {
 			return nil, nil, e2
 		}
@@ -168,7 +171,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		if p.duckDB() && (p.atDuckDBSelectListEnd() || fromFirst && p.isType(models.TokenTypeSelect)) {
 			break // FROM a JOIN b ON ..., WHERE ...
 		}
-		ref, e2 := p.parseFromTableReference()
+		ref, e2 := p.commaTable()
 		if e2 != nil {
 			return nil, nil, e2
 		}
@@ -193,7 +196,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 // joined table. Joins found inside the parentheses are returned in source
 // order so the caller can continue the join chain after them.
 func (p *Parser) parseFromItem() (ast.TableReference, []ast.JoinClause, error) {
-	if p.isType(models.TokenTypeLBrace) && p.isMySQLFamily() && p.peekValueIs(1, "OJ") {
+	if p.isType(models.TokenTypeLBrace) && p.dialectTyped.ODBCEscapes() && p.peekValueIs(1, "OJ") {
 		return p.mysqlOJ()
 	}
 	if p.isParenthesizedJoinStart() {
@@ -247,7 +250,8 @@ func (p *Parser) parenOpensQueryExpression() bool {
 	if first >= len(p.tokens) {
 		return false
 	}
-	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
+	if !p.isSubqueryStartType(p.tokens[first].Token.Type) && !p.isClickHouseExplain(p.tokens[first].Token.Type) &&
+		!(p.duckDB() && p.isQueryWordAt(first-p.currentPos)) {
 		return false
 	}
 
@@ -362,6 +366,13 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		group, err := p.parseDuckDBJoinAlias([]ast.TableReference{first}, joins)
 		return group, nil, err
 	}
+	if len(joins) > 0 && p.dialectTyped == dialect.Oracle && (p.isPivotKeyword() || p.isUnpivotKeyword()) {
+		return p.pivotParenthesizedJoin(first, joins)
+	}
+	if p.dialectTyped.JoinAlias() && (p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword()) {
+		ref, err := p.aliasedJoin([]ast.TableReference{first}, joins)
+		return ref, nil, err
+	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++
@@ -452,6 +463,11 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 		jc.Outer = jc.Outer && unnest
 		optional := p.joinConditionOptional(joinType, &jc) || unnest
 		if joinType != "PASTE" && (!optional || !p.duckDB() && (p.isType(models.TokenTypeOn) || p.isType(models.TokenTypeUsing))) {
+			if !optional && !isNatural && !isApply && joinType != "CROSS" && !p.isType(models.TokenTypeOn) && !p.isType(models.TokenTypeUsing) {
+				if err := p.nestedJoin(&joinedTableRef); err != nil {
+					return nil, err
+				}
+			}
 			if joinCondition, joinUsing, err = p.parseJoinCondition(joinType, isNatural, isApply); err != nil {
 				return nil, err
 			}
@@ -882,7 +898,7 @@ func (p *Parser) parsePrewhereClause() (ast.Expression, error) {
 		).WithHint("PREWHERE clause requires a boolean expression")
 	}
 
-	return p.parseExpression()
+	return p.finishClickHouseExpressionAlias(p.parseExpression())
 }
 
 // parseWhereClause parses "WHERE <expr>" if present.
@@ -908,6 +924,9 @@ func (p *Parser) parseWhereClause() (ast.Expression, error) {
 		).WithHint("WHERE clause requires a boolean expression")
 	}
 
+	if p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseAliasedExpression()
+	}
 	return p.parseExpression()
 }
 
@@ -965,7 +984,7 @@ func (p *Parser) parseGroupByClause(stmt *ast.SelectStatement) ([]ast.Expression
 		case p.isGroupingSetsStart():
 			expr, err = p.parseGroupingSets()
 		default:
-			expr, err = p.parseExpression()
+			expr, err = p.finishClickHouseExpressionAlias(p.parseExpression())
 		}
 
 		if err != nil {
@@ -1043,7 +1062,7 @@ func (p *Parser) parseHavingClause() (ast.Expression, error) {
 		return nil, nil
 	}
 	p.advance() // Consume HAVING
-	return p.parseExpression()
+	return p.finishClickHouseExpressionAlias(p.parseExpression())
 }
 
 // parseOrderByClause parses "ORDER BY <expr> [ASC|DESC] [NULLS FIRST|LAST] [, ...]".
@@ -1073,7 +1092,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 			p.advance() // Consume ALL
 		} else {
 			var err error
-			if expr, err = p.parseExpression(); err != nil {
+			if expr, err = p.finishClickHouseExpressionAlias(p.parseExpression()); err != nil {
 				p.orderDrop(base)
 				return nil, err
 			}
@@ -1158,7 +1177,7 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 	return p.orderPop(base), nil
 }
 
-// parseClickHouseWithFill consumes "WITH FILL [FROM x] [TO y] [STEP z]" and
+// parseClickHouseWithFill consumes "WITH FILL [FROM x] [TO y] [STEP z] [STALENESS n]" and
 // models it into a *ast.WithFillClause so it can round-trip.
 func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 	pos := p.currentLocation()
@@ -1189,6 +1208,10 @@ func (p *Parser) parseClickHouseWithFill() (*ast.WithFillClause, error) {
 				return nil, err
 			}
 			fill.Step = e
+		case len(v) == len("STALENESS") && p.isUnquotedWord("STALENESS"):
+			if err := p.parseFillStaleness(fill); err != nil {
+				return nil, err
+			}
 		default:
 			return fill, nil
 		}
@@ -1382,65 +1405,6 @@ func (p *Parser) parseForClause() (*ast.ForClause, error) {
 	}
 
 	return forClause, nil
-}
-
-// parseArrayJoinClause parses ClickHouse [LEFT] ARRAY JOIN expr [AS alias], ...
-// Returns nil if the current token is not ARRAY (or LEFT ARRAY).
-func (p *Parser) parseArrayJoinClause() (*ast.ArrayJoinClause, error) {
-	isLeft := false
-
-	// Detect LEFT ARRAY JOIN
-	if p.isType(models.TokenTypeLeft) && p.peekToken().Token.Type == models.TokenTypeArray {
-		isLeft = true
-	}
-
-	if !p.isType(models.TokenTypeArray) && !isLeft {
-		return nil, nil
-	}
-
-	pos := p.currentLocation()
-	if isLeft {
-		p.advance() // Consume LEFT
-	}
-
-	// Must be ARRAY
-	if !p.isType(models.TokenTypeArray) {
-		return nil, nil
-	}
-	p.advance() // Consume ARRAY
-
-	// Must be JOIN
-	if !p.isType(models.TokenTypeJoin) {
-		return nil, p.expectedError("JOIN after ARRAY")
-	}
-	p.advance() // Consume JOIN
-
-	clause := &ast.ArrayJoinClause{Left: isLeft, Pos: pos}
-	for {
-		expr, err := p.parseExpression()
-		if err != nil {
-			return nil, err
-		}
-		elem := ast.ArrayJoinElement{Expr: expr}
-		// Optional alias: AS name or bare name
-		if p.isType(models.TokenTypeAs) {
-			p.advance() // Consume AS
-			if !p.isIdentifier() {
-				return nil, p.expectedError("alias after AS in ARRAY JOIN")
-			}
-			elem.Alias = p.currentToken.Token.Value
-			p.advance()
-		} else if p.canBeAlias() {
-			elem.Alias = p.currentToken.Token.Value
-			p.advance()
-		}
-		clause.Elements = append(clause.Elements, elem)
-		if !p.isType(models.TokenTypeComma) {
-			break
-		}
-		p.advance() // Consume comma
-	}
-	return clause, nil
 }
 
 // isOrderByAll reports whether the current token is the ALL of ClickHouse's,

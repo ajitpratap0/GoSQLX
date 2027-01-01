@@ -348,7 +348,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		// For SELECT statements, use parseSelectWithSetOperations to support UNION, EXCEPT, INTERSECT
 		p.advance() // Consume SELECT
 		stmt, err = p.parseSelectWithSetOperations()
-	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) || p.isFromQueryStart() {
+	} else if p.isAnyType(models.TokenTypeValues, models.TokenTypeLParen) || p.isFromQueryStart() || p.isClickHouseExplain(p.currentToken.Token.Type) {
 		// VALUES body or a parenthesized query expression:
 		// WITH c AS (VALUES (1), (2)), WITH c AS ((SELECT 1) UNION SELECT 2)
 		stmt, err = p.parseQueryExpression("CTE query")
@@ -357,6 +357,7 @@ func (p *Parser) parseCommonTableExpr() (*ast.CommonTableExpr, error) {
 		stmt, err = p.parseStatement()
 	}
 
+	stmt, err = p.finishNestedQuerySettings(stmt, err)
 	if err != nil {
 		return nil, goerrors.InvalidCTEError(
 			fmt.Sprintf("error parsing CTE subquery: %v", err),

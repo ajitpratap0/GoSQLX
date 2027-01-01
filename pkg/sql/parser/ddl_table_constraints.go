@@ -75,7 +75,8 @@ func (p *Parser) isTableElementStart() bool {
 		case p.isUnquotedWord("PROJECTION"):
 			// PROJECTION name (SELECT ...); "projection FixedString(16)" is
 			// a column.
-			return p.peekAt(2).Token.Type == models.TokenTypeLParen && p.peekValueIs(3, "SELECT")
+			return p.peekAt(2).Token.Type == models.TokenTypeLParen && (p.peekValueIs(3, "SELECT") || p.peekValueIs(3, "WITH")) ||
+				p.peekAt(2).Token.Type == models.TokenTypeIndex
 		}
 	}
 	if !p.isType(models.TokenTypeLike) {
@@ -511,17 +512,7 @@ func (p *Parser) parseTableElement(tc *ast.TableConstraint) error {
 		return p.parseLikeElement(tc)
 
 	case p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("PROJECTION"):
-		p.advance() // Consume PROJECTION
-		tc.Type = "PROJECTION"
-		tc.IndexName = p.currentToken.Token.Value
-		tc.IndexNameQuote = p.currentNameQuote()
-		p.advance()
-		body, err := p.parseTypeArgsString()
-		if err != nil {
-			return err
-		}
-		tc.Text = body
-		return nil
+		return p.parseClickHouseProjection(tc)
 
 	case p.dialectTyped == dialect.ClickHouse:
 		return p.parseClickHouseIndex(tc)

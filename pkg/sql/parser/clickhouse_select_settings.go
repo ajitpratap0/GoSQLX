@@ -21,6 +21,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -42,7 +43,11 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	if target == nil {
 		return goerrors.InvalidSyntaxError("SETTINGS must follow a SELECT", loc, "")
 	}
-	target.Settings = settings
+	if len(target.Settings) == 0 {
+		target.Settings = settings
+	} else { // SETTINGS may be written again after FORMAT; both lists apply
+		target.Settings = append(target.Settings, settings...)
+	}
 	// Trailing output-format hint: SETTINGS ... FORMAT <name>. Format names
 	// may tokenize as keywords or literals (Values, Null), so any word token
 	// is accepted, using the same rule as setting names. A name is required.
@@ -57,14 +62,69 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	return nil
 }
 
+// clickHouseQueryTail reads the SETTINGS and FORMAT after a parenthesized
+// query, where they apply to the whole query: (SELECT 1) UNION ALL (SELECT 2)
+// SETTINGS a = 1. A statement that reads its own suffix after the query keeps
+// a single SELECT that already has settings unchanged.
+func (p *Parser) clickHouseQueryTail(stmt ast.Statement) error {
+	op, ok := stmt.(*ast.SetOperation)
+	if !ok {
+		return nil
+	}
+	var err error
+	if op.Tail == nil {
+		op.Tail = &ast.QueryTail{}
+	}
+	if p.isSettingsKeyword() {
+		p.marks |= markSourceForms
+		if op.Tail.Settings, err = p.parseQuerySettingsList(); err != nil {
+			return err
+		}
+	}
+	if p.isFormatClauseStart() {
+		p.marks |= markSourceForms
+		op.Tail.OutputFormat = p.parseFormatClause()
+		if len(op.Tail.Settings) == 0 && p.isSettingsKeyword() { // FORMAT f SETTINGS a = 1
+			op.Tail.Settings, err = p.parseQuerySettingsList()
+		}
+	}
+	return err
+}
+
+// clickHouseParenSelectTail reads the SETTINGS and FORMAT after (SELECT ...),
+// which are written after the parentheses again (SelectExtras.Parens).
+func (p *Parser) clickHouseParenSelectTail(sel *ast.SelectStatement) error {
+	x := sel.DialectExtras()
+	if len(sel.Settings) > 0 || x.OutputFormat != "" || x.Parens == 0 {
+		return p.expectedError("end of query after a parenthesized query with its own suffix")
+	}
+	var err error
+	if p.isSettingsKeyword() {
+		if sel.Settings, err = p.parseQuerySettingsList(); err != nil {
+			return err
+		}
+	}
+	if p.isFormatClauseStart() {
+		sel.EnsureExtras().OutputFormat = p.parseFormatClause()
+	}
+	return nil
+}
+
 // parseQuerySettingsList parses "SETTINGS name = expr [, name = expr]...".
 // The current token must be SETTINGS. Setting names may tokenize as keywords
 // (limit, final), so any non-string token starting with a letter or '_' is
 // accepted as a name.
 func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
+	return p.querySettings(false)
+}
+
+// querySettings is parseQuerySettingsList. In an action of ALTER TABLE, a
+// comma that no other setting follows starts the next action.
+func (p *Parser) querySettings(action bool) ([]ast.QuerySetting, error) {
 	p.advance() // SETTINGS
 
-	var settings []ast.QuerySetting
+	var few [4]ast.QuerySetting // most lists are short: one allocation of their size
+	settings := few[:0]
 	for {
 		if !p.isQuerySettingName() {
 			return nil, p.expectedError("setting name")
@@ -78,7 +138,7 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 		}
 		p.advance()
 
-		value, err := p.parseExpression()
+		value, err := p.parseClickHouseSettingValue()
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse SETTINGS value for %s: %v", name, err),
@@ -88,7 +148,7 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 		}
 		settings = append(settings, ast.QuerySetting{Name: name, Value: value, Pos: pos})
 
-		if !p.isType(models.TokenTypeComma) {
+		if !p.isType(models.TokenTypeComma) || action && p.peekTypeAt(2) != models.TokenTypeEq {
 			break
 		}
 		p.advance() // ,
@@ -96,7 +156,7 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 
 	// A trailing FORMAT <name> is parsed by the caller
 	// (parseTrailingSelectSettings stores it on the SELECT).
-	return settings, nil
+	return slices.Clone(settings), nil
 }
 
 // isQuerySettingName reports whether the current token can name a ClickHouse

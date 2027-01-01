@@ -255,7 +255,11 @@ func (p *Parser) startsNewDDLStatement(i, start int, schema bool) bool {
 		// ADD BLOCK PREDICATE ... AFTER INSERT, INSTEAD OF UPDATE.
 		return false
 	}
-	switch word := p.utilityWord(i); word {
+	word := p.utilityWord(i)
+	if p.continuesSQLServerAdministrative(word, i, start) {
+		return false
+	}
+	switch word {
 	case "ENABLE", "DISABLE":
 		// ALTER TABLE t DISABLE TRIGGER x is one statement.
 		return false
@@ -268,7 +272,7 @@ func (p *Parser) startsNewDDLStatement(i, start int, schema bool) bool {
 		if schema && word == "CREATE" && (obj == "TABLE" || obj == "VIEW") {
 			return false
 		}
-		return isTSQLDDLObject(obj)
+		return isTSQLDDLObject(obj) || p.sqlServerAdministrativeKind(word, obj, i+1-p.currentPos) != ""
 	case "GRANT", "REVOKE", "DENY":
 		return !schema
 	}

@@ -33,9 +33,9 @@ func TestTypeArgsKeepQuoteKinds(t *testing.T) {
 		name string
 		in   string
 	}{
-		{"projection double quotes", `CREATE TABLE t (a Int32, PROJECTION p (SELECT "a", sum("a") GROUP BY "a")) ENGINE=MergeTree ORDER BY a`},
-		{"projection backticks", "CREATE TABLE t (a Int32, PROJECTION p (SELECT `a`, sum(`a`) GROUP BY `a`)) ENGINE=MergeTree ORDER BY a"},
-		{"projection string stays string", `CREATE TABLE t (a Int32, PROJECTION p (SELECT 'a', "a" GROUP BY "a")) ENGINE=MergeTree ORDER BY a`},
+		{"projection double quotes", `CREATE TABLE t (a Int32, PROJECTION p (SELECT "a b", sum("a b") GROUP BY "a b")) ENGINE=MergeTree ORDER BY a`},
+		{"projection backticks", "CREATE TABLE t (a Int32, PROJECTION p (SELECT `a b`, sum(`a b`) GROUP BY `a b`)) ENGINE=MergeTree ORDER BY a"},
+		{"projection string stays string", `CREATE TABLE t (a Int32, PROJECTION p (SELECT 'a b', "a b" GROUP BY "a b")) ENGINE=MergeTree ORDER BY a`},
 		{"projection doubled delimiters", "CREATE TABLE t (a Int32, PROJECTION p (SELECT `x``y` GROUP BY `x``y`)) ENGINE=MergeTree ORDER BY a"},
 		{"engine args with identifiers", "CREATE TABLE t (a Int32) ENGINE=Distributed(cluster, `db`, \"t\", rand())"},
 		{"engine args escaped quote", "CREATE TABLE t (a Int32) ENGINE=ReplicatedMergeTree('/p/it''s', '{replica}') ORDER BY a"},

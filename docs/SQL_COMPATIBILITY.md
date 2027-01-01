@@ -585,6 +585,7 @@ named dialect.
 | **GO [n] batch separator** | SQL Server | ✅ Full | Kept as `ast.BatchSeparator` with its optional `RepeatCount`; repeated batches are not expanded. `SQL()` and `FormatAST` keep GO on its own line. Statement counts reported by the CLI, the MCP server and the C binding exclude GO, but `AST.Statements` contains a `BatchSeparator` node for each GO. A `GO` line inside a statement is an error. Transpiling a GO script to another dialect returns an error |
 | **RETURNING ... INTO** | Oracle | ✅ Full | `UPDATE t SET x = 1 WHERE id = 2 RETURNING x INTO :v` |
 | **ARRAY JOIN / LIMIT BY** | ClickHouse | ✅ Full | `SELECT a FROM t ARRAY JOIN arr AS x LIMIT 1 BY a`. Parsed since earlier releases; AST walkers (`ast.Inspect`, `Walk`, security scanner, linter, table extraction) now reach `ARRAY JOIN` |
+| **Administrative statements** | PostgreSQL, MySQL, SQL Server, Oracle, Snowflake, Redshift | ⚠️ Checked text | Statements such as `ALTER SUBSCRIPTION`, `ALTER ENDPOINT`, `ALTER DISKGROUP` and `CREATE FAILOVER GROUP` are checked against the vendor's grammar and kept as text (`UtilityStatement`) |
 | **MERGE with a VALUES source** | PostgreSQL, SQL Server | ✅ Full | `MERGE INTO t USING (VALUES (1, 'a')) AS s (id, val) ON ...`; the source's column alias list is kept when rendering |
 | **CREATE TABLE ... CLONE ... AT** | Snowflake | ✅ Full | `CREATE TABLE t2 CLONE t1 AT (TIMESTAMP => ...)`; walkers now reach the clone clause |
 | **CREATE / ALTER / DROP SEQUENCE** | PostgreSQL, Oracle, Snowflake | ⚠️ Partial | Parsed and kept as statement text (`UtilityStatement`); `AST.SQL()` no longer drops them. MariaDB has a typed `CreateSequenceStatement` (see MariaDB-Specific Features) |
@@ -894,7 +895,6 @@ gosqlx format --dialect mysql query.sql
 - Stored procedures, functions and `CREATE EVENT` are a `UtilityStatement` whose `Body` holds the parsed statements (since v1.21.0), and `CREATE TRIGGER` parses to `CreateTriggerStatement` with its body parsed. A body statement that cannot be parsed stays verbatim; `validate` reports it as "not fully checked" and `validate --strict` exits 1 (see [Verbatim procedural code](#verbatim-procedural-code))
 - `HANDLER` and `XA` statements are accepted as verbatim text as well
 - `ALTER [ALGORITHM = ..] [DEFINER = ..] [SQL SECURITY ..] VIEW` and `ALTER DEFINER = .. EVENT` (MySQL and MariaDB) are kept as verbatim text; `TIME_FORMAT(...)` parses as a plain call and transpiling it to another dialect is refused
-- `DESCRIBE t col` and `EXPLAIN FOR CONNECTION n` are not parsed
 
 #### SQL Server (T-SQL)
 - PIVOT/UNPIVOT parsed (since v1.14.0)
@@ -933,7 +933,7 @@ gosqlx format --dialect mysql query.sql
 - `COPY INTO` parses to `ast.CopyIntoStatement` and `CREATE TASK` to `ast.CreateTaskStatement` (since v1.19.0); CREATE STAGE/STREAM/PIPE are stubs (parsed but not semantically validated)
 - USE [WAREHOUSE|DATABASE|SCHEMA|ROLE]
 - Constraint characteristics [`[NOT] DEFERRABLE` and `INITIALLY`](https://docs.snowflake.com/en/sql-reference/constraints-properties) on key constraints
-- DESCRIBE parses for `TABLE`, `VIEW`, `STAGE`, `WAREHOUSE`, `TASK`, `STREAM`, `PIPE` and `SCHEMA`. These are not parsed: `DESCRIBE DATABASE`, `FUNCTION`, `INTEGRATION`, `SEQUENCE`, `USER`, `SHARE`, `FILE FORMAT`, `DYNAMIC TABLE`, `MATERIALIZED VIEW`, `RESULT`, and `DESCRIBE TABLE ... TYPE = ...`
+- `DESCRIBE` parses for every object kind, also with `TYPE = COLUMNS | STAGE` after a table
 - COPY INTO / PUT / GET / LIST / REMOVE stubs
 
 #### MariaDB
@@ -963,6 +963,8 @@ gosqlx format --dialect mysql query.sql
 - Table functions in FROM: `numbers(N)`, `remote(...)`, `file(...)`, `url(...)`, `merge(...)`, `s3(...)`, `values(...)`, etc.
 - `FROM` before `SELECT`: `FROM t SELECT a WHERE a > 1`; format keeps the order, and transpiling writes `SELECT ... FROM`
 - Column matchers after `*` and `t.*`: `LIKE 'pat'`, `ILIKE 'pat'`, `EXCEPT [STRICT] (cols)`, `EXCEPT ('regexp')`, `REPLACE [STRICT] (expr AS col)` and `APPLY f` / `APPLY(f)`; transpiling them to another dialect is refused
+- `SETTINGS` and `FORMAT` on each part of a `UNION`, on a subquery and in a table function; `EXPLAIN` in `FROM`; pipe syntax (`FROM t |> WHERE a > 1`); JSON paths (`json.a[].b`, `json.^a`) (since v1.21.0)
+- `ALTER TABLE` actions, projections with a parsed query, `ALTER ROLE` and `ALTER USER`, `CREATE WORKLOAD`, `CREATE RESOURCE`, `EXECUTE AS` and `PARALLEL WITH` parse to typed nodes (since v1.21.0)
 - 30+ ClickHouse-specific keywords: TTL, CODEC, FORMAT, SETTINGS, DISTRIBUTED, etc.
 
 #### DuckDB

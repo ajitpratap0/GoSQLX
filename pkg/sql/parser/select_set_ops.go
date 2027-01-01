@@ -44,6 +44,23 @@ func (p *Parser) parseSelectWithSetOperations() (ast.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseSetOperations(leftStmt)
+	}
+	return p.parseSetOperationsTail(leftStmt)
+}
+
+// parseClickHouseSetOperations reads the operand's SETTINGS before its set
+// operators.
+func (p *Parser) parseClickHouseSetOperations(leftStmt ast.Statement) (ast.Statement, error) {
+	if err := p.finishSelectOperandSettings(leftStmt); err != nil {
+		return nil, err
+	}
+	return p.parseSetOperationsTail(leftStmt)
+}
+
+// parseSetOperationsTail parses what follows the first SELECT of a query.
+func (p *Parser) parseSetOperationsTail(leftStmt ast.Statement) (ast.Statement, error) {
 	if p.setOperatorPrecedence() == 0 {
 		// An unparenthesized SELECT has already consumed its query tail.
 		if p.isType(models.TokenTypePipeInput) {
@@ -87,6 +104,11 @@ func (p *Parser) parseSetOperationChain(left ast.Statement, leftParens bool) (as
 			return nil, err
 		}
 	}
+	if lastParen && p.dialectTyped == dialect.ClickHouse && (p.isSettingsKeyword() || p.isFormatClauseStart()) {
+		if err := p.clickHouseQueryTail(stmt); err != nil {
+			return nil, err
+		}
+	}
 	if p.isType(models.TokenTypePipeInput) {
 		return p.parsePipes(stmt)
 	}
@@ -106,6 +128,8 @@ func (p *Parser) recordQueryParens(q ast.Statement, n int) {
 	// below the int32 the counters hold.
 	m := int32(min(n, math.MaxInt32))
 	switch q := q.(type) {
+	case *ast.ExplainStatement:
+		q.Parens += uint8(n)
 	case *ast.SetOperation:
 		if q.Tail != nil || q.OuterParens > 0 {
 			q.OuterParens += m
@@ -266,6 +290,9 @@ func (p *Parser) parseSetOperand(operationLiteral string) (ast.Statement, bool, 
 	p.advance() // Consume SELECT
 
 	stmt, err := p.parseSelectStatement()
+	if err == nil && p.dialectTyped == dialect.ClickHouse {
+		err = p.finishSelectOperandSettings(stmt)
+	}
 	if err != nil {
 		return nil, false, goerrors.InvalidSetOperationError(
 			operationLiteral,
@@ -286,8 +313,12 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return p.parseDuckDBQuery()
 	}
 	switch p.currentToken.Token.Type {
+	case models.TokenTypeExplain:
+		if p.isClickHouseExplain(models.TokenTypeExplain) {
+			return p.parseClickHouseExplainSubquery()
+		}
 	case models.TokenTypeWith:
-		stmt, err := p.parseWithStatement()
+		stmt, err := p.finishNestedQuerySettings(p.parseWithStatement())
 		if err != nil {
 			return nil, err
 		}
@@ -304,13 +335,13 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return nil, p.expectedError("SELECT statement in derived table")
 	case models.TokenTypeSelect:
 		p.advance() // Consume SELECT
-		return p.parseSelectWithSetOperations()
+		return p.finishNestedQuerySettings(p.parseSelectWithSetOperations())
 	case models.TokenTypeLParen:
 		q, err := p.parseParenthesizedQuery(ctx)
 		if err != nil {
 			return nil, err
 		}
-		return p.parseSetOperationChain(q, true)
+		return p.finishNestedQuerySettings(p.parseSetOperationChain(q, true))
 	case models.TokenTypeValues:
 		v, err := p.parseValuesQuery()
 		if err != nil {
@@ -323,7 +354,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 		return stmt, p.attachValuesTail(v, stmt)
 	case models.TokenTypeFrom:
 		if p.fromQueryAllowed() {
-			return p.parseFromQuery()
+			return p.finishNestedQuerySettings(p.parseFromQuery())
 		}
 	}
 	return nil, p.expectedError(ctx)
@@ -334,7 +365,7 @@ func (p *Parser) parseQueryExpression(ctx string) (ast.Statement, error) {
 // nested "(".
 func (p *Parser) isDerivedTableQueryStart() bool {
 	return p.isAnyType(models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen, models.TokenTypeValues) ||
-		p.isFromQueryStart()
+		p.isFromQueryStart() || p.isClickHouseExplain(p.currentToken.Token.Type)
 }
 
 // parseParenthesizedQuery parses "( query_expression )" with the current

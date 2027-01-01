@@ -129,7 +129,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		// merge(...), values(...), null(...).
 		funcName := p.currentToken.Token.Value
 		p.advance() // Consume the function name
-		funcCall, ferr := p.parseFunctionCall(funcName)
+		funcCall, ferr := p.parseTableFunctionArguments(funcName)
 		if ferr != nil {
 			return tableRef, ferr
 		}
@@ -194,7 +194,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef))
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef) || p.keepSharedTableAS())
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -303,7 +303,7 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 	case *ast.PipeQuery:
 		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
 	default:
-		if !p.duckDB() {
+		if !p.duckDB() && !(p.dialectTyped == dialect.ClickHouse && isClickHouseExplainQuery(s)) {
 			return p.expectedError("SELECT statement in derived table")
 		}
 		// FROM (PIVOT t ON a), FROM (DESCRIBE t), FROM (SUMMARIZE t)
@@ -327,6 +327,9 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		p.advance()
 	}
 
+	if p.isType(models.TokenTypeLBrace) && p.dialectTyped == dialect.SQLServer && p.peekValueIs(1, "OJ") && !isLateral {
+		return p.nestedOuterJoin()
+	}
 	if !isLateral && p.isParenthesizedJoinStart() {
 		// Parenthesized joined table as a join operand: a JOIN (b JOIN c ON
 		// ...) ON ..., t1 LEFT JOIN (t2, t3) ON ...
@@ -422,7 +425,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref))
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref) || p.keepSharedTableAS())
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -482,7 +485,7 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
 	}
-	call, err := p.parseFunctionCall(ref.Name)
+	call, err := p.parseTableFunctionArguments(ref.Name)
 	if err != nil {
 		return err
 	}
@@ -491,6 +494,9 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 	}
 	call.NameQuote = ref.NameQuote
 	call.SetNameDots(ref.NameDots())
+	if ref.NameQuote == 0 && p.names != namesStable && ast.IsReservedNameWord(ref.Name) && !equalsUpper(ref.Name, "TABLE") {
+		call.EnsureExtras().BareName = true // FROM list(1); TABLE(f()) is always written bare
+	}
 	ref.TableFunc = call
 	// PostgreSQL: unnest(arr) WITH ORDINALITY. The other table-function
 	// dialects have no such modifier (BigQuery spells it WITH OFFSET after
@@ -581,7 +587,8 @@ func (p *Parser) isBareTableHintToken() bool {
 // Unlike a group at the left-most position of a FROM clause, which
 // parseParenthesizedJoin flattens, the group is kept whole: the ON condition
 // after it may only see the group as a unit, and outer joins inside and
-// outside it do not associate freely. DuckDB also permits an alias.
+// outside it do not associate freely. PostgreSQL, DuckDB and SQLite also
+// permit an alias.
 func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	p.depth++
 	defer func() { p.depth-- }()
@@ -607,12 +614,8 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
 		return p.parseDuckDBJoinAlias(tables, joins)
 	}
-	if p.isType(models.TokenTypeAs) || p.isIdentifier() && !p.isJoinKeyword() {
-		return ast.TableReference{}, goerrors.UnsupportedFeatureError(
-			"alias after a parenthesized join group",
-			p.currentLocation(),
-			"",
-		)
+	if p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword() {
+		return p.aliasedJoin(tables, joins)
 	}
 	return ast.TableReference{Modifiers: &ast.TableModifiers{
 		Group: &ast.JoinGroup{Tables: tables, Joins: joins},

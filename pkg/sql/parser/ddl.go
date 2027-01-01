@@ -58,7 +58,18 @@ func (p *Parser) parseCreateStatement() (ast.Statement, error) {
 	if p.IsSQLServer() && p.isUnquotedWord("SYMMETRIC") {
 		return p.parseSymmetricKey("CREATE")
 	}
+	if p.dialectTyped == dialect.ClickHouse && p.isClickHouseSchedulerCreate() {
+		return p.parseClickHouseSchedulerCreate()
+	}
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("CREATE"); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	if kind := p.createVerbatimKind(); kind != "" {
+		if kind == "CREATE RESOURCE" && p.isClickHouseResourceOperations() {
+			return nil, p.expectedError("CREATE RESOURCE clause")
+		}
 		return p.parseVerbatimFrom(createIdx, kind)
 	}
 
@@ -260,17 +271,10 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 		stmt.IfNotExists = true
 	}
 
-	// Parse table name (supports schema.table qualification and double-quoted identifiers)
-	from, noted := p.currentPos, p.hasLostDelimiter
-	createTableName, createTableQuote, err := p.parseQualifiedNameRules(true, true)
-	if err != nil {
-		return nil, p.qualifiedNameError(err, "table name")
+	if err := p.parseCreateTableName(stmt); err != nil {
+		return nil, err
 	}
-	stmt.Name = createTableName
-	stmt.NameQuote = createTableQuote
-	if p.hasLostDelimiter != noted {
-		stmt.SetNameDots(p.recoverNameDots(from))
-	}
+	var err error
 
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
@@ -309,7 +313,7 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 			return nil, err
 		}
 	} else if !hasSource && !p.mysqlCTASConflict() && !p.mysqlBareQuery() && !p.isType(models.TokenTypeAs) && p.matchOptionSpec(p.tableSpecs()) == nil &&
-		!(p.dialect == string(keywords.DialectClickHouse) && p.isEngineClauseStart()) &&
+		!(p.dialect == string(keywords.DialectClickHouse) && (p.isEngineClauseStart() || p.isUnquotedWord("EMPTY"))) &&
 		!(p.IsBigQuery() && p.wordAt(1) == "BY" && (p.isType(models.TokenTypePartition) || p.wordAt(0) == "CLUSTER")) {
 		return nil, p.expectedError("(")
 	}
@@ -327,8 +331,12 @@ func (p *Parser) parseCreateTable(temporary bool) (*ast.CreateTableStatement, er
 	}
 	// Without a column list, a source or a query there is nothing to
 	// create: CREATE TABLE t ENGINE = x.
-	if !hasSource && stmt.AsQuery == nil && !stmt.AsTableKeyword &&
+	if !hasSource && stmt.AsQuery == nil && stmt.AsTable == "" && !stmt.AsTableKeyword && !stmt.HasClickHouseTableFunction() &&
 		len(stmt.Columns)+len(stmt.Constraints)+len(stmt.PeriodDefinitions) == 0 {
+		if p.dialectTyped == dialect.ClickHouse && inferClickHouseTableSchema(stmt) {
+			p.marks |= markSourceForms
+			return stmt, nil
+		}
 		return nil, p.expectedError("( or AS")
 	}
 	return stmt, nil
@@ -447,6 +455,11 @@ func (p *Parser) parseCreateTableElements(stmt *ast.CreateTableStatement) error 
 		// Check for more definitions
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
+			if p.isType(models.TokenTypeRParen) && p.dialectTyped == dialect.ClickHouse {
+				p.marks |= markSourceForms
+				stmt.EnsureClickHouse().TrailingComma = true
+				break
+			}
 			continue
 		}
 		break
@@ -789,7 +802,17 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 			return p.parseVerbatimFrom(dropIdx, "DROP "+kind)
 		}
 	}
-	if kind := p.dropVerbatimKind(); kind != "" {
+	if p.administrativeObjectAhead() {
+		if stmt, err := p.parseAdministrativeDDL("DROP"); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
+	kind := p.dropVerbatimKind()
+	structured, err := p.clickHouseDropKind(kind)
+	if err != nil {
+		return nil, err
+	}
+	if kind != "" && structured == "" {
 		return p.parseVerbatimFrom(dropIdx, kind)
 	}
 	stmt := &ast.DropStatement{}
@@ -801,7 +824,10 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 	}
 
 	// Determine object type
-	if p.IsBigQuery() && p.bigQueryDropStart() {
+	if structured != "" {
+		p.advance()
+		stmt.ObjectType = structured
+	} else if p.IsBigQuery() && p.bigQueryDropStart() {
 		return p.parseBigQueryDrop(stmt)
 	} else if p.isType(models.TokenTypeMaterialized) {
 		p.advance() // Consume MATERIALIZED
@@ -844,16 +870,9 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 
 	// Parse object names (can be comma-separated, supports schema.name qualification)
 	for {
-		from, noted := p.currentPos, p.hasLostDelimiter
-		dropName, dropQuote, err := p.parseQualifiedNameQuoted()
-		if err != nil {
-			return nil, p.qualifiedNameError(err, "object name")
+		if err := p.parseDropName(stmt); err != nil {
+			return nil, err
 		}
-		stmt.NameQuotes = nameQuoteList(stmt.NameQuotes, len(stmt.Names), dropQuote)
-		if p.hasLostDelimiter != noted {
-			stmt.SetNameDots(len(stmt.Names), p.recoverNameDots(from))
-		}
-		stmt.Names = append(stmt.Names, dropName)
 
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume comma
@@ -862,7 +881,6 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		break
 	}
 
-	var err error
 	if stmt.OnCluster, err = p.parseOnCluster(); err != nil {
 		return nil, err
 	}
@@ -897,11 +915,14 @@ func (p *Parser) parseDropStatement() (ast.Statement, error) {
 		stmt.Purge = true
 		p.advance()
 	}
-	if p.dialect == string(keywords.DialectClickHouse) && p.wordAt(0) == "SYNC" {
+	if p.dialectTyped == dialect.ClickHouse && clickHouseDropWithSettings(stmt.ObjectType) {
+		return p.finishClickHouseDrop(stmt)
+	}
+	// Preserve the established spelling for existing DROP kinds.
+	if p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SYNC") {
 		stmt.Sync = true
 		p.advance()
 	}
-
 	return stmt, nil
 }
 
@@ -919,6 +940,9 @@ func (p *Parser) nextIsTruncateName() bool {
 // parseTruncateStatement parses TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
 func (p *Parser) parseTruncateStatement() (*ast.TruncateStatement, error) {
+	if p.IsSnowflake() && p.isType(models.TokenTypeMaterialized) && p.peekTypeAt(1) == models.TokenTypeView {
+		return p.parseSnowflakeTruncateMaterializedView()
+	}
 	stmt := &ast.TruncateStatement{}
 
 	// Optional TABLE keyword

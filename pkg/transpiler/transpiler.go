@@ -298,10 +298,12 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
-	vendorForms := vendorSyntaxNeeded(sql, from, to) || !prefilter && from != to && (from == dBigQuery || from == dClickHouse)
+	// The parser marks a tree that holds a form added with its own node; the
+	// text is only searched for the older BigQuery and ClickHouse forms.
+	vendorForms := from != to && (!prefilter || tree.HasSourceForms() || vendorSyntaxNeeded(sql, from, to))
 	for i, stmt := range tree.Statements {
 		_, describe := stmt.(*ast.DescribeStatement)
-		if vendorForms || describe && from == dClickHouse && to != from {
+		if vendorForms || from != to && (describe && from == dClickHouse || administrativeVendorCandidate(stmt, from)) {
 			if err := checkVendorSyntax(stmt, from, to); err != nil {
 				refused.add(i, err)
 				continue

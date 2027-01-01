@@ -144,7 +144,11 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.IfNotExists {
 		st.writeKw(buf, "IF NOT EXISTS ")
 	}
-	writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
+	if c.ClickHouse != nil && c.ClickHouse.Name != nil {
+		c.ClickHouse.Name.writeSQL(buf)
+	} else {
+		writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
+	}
 	writeOnCluster(buf, c.OnCluster, st)
 	if c.OfType != "" {
 		st.writeKw(buf, " OF ")
@@ -195,6 +199,9 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		if c.AsTableKeyword {
 			st.writeKw(buf, "AS TABLE ")
 		} else {
+			if c.ClickHouse != nil && c.ClickHouse.Empty {
+				st.writeKw(buf, "EMPTY ")
+			}
 			st.writeKw(buf, "AS ")
 		}
 		writeQualifiedNameDots(buf, c.AsTable, st.nq(c.SourceQuote), c.SourceDots())
@@ -207,6 +214,10 @@ func writeOnCluster(buf *bytes.Buffer, cluster string, st DDLStyle) {
 	}
 	buf.WriteByte(' ')
 	st.writeKw(buf, "ON CLUSTER ")
+	if strings.IndexByte(cluster, '.') >= 0 {
+		writeQuotedIdentifier(buf, cluster) // one name: dots belong to it
+		return
+	}
 	writeQualifiedName(buf, cluster)
 }
 
@@ -323,6 +334,14 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 	if c.AsTableKeyword {
 		writeWithData(buf, c.WithData, st)
 	}
+	if c.HasClickHouseTableFunction() {
+		buf.WriteByte(' ')
+		if c.ClickHouse.Empty {
+			st.writeKw(buf, "EMPTY ")
+		}
+		st.writeKw(buf, "AS ")
+		st.writeExpr(buf, c.ClickHouse.AsFunction)
+	}
 	if c.AsQuery != nil {
 		if c.AsConflict == "IGNORE" || c.AsConflict == "REPLACE" {
 			buf.WriteByte(' ')
@@ -330,6 +349,9 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		}
 		if !c.OmitQueryAS {
 			buf.WriteByte(' ')
+			if c.ClickHouse != nil && c.ClickHouse.Empty {
+				st.writeKw(buf, "EMPTY ")
+			}
 			st.writeKw(buf, "AS")
 		}
 		buf.WriteString(st.sep())
@@ -730,7 +752,12 @@ func writeEngineClauses(buf *bytes.Buffer, e *TableEngineClauses, st DDLStyle) {
 	}
 	clause("PARTITION BY", e.PartitionBy)
 	clause("PRIMARY KEY", e.PrimaryKey)
-	clause("ORDER BY", e.OrderBy)
+	if e.StorageOrder != nil {
+		st.writeKw(buf, " ORDER BY ")
+		e.StorageOrder.writeSQL(buf, st)
+	} else {
+		clause("ORDER BY", e.OrderBy)
+	}
 	clause("SAMPLE BY", e.SampleBy)
 	if len(e.TTL) > 0 {
 		buf.WriteByte(' ')
@@ -759,7 +786,7 @@ func writeDDLSettings(buf *bytes.Buffer, settings []QuerySetting, st DDLStyle) {
 		if i > 0 {
 			buf.WriteString(", ")
 		}
-		writeSafeIdentifier(buf, settings[i].Name)
+		writeOneName(buf, settings[i].Name)
 		buf.WriteString(" = ")
 		st.writeExpr(buf, settings[i].Value)
 	}
@@ -1061,6 +1088,9 @@ func writeCreateView(buf *bytes.Buffer, c *CreateViewStatement, st DDLStyle) {
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if len(c.QuerySettings) > 0 || c.QueryOutputFormat != nil {
+		writeViewQueryTail(buf, c.QuerySettings, c.QueryOutputFormat, st)
+	}
 	if c.Duality && len(c.DualityActions) > 0 {
 		st.writeKw(buf, " WITH")
 		for _, a := range c.DualityActions {
@@ -1205,6 +1235,9 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 	st.writeKw(buf, "AS")
 	buf.WriteString(st.sep())
 	st.writeStmt(buf, c.Query)
+	if len(c.QuerySettings) > 0 || c.QueryOutputFormat != nil {
+		writeViewQueryTail(buf, c.QuerySettings, c.QueryOutputFormat, st)
+	}
 	writeWithData(buf, c.WithData, st)
 }
 
@@ -1233,7 +1266,11 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}
-	writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
+	if len(d.ParameterizedNames) > 0 {
+		writeParameterizedDropNames(buf, d, st)
+	} else {
+		writeQualifiedNameListQ(buf, d.Names, st.nqList(d.NameQuotes, len(d.Names)), d.nameDots)
+	}
 	writeOnCluster(buf, d.OnCluster, st)
 	if d.OnTable != "" {
 		buf.WriteByte(' ')
@@ -1251,6 +1288,11 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	if d.Sync {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "SYNC")
+	} else if d.NoDelay {
+		st.writeKw(buf, " NO DELAY")
+	}
+	if len(d.Settings) > 0 || d.OutputFormat != nil {
+		writeClickHouseStatementTail(buf, d.Settings, d.OutputFormat, st)
 	}
 }
 
@@ -1263,7 +1305,8 @@ func TruncateSQL(t *TruncateStatement, st DDLStyle) string {
 }
 
 func writeTruncate(buf *bytes.Buffer, t *TruncateStatement, st DDLStyle) {
-	st.writeKw(buf, "TRUNCATE TABLE ")
+	st.writeKw(buf, t.TokenLiteral())
+	buf.WriteByte(' ')
 	if t.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
 	}

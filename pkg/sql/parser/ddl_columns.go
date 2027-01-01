@@ -93,7 +93,7 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 	}
 
 	colDef.Name, colDef.Type, colDef.NameQuote = name.Name, dataTypeStr, name.Quotes
-	if dataTypeStr != "" && p.freeFormType {
+	if dataTypeStr != "" && p.marks&markFreeFormType != 0 {
 		colDef.FreeFormType = true
 	}
 

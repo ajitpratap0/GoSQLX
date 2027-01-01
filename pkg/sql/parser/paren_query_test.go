@@ -512,6 +512,17 @@ func TestParenQuery_Controls(t *testing.T) {
 	}
 	for _, d := range []string{"", "postgresql", "mysql"} {
 		for _, tc := range errs {
+			if d == "postgresql" && tc.sql == "SELECT * FROM (t JOIN u ON true) x" {
+				tree, err := parenParse(t, d, tc.sql)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if parenSelect(t, parenOnlyStmt(t, tree)).From[0].Alias != "x" {
+					t.Fatal("missing join alias")
+				}
+				ast.ReleaseAST(tree)
+				continue
+			}
 			_, err := parenParse(t, d, tc.sql)
 			if err == nil {
 				t.Errorf("%s: %q: expected an error", dialectName(d), tc.sql)

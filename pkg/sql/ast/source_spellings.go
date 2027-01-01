@@ -288,7 +288,9 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
-	found := t.AliasAS
+	keepAS := t.AliasAS && (t.Modifiers != nil && t.Modifiers.WithOffset != nil && t.Modifiers.WithOffset.AliasQuote.BareHash() ||
+		len(t.Alias) != 0 && t.Alias[0] >= '0' && t.Alias[0] <= '9')
+	found := t.AliasAS && !keepAS
 	if st := t.ForSystemTime; st != nil && st.AfterAlias {
 		found = true
 		if reset {
@@ -301,7 +303,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 			m.ValuesBare, m.HintsNoWith = false, false
 		}
 	}
-	if reset {
+	if reset && !keepAS {
 		t.AliasAS = false
 	}
 	return found

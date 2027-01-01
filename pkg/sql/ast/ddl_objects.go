@@ -79,6 +79,7 @@ const (
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
 // It is embedded in CreateTableStatement.
 type CreateTableExtras struct {
+	ClickHouse             *ClickHouseCreateTableOptions
 	OrAlter, UsingTemplate bool              // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
 	Tags                   *ColumnConstraint // Snowflake [WITH] TAG
 	RowAccess              *PolicyBinding
@@ -172,12 +173,13 @@ type PartitionBound struct {
 // TableEngineClauses are the ClickHouse clauses written after
 // ENGINE = ... in CREATE TABLE and CREATE MATERIALIZED VIEW.
 type TableEngineClauses struct {
-	PartitionBy Expression
-	PrimaryKey  Expression
-	OrderBy     Expression
-	SampleBy    Expression
-	TTL         []TTLRule
-	Settings    []QuerySetting
+	StorageOrder *ClickHouseStorageOrder
+	PartitionBy  Expression
+	PrimaryKey   Expression
+	OrderBy      Expression
+	SampleBy     Expression
+	TTL          []TTLRule
+	Settings     []QuerySetting
 	// Comment is the table COMMENT 'text' (nil when not written).
 	Comment *string
 }
@@ -299,6 +301,9 @@ type ViewExtras struct {
 	// other REFRESH words stay in Refresh.
 	RefreshStart Expression
 	RefreshNext  Expression
+	// QuerySettings is the ClickHouse SETTINGS tail after AS query.
+	QuerySettings     []QuerySetting
+	QueryOutputFormat *ClickHouseStatementFormat
 }
 
 // DropExtras holds the DROP forms beyond the core. It is embedded in
@@ -318,7 +323,9 @@ type DropExtras struct {
 	// Purge is Oracle PURGE.
 	Purge bool
 	// Sync is ClickHouse SYNC.
-	Sync bool
+	Sync         bool
+	NoDelay      bool // ClickHouse spelling of SYNC
+	OutputFormat *ClickHouseStatementFormat
 }
 
 // truncateStorageKeywords are the TRUNCATE storage clauses the renderers write.
@@ -398,6 +405,9 @@ func (c *CreateTableStatement) HasColumnList() bool {
 	if len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
 		return true
 	}
+	if c.ClickHouse != nil && (c.ClickHouse.ImplicitSchema || c.ClickHouse.AsFunction != nil) {
+		return false
+	}
 	return c.OfType == "" && c.Like == "" && c.Clone == nil && c.PartitionOf == "" && c.AsTable == "" && c.AsQuery == nil
 }
 
@@ -442,6 +452,11 @@ func releaseEngineClauses(e *TableEngineClauses, mode releaseMode) {
 	for _, s := range e.Settings {
 		releaseExpression(s.Value, mode)
 	}
+	if e.StorageOrder != nil {
+		for _, key := range e.StorageOrder.Keys {
+			releaseExpression(key.Expr, mode)
+		}
+	}
 	*e = TableEngineClauses{}
 }
 
@@ -473,6 +488,9 @@ func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
 	releaseEngineClauses(x.Engine, mode)
 	releaseExpression(x.PartitionExpr, mode)
 	putExpressions(x.ClusterBy, mode)
+	if x.ClickHouse != nil && x.ClickHouse.AsFunction != nil {
+		releaseExpression(x.ClickHouse.AsFunction, mode)
+	}
 	*x = CreateTableExtras{}
 }
 
@@ -513,6 +531,7 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 	releaseEngineClauses(x.Engine, mode)
 	releaseExpression(x.RefreshStart, mode)
 	releaseExpression(x.RefreshNext, mode)
+	releaseStatementSettings(&x.QuerySettings, mode)
 	*x = ViewExtras{}
 }
 
@@ -582,6 +601,9 @@ func appendEngineChildren(children []Node, e *TableEngineClauses) []Node {
 	for _, s := range e.Settings {
 		children = appendExprChild(children, s.Value)
 	}
+	if e.StorageOrder != nil {
+		children = append(children, e.StorageOrder)
+	}
 	return children
 }
 
@@ -604,6 +626,14 @@ func (x *CreateTableExtras) appendChildren(children []Node) []Node {
 		children = appendExprChildren(children, b.To)
 		children = appendExprChild(children, b.Modulus)
 		children = appendExprChild(children, b.Remainder)
+	}
+	if ch := x.ClickHouse; ch != nil {
+		if ch.Name != nil {
+			children = append(children, ch.Name)
+		}
+		if ch.AsFunction != nil {
+			children = append(children, ch.AsFunction)
+		}
 	}
 	return appendEngineChildren(children, x.Engine)
 }

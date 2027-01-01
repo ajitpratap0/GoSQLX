@@ -160,6 +160,11 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		)
 	}
 	stmt.Query = query
+	if p.hasClickHouseSettingsOrFormat() {
+		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
+			return nil, err
+		}
+	}
 	if duality {
 		stmt.Duality = true
 		return stmt, p.parseDualityActions(stmt)
@@ -472,6 +477,11 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		)
 	}
 	stmt.Query = query
+	if p.hasClickHouseSettingsOrFormat() {
+		if err := p.parseClickHouseViewSettings(&stmt.ViewExtras); err != nil {
+			return nil, err
+		}
+	}
 
 	// Parse optional WITH [NO] DATA
 	// Note: DATA and NO may be tokenized as IDENT since they're common identifiers
@@ -538,6 +548,13 @@ func (p *Parser) parseRefreshStatement() (*ast.RefreshMaterializedViewStatement,
 	stmt.NameQuote = refreshQuote
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
+	}
+
+	if p.IsRedshift() && !stmt.Concurrently {
+		stmt.DependencyMode = p.parseRefreshDependencyMode()
+		if stmt.DependencyMode != ast.RefreshDefault {
+			return stmt, nil
+		}
 	}
 
 	// Parse optional WITH [NO] DATA

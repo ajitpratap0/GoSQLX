@@ -158,8 +158,19 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 // "QUERY PLAN" or "PLAN FOR") it returns an ExplainStatement wrapping it;
 // otherwise it parses DESCRIBE [object kind] table_name.
 func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
+	if p.IsRedshift() && keyword == "DESC" {
+		if stmt, err := p.parseRedshiftAdministrativeDescription(); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
 		return p.snowflakeResult(keyword)
+	}
+	if p.IsSnowflake() && keyword != "EXPLAIN" && p.isUnquotedWord("TRANSACTION") && p.peekTypeAt(1) != models.TokenTypeEOF && p.peekTypeAt(1) != models.TokenTypeSemicolon {
+		return p.parseSnowflakeDescribeTransaction(keyword)
+	}
+	if p.isMySQLFamily() && keyword != "ANALYZE" && p.formattedExplainConnectionAhead() {
+		return p.parseFormattedExplainForConnection(keyword)
 	}
 	if n := p.explainOptionTokens(); n >= 0 {
 		explain := &ast.ExplainStatement{Keyword: keyword}
@@ -184,6 +195,11 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 	}
 
 	kind := p.describeObjectKind()
+	if p.IsSnowflake() && keyword != "EXPLAIN" {
+		if stmt, err := p.parseSnowflakeDescribeDetails(keyword, kind); stmt != nil || err != nil {
+			return stmt, err
+		}
+	}
 	if p.IsClickHouse() && (keyword == "DESCRIBE" || keyword == "DESC") && (kind == "" || kind == "TABLE") && (p.isType(models.TokenTypeLParen) || p.peekTypeAt(1) == models.TokenTypeLParen) {
 		return p.parseClickHouseDescribe(keyword, kind)
 	}
@@ -203,6 +219,9 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 			desc.Filter = p.renderTokenRange(i, i+1)
 			p.advance()
 		}
+	}
+	if p.hasClickHouseSettingsOrFormat() {
+		return p.finishClickHouseDescribe(desc)
 	}
 	return desc, nil
 }

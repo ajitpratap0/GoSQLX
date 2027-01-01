@@ -293,16 +293,14 @@ func (s SelectStatement) Children() []Node {
 	for i := range s.From {
 		children = append(children, &s.From[i])
 	}
-	for i := range s.Joins {
-		children = append(children, &s.Joins[i])
-	}
-	if s.ArrayJoin != nil {
-		for i := range s.ArrayJoin.Elements {
-			if e := s.ArrayJoin.Elements[i].Expr; e != nil {
-				children = append(children, e)
-			}
+	if arrays := s.extrasRO().InterleavedArrayJoins(); len(arrays) > 0 {
+		children = s.appendInterleavedJoinChildren(children, arrays)
+	} else {
+		for i := range s.Joins {
+			children = append(children, &s.Joins[i])
 		}
 	}
+	children = appendArrayJoinChildren(children, s.ArrayJoin)
 	if s.Sample != nil {
 		children = append(children, s.Sample)
 	}
@@ -541,7 +539,7 @@ type CreateTableStatement struct {
 func (c *CreateTableStatement) statementNode()      {}
 func (c CreateTableStatement) TokenLiteral() string { return "CREATE TABLE" }
 func (c CreateTableStatement) Children() []Node {
-	children := make([]Node, 0)
+	children := make([]Node, 0, len(c.Columns)+len(c.Constraints)+len(c.Options)+2)
 	for i := range c.Columns {
 		children = append(children, &c.Columns[i])
 	}
@@ -1006,7 +1004,7 @@ func (c CreateViewStatement) Children() []Node {
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
-	return children
+	return appendSettingValues(children, c.QuerySettings)
 }
 
 // CreateMaterializedViewStatement represents a CREATE MATERIALIZED VIEW statement
@@ -1056,17 +1054,18 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 	if c.Query != nil {
 		children = append(children, c.Query)
 	}
-	return children
+	return appendSettingValues(children, c.QuerySettings)
 }
 
 // RefreshMaterializedViewStatement represents a REFRESH MATERIALIZED VIEW statement
 // Syntax: REFRESH MATERIALIZED VIEW [CONCURRENTLY] name [WITH [NO] DATA]
 type RefreshMaterializedViewStatement struct {
-	Concurrently bool
-	NameQuote    NameQuote // Delimited parts of Name to keep
-	nameDots     NameDots
-	Name         string
-	WithData     *bool // nil = default, true = WITH DATA, false = WITH NO DATA
+	Concurrently   bool
+	DependencyMode RefreshDependencyMode // Redshift CASCADE or RESTRICT
+	NameQuote      NameQuote             // Delimited parts of Name to keep
+	nameDots       NameDots
+	Name           string
+	WithData       *bool // nil = default, true = WITH DATA, false = WITH NO DATA
 }
 
 func (r *RefreshMaterializedViewStatement) statementNode()      {}
@@ -1089,11 +1088,22 @@ type DropStatement struct {
 	// when none keeps delimiters); see NameQuote.
 	NameQuotes []NameQuote
 	nameDots   []NameDots
+	// Settings holds ClickHouse trailing SETTINGS.
+	Settings           []QuerySetting
+	ParameterizedNames []*ClickHouseParameterizedName // sparse, indexed by Names
 }
 
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
-func (d DropStatement) Children() []Node     { return nil }
+func (d DropStatement) Children() []Node {
+	children := appendSettingValues(nil, d.Settings)
+	for _, name := range d.ParameterizedNames {
+		if name != nil {
+			children = append(children, name)
+		}
+	}
+	return children
+}
 
 // TruncateStatement represents a TRUNCATE TABLE statement
 // Syntax: TRUNCATE [TABLE] table_name [, table_name ...] [RESTART IDENTITY | CONTINUE IDENTITY] [CASCADE | RESTRICT]
@@ -1113,13 +1123,20 @@ type TruncateStatement struct {
 	tableDots   []NameDots
 	// IfExists is the IF EXISTS of TRUNCATE TABLE IF EXISTS (ClickHouse).
 	IfExists bool
+	// MaterializedView records Snowflake TRUNCATE MATERIALIZED VIEW.
+	MaterializedView bool
 	// Only marks, by index into Tables, the names written with the
 	// PostgreSQL ONLY modifier (TRUNCATE ONLY t); nil when none is.
 	Only []bool
 }
 
-func (t *TruncateStatement) statementNode()      {}
-func (t TruncateStatement) TokenLiteral() string { return "TRUNCATE TABLE" }
+func (t *TruncateStatement) statementNode() {}
+func (t TruncateStatement) TokenLiteral() string {
+	if t.MaterializedView {
+		return "TRUNCATE MATERIALIZED VIEW"
+	}
+	return "TRUNCATE TABLE"
+}
 func (t TruncateStatement) Children() []Node {
 	var out []Node
 	for _, r := range t.Partitions {
@@ -1172,32 +1189,52 @@ type DescribeStatement struct {
 	Source    Expression
 	TableName string
 
-	Keyword    string // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
-	ObjectKind string // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
-	Filter     string // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
+	Settings     []QuerySetting // ClickHouse trailing SETTINGS
+	OutputFormat *ClickHouseStatementFormat
+
+	Keyword    string                 // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
+	ObjectKind string                 // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
+	Filter     string                 // MySQL DESCRIBE tbl [col_name | 'wild']: the column or pattern as written
+	Details    *DescribeObjectDetails // Snowflake routine signature or table description type
 }
 
 func (d *DescribeStatement) statementNode()      {}
 func (d DescribeStatement) TokenLiteral() string { return "DESCRIBE" }
-func (d DescribeStatement) Children() []Node     { return appendExprChild(nil, d.Source) }
+func (d DescribeStatement) Children() []Node {
+	nodes := appendSettingValues(appendExprChild(nil, d.Source), d.Settings)
+	if d.Details != nil {
+		nodes = append(nodes, &d.Details.Name)
+	}
+	return nodes
+}
 
 // ExplainStatement represents EXPLAIN / DESCRIBE / DESC applied to a
 // statement, e.g. "EXPLAIN ANALYZE SELECT ...", "EXPLAIN (FORMAT JSON) ...",
 // "EXPLAIN QUERY PLAN ..." (SQLite) or "DESCRIBE PIPELINE ..." (ClickHouse).
 // DESCRIBE of a table name is a DescribeStatement instead.
 type ExplainStatement struct {
-	Keyword   string    // EXPLAIN, DESCRIBE or DESC, upper-cased
-	Options   string    // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
-	Statement Statement // the explained statement
+	Keyword          string     // EXPLAIN, DESCRIBE or DESC, upper-cased
+	Options          string     // text between the keyword and the statement, e.g. "ANALYZE VERBOSE"
+	Statement        Statement  // the explained statement
+	ConnectionID     Expression // MySQL and MariaDB EXPLAIN ... FOR CONNECTION
+	ConnectionFormat string
+	Mode             ExplainMode    // optional ClickHouse plan kind
+	Settings         []QuerySetting // ClickHouse options written before the query
+	InSubquery       bool           // ClickHouse EXPLAIN as a subquery
+	Parens           uint8          // parentheses inside the table subquery's own pair
 }
 
 func (e *ExplainStatement) statementNode()      {}
 func (e ExplainStatement) TokenLiteral() string { return e.Keyword }
-func (e ExplainStatement) Children() []Node {
-	if e.Statement == nil {
-		return nil
+func (e ExplainStatement) Children() []Node     { return e.appendChildren(nil) }
+
+func (e *ExplainStatement) appendChildren(children []Node) []Node {
+	children = appendExprChild(children, e.ConnectionID)
+	children = appendSettingValues(children, e.Settings)
+	if e.Statement != nil {
+		children = append(children, e.Statement)
 	}
-	return []Node{e.Statement}
+	return children
 }
 
 // UnsupportedStatement represents a SQL statement that was parsed but not

@@ -174,7 +174,7 @@ func (p *Parser) typeWordFollows(prev, first string) bool {
 // '{replica}') are collected by a depth-tracking token collector that
 // round-trips the type string.
 func (p *Parser) parseColumnType() (string, error) {
-	p.freeFormType = false
+	p.marks &^= markFreeFormType
 	if p.duckDB() {
 		return p.parseDataType()
 	}
@@ -211,7 +211,7 @@ func (p *Parser) parseColumnType() (string, error) {
 	for {
 		switch {
 		case p.isType(models.TokenTypeLParen) && !argsLast:
-			if p.freeFormType && !p.sqliteSizeArgsFollow() {
+			if p.marks&markFreeFormType != 0 && !p.sqliteSizeArgsFollow() {
 				// SQLite's free-form type takes only (n) or (n, m); anything
 				// else in parentheses is not part of a type, so the column
 				// definition ends here and the caller rejects the rest.
@@ -252,7 +252,7 @@ func (p *Parser) parseColumnType() (string, error) {
 			p.advance()
 			continue
 		case !argsLast && p.sqliteTypeWord():
-			p.freeFormType = true
+			p.marks |= markFreeFormType
 			typ += " " + p.currentToken.Token.Value
 			prev = strings.ToUpper(p.currentToken.Token.Value)
 			argsLast = false
@@ -795,6 +795,8 @@ func (p *Parser) parseClickHouseColumnClause(c *ast.ColumnConstraint) (bool, err
 			c.Expr = expr
 		}
 		return true, nil
+	case p.isUnquotedWord("STATISTICS"):
+		return p.parseClickHouseColumnStatistics(c)
 	case p.isUnquotedWord("CODEC") && p.peekToken().Token.Type == models.TokenTypeLParen:
 		p.advance() // Consume CODEC
 		args, err := p.parseTypeArgsString()

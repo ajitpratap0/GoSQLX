@@ -180,6 +180,7 @@ func (p *Parser) Reset() {
 	p.depth = 0
 	p.ctx = nil
 	p.strict = false
+	p.marks = 0
 	p.pipesAsConcat = false
 	p.legacyShapes = false
 	p.skipFormChecks = false
@@ -434,6 +435,20 @@ func flavorOf(d dialect.Dialect) flavor {
 	return flavorOther
 }
 
+type parserMarks uint8
+
+const (
+	// markFreeFormType is set by parseColumnType when a SQLite type used
+	// free-form type words (a INTEGER name TEXT).
+	markFreeFormType parserMarks = 1 << iota
+	// markSourceForms is set for a tree with a form that translation has to
+	// look at; see ast.AST.MarkSourceForms.
+	markSourceForms
+	// markTableSettings is set while the call being read may end in a
+	// ClickHouse SETTINGS list.
+	markTableSettings
+)
+
 // duckDB reports the DuckDB dialect.
 func (p *Parser) duckDB() bool { return p.flavor == flavorDuckDB }
 
@@ -532,11 +547,10 @@ type Parser struct {
 	// oracleNames is set for the Oracle dialect, whose bare names may carry
 	// a '#' that NameQuote records (see nameQuoteRelevant). It mirrors
 	// dialectTyped == dialect.Oracle as a single bool for the name paths.
-	oracleNames bool
-	// freeFormType is set by parseColumnType when a SQLite type used free-form
-	// type words (a INTEGER name TEXT).
-	freeFormType     bool
+	oracleNames      bool
 	hasLostDelimiter bool
+	// marks holds rarely set flags in one byte: see TestParserSizeClass.
+	marks parserMarks
 	// names selects the name-mark rules (see nameRules).
 	names nameRules
 	// The flags above are grouped after capabilitiesCache (a struct of
@@ -658,6 +672,7 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.marks &^= markSourceForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -711,8 +726,8 @@ func (p *Parser) parseTokens(tokens []models.TokenWithSpan) (*ast.AST, error) {
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.marks&markSourceForms != 0 {
+		p.annotateTree(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
@@ -909,6 +924,16 @@ func (p *Parser) ParseContext(ctx context.Context, tokens []token.Token) (*ast.A
 	return p.parseContextTokens(ctx, p.preprocess(wrapped))
 }
 
+// annotateTree passes the marks p collected on to the tree.
+func (p *Parser) annotateTree(tree *ast.AST) {
+	if p.hasLostDelimiter {
+		tree.NoteLostNameDelimiter(p.lostDelimiter)
+	}
+	if p.marks&markSourceForms != 0 {
+		tree.MarkSourceForms()
+	}
+}
+
 // parseContextTokens is the core context-aware parsing routine. It takes
 // a preprocessed []models.TokenWithSpan and respects ctx for cancellation.
 // Its stackgrow.Reserve call is a backstop for low-level callers.
@@ -933,6 +958,7 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 	p.pooledDraws = 0
 	p.resetExprDraws()
 	p.hasLostDelimiter = false
+	p.marks &^= markSourceForms
 	if len(tokens) > 0 {
 		p.currentToken = &tokens[0]
 	} else {
@@ -989,8 +1015,8 @@ func (p *Parser) parseContextTokens(ctx context.Context, tokens []models.TokenWi
 		result.ExecuteSlash = append(result.ExecuteSlash, make([]bool, len(result.Statements)-len(result.ExecuteSlash))...)
 		result.ExecuteSlashPositions = append(result.ExecuteSlashPositions, make([]models.Location, len(result.Statements)-len(result.ExecuteSlashPositions))...)
 	}
-	if p.hasLostDelimiter {
-		result.NoteLostNameDelimiter(p.lostDelimiter)
+	if p.hasLostDelimiter || p.marks&markSourceForms != 0 {
+		p.annotateTree(result)
 	}
 	astrelease.MarkParserBuilt(result, int(p.pooledDraws))
 	return result, nil
@@ -1149,6 +1175,9 @@ func (p *Parser) warehouseStatement() (ast.Statement, error) {
 			return p.parseBigQueryModel(true)
 		}
 	case dialect.Snowflake:
+		if p.isUnquotedWord("RM") {
+			return p.parseAdministrativeUtility("RM", p.currentPos, p.currentPos+1)
+		}
 		if p.isType(models.TokenTypeWith) && p.peekValueIs(2, "AS") && p.peekValueIs(3, "PROCEDURE") {
 			return p.snowflakeProcedure()
 		}
@@ -1260,6 +1289,9 @@ func (p *Parser) dispatchStatement() (ast.Statement, error) {
 			// The statement starts at "(", not at the inner SELECT that
 			// parseSelectStatement positioned.
 			ss.Pos = stmtPos
+			if p.dialectTyped == dialect.ClickHouse && (p.isSettingsKeyword() || p.isFormatClauseStart()) {
+				return ss, p.clickHouseParenSelectTail(ss)
+			}
 		}
 		return stmt, nil
 	case models.TokenTypeValues:
@@ -1857,8 +1889,7 @@ func (p *Parser) isWindowClauseKeywordAt() bool {
 // isSettingsKeyword returns true if the current token is the ClickHouse
 // SETTINGS keyword. Must not be consumed as a table alias.
 func (p *Parser) isSettingsKeyword() bool {
-	return p.dialect == string(keywords.DialectClickHouse) &&
-		p.isUnquotedWord("SETTINGS")
+	return p.dialectTyped == dialect.ClickHouse && p.isUnquotedWord("SETTINGS")
 }
 
 // isReturningKeyword reports whether the current token is an unquoted
@@ -1996,10 +2027,8 @@ func (p *Parser) isJoinKeyword() bool {
 func (p *Parser) isDialectJoinKeyword() bool {
 	t := p.currentToken.Token.Type
 	if joinKeywordTypes.has(t) {
-		// ClickHouse: LEFT ARRAY JOIN is not a regular JOIN — exclude it so
-		// the ARRAY JOIN parser handles it separately.
-		return t != models.TokenTypeLeft || p.dialectTyped != dialect.ClickHouse ||
-			p.peekToken().Token.Type != models.TokenTypeArray
+		// ClickHouse ARRAY JOIN is handled along with the SELECT clauses.
+		return p.dialectTyped != dialect.ClickHouse || !p.isClickHouseArrayJoinStart()
 	}
 	switch p.dialectTyped {
 	case dialect.SQLServer:

@@ -31,7 +31,11 @@ func TableConstraintSQL(tc *TableConstraint) string { return tableConstraintSQL(
 func columnDefSQL(c *ColumnDef) string {
 	sb := getBuf()
 	defer putBuf(sb)
-	writeTableAliasQ(sb, c.Name, c.NameQuote)
+	if c.NamePath {
+		writeQualifiedNameDots(sb, c.Name, c.NameQuote, c.NameDots())
+	} else {
+		writeTableAliasQ(sb, c.Name, c.NameQuote)
+	}
 	if c.WithOptions {
 		sb.WriteString(" WITH OPTIONS")
 	}
@@ -216,6 +220,9 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		}
 	case "TTL":
 		buf.WriteString("TTL ")
+		writeExpr(buf, c.Expr)
+	case "STATISTICS":
+		buf.WriteString("STATISTICS")
 		writeExpr(buf, c.Expr)
 	case "CODEC":
 		buf.WriteString("CODEC")
@@ -458,9 +465,7 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			}
 		}
 	case "PROJECTION":
-		buf.WriteString("PROJECTION ")
-		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
-		writeSpacedArgs(buf, tc.Text)
+		writeProjection(buf, tc, false, DDLStyle{})
 	default:
 		// The parser only stores the kinds above; any other kind can only
 		// come from a hand-built AST and is dropped, leaving a constraint

@@ -21,6 +21,7 @@ import (
 
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
@@ -166,6 +167,138 @@ var (
 	hzSearchCycle = &hazard{name: "recursive CTE SEARCH / CYCLE clause", accepts: []keywords.SQLDialect{dPostgres, dOracle}}
 )
 
+// administrativeRefusal names an engine-specific statement before any rewrite
+// can interpret words in its verbatim text as portable syntax.
+func administrativeRefusal(u *ast.UtilityStatement, from, to keywords.SQLDialect) error {
+	if !u.Unchecked && pgFamily(from) && pgFamily(to) {
+		switch u.Kind {
+		case "ALTER GROUP":
+			return nil
+		case "CREATE GROUP":
+			if plain, _ := plainObject(u.Text); plain {
+				return nil
+			}
+		case "DECLARE":
+			words := sqlWords(u.Text)
+			if len(words) >= 5 && words[2] == "CURSOR" && words[3] == "FOR" {
+				return nil
+			}
+		case "DROP GROUP":
+			if from == dRedshift {
+				return nil
+			}
+			if plain, guarded := plainObject(u.Text); plain && !guarded {
+				return nil
+			}
+		}
+	}
+	if !u.Unchecked && mysqlFamily(from) && mysqlFamily(to) {
+		switch u.Kind {
+		case "ALTER PROCEDURE", "ALTER FUNCTION":
+			return nil
+		case "ALTER EVENT":
+			if to == dMySQL || !slices.Contains(sqlWords(u.Text), "REPLICA") {
+				return nil
+			}
+		}
+	}
+	return &UnsupportedConstructError{Construct: u.Kind, Pos: u.Pos, Target: to}
+}
+
+// administrativeVendorCandidate limits the SQL prefilter to statement types
+// that can carry the structured administrative options.
+func administrativeVendorCandidate(stmt ast.Statement, from keywords.SQLDialect) bool {
+	switch from {
+	case dRedshift:
+		switch s := stmt.(type) {
+		case *ast.RefreshMaterializedViewStatement:
+			return s.DependencyMode != ast.RefreshDefault
+		case *ast.DatashareStatement:
+			return s.IfExists || s.Verb == "DESC"
+		}
+	case dSnowflake:
+		switch s := stmt.(type) {
+		case *ast.DescribeStatement:
+			return s.Details != nil || s.ObjectKind == "TRANSACTION"
+		case *ast.TruncateStatement:
+			return s.MaterializedView
+		}
+	case dOracle:
+		if s, ok := stmt.(*ast.AlterStatement); ok {
+			for _, op := range s.Operations {
+				if o, ok := op.(*ast.AlterTableOperation); ok && o.Oracle != nil {
+					return true
+				}
+			}
+		}
+	case dMySQL, dMariaDB:
+		switch s := stmt.(type) {
+		case *ast.ExplainStatement:
+			return s.ConnectionID != nil
+		case *ast.SignalStatement:
+			return s.Resignal
+		}
+	}
+	return false
+}
+
+func administrativeVendorConstruct(node ast.Node, from, to keywords.SQLDialect) string {
+	switch from {
+	case dRedshift:
+		switch s := node.(type) {
+		case *ast.RefreshMaterializedViewStatement:
+			if mode := s.DependencyMode.String(); mode != "" {
+				return s.TokenLiteral() + " " + mode
+			}
+		case *ast.DatashareStatement:
+			if s.IfExists {
+				return "DROP DATASHARE IF EXISTS"
+			}
+			if s.Verb == "DESC" {
+				return "DESC DATASHARE"
+			}
+		}
+	case dSnowflake:
+		switch s := node.(type) {
+		case *ast.DescribeStatement:
+			if s.Details != nil || s.ObjectKind == "TRANSACTION" {
+				return s.Prefix()
+			}
+		case *ast.TruncateStatement:
+			if s.MaterializedView {
+				return s.TokenLiteral()
+			}
+		}
+	case dOracle:
+		if op, ok := node.(*ast.AlterTableOperation); ok && op.Oracle != nil {
+			switch op.Type {
+			case ast.AlterInMemory:
+				if len(op.Oracle.InMemory) != 0 && op.Oracle.InMemory[0].Disabled {
+					return "ALTER TABLE NO INMEMORY"
+				}
+				return "ALTER TABLE INMEMORY"
+			case ast.AlterFlashbackArchive:
+				if op.Oracle.NoFlashbackArchive {
+					return "ALTER TABLE NO FLASHBACK ARCHIVE"
+				}
+				return "ALTER TABLE FLASHBACK ARCHIVE"
+			}
+		}
+	case dMySQL, dMariaDB:
+		switch s := node.(type) {
+		case *ast.ExplainStatement:
+			if s.ConnectionID != nil && (!mysqlFamily(to) || to == dMariaDB && s.ConnectionFormat != "JSON") {
+				return s.Keyword + " FOR CONNECTION"
+			}
+		case *ast.SignalStatement:
+			if s.Resignal && !mysqlFamily(to) {
+				return "RESIGNAL"
+			}
+		}
+	}
+	return ""
+}
+
 // checkOpenSourceSyntax covers forms with no cross-engine rewrite, including
 // targets that have no general support table. Keep this in the existing walk
 // so ordinary queries need no additional traversal.
@@ -243,7 +376,7 @@ func (w *hazardWalk) checkOpenSourceSyntax(n engineNode, v reflect.Value, pos mo
 			refuse("CAST AS ... ARRAY")
 		}
 	case engineTableModifiers:
-		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !mysqlFamily(w.to) {
+		if m := addr[ast.TableModifiers](v); m != nil && m.Group != nil && m.Group.ODBC && !dialect.Dialect(w.to).ODBCEscapes() {
 			refuse("{ OJ ... } outer join")
 		}
 	case engineTableRef:
@@ -337,10 +470,164 @@ func postgresTargetPart(e ast.Expression) string {
 	return ""
 }
 
+// clickHouseStatementSyntax names statement clauses that have no other
+// target spelling. The vendor walk checks them before any rewrites.
+func clickHouseStatementSyntax(n ast.Node) string {
+	switch s := n.(type) {
+	case *ast.CreateWorkloadStatement, *ast.CreateResourceStatement, *ast.ClickHouseExecuteAsStatement:
+		return n.TokenLiteral()
+	case *ast.AlterRoleOperation:
+		if s.ClickHouse != nil {
+			if len(s.ClickHouse.Changes) > 0 {
+				return "ALTER ROLE SETTINGS"
+			}
+			return "ClickHouse ALTER ROLE"
+		}
+	case *ast.InsertStatement:
+		if clickHouseQueryHasSettings(s.Query) {
+			return "ClickHouse query SETTINGS"
+		}
+	case *ast.DropStatement:
+		if len(s.Settings) > 0 {
+			return "DROP SETTINGS"
+		}
+		if len(s.ParameterizedNames) > 0 {
+			return "DROP identifier parameter"
+		}
+		if s.NoDelay {
+			return "DROP NO DELAY"
+		}
+		if s.OutputFormat != nil {
+			return "DROP FORMAT"
+		}
+	case *ast.AlterStatement:
+		if len(s.Settings) > 0 {
+			return "ALTER TABLE SETTINGS"
+		}
+		if s.OutputFormat != nil {
+			return "ALTER TABLE FORMAT"
+		}
+	case *ast.AlterTableOperation:
+		if x := s.ClickHouse; x != nil {
+			name := "ALTER TABLE "
+			if x.Column != nil && x.Command != ast.CHDropNestedColumn {
+				name += "MODIFY COLUMN "
+			}
+			return name + x.Command.SQL(x.PluralSettings)
+		}
+		if s.ColumnDef != nil && s.ColumnDef.NamePath {
+			if s.Type == ast.ModifyColumn {
+				return "ALTER TABLE MODIFY COLUMN Nested column path"
+			}
+			return "ALTER TABLE ADD COLUMN Nested column path"
+		}
+		if s.ColumnPosition != nil && s.ColumnPosition.AfterPath != nil {
+			return "ALTER TABLE AFTER Nested column path"
+		}
+		if s.ActionParens {
+			return "parenthesized ALTER TABLE action"
+		}
+		if s.PartitionMode == ast.CHPartitionID {
+			return "ALTER TABLE IN PARTITION ID"
+		}
+	case *ast.DeleteStatement:
+		if s.Extras != nil && s.Extras.ClickHouseDelete != nil {
+			opts := s.Extras.ClickHouseDelete
+			if len(opts.Settings) > 0 {
+				return "DELETE SETTINGS"
+			}
+			if opts.OnCluster != nil {
+				return "DELETE ON CLUSTER"
+			}
+			if opts.PartitionExpr != nil || opts.PartitionMode == ast.CHPartitionAll {
+				return "DELETE IN PARTITION"
+			}
+		}
+	case *ast.CreateTableStatement:
+		if ch := s.ClickHouse; ch != nil {
+			switch {
+			case ch.Name != nil:
+				return "CREATE TABLE identifier parameter"
+			case ch.Empty:
+				return "CREATE TABLE EMPTY AS"
+			case ch.AsFunction != nil:
+				return "CREATE TABLE AS table function"
+			case ch.ImplicitSchema:
+				return "CREATE TABLE with implicit TimeSeries schema"
+			case ch.TrailingComma:
+				return "CREATE TABLE trailing column comma"
+			}
+		}
+		if s.Engine != nil && s.Engine.StorageOrder != nil {
+			if len(s.Engine.StorageOrder.Keys) == 0 {
+				return "CREATE TABLE ORDER BY ()"
+			}
+			return "CREATE TABLE storage ORDER BY keys"
+		}
+	case *ast.ClickHouseProjection:
+		if len(s.Settings) > 0 {
+			return "PROJECTION WITH SETTINGS"
+		}
+	case *ast.SetOperation:
+		if s.Tail != nil && (len(s.Tail.Settings) > 0 || s.Tail.OutputFormat != "") {
+			return "SETTINGS or FORMAT after a set operation"
+		}
+	case *ast.ColumnConstraint:
+		if s.Type == "STATISTICS" {
+			return "column STATISTICS"
+		}
+	case *ast.CreateViewStatement:
+		if len(s.QuerySettings) > 0 || clickHouseQueryHasSettings(s.Query) {
+			return "ClickHouse query SETTINGS"
+		}
+	case *ast.CreateMaterializedViewStatement:
+		if len(s.QuerySettings) > 0 || clickHouseQueryHasSettings(s.Query) {
+			return "ClickHouse query SETTINGS"
+		}
+	case *ast.DescribeStatement:
+		if len(s.Settings) > 0 {
+			return "DESCRIBE SETTINGS"
+		}
+		if s.OutputFormat != nil {
+			return "DESCRIBE FORMAT"
+		}
+	}
+	return ""
+}
+
+func clickHouseQueryHasSettings(stmt ast.Statement) bool {
+	for {
+		switch q := stmt.(type) {
+		case *ast.SelectStatement:
+			return len(q.Settings) > 0
+		case *ast.SetOperation:
+			if q.Tail != nil && len(q.Tail.Settings) > 0 {
+				return true
+			}
+			stmt = q.Right
+		default:
+			return false
+		}
+	}
+}
+
 // checkEngineSyntax checks one node of the target-side walk.
 func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models.Location) {
 	switch n {
 	case enginePipeQuery:
+		if w.from == dClickHouse {
+			// The ClickHouse source walk checks whether its steps can be
+			// written in the target dialect.
+			return
+		}
+		if w.to == dClickHouse {
+			if q := addr[ast.PipeQuery](v); q != nil {
+				if name := clickHousePipeTargetSyntax(q); name != "" {
+					w.syntaxError(name, "", pos)
+				}
+			}
+			return
+		}
 		w.require(hzPipe, pos)
 	case engineColumnMatch:
 		if w.from != w.to {
@@ -470,6 +757,36 @@ func (w *hazardWalk) checkEngineSyntax(n engineNode, v reflect.Value, pos models
 	default:
 		w.checkEngineForms(n, v, pos)
 	}
+}
+
+// clickHouseQueryExpressionSyntax checks forms that look like ordinary aliases
+// or rows once the source dialect is taken away.
+func clickHouseQueryExpressionSyntax(n ast.Node, to keywords.SQLDialect) string {
+	switch e := n.(type) {
+	case *ast.FunctionSettingsArgument:
+		return "ClickHouse table function SETTINGS argument"
+	case *ast.JSONArrayPathExpression:
+		return "ClickHouse JSON [] path access"
+	case *ast.WithFillClause:
+		if e.Staleness != nil {
+			return "ClickHouse WITH FILL STALENESS"
+		}
+	case *ast.AliasedExpression:
+		if e.Nested {
+			return "ClickHouse AS alias inside an expression"
+		}
+	case *ast.TupleExpression:
+		if e.EmptyLiteral {
+			return "ClickHouse empty tuple literal"
+		}
+		if e.Single && to != keywords.DialectDuckDB {
+			return "ClickHouse single-element tuple literal"
+		}
+		if e.TrailingComma {
+			return "ClickHouse tuple trailing comma"
+		}
+	}
+	return ""
 }
 
 // A comma before the first explicit JOIN adds a table. A later comma is
@@ -1071,4 +1388,243 @@ func (w *hazardWalk) checkHierarchyColumn(id *ast.Identifier) {
 	if strings.EqualFold(id.Name, "CONNECT_BY_ISLEAF") || strings.EqualFold(id.Name, "CONNECT_BY_ISCYCLE") {
 		w.found = append(w.found, &UnsupportedConstructError{Construct: strings.ToUpper(id.Name), Pos: id.Pos, Target: w.to})
 	}
+}
+
+// sharedQuerySyntax checks forms that must survive rewriting as a unit.
+func sharedQuerySyntax(n ast.Node, from, to dialect.Dialect) string {
+	switch s := n.(type) {
+	case *ast.Identifier:
+		if from == dialect.ClickHouse && s.Table == "" && !s.Quotes.BareHash() && strings.EqualFold(s.Name, "ALL") {
+			return "" // ORDER BY ALL has its own named refusal.
+		}
+		if s.Table == "" && to != dialect.Generic && !s.Quoted && s.QuoteStyle == 0 && !s.Quotes.HasParts() {
+			return sharedColumnSyntax(s.Name, from, to)
+		}
+	case *ast.FunctionCall:
+		if s.NameQuote == 0 {
+			return sharedCallSyntax(s.Name, from, to)
+		}
+	case *ast.ExistsExpression:
+		if !to.WrappedExists() && wrappedQuery(s.Subquery) {
+			return "EXISTS with parenthesized subquery"
+		}
+	case *ast.ArrayConstructorExpression:
+		if !to.WrappedArrayQuery() && (s.Subquery != nil && wrappedQuery(s.Subquery) || wrappedQuery(s.Query)) {
+			return "ARRAY with parenthesized subquery"
+		}
+	case *ast.FieldAccessExpression:
+		if s.Bare && s.AfterPosition() && to != dialect.Snowflake {
+			return "Snowflake positional column field"
+		}
+		if s.AfterSubscript() && subscriptFieldSyntax(s, from, to) {
+			if name := tupleFieldSyntax(s); name != "" {
+				return name
+			}
+			return "field after array subscript"
+		}
+	case *ast.TableReference:
+		if s.Pivot != nil && len(s.Pivot.Columns) > 0 {
+			switch c := s.Pivot.Columns[0].Column.(type) {
+			case *ast.TupleExpression, *ast.ParenthesizedExpression:
+				if to != dialect.Oracle {
+					return "PIVOT FOR (column list)"
+				}
+			case *ast.Identifier:
+				if c.Table != "" && !to.QualifiedPivot() {
+					return "PIVOT FOR qualified column"
+				}
+			}
+		}
+		if g := ast.TableRefJoinGroup(s); g != nil {
+			if g.Unwrapped && to != dialect.Oracle {
+				return "PIVOT or UNPIVOT after JOIN"
+			}
+			if s.Alias != "" && !to.JoinAlias() {
+				return "alias after a parenthesized join group"
+			}
+			if g.ODBC && !to.ODBCEscapes() {
+				return "{ OJ ... } outer join"
+			}
+			if g.ODBC && (to == dialect.MySQL || to == dialect.MariaDB) && slices.ContainsFunc(g.Joins, func(j ast.JoinClause) bool { return strings.HasPrefix(j.Type, "FULL") }) {
+				return "{ OJ ... FULL OUTER JOIN }"
+			}
+		}
+	case *ast.SelectStatement:
+		if to == dialect.SQLite {
+			for i := range s.From {
+				if joinAliasStar(s, &s.From[i]) {
+					return "alias.* of a parenthesized join group"
+				}
+			}
+			for i := range s.Joins {
+				if joinAliasStar(s, &s.Joins[i].Right) {
+					return "alias.* of a parenthesized join group"
+				}
+			}
+		}
+		if from == dialect.SQLite && readsInsideJoinAlias(s) {
+			return "table name inside a join group with an alias"
+		}
+	case *ast.ODBCEscape:
+		if !to.ODBCEscapes() {
+			return "{" + s.Kind + " ...} ODBC escape"
+		}
+	}
+	return ""
+}
+
+func wrappedQuery(q ast.Statement) bool {
+	switch s := q.(type) {
+	case *ast.SelectStatement:
+		return s.Extras != nil && (s.Extras.Parens > 0 || s.Extras.OuterParens > 0)
+	case *ast.SetOperation:
+		return s.Parens > 0 || s.OuterParens > 0 || s.LeftParenthesized
+	}
+	return false
+}
+
+// These names are operators or constructors on other engines. A call
+// cannot be copied to a target that only accepts the operator spelling.
+func sharedCallSyntax(name string, from, to dialect.Dialect) string {
+	switch from {
+	case dialect.ClickHouse:
+		switch {
+		case strings.EqualFold(name, "AND"), strings.EqualFold(name, "OR"):
+			return "ClickHouse " + strings.ToUpper(name) + "() function"
+		case strings.EqualFold(name, "ARRAY") && to != dialect.Redshift:
+			return "ARRAY() function"
+		case strings.EqualFold(name, "SOME"):
+			return "SOME (array)"
+		}
+	case dialect.Redshift:
+		if strings.EqualFold(name, "ARRAY") && to != dialect.ClickHouse {
+			return "ARRAY() function"
+		}
+	case dialect.Snowflake, dialect.SQLite:
+		if strings.EqualFold(name, "LIKE") && (from == dialect.SQLite || to != dialect.ClickHouse) {
+			return "LIKE() function" // SQLite takes the pattern first
+		}
+		if strings.EqualFold(name, "ILIKE") && to != dialect.ClickHouse {
+			return "ILIKE() function"
+		}
+	}
+	return ""
+}
+
+// sharedColumnSyntax checks only bare identifiers. In clause positions
+// the same words are represented by their respective clause nodes.
+func sharedColumnSyntax(name string, from, to dialect.Dialect) string {
+	switch from {
+	case dialect.BigQuery, dialect.ClickHouse:
+		if strings.EqualFold(name, "offset") || strings.EqualFold(name, "values") {
+			if to == dialect.ClickHouse || to == dialect.BigQuery {
+				return ""
+			}
+		} else if from != dialect.ClickHouse || !(strings.EqualFold(name, "all") || strings.EqualFold(name, "ties") || strings.EqualFold(name, "interval")) {
+			return ""
+		}
+	case dialect.Oracle, dialect.SQLite:
+		if strings.EqualFold(name, "over") {
+			if to == dialect.SQLite || to == dialect.Oracle {
+				return ""
+			}
+		} else if from == dialect.SQLite {
+			if !strings.EqualFold(name, "some") {
+				return ""
+			}
+		} else if !strings.EqualFold(name, "top") || to == dialect.Snowflake || to == dialect.Redshift || to == dialect.ClickHouse || to == dialect.BigQuery {
+			return ""
+		}
+	case dialect.Snowflake:
+		if !strings.EqualFold(name, "exclude") && !strings.EqualFold(name, "rename") {
+			return ""
+		}
+	default:
+		return ""
+	}
+	return "bare column name " + strings.ToUpper(name)
+}
+
+func tupleFieldSyntax(s *ast.FieldAccessExpression) string {
+	if s.Quoted || s.DynamicType || s.Subobject || s.Field == "" {
+		return ""
+	}
+	for i := range len(s.Field) {
+		if s.Field[i] < '0' || s.Field[i] > '9' {
+			return ""
+		}
+	}
+	return "ClickHouse tuple field ." + s.Field
+}
+
+// joinAliasStar reports j.* for the join group j, which SQLite can't expand.
+func joinAliasStar(s *ast.SelectStatement, r *ast.TableReference) bool {
+	if r.Alias == "" || ast.TableRefJoinGroup(r) == nil {
+		return false
+	}
+	return slices.ContainsFunc(s.Columns, func(c ast.Expression) bool {
+		id, ok := c.(*ast.Identifier)
+		return ok && id.Name == "*" && strings.EqualFold(id.Table, r.Alias)
+	})
+}
+
+// readsInsideJoinAlias reports a column a.id read beside (a JOIN b ...) AS j.
+// Only SQLite still finds a there.
+func readsInsideJoinAlias(s *ast.SelectStatement) bool {
+	var names []string
+	add := func(r *ast.TableReference) {
+		g := ast.TableRefJoinGroup(r)
+		if g == nil || r.Alias == "" {
+			return
+		}
+		for i := range g.Tables {
+			names = append(names, tableRefName(&g.Tables[i]))
+		}
+		for i := range g.Joins {
+			names = append(names, tableRefName(&g.Joins[i].Right))
+		}
+	}
+	for i := range s.From {
+		add(&s.From[i])
+	}
+	for i := range s.Joins {
+		add(&s.Joins[i].Right)
+	}
+	if names == nil {
+		return false
+	}
+	found := false
+	ast.Inspect(s, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.TableReference:
+			return !found && ast.TableRefJoinGroup(x) == nil
+		case ast.TableReference:
+			return !found && ast.TableRefJoinGroup(&x) == nil
+		case *ast.Identifier:
+			if x != nil && x.Table != "" {
+				found = found || slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, x.Table) })
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func tableRefName(r *ast.TableReference) string {
+	if r.Alias != "" {
+		return r.Alias
+	}
+	return r.Name[strings.LastIndexByte(r.Name, '.')+1:]
+}
+
+// subscriptFieldSyntax reports whether the field of an array element is a form
+// of from that to reads differently or not at all.
+func subscriptFieldSyntax(f *ast.FieldAccessExpression, from, to dialect.Dialect) bool {
+	switch from {
+	case dialect.BigQuery: // b[OFFSET(0)].a is not marked Bare
+		return to != dialect.Generic && to != dialect.Redshift
+	case dialect.Redshift: // a SUPER path has a refusal of its own
+		return false
+	}
+	return f.Bare
 }

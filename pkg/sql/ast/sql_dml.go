@@ -177,6 +177,10 @@ func (i *InsertStatement) writeInsertHead(buf *bytes.Buffer) {
 	if i.extrasRO().TableFunction != nil {
 		buf.WriteString("FUNCTION ")
 		i.extrasRO().TableFunction.writeSQL(buf)
+		if part := i.extrasRO().FunctionPartitionBy; part != nil {
+			buf.WriteString(" PARTITION BY ")
+			writeExpr(buf, part)
+		}
 		return
 	}
 	writeQualifiedNameDots(buf, i.TableName, i.extrasRO().TableNameQuote, i.TableNameDots())

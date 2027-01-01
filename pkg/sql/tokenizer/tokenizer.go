@@ -2398,6 +2398,11 @@ func (t *Tokenizer) readNumber(out *models.Token, buf []byte) error {
 				t.pos.Column++
 			}
 			t.readNumericDigits(base, separators)
+			if base == 16 && digits < t.pos.Index && t.pos.Index < len(t.input) && t.dialect == keywords.DialectClickHouse {
+				if c := t.input[t.pos.Index]; c == '.' || c|0x20 == 'p' {
+					return t.readClickHouseHexFloat(out, start)
+				}
+			}
 			if digits == t.pos.Index {
 				if mysql {
 					t.scanIdentifierTail()
@@ -2540,6 +2545,10 @@ func (t *Tokenizer) keywordAt() bool {
 }
 
 func (t *Tokenizer) invalidNumeric(out *models.Token, start int) error {
+	if t.digitName(start) {
+		t.scanIdentifierTail()
+		return setToken(out, models.Token{Type: models.TokenTypeIdentifier, Value: t.src[start:t.pos.Index]})
+	}
 	return errors.InvalidNumberError(t.src[start:t.pos.Index]+" (trailing junk after numeric literal)", t.getCurrentPosition(), t.src)
 }
 
@@ -2888,8 +2897,8 @@ func (t *Tokenizer) readPunctuation(out *models.Token) error {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypeStringConcat, Value: "||"})
 			}
-			// |> starts a step of a BigQuery pipe query.
-			if nxtR == '>' && t.dialect == keywords.DialectBigQuery {
+			// |> starts a step of a BigQuery or ClickHouse pipe query.
+			if nxtR == '>' && (t.dialect == keywords.DialectBigQuery || t.dialect == keywords.DialectClickHouse) {
 				t.pos.AdvanceRune(nxtR, nxtSize)
 				return setToken(out, models.Token{Type: models.TokenTypePipeInput, Value: "|>"})
 			}

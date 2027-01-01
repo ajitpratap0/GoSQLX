@@ -17,7 +17,7 @@ func TestNumericDialectLiterals(t *testing.T) {
 	}{
 		{keywords.DialectPostgreSQL, []string{"1_000", "0x1F", "0o17", "0b101", "0x_FF", "0o_17", "0b_101", "1_000.000_1", "1e1_0"}, []string{"1x", "0x", "1__0", "1_", "0b102", "0x__FF", "0x_"}},
 		{keywords.DialectSQLite, []string{"0x1F", "1_000"}, []string{"1x", "0b101", "1__0"}},
-		{keywords.DialectClickHouse, []string{"0x1F", "1_000", "0b101"}, []string{"1x", "1_"}},
+		{keywords.DialectClickHouse, []string{"0x1F", "1_000", "0b101"}, []string{"1.2x", "1e+foo"}},
 		{keywords.DialectSQLServer, []string{"0x1F"}, []string{"1x", "1_000", "0b101"}},
 		// 0x hex stays accepted in every dialect, as before per-dialect lexing.
 		{keywords.DialectOracle, []string{"1000", "0x1F", "1d", "1f", "1.5f", "1e5d", "1.5D", "1.e5F"}, []string{"1x", "1_000", "0b101", "1dx", "1.5fa"}},
@@ -47,6 +47,12 @@ func TestNumericDialectLiterals(t *testing.T) {
 				}
 			}
 		})
+	}
+	for _, sql := range []string{"1x", "1_", "02267_t", "2e_name", "1_000col"} {
+		got := lexAll(t, keywords.DialectClickHouse, sql)
+		if len(got) != 1 || got[0].typ != models.TokenTypeIdentifier || got[0].val != sql {
+			t.Errorf("ClickHouse %s: %v", sql, got)
+		}
 	}
 	for _, dialect := range []keywords.SQLDialect{keywords.DialectMySQL, keywords.DialectMariaDB} {
 		for _, sql := range []string{"1x", "1_000", "0x"} {
@@ -95,8 +101,11 @@ func TestStorageSizeUnits(t *testing.T) {
 			}
 		}
 	}
-	// Other dialects do not take storage units.
-	for _, dialect := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLite, keywords.DialectClickHouse} {
+	// ClickHouse has no storage unit here either: 10M is one name.
+	if got := lexAll(t, keywords.DialectClickHouse, "SIZE 10M"); len(got) != 2 || got[1].typ != models.TokenTypeIdentifier || got[1].val != "10M" {
+		t.Errorf("ClickHouse: %v", got)
+	}
+	for _, dialect := range []keywords.SQLDialect{keywords.DialectPostgreSQL, keywords.DialectSQLite} {
 		tk, err := NewWithDialect(dialect)
 		if err != nil {
 			t.Fatal(err)

@@ -152,3 +152,262 @@ SELECT * FROM a PASTE JOIN b JOIN c ON b.id=c.id
 INSERT INTO t FROM INFILE 'f.csv.gz' COMPRESSION 'gzip' FORMAT CSV
 INSERT INTO t (*) VALUES (1)
 SELECT * FROM a PASTE JOIN (SELECT f(1)) AS b
+SELECT "аб", `字段` FROM t
+CREATE TABLE t (`projection` UInt8) ENGINE = Memory
+SELECT `名`.`字段` AS "данные" FROM `表` AS `名`
+SELECT medianGK()(x) FROM t
+SELECT * REPLACE(a + 1 AS a) EXCEPT(b) APPLY(sum) FROM t
+SELECT * APPLY toString EXCEPT (b) REPLACE STRICT (x AS x) APPLY (length) FROM t
+CREATE TABLE t (a UInt8) ENGINE = MergeTree() ORDER BY a
+CREATE TABLE t (a UInt8) ENGINE = Distributed('cluster', currentDatabase(), t, rand())
+CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory
+CREATE TABLE a (x UInt8) ENGINE = MergeTree() ORDER BY x PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE c (x UInt8) ENGINE = Memory
+SELECT * APPLY (sum) EXCEPT (`a.b`, `字段`) FROM t
+SELECT * REPLACE (a + 1 AS `a.b`) EXCEPT (b) FROM t
+CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TEMPORARY TABLE b (x UInt8) ENGINE = Memory
+CREATE TABLE t (`projection` UInt8, `index` UInt8, `constraint` UInt8, `primary` Int32) ENGINE = Memory
+CREATE TABLE join_tbl (k UInt64, v String) ENGINE = Join(ANY, LEFT, k)
+SELECT p.1.2 FROM t
+SELECT a[1].1 FROM t
+SELECT t.p.1.2, (p).1.2, tuple(1, 2).1.2 FROM t
+SELECT * FROM a, b JOIN c ON b.id = c.id
+SELECT EXISTS((SELECT 1))
+SELECT NOT EXISTS((SELECT 1))
+SELECT * FROM 02267_t
+SELECT * FROM db.01_t
+CREATE TABLE 1_t (a UInt8) ENGINE = Memory
+SELECT 1x, db.2t.3col, 1_000, 1e3, 0xFF FROM 01_t
+SELECT and(1, 2), or(1, 0), not(1), xor(1, 0)
+SELECT array('a'), left('abc', 1), right('abc', 1), interval, key FROM t
+SELECT offset, all, ties, values FROM t
+SELECT c.null, arr.size0, m.keys, m.values FROM t
+SELECT all, offset, values, interval FROM t ORDER BY offset LIMIT 3 OFFSET 1
+SELECT array(1, 2)[1], and(a > 0, not(b)), x OR y FROM t
+SELECT INTERVAL 1 DAY, count(ALL a) FROM t
+SELECT 2abc AS 3def FROM 4table AS 5x
+CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory
+SELECT all FROM t
+SELECT interval + 1, key, ties, values FROM t
+SELECT array(), ARRAY[1,2], ARRAY(SELECT 1), LEFT('str',1)
+SELECT OFFSET AS offset, ALL AS all, TIES AS ties, values AS values FROM t
+SELECT x, interval * 2, interval > 3 FROM t
+SELECT a FROM t WHERE key = 1 AND not(x) AND interval > 0
+SELECT * FROM (SELECT 1 SETTINGS max_threads = 1)
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t (c0.c1, n.a) VALUES (1, 2)
+INSERT INTO FUNCTION file('a.csv') PARTITION BY x SELECT 1 AS x
+SELECT 1 SETTINGS additional_table_filters = {'t': 'a = 1'}
+SELECT (SELECT 1 SETTINGS max_threads = 1, max_block_size = 16)
+WITH c AS (SELECT 1 SETTINGS max_threads = 1) SELECT * FROM c
+INSERT INTO t WITH c AS (SELECT 1) SELECT * FROM c SETTINGS max_threads = 1
+SELECT * FROM (SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1)
+INSERT INTO FUNCTION file('p_{_partition_id}.csv', 'CSV') PARTITION BY (a, b) VALUES (1, 2)
+SELECT (1 AS x) + x
+SELECT [1 AS a, a + 1]
+SELECT count() FROM t WHERE (a AS b) IN (1, 2)
+SELECT x LIKE ('a' AS y) FROM t
+SELECT ()
+SELECT ((1,), 2)
+SELECT tuple(1 AS a, a + 1 AS b)
+SELECT (1 AS a, a + 1 AS b), (3 AS `x y`,)
+SELECT 0x1.8p1, 0b101, 1_000.
+SELECT 0X1.P+2, 0x1.8p-1, 0x1p0, 0xF.8, 0x1., 0x1_F.8p1, 0b1010_0101, 1_000.25e-2
+SELECT * FROM (EXPLAIN SELECT 1)
+SELECT explain FROM (EXPLAIN actions = 1 SELECT 1)
+SELECT * FROM ((EXPLAIN AST SELECT 1))
+SELECT * FROM (EXPLAIN SYNTAX SELECT 1)
+SELECT * FROM (EXPLAIN QUERY TREE run_passes = 1 SELECT 1)
+SELECT * FROM (EXPLAIN PLAN actions = 1, header = 1 SELECT 1)
+SELECT * FROM (EXPLAIN PIPELINE SELECT 1)
+SELECT * FROM (EXPLAIN ESTIMATE SELECT * FROM t)
+SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT * FROM mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1, read_write_timeout = 5)
+SELECT json.a.b[].c, json.^a, json.@a FROM t
+SELECT json.items[][].name, json.^a.b, json.@a.b, json.@`a b` FROM t
+SELECT t.json.items[].price.:Int64 FROM t
+SELECT a FROM t ORDER BY a WITH FILL FROM 1 TO 10 STEP 2 STALENESS 3
+SELECT d, a FROM t ORDER BY d WITH FILL STEP INTERVAL 1 DAY STALENESS INTERVAL 3 DAY, a WITH FILL STALENESS 2 INTERPOLATE (a AS a + 1)
+SELECT * FROM t ARRAY JOIN a AS b INNER JOIN u ON b = u.b
+SELECT * FROM t ARRAY JOIN a ARRAY JOIN b
+SELECT * FROM t LEFT ARRAY JOIN a AS aa, b AS bb INNER JOIN u ON aa = u.aa INNER ARRAY JOIN u.c AS c LEFT ARRAY JOIN t.d AS d
+SELECT * FROM t INNER JOIN u ON t.id = u.id LEFT ARRAY JOIN a INNER ARRAY JOIN b
+SELECT count() FROM t WITH TOTALS
+SELECT count() FROM t WHERE id > 0 WITH TOTALS HAVING count() > 1 ORDER BY count()
+FROM t |> WHERE a = 1
+FROM t
+FROM (SELECT 1 AS a) AS n |> WHERE n.a > 0 |> WHERE n.a < 3
+SELECT a FROM t |> WHERE a > 0 |> SELECT ALL a |> ORDER BY a DESC |> LIMIT 1 OFFSET 2
+FROM t |> EXTEND a + 1 AS b |> SET b = b + 1 |> DROP a |> AS u |> SELECT DISTINCT b
+FROM t |> AGGREGATE count() AS n GROUP BY a |> DISTINCT
+FROM t |> AGGREGATE count() GROUP BY ALL
+FROM t |> LEFT ARRAY JOIN a AS aa, b AS bb |> JOIN u ON aa = u.a JOIN v ON bb = v.b
+FROM t |> UNION ALL SELECT 1
+FROM t |> UNION ALL (SELECT 1), (SELECT 2) |> INTERSECT (SELECT 3) |> EXCEPT ALL (SELECT 4)
+FROM t |> ORDER BY a WITH FILL STALENESS 2 INTERPOLATE (a AS a + 1) |> OFFSET 1
+FROM t |> WHERE a > 1 SETTINGS max_threads = 1 FORMAT Null
+SELECT * FROM (FROM t |> WHERE a > 1 SETTINGS max_threads = 1)
+SELECT (EXPLAIN actions = 1 SELECT 1)
+SELECT 1 WHERE 1 IN (EXPLAIN SELECT 1)
+WITH c AS (EXPLAIN SELECT 1) SELECT * FROM c
+SELECT (1, 2,), ((1, 2, 3,), 4,)
+SELECT 1 WHERE 1 IN (1 AS x, x + 1)
+SELECT a FROM t PREWHERE a AS p WHERE p AS w GROUP BY a AS g HAVING g AS h ORDER BY a AS o
+SELECT a FROM t QUALIFY a AS q
+SELECT json.items[][1].name FROM t
+SELECT * FROM (SELECT 1 SETTINGS max_threads = 1 UNION ALL SELECT 2 SETTINGS max_threads = 2)
+SELECT * FROM (SELECT 1 UNION ALL (SELECT 2 SETTINGS max_threads = 1))
+WITH c AS (WITH d AS (SELECT 1) SELECT * FROM d SETTINGS max_threads = 1) SELECT * FROM c
+INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)
+INSERT INTO t SETTINGS max_threads = 1 SELECT 1 SETTINGS max_threads = 1
+SELECT * FROM postgresql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT * FROM url('https://localhost/f.csv', 'CSV', 'x Int32', SETTINGS connect_timeout = 1)
+SELECT * FROM file('f.csv', 'CSV', SETTINGS connect_timeout = 1)
+SELECT * FROM mysql(SETTINGS connect_timeout = 1)
+SELECT * FROM mysql(conn, SETTINGS connect_timeout = 1)
+INSERT INTO FUNCTION file('a.csv', SETTINGS x = 1) SELECT 1
+DESCRIBE TABLE mysql('h', 'd', 't', 'u', 'p', SETTINGS connect_timeout = 1)
+SELECT 1 SETTINGS max_threads = 1 |> WHERE 1
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1, max_block_size = 123
+DROP TABLE t SYNC SETTINGS max_threads = 1
+DROP VIEW IF EXISTS v ON CLUSTER c SETTINGS max_threads = 1
+ALTER TABLE t DELETE WHERE a = 1 SETTINGS mutations_sync = 2
+ALTER TABLE t ON CLUSTER c UPDATE a = 2 IN PARTITION 'p' WHERE a = 1 SETTINGS mutations_sync = 2, max_threads = 1
+DELETE FROM t WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+DELETE FROM t ON CLUSTER c WHERE a = 1
+DELETE FROM t ON CLUSTER 'cluster.main' WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+CREATE VIEW v AS SELECT 1 SETTINGS max_threads = 1
+CREATE VIEW IF NOT EXISTS v AS SELECT 1 UNION ALL SELECT 2 SETTINGS max_threads = 1, max_block_size = 123
+DESCRIBE TABLE (SELECT 1) SETTINGS describe_compact_output = 1
+DESC t SETTINGS describe_compact_output = 1
+DESCRIBE numbers(10) SETTINGS describe_compact_output = 1
+INSERT INTO t SETTINGS max_threads = 2 SELECT 1 SETTINGS max_threads = 1
+INSERT INTO t SELECT 1 SETTINGS max_threads = 1 FORMAT Null
+ALTER TABLE t ADD COLUMN a UInt8 SETTINGS max_threads = 1
+CREATE VIEW v AS SELECT 1 UNION ALL SELECT 2 ORDER BY 1 SETTINGS max_threads = 1
+CREATE VIEW v AS (SELECT 1) SETTINGS max_threads = 1
+CREATE MATERIALIZED VIEW v TO dst AS SELECT 1 SETTINGS max_threads = 1
+ALTER TABLE t ADD COLUMN n.b Array(UInt8)
+ALTER TABLE t ADD COLUMN IF NOT EXISTS n.b UInt8 AFTER n.a
+ALTER TABLE t MODIFY COLUMN n.b UInt8
+ALTER TABLE t DROP COLUMN n.b
+ALTER TABLE t RESET SETTING max_part_loading_threads
+ALTER TABLE t RESET SETTING max_part_loading_threads, index_granularity SETTINGS max_threads = 1
+ALTER TABLE t MODIFY COLUMN c REMOVE DEFAULT
+ALTER TABLE t MODIFY COLUMN IF EXISTS n.b REMOVE ALIAS
+ALTER TABLE t MODIFY COLUMN c REMOVE SETTINGS
+ALTER TABLE t MODIFY COLUMN c MODIFY SETTING min_compress_block_size = 1
+ALTER TABLE t MODIFY COLUMN c MODIFY SETTINGS min_compress_block_size = 1
+ALTER TABLE t MODIFY COLUMN IF EXISTS c RESET SETTINGS min_compress_block_size, max_compress_block_size
+ALTER TABLE t ADD STATISTICS c TYPE tdigest
+ALTER TABLE t ADD STATISTICS IF NOT EXISTS c, d TYPE tdigest, uniq
+ALTER TABLE t MODIFY STATISTICS c TYPE tdigest(1)
+ALTER TABLE t DROP STATISTICS IF EXISTS c, d
+ALTER TABLE t CLEAR STATISTICS IF EXISTS c, d IN PARTITION 1
+ALTER TABLE t MATERIALIZE STATISTICS c IN PARTITION ID 'p'
+ALTER TABLE t APPLY PATCHES
+ALTER TABLE t APPLY PATCHES IN PARTITION ALL
+ALTER TABLE t APPLY PATCHES IN PARTITION ID 'p'
+ALTER TABLE t (DELETE WHERE a = 1) SETTINGS mutations_sync = 2
+ALTER TABLE t (RESET SETTING a), (ADD COLUMN x UInt8) SETTINGS max_threads = 1
+ALTER TABLE t DELETE IN PARTITION ID 'p' WHERE a = 1 SETTINGS mutations_sync = 2
+DROP TABLE {db:Identifier}.{t:Identifier}
+DROP TABLE {t:Identifier}
+DROP TABLE db.{t:Identifier}
+DROP TABLE `database.name`.{t:Identifier}
+CREATE TABLE {db:Identifier}.t (a UInt8) ENGINE = Memory
+CREATE TABLE {db:Identifier}.`table.name` (a UInt8) ENGINE = Memory
+CREATE TABLE db.{t:Identifier} (a UInt8) ENGINE = Memory
+CREATE TABLE t (a UInt8, b UInt8,) ENGINE = Memory
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY ()
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a, b DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a ASC, b DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a, b) DESC
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY (a,)
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY a DESC
+CREATE TABLE t (a UInt8 STATISTICS(tdigest)) ENGINE = MergeTree ORDER BY a
+CREATE TABLE t (a UInt8 STATISTICS(tdigest(1), uniq)) ENGINE = MergeTree ORDER BY a
+CREATE TABLE t ENGINE = Memory EMPTY AS SELECT 1 AS a
+CREATE TEMPORARY TABLE t EMPTY AS SELECT 1
+CREATE TABLE t EMPTY AS numbers(10)
+CREATE TABLE t EMPTY AS other
+CREATE TABLE t AS numbers(10)
+CREATE TABLE t (a UInt8) AS numbers(10)
+CREATE TABLE ts ENGINE = TimeSeries
+CREATE TABLE ts ENGINE = TimeSeries() SETTINGS max_threads = 1
+CREATE TABLE t (a UInt8, PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)) ENGINE = MergeTree ORDER BY a
+ALTER TABLE t ADD PROJECTION p (SELECT a ORDER BY a) WITH SETTINGS (index_granularity = 1)
+ALTER ROLE r SETTINGS max_threads = 1
+ALTER ROLE IF EXISTS r, q ON CLUSTER c IN local_directory SETTINGS max_threads = 1
+ALTER ROLE r RENAME TO s ON CLUSTER c SETTINGS PROFILE 'p', max_threads = 1 MIN = 1 MAX 2 READONLY
+ALTER ROLE r SETTINGS max_threads WRITABLE MAX = 2
+ALTER ROLE r SETTINGS NONE
+ALTER ROLE r ADD SETTINGS max_threads = 1, max_block_size = 4
+ALTER ROLE r MODIFY SETTINGS max_threads MIN 4, max_block_size MAX 2
+ALTER ROLE r DROP SETTINGS max_threads, max_block_size
+ALTER ROLE r DROP ALL SETTINGS
+ALTER ROLE r ADD PROFILES p, q
+ALTER ROLE r DROP ALL PROFILES
+CREATE WORKLOAD w IN all SETTINGS max_concurrent_threads = 1
+CREATE WORKLOAD IF NOT EXISTS w ON CLUSTER 'cluster' IN all SETTINGS max_concurrent_threads = 1 FOR r, priority = 2
+CREATE OR REPLACE WORKLOAD w IN all SETTINGS max_concurrent_threads = 1
+CREATE WORKLOAD w
+CREATE RESOURCE r (READ DISK d, WRITE DISK d)
+CREATE RESOURCE IF NOT EXISTS r ON CLUSTER 'cluster' (READ DISK d, READ ANY DISK, WRITE ANY DISK)
+CREATE OR REPLACE RESOURCE r (MASTER THREAD, WORKER THREAD)
+EXECUTE AS u SELECT 1
+EXECUTE AS 'u' (SELECT 1)
+EXECUTE AS u INSERT INTO t SELECT 1
+EXECUTE AS 'bob' SHOW TABLES
+EXECUTE AS u SET max_threads = 1
+EXECUTE AS u
+ALTER ROLE r ADD SETTING max_threads = 1 DROP SETTING max_block_size
+ALTER ROLE r ADD SETTING max_threads = 1 ADD PROFILE p
+INSERT INTO t (SELECT 1 SETTINGS max_threads = 1)
+DROP TABLE t NO DELAY SETTINGS max_threads = 1
+DROP TABLE t FORMAT Null SETTINGS max_threads = 1
+DROP DATABASE IF EXISTS {d:Identifier} NO DELAY SETTINGS max_threads = 1 FORMAT Null
+DROP DICTIONARY {d:Identifier}.{t:Identifier} ON CLUSTER c SETTINGS max_threads = 1
+DROP TABLE a, {t:Identifier} ON CLUSTER c SYNC SETTINGS max_threads = 1
+DROP TEMPORARY TABLE t SETTINGS max_threads = 1
+ALTER TABLE t MODIFY SETTING a = 1, b = 2 SETTINGS max_threads = 1
+ALTER TABLE t (MODIFY SETTING a = 1, b = 2) SETTINGS max_threads = 1
+ALTER TABLE t MODIFY TTL ts + INTERVAL 6 MONTH SETTINGS max_threads = 1
+ALTER TABLE t MATERIALIZE INDEX i SETTINGS max_threads = 1
+ALTER TABLE t DELETE WHERE a = 1 SETTINGS mutations_sync = 2 FORMAT Null
+DELETE FROM t ON CLUSTER c IN PARTITION ID 'p' WHERE a = 1 SETTINGS lightweight_deletes_sync = 2
+DELETE FROM t IN PARTITION ALL WHERE a = 1 SETTINGS max_threads = 1
+DELETE FROM t IN PARTITION 'p' WHERE a = 1
+CREATE VIEW v AS SELECT 1 SETTINGS max_threads = 1 FORMAT Null
+CREATE VIEW v AS SELECT 1 FORMAT Null SETTINGS max_threads = 1
+CREATE VIEW v AS ((SELECT 1 SETTINGS max_threads = 1))
+CREATE MATERIALIZED VIEW v TO dst AS (SELECT 1 SETTINGS max_threads = 1)
+DESCRIBE TABLE (SELECT 1 SETTINGS max_threads = 1) SETTINGS describe_compact_output = 1
+DESCRIBE TABLE (SELECT 1 SETTINGS max_threads = 1) FORMAT Null
+DESCRIBE t FORMAT Null SETTINGS max_threads = 1
+DESC t SETTINGS describe_compact_output = 1 FORMAT Null
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY tuple(a DESC)
+CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a ASCENDING, b DESCENDING)
+CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY () DESC
+CREATE TABLE ts ENGINE = TimeSeries(data_table, tags_table, metrics_table)
+SELECT EXISTS((SELECT 1))
+SELECT NOT EXISTS((SELECT 1))
+SELECT * FROM 02267_t
+SELECT * FROM db.01_t
+CREATE TABLE 1_t (a UInt8) ENGINE = Memory
+SELECT 1x, db.2t.3col, 1_000, 1e3, 0xFF FROM 01_t
+SELECT and(1, 2), or(1, 0), not(1), xor(1, 0)
+SELECT array('a'), left('abc', 1), right('abc', 1), interval, key FROM t
+SELECT offset, all, ties, values FROM t
+SELECT c.null, arr.size0, m.keys, m.values FROM t
+SELECT all, offset, values, interval FROM t ORDER BY offset LIMIT 3 OFFSET 1
+SELECT array(1, 2)[1], and(a > 0, not(b)), x OR y FROM t
+SELECT INTERVAL 1 DAY, count(ALL a) FROM t
+SELECT 2abc AS 3def FROM 4table AS 5x
+CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory
+SELECT all FROM t
+SELECT interval + 1, key, ties, values FROM t
+SELECT array(), ARRAY[1,2], ARRAY(SELECT 1), LEFT('str',1)
+SELECT OFFSET AS offset, ALL AS all, TIES AS ties, values AS values FROM t
+SELECT x, interval * 2, interval > 3 FROM t
+SELECT a FROM t WHERE key = 1 AND not(x) AND interval > 0

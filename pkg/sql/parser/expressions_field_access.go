@@ -39,6 +39,9 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 		switch {
 		case p.isType(models.TokenTypePeriod) && p.isTupleElementAccess():
 			// ClickHouse tuple element by position: (1, 'a').1
+			if _, field := expr.(*ast.FieldAccessExpression); !field && p.sharedFieldBase(expr) {
+				p.marks |= markSourceForms
+			}
 			pos := p.currentLocation()
 			p.advance() // Consume .
 			expr = &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Pos: pos}
@@ -58,7 +61,7 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			}
 			expr = property
 		case p.isType(models.TokenTypePeriod):
-			if !p.compositeFieldAccessAllowed(expr) && !(p.IsRedshift() && isSuperPath(expr)) {
+			if !p.compositeFieldAccessAllowed(expr) && !(p.IsRedshift() && isSuperPath(expr)) && !p.sharedFieldBase(expr) {
 				return nil, goerrors.UnsupportedFeatureError(
 					fmt.Sprintf("composite field access (expr).field is not supported in %s", p.dialect),
 					p.currentLocation(), "",
@@ -73,10 +76,14 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 			if !wildcard && !p.isIdentifier() && !p.isFieldLabelWord() {
 				return nil, p.expectedError("field name or * after .")
 			}
-			expr = &ast.FieldAccessExpression{
+			field := &ast.FieldAccessExpression{
 				Expr: expr, Field: p.currentToken.Token.Value,
 				Quoted: p.isType(models.TokenTypeDoubleQuotedString), Pos: pos,
 			}
+			if q := p.currentIdentQuote(); q == '`' {
+				field.QuoteStyle = q
+			}
+			expr = field
 			p.advance()
 			if wildcard {
 				if p.isType(models.TokenTypePeriod) || p.isType(models.TokenTypeLBracket) {
@@ -388,7 +395,8 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 				Quoted: p.isType(models.TokenTypeDoubleQuotedString), Bare: true, Pos: pos,
 			}
 			p.advance() // Consume the attribute name
-		case p.dialectTyped == dialect.BigQuery && isStructValue(expr), p.IsRedshift() && isSuperPath(expr):
+		case p.dialectTyped == dialect.BigQuery && isStructValue(expr), p.IsRedshift() && isSuperPath(expr), p.sharedFieldBase(expr):
+			p.marks |= markSourceForms
 			access, err := p.parseCompositeIndirection(expr)
 			if err != nil {
 				return nil, err

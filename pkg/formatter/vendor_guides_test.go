@@ -4,6 +4,7 @@
 package formatter
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,7 +29,8 @@ var guideOptionalWords = map[string]bool{
 // TestVendorGuides_ParseFormatRoundTrip parses the statements in
 // testdata/vendor_guides, written after the examples in each vendor's SQL
 // guide, one per line. The formatted text must parse again, format to itself
-// and still hold every word of the statement.
+// and still hold every word of the statement. Administrative entries must
+// also match a checked form before and after formatting.
 func TestVendorGuides_ParseFormatRoundTrip(t *testing.T) {
 	files, err := filepath.Glob("testdata/vendor_guides/*.sql")
 	if err != nil || len(files) == 0 {
@@ -42,12 +44,16 @@ func TestVendorGuides_ParseFormatRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			strict := false
 			for line := range strings.Lines(string(text)) {
 				line = strings.TrimSpace(line)
+				if line == "-- Administrative statements" {
+					strict = true
+				}
 				if line == "" || strings.HasPrefix(line, "-- ") {
 					continue
 				}
-				checkGuideStatement(t, line, dialect)
+				checkGuideStatement(t, line, dialect, strict)
 			}
 		})
 	}
@@ -90,11 +96,11 @@ func TestDamagedVendorGuides_FormatIsStable(t *testing.T) {
 						continue
 					}
 					sql := line[:start] + line[end:]
-					first, _, err := formatGuide(sql, style)
+					first, _, err := formatGuide(sql, style, false)
 					if err != nil || first == "" { // an unchecked statement is its source text
 						continue
 					}
-					if second, _, err := formatGuide(first, style); err != nil || second != first {
+					if second, _, err := formatGuide(first, style, false); err != nil || second != first {
 						t.Errorf("%s\nfirst:  %s\nsecond: %s (%v)", sql, first, second, err)
 					}
 				}
@@ -103,16 +109,16 @@ func TestDamagedVendorGuides_FormatIsStable(t *testing.T) {
 	}
 }
 
-func checkGuideStatement(t *testing.T, sql, dialect string) {
+func checkGuideStatement(t *testing.T, sql, dialect string, strict bool) {
 	t.Helper()
 	for _, style := range []ast.FormatOptions{ast.CompactStyle(), ast.ReadableStyle()} {
 		style.Dialect = dialect
-		first, words, err := formatGuide(sql, style)
+		first, words, err := formatGuide(sql, style, strict)
 		if err != nil {
 			t.Errorf("%s\n%v", sql, err)
 			return
 		}
-		second, kept, err := formatGuide(first, style)
+		second, kept, err := formatGuide(first, style, strict)
 		if err != nil {
 			t.Errorf("%s\nformatted: %s\n%v", sql, first, err)
 			return
@@ -132,7 +138,7 @@ func checkGuideStatement(t *testing.T, sql, dialect string) {
 
 // formatGuide returns sql formatted in style and the words, names, literals
 // and symbols of sql.
-func formatGuide(sql string, style ast.FormatOptions) (out string, words []string, err error) {
+func formatGuide(sql string, style ast.FormatOptions, strict bool) (out string, words []string, err error) {
 	tkz, err := tokenizer.NewWithDialect(keywords.SQLDialect(style.Dialect))
 	if err != nil {
 		return "", nil, err
@@ -154,5 +160,10 @@ func formatGuide(sql string, style ast.FormatOptions) (out string, words []strin
 		return "", nil, err
 	}
 	defer ast.ReleaseAST(tree)
+	if strict {
+		if unchecked := tree.UncheckedStatements(); len(unchecked) != 0 {
+			return "", nil, fmt.Errorf("statements not fully checked: %v", unchecked)
+		}
+	}
 	return FormatAST(tree, style), words, nil
 }

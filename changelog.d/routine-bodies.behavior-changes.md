@@ -3,4 +3,4 @@
   - `validate` reports each body statement it could not parse, at its own line and column, instead of the whole routine. A routine whose body is fully parsed is no longer counted, so `validate --strict` accepts it.
   - `format`, `transpile`, `SplitStatements` and fingerprints work from the source text of these statements as before.
 - An unkeyed composite literal of `ast.UtilityStatement` or `ast.SelectInto` needs field names, because both have a new field.
-- Parsing a script with such bodies takes longer, because their statements were skipped before: the Oracle benchmark script, which has several, parses about 10 to 20% slower with 26% more allocations. Scripts without procedural code are not affected.
+- Parsing a script with such bodies takes longer, because their statements were skipped before: the Oracle benchmark script, which has several, parses 7 to 9% slower with 12% more allocations and 15% more memory. Scripts without procedural code are not affected.

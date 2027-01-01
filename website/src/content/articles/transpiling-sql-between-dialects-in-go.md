@@ -184,7 +184,7 @@ So a PostgreSQL-to-Oracle conversion will fix quoting, literals and row limits, 
 
 ## What it refuses to translate
 
-From v1.21.0, `Transpile` also refuses many statements that the target engine rejects, which earlier releases copied into the output. The [upgrade guide](/docs/migration/) is the place to check before you upgrade.
+From v1.21.0, `Transpile` also refuses many statements that the target engine rejects, which earlier releases copied into the output. The [upgrade guide](/docs/migration/upgrading/) is the place to check before you upgrade.
 
 The rule of thumb in the code is to return an error when the target has no equivalent with the same meaning. Each failure is wrapped as `rewrite: ...`, and the output is empty. Real results from the same API:
 

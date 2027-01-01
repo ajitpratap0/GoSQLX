@@ -116,7 +116,10 @@ Outside `transpile`:
 - [ ] **Redshift** reads `MINUS` as a set operator and `#name` as one table name. `MINUS` is no longer taken as an alias.
 - [ ] **`schema.LoadCatalogFromDDL`** leaves `Catalog.DefaultSchema` empty when the DDL has several schemas and neither `USE` nor a table without a schema; it picked one at random before. Set `DefaultSchema` if your queries name tables without a schema.
 - [ ] **`gosqlx format -i` with inline SQL** is an error. It ignored `-i` before.
-- [ ] **Fingerprints**: with the SQL Server dialect, `- @@ name` normalizes to `-@@name`. Recompute stored fingerprints of statements written that way. Others are unchanged.
+- [ ] **Fingerprints**: with the SQL Server dialect, `- @@ name` normalizes to `-@@name`. Recompute stored fingerprints of statements written that way. Fingerprints of some statements that hold a password change too, because more passwords are redacted (also in 1.20.1). Others are unchanged.
+- [ ] **Passwords in old output**: v1.20.0 and earlier could show a password written in the SQL in error messages, lint reports, the language server log and OpenTelemetry spans. Look through stored ones and change any password you find.
+- [ ] **OpenTelemetry**: `db.statement` holds the normalized SQL, and is left out for SQL with double quotes unless you use `InstrumentedParseWithDialect`.
+- [ ] **`linter.FileResult`** has a new unexported field: name the fields in composite literals.
 - [ ] **`max_file_size`**: the CLI applies `validate.security.max_file_size` from `.gosqlx.yml` to every SQL file it reads. v1.20.0 accepted it and always used 10 MB.
   - `0` means 10 MB. The setting can lower the limit, not raise it. A negative value is an error.
   - `highlight`, `transpile`, `optimize`, `watch` and `action` load `.gosqlx.yml` when they read files, so an invalid configuration file is an error for them too.

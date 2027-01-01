@@ -40,6 +40,7 @@ import (
 //   - lint --profile full runs all 30 rules and obeys .gosqlx.yml; review compares query changes offline (experimental)
 //   - Security scan reports always-true conditions after AND
 //   - max_file_size and GOSQLX_CONFIG take effect
+//   - Error messages, lint reports and logs mask passwords and keys written in the SQL
 //
 // Version 1.20.0 includes:
 //   - SQL Server IF, WHILE, DECLARE, SET @v, PRINT, RETURN, THROW, RAISERROR, WAITFOR and EXEC parse to typed nodes

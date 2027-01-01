@@ -385,6 +385,7 @@ or a lone surrogate raises `ValueError`.
 
 ### Changes in 1.21.0
 
+- Error messages no longer show passwords and keys written in the SQL.
 - A call in a process forked after the library was first used raises
   `GoSQLXError` instead of hanging. Start workers with the `spawn` method, or
   make the first call after forking.

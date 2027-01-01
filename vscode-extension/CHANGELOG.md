@@ -28,7 +28,15 @@ for the full list.
 - **Completion and hover at the end of a line** use the word being typed.
 
 ### Security
+- The bundled language server no longer writes SQL text to its log file or shows
+  passwords in error messages.
 - Update `minimatch` to 11.0.31 (GHSA-p9q2-3w37-w9wr).
+
+## [1.20.1] - 2027-01-01
+
+### Security
+- The bundled language server no longer writes SQL text to its log file or shows
+  passwords in error messages.
 
 ## [1.20.0] - 2026-12-25
 

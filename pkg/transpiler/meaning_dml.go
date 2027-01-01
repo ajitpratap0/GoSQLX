@@ -162,7 +162,8 @@ func checkSetOrder(s *ast.UpdateStatement, from, to keywords.SQLDialect) error {
 			return &UnsupportedConstructError{
 				Construct: "UPDATE SET that reads " + found.Name + " after assigning it", Pos: pos, Target: to,
 				Hint: "MySQL and MariaDB assign from left to right, so the value is the new one there and the old one elsewhere; " +
-					"order the assignments so that no value reads an earlier column, or compute the values in a joined subquery",
+					"order the assignments so that no value reads an earlier column, compute the values in a joined subquery, " +
+					"or write table.column for a column of another table",
 			}
 		}
 		ast.Inspect(a.Column, func(n ast.Node) bool {

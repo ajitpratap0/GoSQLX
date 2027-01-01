@@ -490,6 +490,12 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 			}
 		}
 		if from != to {
+			if mysqlFamily(from) {
+				if err := wholeDefaults(stmt, to); err != nil {
+					refused.add(i, err)
+					continue
+				}
+			}
 			parenthesizeDefaults(stmt, to)
 		}
 		// requoteDataType (ast/data_type_quotes.go) is the identity without

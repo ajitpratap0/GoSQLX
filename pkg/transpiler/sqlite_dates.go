@@ -91,6 +91,9 @@ func (pending *julianDays) translate(f *ast.FunctionCall, name string, to keywor
 			// https://clickhouse.com/docs/sql-reference/functions/date-time-functions#formatDateTime
 			return call("formatDateTime", x, stringLiteralOf("%H:%i:%S")), nil
 		}
+		if c, ok := x.(*ast.CastExpression); ok && to == dPostgres && c.Type == "DATE" {
+			c.Type = "TIMESTAMP" // PostgreSQL has no cast from DATE to TIME
+		}
 		return castAs(x, "TIME"), nil
 	case "UNIXEPOCH", "STRFTIME":
 		if to == dOracle && !now && !repeatable(x) {

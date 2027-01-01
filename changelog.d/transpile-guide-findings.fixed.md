@@ -1,0 +1,9 @@
+- `transpile` to PostgreSQL gives auto-increment columns of more than 32 bits `BIGSERIAL`. `BIGINT UNSIGNED`, `INT UNSIGNED`, `INT8` and wide `DECIMAL` columns became `SERIAL`, which ends at 2,147,483,647. An Oracle `NUMBER` identity column becomes `BIGINT` or `INT`.
+- MySQL and MariaDB `SERIAL` becomes `BIGSERIAL UNIQUE` in PostgreSQL and an `INTEGER PRIMARY KEY AUTOINCREMENT` in SQLite. It was copied, which gave a 32-bit column without the unique key, and no numbering in SQLite. `ALTER TABLE ... ADD` translates auto-increment columns too.
+- `SUBSTR(s, GREATEST(n, 1))`, which the refusal of a computed start recommends, is accepted for the targets that need a `CASE` around `GREATEST`.
+- `MEDIAN` and `LAST_DAY` are translated for PostgreSQL. `LAST_DAY` is translated for SQLite, and `MEDIAN` is refused for SQLite and BigQuery. They were copied to engines that do not have them.
+- A fraction as the default of a whole-number column from MySQL or MariaDB, such as `INT DEFAULT (5/2)`, is rounded for SQLite and SQL Server as MySQL does.
+- A date text with a time-zone offset in `YEAR`, `WEEK`, `DATEDIFF`, `LAST_DAY` and similar calls from MySQL is refused. MySQL converts it to the time zone of the session, and the translation kept the day as written.
+- SQLite `time('2024-01-31')` for PostgreSQL no longer casts a `DATE` to `TIME`, which PostgreSQL rejects.
+- The refusal of `QUALIFY` points at the clause, and the one of an `UPDATE` that reads an assigned column says to qualify the columns of a subquery.
+- `GREATEST` and `LEAST` become `MAX` and `MIN` in SQLite, which has no functions of those names.

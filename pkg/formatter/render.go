@@ -1587,8 +1587,9 @@ func tableRefSQL(t *ast.TableReference, f *nodeFormatter) string {
 	q := t.AliasQuote
 	// Decide from the output dialect, including for translated tables.
 	// Delimiters alone already disambiguate WINDOW and SETTINGS.
-	clickHouseAS := len(t.Alias) >= 3 && ast.ClickHouseAliasNeedsAS(t.Alias) &&
+	clickHouseAS := len(t.Alias) >= 3 &&
 		(strings.EqualFold(f.opts.Dialect, string(keywords.DialectClickHouse)) || strings.EqualFold(f.opts.Dialect, "ch")) &&
+		ast.ClickHouseAliasNeedsAS(t.Alias) &&
 		!(q.HasParts() && (strings.EqualFold(t.Alias, "WINDOW") || strings.EqualFold(t.Alias, "SETTINGS")))
 	if clickHouseAS {
 		sb.Grow(len(t.Name) + len(` AS ""`) + len(t.Alias))

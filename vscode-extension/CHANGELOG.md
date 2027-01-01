@@ -2,7 +2,7 @@
 
 All notable changes to the "GoSQLX" extension will be documented in this file.
 
-## [1.21.0] - 2027-01-01
+## [1.21.0] - 2027-01-02
 
 Bundles the GoSQLX v1.21.0 language server. See the
 [main CHANGELOG](https://github.com/ajitpratap0/GoSQLX/blob/main/CHANGELOG.md)
@@ -32,7 +32,7 @@ for the full list.
   passwords in error messages.
 - Update `minimatch` to 11.0.31 (GHSA-p9q2-3w37-w9wr).
 
-## [1.20.1] - 2027-01-01
+## [1.20.1] - 2027-01-02
 
 ### Security
 - The bundled language server no longer writes SQL text to its log file or shows

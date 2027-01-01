@@ -1,6 +1,6 @@
 # Migration Guide
 
-## v1.20.0 → v1.21.0 (2027-01-01)
+## v1.20.0 → v1.21.0 (2027-01-02)
 
 **`Transpile` refuses more statements, and some CLI, editor, lint, security scan and fingerprint behavior changes.** In the Go API, `ast.SelectExtras.RowsExamined` and `Procedure` moved, and SQL Server procedures and functions have their own statement types. The minimum Go version stays 1.27.5. The [CHANGELOG](../CHANGELOG.md) has the full list.
 

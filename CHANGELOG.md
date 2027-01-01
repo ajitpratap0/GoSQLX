@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.21.0] - 2027-01-01 — Correct SQL translation and working settings
+## [1.21.0] - 2027-01-02 — Correct SQL translation and working settings
 
 `transpile` now translates many statements it used to refuse, and rewrites or
 refuses hundreds that it used to copy although the target engine rejects them or
@@ -606,7 +606,7 @@ lists what to check before you upgrade.
   `db.statement` and `db.sql.columns`, since MySQL reads them as strings; the new `InstrumentedParseWithDialect`
   keeps both.
 
-## [1.20.1] - 2027-01-01 — Keep passwords out of messages and logs
+## [1.20.1] - 2027-01-02 — Keep passwords out of messages and logs
 
 Error messages, lint reports, the language server log and OpenTelemetry spans
 could show a password or key written in the SQL. They now show asterisks, and

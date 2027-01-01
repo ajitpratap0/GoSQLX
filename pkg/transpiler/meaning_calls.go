@@ -120,7 +120,10 @@ func translateCalls(stmt ast.Statement, sql string, from, to keywords.SQLDialect
 			return datePartsCall(f, name, from, to)
 		case "GREATEST", "LEAST":
 			out, err := translateExtreme(f, from, to)
-			if g, ok := out.(*ast.FunctionCall); ok && to == dSQLite && from != dSQLite && from != dGeneric && len(g.Arguments) > 1 {
+			if g, ok := out.(*ast.FunctionCall); ok && to == dSQLite && from != dSQLite && from != dGeneric && len(g.Arguments) > 0 {
+				if len(g.Arguments) == 1 { // MAX of one value is the aggregate
+					return paren(g.Arguments[0]), err
+				}
 				g.Name = "MAX"
 				if name == "LEAST" {
 					g.Name = "MIN"

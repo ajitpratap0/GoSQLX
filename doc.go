@@ -287,6 +287,7 @@
 //
 // # Version History
 //
+// v1.20.1: Passwords and keys stay out of error messages, lint reports, logs and OpenTelemetry spans
 // v1.20.0: Typed SQL Server statements, quoted names that contain dots, faster parsing and linting, Go 1.27.5 minimum
 // v1.19.0: Go 1.27 minimum, typed T-SQL BEGIN...END and TRY...CATCH, one lint verdict on every surface, fingerprint v3 folding
 // v1.18.2: SQL Server cursor, BREAK/CONTINUE, GOTO and label parsing; Go 1.26.12 builds

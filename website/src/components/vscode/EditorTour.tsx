@@ -16,10 +16,10 @@ type StepId = 'errors' | 'help' | 'complete' | 'lint' | 'format';
 type Profile = keyof typeof demo.lint;
 
 /**
- * The published v1.20.0 extension has no lint setting yet; the note goes away with the next version bump.
+ * The v1.20 extension has no lint setting; the note goes away when the version moves to v1.21.0.
  * The extension's package.json can't tell: in the repository it already lists the unreleased setting.
  */
-const LINT_IS_PUBLISHED = PROJECT.version !== 'v1.20.0';
+const LINT_IS_PUBLISHED = !PROJECT.version.startsWith('v1.20.');
 
 const PROFILES: { id: Profile; label: string }[] = [
   { id: 'off', label: 'Off' },

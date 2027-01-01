@@ -98,7 +98,18 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		// Slash tokenizes as TokenTypeDiv.
 		for p.isType(models.TokenTypeDiv) {
 			stageName += "/"
+			adjacent := p.nextAdjacent(1)
 			p.advance()
+			// A separated alias belongs to FROM. Keep accepting spaced
+			// path segments when another segment or alias follows.
+			if !adjacent {
+				next := p.peekToken().Token.Type
+				end := tableRefEndTypes.has(next) || next.IsJoinKeyword() || next == models.TokenTypeFetch
+				if p.isTableAliasToken() && (end || p.peekValueIs(1, "QUALIFY") || p.peekValueIs(1, "WINDOW")) ||
+					p.isType(models.TokenTypeAs) && !end && next != models.TokenTypePeriod && next != models.TokenTypeDiv {
+					break
+				}
+			}
 			stageName += p.parseStagePathSegment()
 		}
 		tableRef = ast.TableReference{

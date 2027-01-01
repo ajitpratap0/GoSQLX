@@ -89,3 +89,13 @@ func TestBareKeywordInQualifiedExpressions(t *testing.T) {
 		checkNameFormat(t, keywords.DialectPostgreSQL, sql, sql, lower.Replace(sql))
 	}
 }
+
+func TestSnowflakeStagePathAlias(t *testing.T) {
+	for _, alias := range []string{"s", "AS s", "s QUALIFY x = 1", "s FETCH FIRST 1 ROW ONLY"} {
+		sql := "SELECT $1 FROM @stage/incoming/ " + alias
+		for _, input := range []string{sql, "COPY INTO t FROM (" + sql + ")"} {
+			want := strings.Replace(input, "/ AS s", "/ s", 1)
+			checkNameFormat(t, keywords.DialectSnowflake, input, want, strings.ToLower(want))
+		}
+	}
+}

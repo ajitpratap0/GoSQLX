@@ -19,6 +19,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/ajitpratap0/GoSQLX/internal/credmask"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
@@ -69,6 +70,27 @@ func appendLines(dst []string, sql string, first, last int) []string {
 		rest = rest[idx+1:]
 	}
 	return dst
+}
+
+// maskLines hides the credentials in lines, which are the lines of sql from
+// number first on (see package credmask).
+func maskLines(sql string, first int, lines []string) {
+	from := 0
+	for i := 1; i < first; i++ {
+		from += strings.IndexByte(sql[from:], '\n') + 1
+	}
+	to := from - 1
+	for _, line := range lines {
+		to += len(line) + 1
+	}
+	if !credmask.Suspect(sql[:to]) {
+		return
+	}
+	masked := credmask.Mask(sql, from, to)
+	for i, line := range lines {
+		lines[i] = masked[:len(line)]
+		masked = masked[minInt(len(line)+1, len(masked)):]
+	}
 }
 
 // columnToByte maps the 0-based column col (Column-1) to a byte offset in line.
@@ -270,6 +292,8 @@ func renderContextOpt(sb *strings.Builder, sql string, loc models.Location, high
 		return 0, false
 	}
 
+	maskLines(sql, first, lines)
+
 	endLine := first + len(lines) - 1
 	width := max(decimalWidth(endLine), 2)
 	off := loc.Column - 1
@@ -303,8 +327,14 @@ func renderContextOpt(sb *strings.Builder, sql string, loc models.Location, high
 
 // decimalWidth returns the number of bytes strconv.Itoa(n) produces.
 func decimalWidth(n int) int {
-	var buf [20]byte
-	return len(strconv.AppendInt(buf[:0], int64(n), 10))
+	width := 1
+	if n < 0 {
+		width = 2 // the sign
+	}
+	for n /= 10; n != 0; n /= 10 {
+		width++
+	}
+	return width
 }
 
 // writeLineNumber writes n right-aligned in a field of the given width, as

@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ajitpratap0/GoSQLX/internal/credmask"
 	"github.com/ajitpratap0/GoSQLX/internal/emptyinput"
 	"github.com/ajitpratap0/GoSQLX/internal/stackgrow"
 	"github.com/ajitpratap0/GoSQLX/internal/tokscratch"
@@ -68,6 +69,10 @@ type FileResult struct {
 	Error         error
 	TokenizeError error
 	ParseError    error
+
+	// sql is the linted text, for FormatViolations. It is empty when there are
+	// no violations.
+	sql string
 }
 
 // SyntaxError returns the tokenizer or parser error for content that is not
@@ -245,6 +250,14 @@ func (l *Linter) LintFile(filename string) FileResult {
 //	fmt.Printf("Found %d violations\n", len(result.Violations))
 func (l *Linter) LintString(sql string, filename string) FileResult {
 	stackgrow.Reserve()
+	result := l.check(sql, filename)
+	if len(result.Violations) > 0 {
+		result.sql = sql // their lines keep it alive anyway
+	}
+	return result
+}
+
+func (l *Linter) check(sql, filename string) FileResult {
 	// Both pools reset dialect state when objects are returned. Keep them until
 	// every rule has finished using the tokens and AST.
 	tkz := tokenizer.GetTokenizer()
@@ -412,7 +425,7 @@ func (l *Linter) LintDirectory(dir string, pattern string) Result {
 //   - Location (line and column)
 //   - Severity level
 //   - Message describing the violation
-//   - The actual line content with column indicator
+//   - The actual line content with column indicator, credentials masked
 //   - Suggestion for fixing (if available)
 //
 // Example output:
@@ -425,7 +438,16 @@ func (l *Linter) LintDirectory(dir string, pattern string) Result {
 //	       |                    ^
 //
 //	  Suggestion: Remove trailing spaces or tabs from the end of the line
+//
+// Credentials in the line appear as asterisks. FormatViolation sees that line
+// only, so it hides every string that starts a line further down: it can be the
+// password of an IDENTIFIED BY above. FileResult.FormatViolations knows the text
+// and hides exactly the credentials.
 func FormatViolation(v Violation) string {
+	return formatViolation(v, maskAlone(v))
+}
+
+func formatViolation(v Violation, line string) string {
 	var sb strings.Builder
 
 	sb.WriteString(fmt.Sprintf("[%s] %s at line %d, column %d\n",
@@ -434,7 +456,7 @@ func FormatViolation(v Violation) string {
 	sb.WriteString(fmt.Sprintf("  %s\n", v.Message))
 
 	if v.Line != "" {
-		sb.WriteString(fmt.Sprintf("\n  %4d | %s\n", v.Location.Line, v.Line))
+		sb.WriteString(fmt.Sprintf("\n  %4d | %s\n", v.Location.Line, line))
 		// Add indicator for column position
 		if v.Location.Column > 0 {
 			sb.WriteString("       | ")
@@ -448,6 +470,57 @@ func FormatViolation(v Violation) string {
 	}
 
 	return sb.String()
+}
+
+// FormatViolations returns the report of each violation of r, as FormatViolation
+// does, with the credentials in the shown lines as asterisks.
+func (r FileResult) FormatViolations() []string {
+	var masked []string
+	if m := credmask.Mask(r.sql, 0, len(r.sql)); m != r.sql {
+		masked = strings.Split(m, "\n")
+	}
+	reports := make([]string, len(r.Violations))
+	for i, v := range r.Violations {
+		line := v.Line
+		n := v.Location.Line - 1
+		switch {
+		case r.sql == "" || n < 0: // not made by a Linter, or without a place
+			line = maskAlone(v)
+		case n < len(masked) && len(masked[n]) >= len(line):
+			line = overlay(line, masked[n])
+		default:
+			line = credmask.Mask(line, 0, len(line))
+		}
+		reports[i] = formatViolation(v, line)
+	}
+	return reports
+}
+
+// overlay returns line with the asterisks of masked. The two can differ
+// elsewhere: a dbt template is linted with its tags replaced, but reported with
+// the line of the template.
+func overlay(line, masked string) string {
+	shown := []byte(credmask.Mask(line, 0, len(line)))
+	for i := range shown {
+		if masked[i] == '*' && shown[i] != ' ' && shown[i] != '\t' && shown[i] != '\r' {
+			shown[i] = '*'
+		}
+	}
+	return string(shown)
+}
+
+// maskAlone hides the credentials in the line of v without the lines above.
+func maskAlone(v Violation) string {
+	line := credmask.Mask(v.Line, 0, len(v.Line))
+	start := len(line) - len(strings.TrimLeft(line, " \t"))
+	if v.Location.Line <= 1 || start == len(line) || line[start] != '\'' && line[start] != '"' {
+		return line
+	}
+	end := len(line)
+	if n := strings.IndexByte(line[start+1:], line[start]); n >= 0 {
+		end = start + 1 + n
+	}
+	return line[:start+1] + strings.Repeat("*", end-start-1) + line[end:]
 }
 
 // FormatResult returns a formatted string representation of linting results.
@@ -490,8 +563,8 @@ func FormatResult(result Result) string {
 		sb.WriteString(fmt.Sprintf("\n%s: %d violation(s)\n", fileResult.Filename, len(fileResult.Violations)))
 		sb.WriteString(strings.Repeat("=", 80) + "\n")
 
-		for _, violation := range fileResult.Violations {
-			sb.WriteString(FormatViolation(violation))
+		for _, report := range fileResult.FormatViolations() {
+			sb.WriteString(report)
 			sb.WriteString("\n")
 		}
 	}

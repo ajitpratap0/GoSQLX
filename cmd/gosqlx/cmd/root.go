@@ -32,6 +32,9 @@ import (
 // This version tracks feature releases and compatibility.
 // Format: MAJOR.MINOR.PATCH (Semantic Versioning 2.0.0)
 //
+// Version 1.20.1 includes:
+//   - Error messages, lint reports and logs mask passwords and keys written in the SQL
+//
 // Version 1.20.0 includes:
 //   - SQL Server IF, WHILE, DECLARE, SET @v, PRINT, RETURN, THROW, RAISERROR, WAITFOR and EXEC parse to typed nodes
 //   - Quoted names that contain a dot (s."a.b") keep their quotes in every statement

@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.20.1] - 2027-01-02 — Keep passwords out of messages and logs
+
+Error messages, lint reports, the language server log and OpenTelemetry spans
+could show a password or key written in the SQL. They now show asterisks, and
+`Normalize` and `Fingerprint` redact more kinds of credentials. If you store
+error messages, logs or normalized SQL from statements that set passwords, check
+them and change passwords that were written there.
+
+### Behavior changes
+- `Normalize`, `NormalizeWithOptions` and `Fingerprint` redact an Oracle password written as a name:
+  `IDENTIFIED BY pw REPLACE old` becomes `IDENTIFIED BY ? REPLACE ?`. Stored fingerprints of such statements
+  change; other statements keep theirs. The legacy mode is unchanged.
+- They also redact the hash in MySQL's `IDENTIFIED WITH plugin AS 'hash'`, which was taken for an alias, and the
+  value of SQLCipher's `PRAGMA key` and `PRAGMA rekey` in double quotes or as a name.
+- They mask the login and signature of a URL used as a table name (`FROM "https://host/file?sig=..."`).
+- They redact the string of Redshift's `CREDENTIALS AS '...'`, and Oracle's further passwords: the list in
+  `GRANT CONNECT TO a, b IDENTIFIED BY x, y`, the new one in `ALTER KEYSTORE PASSWORD IDENTIFIED BY x SET y` and
+  `CONNECT u/x`.
+- `linter.FileResult` has a new unexported field. Code that builds one must name the fields.
+
+### Security
+- Error messages no longer show credentials. They quote the source lines around an error, so an unclosed
+  quote in `CREATE USER u IDENTIFIED BY 'pw` put the password into every log of the error. Literals after a
+  credential word (`PASSWORD`, `IDENTIFIED BY`, `SECRET`, `CREDENTIALS`, access keys, tokens), URL passwords
+  and the arguments of calls such as `mysql(...)` and `s3(...)` now appear as asterisks. A misspelt
+  credential word is not recognized.
+- Messages of `pkg/schema` that name a missing table mask the login and signature of a URL used as a table name.
+- `gosqlx lint` and `linter.FormatViolation` mask credentials in the line they show, which CI logs keep.
+  That includes a password on the line below its `IDENTIFIED BY`. `Violation.Line` stays unmasked. The new `FileResult.FormatViolations`
+  uses the whole text to tell what is a credential; `FormatViolation` sees one line, so it hides every string
+  that starts a line after the first.
+- `gosqlx format` names the position of a literal or comment that it would change, not its text, and security
+  scan findings mask credentials in the SQL they quote.
+- The language server no longer writes the start of a malformed document notification, with the SQL in it,
+  to its log file; it logs the size.
+- `integrations/opentelemetry` no longer exports literals: `db.statement` holds the normalized SQL, and a
+  failed parse is recorded by its error code and position. SQL with double quotes gets no
+  `db.statement` and `db.sql.columns`, since MySQL reads them as strings; the new `InstrumentedParseWithDialect`
+  keeps both.
+
 ## [1.20.0] - 2026-12-25 — Typed T-SQL statements and faster parsing
 
 SQL Server `IF`, `WHILE`, `DECLARE`, `SET @v`, `PRINT`, `RETURN`, `THROW`,
@@ -4539,7 +4579,8 @@ For questions about upgrading or changelog entries:
 - Open an issue: https://github.com/ajitpratap0/GoSQLX/issues
 - Join discussions: https://github.com/ajitpratap0/GoSQLX/discussions
 
-[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.19.0...HEAD
+[Unreleased]: https://github.com/ajitpratap0/GoSQLX/compare/v1.20.1...HEAD
+[1.20.1]: https://github.com/ajitpratap0/GoSQLX/compare/v1.20.0...v1.20.1
 [1.19.0]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.2...v1.19.0
 [1.18.2]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.1...v1.18.2
 [1.18.1]: https://github.com/ajitpratap0/GoSQLX/compare/v1.18.0...v1.18.1

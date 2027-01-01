@@ -140,7 +140,7 @@ func (v *Validator) validateSelect(s *ast.SelectStatement) []ValidationError {
 		tableName := ref.Name
 		if _, ok := v.Schema.GetTable(tableName); !ok {
 			errors = append(errors, ValidationError{
-				Message:    fmt.Sprintf("table %q does not exist in schema", tableName),
+				Message:    missingTable(tableName),
 				Severity:   "error",
 				Suggestion: v.suggestTable(tableName),
 			})
@@ -160,7 +160,7 @@ func (v *Validator) validateSelect(s *ast.SelectStatement) []ValidationError {
 		tableName := join.Right.Name
 		if _, ok := v.Schema.GetTable(tableName); !ok {
 			errors = append(errors, ValidationError{
-				Message:    fmt.Sprintf("table %q does not exist in schema", tableName),
+				Message:    missingTable(tableName),
 				Severity:   "error",
 				Suggestion: v.suggestTable(tableName),
 			})
@@ -219,7 +219,7 @@ func (v *Validator) validateInsert(s *ast.InsertStatement) []ValidationError {
 	table, ok := v.Schema.GetTable(tableName)
 	if !ok {
 		errors = append(errors, ValidationError{
-			Message:    fmt.Sprintf("table %q does not exist in schema", tableName),
+			Message:    missingTable(tableName),
 			Severity:   "error",
 			Suggestion: v.suggestTable(tableName),
 		})
@@ -272,7 +272,7 @@ func (v *Validator) validateUpdate(s *ast.UpdateStatement) []ValidationError {
 	table, ok := v.Schema.GetTable(tableName)
 	if !ok {
 		errors = append(errors, ValidationError{
-			Message:    fmt.Sprintf("table %q does not exist in schema", tableName),
+			Message:    missingTable(tableName),
 			Severity:   "error",
 			Suggestion: v.suggestTable(tableName),
 		})
@@ -296,7 +296,7 @@ func (v *Validator) validateUpdate(s *ast.UpdateStatement) []ValidationError {
 		}
 		if _, ok := v.Schema.GetTable(ref.Name); !ok {
 			errors = append(errors, ValidationError{
-				Message:    fmt.Sprintf("table %q does not exist in schema", ref.Name),
+				Message:    missingTable(ref.Name),
 				Severity:   "error",
 				Suggestion: v.suggestTable(ref.Name),
 			})
@@ -342,7 +342,7 @@ func (v *Validator) validateDelete(s *ast.DeleteStatement) []ValidationError {
 	tableName := s.TableName
 	if _, ok := v.Schema.GetTable(tableName); !ok {
 		errors = append(errors, ValidationError{
-			Message:    fmt.Sprintf("table %q does not exist in schema", tableName),
+			Message:    missingTable(tableName),
 			Severity:   "error",
 			Suggestion: v.suggestTable(tableName),
 		})

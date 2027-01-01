@@ -58,6 +58,7 @@ func normalizeTokens(sql string, opts Options, hash bool) (string, error) {
 	if folded {
 		toks = foldSigns(foldBinds(toks, opts.Dialect), opts.Dialect)
 	}
+	redactCredentialNames(toks, opts.Dialect)
 	b, ok := normalBuffers.Get().(*normalBuffer)
 	if !ok || b == nil {
 		b = &normalBuffer{}
@@ -274,7 +275,7 @@ func redactModifierPrefix(b []byte, start int) []byte {
 // shares it; ModeFolded prepares ts beforehand (foldBinds, foldSigns), so
 // this loop does no folding work.
 func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options) []byte {
-	doubleQuotedStrings := opts.Dialect == keywords.DialectMySQL || opts.Dialect == keywords.DialectMariaDB || opts.Dialect == keywords.DialectBigQuery
+	doubleQuotedStrings := readsDoubleQuotesAsStrings(opts.Dialect)
 	// Keep shallow queries on the stack; allocate only for deeper nesting.
 	var local [32]frame
 	stack := local[:]
@@ -326,6 +327,7 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 			unary = false
 			pendingInto = false
 			unaryColon = false
+			redactCredentialNames(ts[i+1:], opts.Dialect)
 			continue
 		}
 		if !statement {
@@ -416,6 +418,7 @@ func appendNormal(b []byte, ts []models.TokenWithSpan, sql string, opts Options)
 			default:
 				if delimited(t) {
 					if namequote.MustStayQuoted(value, opts.Dialect) {
+						value = maskURLName(value)
 						quote = t.Token.Quote
 						if quote == 0 {
 							if typ == models.TokenTypeDoubleQuotedString {

@@ -8,7 +8,7 @@ GoSQLX is a **production-ready**, **race-free**, high-performance SQL parsing SD
 
 **Requirements**: Go 1.27+ (the module tracks the latest Go release and uses Go 1.27 APIs)
 
-**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.20.0)
+**Production Status**: ✅ Validated for production deployment (v1.6.0+, current: v1.20.1)
 - Thread-safe with zero race conditions (20,000+ concurrent operations tested)
 - 1.38M+ ops/sec sustained, 1.5M peak with memory-efficient object pooling
 - ~80-85% SQL-99 compliance (window functions, CTEs, set operations, MERGE, etc.)
@@ -94,7 +94,7 @@ Clean hierarchy with minimal coupling (verified against production imports):
 ```
 # Core parsing chain
 models     → (no deps)
-errors     → models
+errors     → models, internal/credmask
 metrics    → (no deps)
 keywords   → (no deps)
 token      → (no deps)
@@ -106,8 +106,8 @@ parser     → models, errors, keywords, token, tokenizer, ast
 formatter  → models, sql/ast, sql/parser, sql/tokenizer
 transform  → formatter, sql/ast, sql/keywords, sql/parser, sql/tokenizer
 fingerprint→ formatter, sql/ast, sql/parser, sql/tokenizer
-security   → sql/ast            (scanner; tests also pull parser, tokenizer)
-linter     → sql/parser, sql/tokenizer
+security   → internal/credmask, sql/ast (scanner; tests also pull parser, tokenizer)
+linter     → internal/credmask, sql/parser, sql/tokenizer
            # rule sub-packages additionally import: linter, models, sql/ast
 highlight  → models, errors, sql/keywords, sql/tokenizer
 lsp        → errors, models, gosqlx, sql/keywords, sql/parser, sql/tokenizer

@@ -109,7 +109,7 @@ jobs:
 | `rules` | Ignored for compatibility. A non-empty value logs a warning | No | `` |
 | `format-check` | Check SQL formatting | No | `false` |
 | `fail-on-error` | Fail build on errors | No | `true` |
-| `config` | Path to a `.gosqlx.yml` file, relative to `working-directory`. Needs a CLI that reads `GOSQLX_CONFIG`; releases through v1.20.0 ignore it | No | `` |
+| `config` | Path to a `.gosqlx.yml` file, relative to `working-directory`. Needs a CLI that reads `GOSQLX_CONFIG`; releases before v1.21.0 ignore it | No | `` |
 | `dialect` | SQL dialect to use | No | `` (auto-detect) |
 | `strict` | Enable strict mode | No | `false` |
 | `show-stats` | Show performance stats | No | `false` |
@@ -132,11 +132,11 @@ Enable linting with `lint: true`. The default `core` profile runs ten style rule
 
 The full profile requires two compatible versions. The `uses` revision must declare `lint-profile` in [action.yml](action.yml). An older wrapper can ignore the input and run only the core rules, even with a newer CLI. Check the revision behind `@v1` before relying on that alias.
 
-In downstream repositories, the commit SHA pins the Action wrapper only. The installer accepts `latest` or a semantic version in `gosqlx-version` and the installed CLI must list `--profile` in `gosqlx lint --help`. Releases through v1.20.0 lack this flag. In a GoSQLX workspace the installer builds the checked-out GoSQLX source instead.
+In downstream repositories, the commit SHA pins the Action wrapper only. The installer accepts `latest` or a semantic version in `gosqlx-version` and the installed CLI must list `--profile` in `gosqlx lint --help`. Releases before v1.21.0 lack this flag. In a GoSQLX workspace the installer builds the checked-out GoSQLX source instead.
 
 To try the rules before upgrading, run `go run ./cmd/gosqlx lint --profile full 'DELETE FROM users'` from a checkout of the revision below. This probe reports L011 and exits with status 1 because the CLI found an error.
 
-Use this example once `latest` provides the flag, or set `gosqlx-version` to a release tag that provides it.
+Use this example with `latest`, or set `gosqlx-version` to v1.21.0 or later.
 
 ```yaml
 - uses: ajitpratap0/GoSQLX@5887dfbd7627a3bfeeaa60e8fe488ad35ca2038d
@@ -376,7 +376,7 @@ analyze:
   performance: true
   complexity: true
 
-# Lint settings. Releases through v1.20.0 ignore them.
+# Lint settings. Releases before v1.21.0 ignore them.
 rules:
   L005:
     params:

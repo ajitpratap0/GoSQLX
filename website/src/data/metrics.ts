@@ -36,7 +36,7 @@ export const DIALECT_NAMES = [
 /** Project facts (not performance). */
 export const PROJECT = {
   /** Latest released tag. */
-  version: 'v1.20.1',
+  version: 'v1.21.0',
   /** Dialects supported (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, Snowflake, ClickHouse, DuckDB). */
   dialectCount: DIALECT_NAMES.length,
   /** Built-in linter rules L001-L030. */

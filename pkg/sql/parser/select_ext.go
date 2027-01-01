@@ -23,7 +23,6 @@ package parser
 import (
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
@@ -36,13 +35,6 @@ import (
 // identifier or keyword whose text equals upper (case-insensitively).
 func (p *Parser) isUnquotedWord(upper string) bool {
 	t := &p.currentToken.Token
-	if len(t.Value) < len(upper) {
-		return false
-	}
-	// Most probes fail on the first letter. See equalsUpper for other runes.
-	if c := t.Value[0]; c < utf8.RuneSelf && c != upper[0] && c&^0x20 != upper[0] {
-		return false
-	}
 	switch t.Type {
 	case models.TokenTypeDoubleQuotedString, models.TokenTypeString,
 		models.TokenTypeSingleQuotedString, models.TokenTypeDollarQuotedString:
@@ -253,9 +245,6 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 	}
 	se := &ast.StarExpression{Star: star}
 	for p.isStarModifierStart() {
-		if p.newStarStage(se) {
-			return p.nextStarStage(se)
-		}
 		switch {
 		case p.isUnquotedWord("ILIKE") || p.isType(models.TokenTypeLike):
 			se.Like = p.isType(models.TokenTypeLike)
@@ -321,7 +310,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if !p.isIdentifier() && !p.isNonReservedKeyword() {
 					return nil, p.expectedError("column name after AS")
 				}
-				se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: p.currentToken.Token.Value, AliasQuote: p.currentNameQuote()})
+				se.Replace = append(se.Replace, &ast.AliasedExpression{Expr: e, Alias: p.currentToken.Token.Value})
 				p.advance()
 				if !p.isType(models.TokenTypeComma) {
 					break
@@ -341,16 +330,7 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 				if i := len(se.Apply); i < 64 {
 					se.ApplyBare |= 1 << uint(i)
 				}
-				if p.peekTypeAt(1) == models.TokenTypeLParen && p.dialectTyped == dialect.ClickHouse {
-					// APPLY quantile(0.9): the function with its parameters.
-					fn, err := p.parsePrimaryExpression()
-					if err != nil {
-						return nil, err
-					}
-					se.Apply = append(se.Apply, fn)
-					continue
-				}
-				se.Apply = append(se.Apply, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: pos, Quotes: p.currentNameQuote()})
+				se.Apply = append(se.Apply, &ast.Identifier{Name: p.currentToken.Token.Value, Pos: pos})
 				p.advance()
 				continue
 			}
@@ -401,6 +381,67 @@ func (p *Parser) parseStarModifiers(star ast.Expression) (ast.Expression, error)
 		}
 	}
 	return se, nil
+}
+
+// starColumnDots treats each name token (including DuckDB string aliases)
+// as one part. Only periods between tokens separate parts.
+func (p *Parser) starColumnDots(from int, name string) ast.NameDots {
+	if !strings.Contains(name, ".") {
+		return 0
+	}
+	var d ast.NameDots
+	for i := from; i < p.currentPos; i += 2 {
+		var ok bool
+		d, ok = d.AppendPart(strings.Count(p.tokens[i].Token.Value, "."), true)
+		if !ok {
+			p.noteLostDelimiterAt(p.tokens[from].Start)
+			return 0
+		}
+	}
+	return d
+}
+
+// parseStarColumnList parses "col" or "(col, ...)" after EXCLUDE / EXCEPT.
+func (p *Parser) parseStarColumnList(se *ast.StarExpression) error {
+	if !p.isType(models.TokenTypeLParen) {
+		if !p.isIdentifier() {
+			return p.expectedError("column name")
+		}
+		from := p.currentPos
+		name := p.currentToken.Token.Value
+		p.advance()
+		se.AddExclude(name, p.starColumnDots(from, name))
+		return nil
+	}
+	p.advance() // (
+
+	for {
+		if !p.isIdentifier() && !p.isNonReservedKeyword() {
+			return p.expectedError("column name")
+		}
+		from := p.currentPos
+		name := p.currentToken.Token.Value
+		p.advance()
+		// Qualified names (t.col) are kept whole.
+		for p.isType(models.TokenTypePeriod) {
+			p.advance()
+			if !p.isIdentifier() && !p.isNonReservedKeyword() {
+				return p.expectedError("column name after .")
+			}
+			name += "." + p.currentToken.Token.Value
+			p.advance()
+		}
+		se.AddExclude(name, p.starColumnDots(from, name))
+		if !p.isType(models.TokenTypeComma) {
+			break
+		}
+		p.advance()
+	}
+	if !p.isType(models.TokenTypeRParen) {
+		return p.expectedError(")")
+	}
+	p.advance()
+	return nil
 }
 
 // supportsSelectInto reports whether SELECT ... INTO is accepted.
@@ -481,17 +522,16 @@ func (p *Parser) parseSelectInto(trailing bool) (*ast.SelectInto, error) {
 
 	// New table (SQL Server, PostgreSQL): [TEMP|TEMPORARY|UNLOGGED] [TABLE] name
 	in.Kind = ast.SelectIntoTable
-	if p.dialectTyped == dialect.SQLServer {
-		return in, p.parseSQLServerSelectInto(in)
-	}
-	if t := ast.SelectIntoTemporaryText(p.currentToken.Token.Value); t != "" && !p.isQuotedIdentifierToken() &&
-		p.peekToken().Token.Type != models.TokenTypeFrom && p.peekToken().Token.Type != models.TokenTypeEOF {
-		in.Temporary = strings.ToUpper(t)
-		p.advance()
-	}
-	if p.isType(models.TokenTypeTable) {
-		in.TableKeyword = true
-		p.advance()
+	if p.dialect != string(keywords.DialectSQLServer) {
+		if t := ast.SelectIntoTemporaryText(p.currentToken.Token.Value); t != "" && !p.isQuotedIdentifierToken() &&
+			p.peekToken().Token.Type != models.TokenTypeFrom && p.peekToken().Token.Type != models.TokenTypeEOF {
+			in.Temporary = strings.ToUpper(t)
+			p.advance()
+		}
+		if p.isType(models.TokenTypeTable) {
+			in.TableKeyword = true
+			p.advance()
+		}
 	}
 	name, err := p.parseQualifiedName()
 	if err != nil {
@@ -557,7 +597,6 @@ func (p *Parser) parseOutfileOptions(in *ast.SelectInto) error {
 		p.advance()
 	}
 	if p.isUnquotedWord("FIELDS") || p.isUnquotedWord("COLUMNS") {
-		in.ColumnsKeyword = p.isUnquotedWord("COLUMNS")
 		p.advance()
 		opts, err := p.parseIntoFileOptionList()
 		if err != nil {
@@ -1302,10 +1341,6 @@ func (p *Parser) parseApplyFunctionCall(joinType string, ref *ast.TableReference
 		!p.isType(models.TokenTypeLParen) || p.supportsTableFunction() {
 		return nil
 	}
-	if p.dialectTyped == dialect.SQLServer && ref.NameQuote == 0 &&
-		(equalsUpper(ref.Name, "PREDICT") || equalsUpper(ref.Name, "OPENROWSET")) {
-		return nil // the following table-function parser owns these rowsets
-	}
 	call, err := p.parseFunctionCall(ref.Name)
 	if err != nil {
 		return err
@@ -1314,22 +1349,4 @@ func (p *Parser) parseApplyFunctionCall(joinType string, ref *ast.TableReference
 	call.SetNameDots(ref.NameDots())
 	ref.TableFunc = call
 	return nil
-}
-
-// starColumnDots treats each name token (including DuckDB string aliases)
-// as one part. Only periods between tokens separate parts.
-func (p *Parser) starColumnDots(from int, name string) ast.NameDots {
-	if !strings.Contains(name, ".") {
-		return 0
-	}
-	var d ast.NameDots
-	for i := from; i < p.currentPos; i += 2 {
-		var ok bool
-		d, ok = d.AppendPart(strings.Count(p.tokens[i].Token.Value, "."), true)
-		if !ok {
-			p.noteLostDelimiterAt(p.tokens[from].Start)
-			return 0
-		}
-	}
-	return d
 }

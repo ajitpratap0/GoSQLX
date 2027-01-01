@@ -193,6 +193,7 @@ func writeCreateTableHead(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		buf.WriteByte(' ')
 		st.writeKw(buf, "PARTITION OF ")
 		writeQualifiedNameDots(buf, c.PartitionOf, st.nq(c.SourceQuote), c.SourceDots())
+		writePartitionBound(buf, c.PartitionBound, st)
 	case c.AsTable != "":
 		buf.WriteByte(' ')
 		if c.AsTableKeyword {
@@ -213,7 +214,11 @@ func writeOnCluster(buf *bytes.Buffer, cluster string, st DDLStyle) {
 	}
 	buf.WriteByte(' ')
 	st.writeKw(buf, "ON CLUSTER ")
-	writeOneName(buf, cluster) // one name: dots belong to it
+	if strings.IndexByte(cluster, '.') >= 0 {
+		writeQuotedIdentifier(buf, cluster) // one name: dots belong to it
+		return
+	}
+	writeQualifiedName(buf, cluster)
 }
 
 func writePartitionBound(buf *bytes.Buffer, b *PartitionBound, st DDLStyle) {
@@ -267,9 +272,6 @@ func writeBoundValue(buf *bytes.Buffer, e Expression, st DDLStyle) {
 }
 
 func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyle) {
-	if c.PartitionOf != "" {
-		writePartitionBound(buf, c.PartitionBound, st)
-	}
 	if c.ClusterName != nil {
 		st.writeKw(buf, " CLUSTER ")
 		st.writeExpr(buf, c.ClusterName)
@@ -318,10 +320,6 @@ func writeCreateTableTail(buf *bytes.Buffer, c *CreateTableStatement, st DDLStyl
 		st.writeKw(buf, "WITHOUT ROWID")
 	}
 	writeEngineClauses(buf, c.Engine, st)
-	if c.Blockchain != nil {
-		buf.WriteByte(' ')
-		c.Blockchain.writeWithStyle(buf, st)
-	}
 	c.RowAccess.writeRowAccess(buf, st)
 	if c.Tags != nil {
 		buf.WriteByte(' ')
@@ -526,96 +524,47 @@ func writeTableOption(buf *bytes.Buffer, o *TableOption, name string, st DDLStyl
 		buf.WriteByte(')')
 	case TableOptionList:
 		buf.WriteString(" (")
-		writeOptionParams(buf, o.Sub)
-		buf.WriteByte(')')
-	case TableOptionStorage:
-		writeOracleStorageOptions(buf, o.Sub, st)
-	case TableOptionExpression:
-		if len(o.Args) == 1 {
-			buf.WriteByte(' ')
-			if annotations, ok := o.Args[0].(*AnnotationsClause); ok {
-				annotations.writeSQL(buf)
-			} else {
-				st.writeExpr(buf, o.Args[0])
-			}
-		}
-	case TableOptionSpaced:
-		buf.WriteByte(' ')
-		writeTableOptionValue(buf, o, st)
-	default:
-		buf.WriteByte('=')
-		writeTableOptionValue(buf, o, st)
-	}
-}
-
-func writeOptionParams(buf *bytes.Buffer, params []OptionParam) {
-	n := 0
-	for i := range params {
-		sub := &params[i]
-		if !sub.StringName && !isOptionWords(sub.Name) {
-			continue
-		}
-		if n > 0 {
-			buf.WriteString(", ")
-		}
-		n++
-		if sub.StringName {
-			writeStringLiteral(buf, sub.Name)
-		} else {
-			buf.WriteString(sub.Name)
-		}
-		if sub.HasValue {
-			buf.WriteString(" = ")
-			writeOptionValueKind(buf, sub.Value, sub.ValueKind)
-		}
-		if sub.Group != "" {
-			buf.WriteByte(' ')
-			buf.WriteString(sub.Group)
-		}
-	}
-}
-
-func writeTableOptionValue(buf *bytes.Buffer, o *TableOption, st DDLStyle) {
-	if o.ValueQuote != 0 && o.ValueKind == TableOptionWord {
-		writeTableAliasQ(buf, o.Value, o.ValueQuote)
-		return
-	}
-	if o.ValueKind == TableOptionCall {
-		// Engine names occupy a name-only position. A word like Join
-		// cannot introduce a clause here, even though it is reserved
-		// in ordinary expressions.
-		if isWordIdentifier(o.Value) {
-			buf.WriteString(o.Value)
-		} else {
-			writeQuotedIdentifier(buf, o.Value)
-		}
-		buf.WriteByte('(')
-		for i, a := range o.ValueArgs {
-			if i > 0 {
-				buf.WriteString(", ")
-			}
-			// Join(ANY, LEFT, k), Buffer(default, ...): a bare word stays bare.
-			if id, ok := a.(*Identifier); ok && id.Table == "" && !id.Quotes.HasParts() && !id.Quoted {
-				buf.WriteString(id.Name)
+		n := 0
+		for i := range o.Sub {
+			sub := &o.Sub[i]
+			if !sub.StringName && !isOptionWords(sub.Name) {
 				continue
 			}
-			st.writeExpr(buf, a)
+			if n > 0 {
+				buf.WriteString(", ")
+			}
+			n++
+			if sub.StringName {
+				writeStringLiteral(buf, sub.Name)
+			} else {
+				buf.WriteString(sub.Name)
+			}
+			if sub.HasValue {
+				buf.WriteString(" = ")
+				writeOptionValueKind(buf, sub.Value, sub.ValueKind)
+			}
+			if sub.Group != "" {
+				buf.WriteByte(' ')
+				buf.WriteString(sub.Group)
+			}
 		}
 		buf.WriteByte(')')
-		return
+	case TableOptionSpaced:
+		buf.WriteByte(' ')
+		writeTableOptionValue(buf, o)
+	default:
+		buf.WriteByte('=')
+		writeTableOptionValue(buf, o)
 	}
+}
+
+func writeTableOptionValue(buf *bytes.Buffer, o *TableOption) {
 	writeOptionValueKind(buf, o.Value, o.ValueKind)
 }
 
 func writeOptionValueKind(buf *bytes.Buffer, v string, kind TableOptionValueKind) {
 	switch kind {
 	case TableOptionString:
-		writeStringLiteral(buf, v)
-	case TableOptionNumeric:
-		if isPostgresOptionNumber(v) {
-			buf.WriteString(v)
-			return
-		}
 		writeStringLiteral(buf, v)
 	case TableOptionNumber:
 		if isDecimalDigits(v) {
@@ -692,9 +641,6 @@ func writePartitionByClause(buf *bytes.Buffer, pb *PartitionBy, st DDLStyle, sub
 		}
 		st.writeExpr(buf, pb.Partitions)
 	}
-	if typ == "LIST" && pb.Automatic {
-		st.writeKw(buf, " AUTOMATIC")
-	}
 	if !sub && pb.Sub != nil {
 		writePartitionByClause(buf, pb.Sub, st, true)
 	}
@@ -768,10 +714,7 @@ func writePartitionDefinitionKw(buf *bytes.Buffer, d *PartitionDefinition, st DD
 	if d.Tablespace != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
-		writeTableAliasQ(buf, d.Tablespace, st.nq(d.TablespaceQuote))
-	}
-	if opts := d.TableOptions(); len(opts) > 0 {
-		writeTableOptions(buf, opts, st)
+		writeColumnName(buf, d.Tablespace)
 	}
 	if kw == "PARTITION " && len(d.SubPartitions) > 0 {
 		buf.WriteString(" (")
@@ -908,9 +851,6 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 	if c.Name != "" {
 		writeQualifiedNameDots(buf, c.Name, st.nq(c.NameQuote), c.NameDots())
-		if c.UsingBeforeOn {
-			writeCreateIndexMethod(buf, c.Using, st)
-		}
 		buf.WriteByte(' ')
 	}
 	st.writeKw(buf, "ON ")
@@ -919,8 +859,16 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	}
 	writeQualifiedNameDots(buf, c.Table, st.nq(c.TableQuote), c.TableDots())
 
-	if c.Using != "" && !c.UsingBeforeOn {
-		writeCreateIndexMethod(buf, c.Using, st)
+	if c.Using != "" {
+		buf.WriteByte(' ')
+		st.writeKw(buf, "USING ")
+		// An access method is a plain word even when it is a keyword
+		// (hash); anything else is quoted.
+		if isBareNameChars(c.Using, false) {
+			buf.WriteString(c.Using)
+		} else {
+			writeQuotedIdentifier(buf, c.Using)
+		}
 	}
 
 	// A columnstore index may omit the column list.
@@ -941,9 +889,6 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 		buf.WriteByte(')')
 	}
 
-	if c.SQLServer != nil {
-		c.SQLServer.writeSQL(buf, st)
-	}
 	if x := c.Fulltext; x != nil {
 		st.writeKw(buf, " KEY INDEX ")
 		st.writeExpr(buf, x.Key)
@@ -1024,19 +969,6 @@ func writeCreateIndex(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
 	writeIndexOptions(buf, rest, st)
 }
 
-func writeCreateIndexMethod(buf *bytes.Buffer, method string, st DDLStyle) {
-	if method == "" {
-		return
-	}
-	st.writeKw(buf, " USING ")
-	// An access method is a plain word even when it is a keyword.
-	if isBareNameChars(method, false) {
-		buf.WriteString(method)
-	} else {
-		writeQuotedIdentifier(buf, method)
-	}
-}
-
 // writeIndexPartitions writes the Oracle GLOBAL PARTITION BY clause or LOCAL
 // partition list of an index.
 func writeIndexPartitions(buf *bytes.Buffer, c *CreateIndexStatement, st DDLStyle) {
@@ -1069,21 +1001,13 @@ func writeIndexColumn(buf *bytes.Buffer, col *IndexColumn, st DDLStyle) {
 		}
 	} else {
 		writeTableAliasQ(buf, col.Column, st.nq(col.ColumnQuote))
-		if col.PrefixLength != 0 {
-			buf.WriteByte('(')
-			writeInt(buf, int64(col.PrefixLength))
-			buf.WriteByte(')')
-		}
 	}
 	if col.Collate != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "COLLATE ")
 		writeCollationName(buf, col.Collate, col.CollateQuoted)
 	}
-	if col.OpClassDetails != nil {
-		buf.WriteByte(' ')
-		col.OpClassDetails.writeSQL(buf, st)
-	} else if col.OpClass != "" {
+	if col.OpClass != "" {
 		buf.WriteByte(' ')
 		writeColumnName(buf, col.OpClass)
 	}
@@ -1258,9 +1182,6 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, "TO ")
 		writeQualifiedNameDots(buf, c.To, st.nq(c.ToQuote), c.ToDots())
 	}
-	if c.CopyGrantsBeforeColumns {
-		st.writeKw(buf, " COPY GRANTS")
-	}
 	switch {
 	case len(c.ColumnDefs) > 0:
 		buf.WriteString(" (")
@@ -1276,13 +1197,6 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		writeNameListQ(buf, c.Columns, st.nqList(c.ColumnQuotes, len(c.Columns)))
 		buf.WriteByte(')')
 	}
-	if c.AccessMethod != nil {
-		writePostgresViewAccessMethod(buf, c.AccessMethod, st)
-	}
-	storage := len(c.Options) > 0 && c.Options[0].Name == "WITH"
-	if storage {
-		writeTableOptions(buf, c.Options, st)
-	}
 	if c.Tablespace != "" {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "TABLESPACE ")
@@ -1296,9 +1210,7 @@ func writeCreateMaterializedView(buf *bytes.Buffer, c *CreateMaterializedViewSta
 		st.writeKw(buf, " CLUSTER BY ")
 		st.writeExprList(buf, c.ClusterBy)
 	}
-	if !storage {
-		writeTableOptions(buf, c.Options, st)
-	}
+	writeTableOptions(buf, c.Options, st)
 	writeTableOptions(buf, c.EngineOptions, st)
 	writeEngineClauses(buf, c.Engine, st)
 	if c.Populate {
@@ -1345,9 +1257,6 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	}
 	// An unknown object type is left out: "DROP  name" does not parse.
 	st.writeKw(buf, objType)
-	if d.PluralTables && objType == "TABLE" {
-		st.writeKw(buf, "S")
-	}
 	if len(d.Names) > 0 {
 		buf.WriteByte(' ')
 	}
@@ -1356,10 +1265,6 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 	}
 	if d.IfExists {
 		st.writeKw(buf, "IF EXISTS ")
-	}
-	if d.SQLServerIndexes != nil {
-		writeSQLServerDropIndexTargets(buf, d, st)
-		return
 	}
 	if len(d.ParameterizedNames) > 0 {
 		writeParameterizedDropNames(buf, d, st)
@@ -1371,9 +1276,6 @@ func writeDrop(buf *bytes.Buffer, d *DropStatement, st DDLStyle) {
 		buf.WriteByte(' ')
 		st.writeKw(buf, "ON ")
 		writeQualifiedNameDots(buf, d.OnTable, st.nq(d.OnTableQuote), d.OnTableDots())
-	}
-	if len(d.IndexOptions) > 0 {
-		writeIndexOptions(buf, d.IndexOptions, st)
 	}
 	if c := CascadeText(d.CascadeType); c != "" {
 		buf.WriteByte(' ')

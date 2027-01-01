@@ -192,9 +192,8 @@ type CallStatement struct {
 	// Arguments are the call arguments; empty for CALL p() and CALL p.
 	Arguments []Expression
 	// NoParens records CALL p written without an argument list (MySQL).
-	NoParens    bool
-	ModelMethod *ModelMethodCall // CALL model!method(args)
-	Pos         models.Location
+	NoParens bool
+	Pos      models.Location
 	// NameQuote records the delimited parts of Name to keep, as in
 	// CALL "Pkg"."Proc"(1) (see NameQuote). The zero value records nothing:
 	// the name is quoted only where its content requires it.
@@ -207,9 +206,6 @@ func (c CallStatement) TokenLiteral() string { return "CALL" }
 
 // Children returns the call arguments.
 func (c CallStatement) Children() []Node {
-	if c.ModelMethod != nil {
-		return []Node{c.ModelMethod}
-	}
 	if len(c.Arguments) == 0 {
 		return nil
 	}
@@ -229,10 +225,6 @@ func (c *CallStatement) SQL() string {
 	}
 	var buf bytes.Buffer
 	buf.WriteString("CALL ")
-	if c.ModelMethod != nil {
-		c.ModelMethod.writeSQL(&buf)
-		return buf.String()
-	}
 	buf.WriteString(QuoteQualifiedNameDots(c.Name, c.NameQuote, c.NameDots()))
 	if c.NoParens && len(c.Arguments) == 0 {
 		return buf.String()

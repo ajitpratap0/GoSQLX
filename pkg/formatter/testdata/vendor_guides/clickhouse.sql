@@ -154,33 +154,17 @@ INSERT INTO t (*) VALUES (1)
 SELECT * FROM a PASTE JOIN (SELECT f(1)) AS b
 SELECT "аб", `字段` FROM t
 CREATE TABLE t (`projection` UInt8) ENGINE = Memory
-SELECT * FROM (SELECT 1 AS a) AS global CROSS JOIN (SELECT 2 AS b) AS paste
-SELECT * FROM t AS semi CROSS JOIN u AS anti
 SELECT `名`.`字段` AS "данные" FROM `表` AS `名`
-SHOW COLUMNS FROM `tab.with.dots`
-ALTER TABLE t UPDATE `info.id` = 1 WHERE 1
-SHOW CREATE TABLE db.`tab.with.dots`
-DESCRIBE TABLE `db.name`.`a.b`
-ALTER TABLE t UPDATE info.id = 1, `name.part` = 2 WHERE 1
 SELECT medianGK()(x) FROM t
-SELECT * FROM t WHERE a GLOBAL NOT IN ()
 SELECT * REPLACE(a + 1 AS a) EXCEPT(b) APPLY(sum) FROM t
-SELECT quantile()(DISTINCT x), count() FROM t WHERE a GLOBAL IN ()
 SELECT * APPLY toString EXCEPT (b) REPLACE STRICT (x AS x) APPLY (length) FROM t
-SELECT * REPLACE (x + 1 AS x) REPLACE (x * 2 AS x) EXCEPT (a) EXCEPT (b) FROM t
-CREATE TABLE t (a UInt8) ENGINE = S3(c, filename = currentDatabase() || 'x')
-CREATE TABLE t (a UInt8) ENGINE = ReplicatedMergeTree('/a/' || currentDatabase(), 'r') ORDER BY a
 CREATE TABLE t (a UInt8) ENGINE = MergeTree() ORDER BY a
 CREATE TABLE t (a UInt8) ENGINE = Distributed('cluster', currentDatabase(), t, rand())
 CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory
 CREATE TABLE a (x UInt8) ENGINE = MergeTree() ORDER BY x PARALLEL WITH CREATE TABLE b (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TABLE c (x UInt8) ENGINE = Memory
 SELECT * APPLY (sum) EXCEPT (`a.b`, `字段`) FROM t
 SELECT * REPLACE (a + 1 AS `a.b`) EXCEPT (b) FROM t
-CREATE MATERIALIZED VIEW mv ENGINE = ReplicatedMergeTree('/a/' || currentDatabase(), 'r') ORDER BY a AS SELECT a FROM t
-DROP TABLE a PARALLEL WITH DROP TABLE b
 CREATE TABLE a (x UInt8) ENGINE = Memory PARALLEL WITH CREATE TEMPORARY TABLE b (x UInt8) ENGINE = Memory
-SELECT * FROM x AS ASOF CROSS JOIN y AS GLOBAL
-SELECT * FROM t AS settings CROSS JOIN u AS format
 CREATE TABLE t (`projection` UInt8, `index` UInt8, `constraint` UInt8, `primary` Int32) ENGINE = Memory
 CREATE TABLE join_tbl (k UInt64, v String) ENGINE = Join(ANY, LEFT, k)
 SELECT p.1.2 FROM t
@@ -406,3 +390,24 @@ CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY tuple(a DESC)
 CREATE TABLE t (a UInt8, b UInt8) ENGINE = MergeTree ORDER BY (a ASCENDING, b DESCENDING)
 CREATE TABLE t (a UInt8) ENGINE = MergeTree ORDER BY () DESC
 CREATE TABLE ts ENGINE = TimeSeries(data_table, tags_table, metrics_table)
+SELECT EXISTS((SELECT 1))
+SELECT NOT EXISTS((SELECT 1))
+SELECT * FROM 02267_t
+SELECT * FROM db.01_t
+CREATE TABLE 1_t (a UInt8) ENGINE = Memory
+SELECT 1x, db.2t.3col, 1_000, 1e3, 0xFF FROM 01_t
+SELECT and(1, 2), or(1, 0), not(1), xor(1, 0)
+SELECT array('a'), left('abc', 1), right('abc', 1), interval, key FROM t
+SELECT offset, all, ties, values FROM t
+SELECT c.null, arr.size0, m.keys, m.values FROM t
+SELECT all, offset, values, interval FROM t ORDER BY offset LIMIT 3 OFFSET 1
+SELECT array(1, 2)[1], and(a > 0, not(b)), x OR y FROM t
+SELECT INTERVAL 1 DAY, count(ALL a) FROM t
+SELECT 2abc AS 3def FROM 4table AS 5x
+CREATE TABLE db.01_t (1a UInt8) ENGINE = Memory
+SELECT all FROM t
+SELECT interval + 1, key, ties, values FROM t
+SELECT array(), ARRAY[1,2], ARRAY(SELECT 1), LEFT('str',1)
+SELECT OFFSET AS offset, ALL AS all, TIES AS ties, values AS values FROM t
+SELECT x, interval * 2, interval > 3 FROM t
+SELECT a FROM t WHERE key = 1 AND not(x) AND interval > 0

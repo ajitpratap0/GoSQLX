@@ -41,8 +41,6 @@ func renderQuotedIdent(tok models.Token) string {
 		return "[" + strings.ReplaceAll(tok.Value, "]", "]]") + "]"
 	case '"':
 		return "\"" + strings.ReplaceAll(tok.Value, "\"", "\"\"") + "\""
-	case models.QuoteBigQueryBacktick:
-		return ast.QuoteNameWith(tok.Value, ast.QuotedName(q))
 	case '`':
 		return "`" + strings.ReplaceAll(tok.Value, "`", "``") + "`"
 	}
@@ -65,16 +63,6 @@ func (p *Parser) renderCurrentIdent() string {
 		}
 	}
 	return renderQuotedIdent(tok)
-}
-
-// pivotColumnName returns the column after FOR. Its value is enough, except
-// that a name with a dot inside the delimiters keeps them: "a.b" is one
-// column, not column b of a.
-func (p *Parser) pivotColumnName() string {
-	if name := p.currentToken.Token.Value; strings.IndexByte(name, '.') < 0 {
-		return name
-	}
-	return p.renderCurrentIdent()
 }
 
 // renderPivotValue reproduces a PIVOT/UNPIVOT IN-list token in source form:
@@ -243,7 +231,7 @@ func (p *Parser) parsePivotClause() (*ast.PivotClause, error) {
 	if !p.isIdentifier() {
 		return nil, p.expectedError("column name after FOR in PIVOT")
 	}
-	pivotCol := p.pivotColumnName()
+	pivotCol := p.currentToken.Token.Value
 	p.advance()
 
 	// Expect IN keyword
@@ -394,7 +382,7 @@ func (p *Parser) parseUnpivotClause() (*ast.UnpivotClause, error) {
 	if !p.isIdentifier() {
 		return nil, p.expectedError("name column after FOR in UNPIVOT")
 	}
-	nameCol := p.pivotColumnName()
+	nameCol := p.currentToken.Token.Value
 	p.advance()
 
 	// Expect IN keyword
@@ -565,11 +553,6 @@ func (p *Parser) parseSnowflakeTimeTravel() (*ast.TimeTravelClause, error) {
 			return nil, err
 		}
 		head.Chained = append(head.Chained, next)
-	}
-	if p.isType(models.TokenTypeEnd) {
-		if err := p.parseCoverageChangesEnd(head); err != nil {
-			return nil, err
-		}
 	}
 	return head, nil
 }

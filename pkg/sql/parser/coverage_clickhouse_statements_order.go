@@ -36,6 +36,7 @@ func (p *Parser) parseClickHouseStorageOrder(e *ast.TableEngineClauses) (ast.Exp
 		return expr, nil
 	}
 	p.advance()
+	p.marks |= markSourceForms
 	e.StorageOrder = &ast.ClickHouseStorageOrder{
 		Keys: []ast.ClickHouseStorageKey{{Expr: expr, Direction: direction}},
 	}
@@ -75,6 +76,7 @@ func (p *Parser) storageOrderListNeedsParsing(offset int) bool {
 
 func (p *Parser) parseStorageOrderList(e *ast.TableEngineClauses, offset int) error {
 	order := &ast.ClickHouseStorageOrder{Parenthesized: true}
+	p.marks |= markSourceForms
 	e.StorageOrder = order
 	if offset == 1 {
 		order.Tuple = p.currentToken.Token.Value

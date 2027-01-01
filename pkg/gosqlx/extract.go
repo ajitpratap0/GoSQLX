@@ -1566,10 +1566,6 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 
 	switch n := node.(type) {
 	case *ast.CreateRoutineStatement:
-		if n.BigQuery != nil {
-			c.collectGoogleSQLRoutine(n, aliases)
-			return
-		}
 		wasTSQL := c.tsqlRoutine
 		c.tsqlRoutine = true
 		c.walkChildren(n, aliases, nil)
@@ -1578,25 +1574,7 @@ func (c *metadataCollector) collectFromOtherNode(node ast.Node, aliases nameList
 	case *ast.RoutineBody:
 		c.collectRoutineBody(n, aliases)
 		return
-	case *ast.ProcedurePart:
-		// Locals declared inside BEGIN are out of scope in its handler.
-		if n.Word == "BEGIN" {
-			scope, scoped = c.mark(), true
-		}
-	case *ast.DeclareStatement:
-		if n.BigQuery {
-			// Evaluate DEFAULT before the newly declared names are visible.
-			c.walkChildren(node, aliases, nil)
-			for _, v := range n.Vars {
-				c.bindGoogleSQLName(v.Name)
-			}
-			return
-		}
 	case *ast.ProcedureStatement:
-		if n.BigQuery && n.Kind == "FOR" {
-			c.collectGoogleSQLIteration(n, aliases)
-			return
-		}
 		if c.routine != nil {
 			c.collectProcedure(n, aliases)
 			return

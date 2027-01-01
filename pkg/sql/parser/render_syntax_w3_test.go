@@ -134,24 +134,16 @@ func TestParsePostgresPrefixOperators(t *testing.T) {
 	})
 }
 
-// TestParsePostgresAbsBeforeOperatorChars checks that an @ touching another
-// operator character starts a single user-defined prefix operator.
+// TestParsePostgresAbsBeforeOperatorChars checks that "@" directly followed
+// by operator characters is refused: PostgreSQL lexes "@-@" and "@-" as one
+// operator, not as abs of a signed operand.
 func TestParsePostgresAbsBeforeOperatorChars(t *testing.T) {
-	for _, tc := range []struct{ sql, operator string }{
-		{"SELECT @-@ a FROM t", "@-@"},
-		{"SELECT @-5", "@-"},
-		{"SELECT @~a FROM t", "@~"},
-	} {
-		t.Run(tc.sql, func(t *testing.T) {
-			tree, err := ParseWithDialect(tc.sql, keywords.DialectPostgreSQL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer ast.ReleaseAST(tree)
-			col := tree.Statements[0].(*ast.SelectStatement).Columns[0]
-			prefix, ok := col.(*ast.PrefixOperatorExpression)
-			if !ok || prefix.Operator != tc.operator {
-				t.Fatalf("got %#v, want one prefix operator %q", col, tc.operator)
+	for _, sql := range []string{"SELECT @-@ a FROM t", "SELECT @-5", "SELECT @~a FROM t"} {
+		t.Run(sql, func(t *testing.T) {
+			tree, err := ParseWithDialect(sql, keywords.DialectPostgreSQL)
+			if err == nil {
+				defer ast.ReleaseAST(tree)
+				t.Fatalf("parsed as %q, want an error", tree.SQL())
 			}
 		})
 	}

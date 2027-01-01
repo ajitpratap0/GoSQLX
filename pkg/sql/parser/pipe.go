@@ -43,15 +43,13 @@ func (p *Parser) fromQueryAllowed() bool {
 // a parenthesized one or VALUES: SELECT, WITH, or a FROM that may start one.
 func (p *Parser) isSubqueryStart() bool {
 	t := p.currentToken.Token.Type
-	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart() ||
-		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
+	return t == models.TokenTypeSelect || t == models.TokenTypeWith || p.isFromQueryStart()
 }
 
 // isSubqueryStartType is isSubqueryStart for the type of a token further ahead.
 func (p *Parser) isSubqueryStartType(t models.TokenType) bool {
 	return t == models.TokenTypeSelect || t == models.TokenTypeWith ||
-		t == models.TokenTypeFrom && p.fromQueryAllowed() ||
-		t == models.TokenTypeTable && p.dialectTyped.SupportsTableQuery(false)
+		t == models.TokenTypeFrom && p.fromQueryAllowed()
 }
 
 // parseFromQuery parses a query that starts with FROM; isFromQueryStart holds.
@@ -95,7 +93,7 @@ func (p *Parser) parseFromFirstSelect() (ast.Statement, error) {
 	}
 	p.advance() // Consume SELECT
 	left, err := p.parseSelectBody(from)
-	if err == nil && p.isSettingsKeyword() {
+	if err == nil && p.dialectTyped == dialect.ClickHouse {
 		err = p.finishSelectOperandSettings(left)
 	}
 	if err != nil {
@@ -115,6 +113,7 @@ func (p *Parser) parsePipes(q ast.Statement) (ast.Statement, error) {
 	if !ok {
 		return nil, p.expectedError("a SELECT query before |>")
 	}
+	p.marks |= markSourceForms
 	pipe := &ast.PipeQuery{Query: query, Pos: queryPos(q)}
 	return pipe, p.parsePipeOperators(pipe)
 }

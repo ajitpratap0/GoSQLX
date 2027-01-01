@@ -28,15 +28,19 @@ import (
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
-// TestVendorSyntaxPrefilter checks that vendorSyntaxNeeded never skips a
-// statement in which checkVendorSyntax would have found something.
+// TestVendorSyntaxPrefilter checks that a translation never skips a statement
+// in which checkVendorSyntax finds a form that no later check refuses: the
+// parser marks the tree, or vendorSyntaxNeeded sees the form in the text.
 func TestVendorSyntaxPrefilter(t *testing.T) {
-	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dOracle, dSnowflake} {
+	found := map[keywords.SQLDialect]int{}
+	for _, from := range keywords.AllDialects() {
+		if from == dGeneric {
+			continue
+		}
 		data, err := os.ReadFile("../formatter/testdata/vendor_guides/" + string(from) + ".sql")
 		if err != nil {
 			t.Fatal(err)
 		}
-		found := 0
 		for sql := range strings.Lines(string(data)) {
 			sql = strings.TrimSpace(sql)
 			if sql == "" || strings.HasPrefix(sql, "-- ") {
@@ -47,19 +51,32 @@ func TestVendorSyntaxPrefilter(t *testing.T) {
 				t.Errorf("%s: %q: %v", from, sql, err)
 				continue
 			}
-			for _, stmt := range tree.Statements {
-				refusal := checkVendorSyntax(stmt, from, dMySQL)
-				if refusal == nil {
+			for _, to := range keywords.AllDialects() {
+				if to == from {
 					continue
 				}
-				found++
-				if _, describe := stmt.(*ast.DescribeStatement); !describe && !vendorSyntaxNeeded(sql, from, dMySQL) {
-					t.Errorf("%s: skipped %q, which gives: %v", from, sql, refusal)
+				for _, stmt := range tree.Statements {
+					refusal := checkVendorSyntax(stmt, from, to)
+					if refusal == nil {
+						continue
+					}
+					found[from]++
+					_, describe := stmt.(*ast.DescribeStatement)
+					if tree.HasSourceForms() || vendorSyntaxNeeded(sql, from, to) ||
+						describe && from == dClickHouse || administrativeVendorCandidate(stmt, from) {
+						continue
+					}
+					if _, err := Transpile(sql, from, to); err == nil {
+						t.Errorf("%s to %s: skipped %q, which gives: %v", from, to, sql, refusal)
+					}
 				}
 			}
+			ast.ReleaseAST(tree)
 		}
-		if found < 10 {
-			t.Errorf("%s: only %d statements with vendor syntax", from, found)
+	}
+	for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
+		if found[from] < 10 {
+			t.Errorf("%s: only %d refusals of vendor syntax", from, found[from])
 		}
 	}
 }
@@ -134,22 +151,21 @@ func TestVendorWordFirstLetters(t *testing.T) {
 	_, body, _ := strings.Cut(string(src), "func vendorWord(")
 	body, _, _ = strings.Cut(body, "\n}\n")
 	words := 0
-	parts := strings.Split(body, "\"")
-	for i := 1; i < len(parts); i += 2 {
-		word := parts[i]
-		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse, dSnowflake, dMySQL, dPostgres, dOracle, dSQLServer, dSQLite, dRedshift, keywords.DialectDuckDB} {
+	for _, part := range strings.Split(body, "EqualFold(word, \"")[1:] {
+		word, _, _ := strings.Cut(part, "\"")
+		for _, from := range []keywords.SQLDialect{dBigQuery, dClickHouse} {
 			if !vendorWord(word, from) {
 				continue
 			}
 			words++
-			for _, c := range []byte{word[0], strings.ToUpper(word)[0]} {
-				if vendorBytes[c]&vendorSourceBits(from) == 0 {
-					t.Errorf("%s: %q is skipped: no flag for %q", from, word, c)
+			for _, sql := range []string{word, strings.ToUpper(word), "a " + word + " b"} {
+				if !vendorSyntaxNeeded(sql, from, dMySQL) {
+					t.Errorf("%s: %q is skipped", from, sql)
 				}
 			}
 		}
 	}
-	if words < 150 {
+	if words < 20 {
 		t.Errorf("only %d words found", words)
 	}
 }

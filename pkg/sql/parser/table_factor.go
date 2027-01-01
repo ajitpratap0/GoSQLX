@@ -52,7 +52,6 @@ func (p *Parser) parseTableOnly() bool {
 		return false
 	}
 	p.advance() // Consume ONLY
-	p.markPostgreSQLForm()
 	return true
 }
 
@@ -363,9 +362,6 @@ func (p *Parser) atTableRefEnd() bool {
 // SYSTEM_TIME, Snowflake time travel, SAMPLE / TABLESAMPLE and Oracle
 // flashback.
 func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
-	if p.isType(models.TokenTypeLParen) && len(ref.TableHints) == 0 && p.isBareTableHintListStart() {
-		return p.parseSQLServerBareHints(ref, true)
-	}
 	// PostgreSQL descendant marker: FROM parent * (the table and its
 	// inheritance children).
 	if p.isType(models.TokenTypeMul) && ref.Name != "" && ref.TableFunc == nil && p.dialectAllows(dialect.PostgreSQL) {
@@ -384,11 +380,7 @@ func (p *Parser) parseTableModifiersBeforeAlias(ref *ast.TableReference) error {
 		}
 		tableModifiers(ref).WithSchema = cols
 	}
-	if p.dialectTyped == dialect.Oracle && p.startsSubpartition() {
-		if err := p.parseSubpartition(ref); err != nil {
-			return err
-		}
-	} else if (p.isMySQLFamily() || p.IsOracle()) && p.isType(models.TokenTypePartition) &&
+	if (p.isMySQLFamily() || p.IsOracle()) && p.isType(models.TokenTypePartition) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
 		p.advance() // Consume PARTITION
 		names, err := p.parseParenthesizedWordList("partition name")
@@ -541,7 +533,23 @@ func (p *Parser) parseTableModifiersAfterAlias(ref *ast.TableReference) error {
 		}
 	}
 	if p.isBareTableHintListStart() && len(ref.TableHints) == 0 {
-		return p.parseSQLServerBareHints(ref, false)
+		tableModifiers(ref).HintsNoWith = true
+		p.advance() // Consume (
+		for {
+			ref.TableHints = append(ref.TableHints, strings.ToUpper(p.currentToken.Token.Value))
+			p.advance()
+			if !p.isType(models.TokenTypeComma) {
+				break
+			}
+			p.advance() // Consume ,
+			if !p.isBareTableHintToken() {
+				return p.expectedError("table hint")
+			}
+		}
+		if !p.isType(models.TokenTypeRParen) {
+			return p.expectedError(") after table hints")
+		}
+		p.advance() // Consume )
 	}
 	return nil
 }
@@ -609,7 +617,12 @@ func (p *Parser) parseIndexHint() (ast.IndexHint, error) {
 		p.advance()
 		return hint, nil
 	}
-	return p.mysqlMariaDBIndexHintNames(hint)
+	names, err := p.parseParenthesizedWordList("index name")
+	if err != nil {
+		return hint, err
+	}
+	hint.Names = names
+	return hint, nil
 }
 
 // parseParenthesizedWordList parses "(name [, name ...])" where each name is
@@ -738,11 +751,6 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 	if !p.isType(models.TokenTypeLParen) || p.isBareTableHintListStart() {
 		return nil
 	}
-	if p.IsPostgreSQL() && p.postgresTypedAliasAhead(ref) {
-		var err error
-		ref.ColumnAliases, err = p.postgresRecordColumns()
-		return err
-	}
 	p.advance() // Consume (
 	list := &ast.ColumnAliasList{}
 	ref.ColumnAliases = list
@@ -753,6 +761,18 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 		list.Quotes = nameQuoteList(list.Quotes, len(list.Names), p.currentNameQuote())
 		list.Names = append(list.Names, p.currentToken.Token.Value)
 		p.advance()
+		// A column type follows only a built-in type keyword, so a
+		// missing comma (g(x y)) is still reported.
+		if p.IsPostgreSQL() && ref.TableFunc != nil && p.isDataTypeKeyword() {
+			typ, err := p.parseDataType()
+			if err != nil {
+				return err
+			}
+			for len(list.Types) < len(list.Names)-1 {
+				list.Types = append(list.Types, "")
+			}
+			list.Types = append(list.Types, typ)
+		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance()
 			if !p.duckDB() || !p.isType(models.TokenTypeRParen) {
@@ -763,6 +783,11 @@ func (p *Parser) parseTableColumnAliases(ref *ast.TableReference) error {
 			return p.expectedError(") after table column aliases")
 		}
 		p.advance() // Consume )
+		if len(list.Types) > 0 {
+			for len(list.Types) < len(list.Names) {
+				list.Types = append(list.Types, "")
+			}
+		}
 		return nil
 	}
 }
@@ -1116,18 +1141,13 @@ func (p *Parser) parseOpenJSONSchema() ([]ast.OpenJSONColumn, error) {
 		if !p.isIdentifier() && !p.isNonReservedKeyword() {
 			return nil, p.expectedError("column name in OPENJSON WITH")
 		}
-		col := ast.OpenJSONColumn{Name: p.currentToken.Token.Value, NameQuote: p.currentNameQuote()}
+		col := ast.OpenJSONColumn{Name: p.currentToken.Token.Value}
 		p.advance()
 		typ, err := p.parseDataType()
 		if err != nil {
 			return nil, err
 		}
 		col.Type = typ
-		if p.isType(models.TokenTypeCollate) {
-			if err := p.openJSONCollation(&col); err != nil {
-				return nil, err
-			}
-		}
 		if p.isStringLiteral() {
 			col.Path = p.currentToken.Token.Value
 			p.advance()

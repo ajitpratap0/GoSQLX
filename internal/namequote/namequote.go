@@ -7,6 +7,7 @@ package namequote
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
@@ -32,30 +33,23 @@ func Fold(d keywords.SQLDialect) ast.IdentifierCaseFolding {
 // MustStayQuoted, plus the words the engine itself reserves (IsEngineReserved).
 // Formatters use it. Fingerprints must not (see MustStayQuoted).
 func MustStayQuotedForEngine(name string, d keywords.SQLDialect) bool {
-	if MustStayQuoted(name, d) || IsEngineReserved(name, d) {
-		return true
+	return MustStayQuoted(name, d) || IsEngineReserved(name, d) ||
+		d == keywords.DialectClickHouse && !isBareClickHouseName(name)
+}
+
+// isBareClickHouseName reports whether ClickHouse reads name, written without
+// delimiters, as a name. Its bare names are ASCII only, and inf and nan are
+// numbers in every letter case.
+func isBareClickHouseName(name string) bool {
+	if len(name) == len("inf") && (strings.EqualFold(name, "inf") || strings.EqualFold(name, "nan")) {
+		return false
 	}
-	switch d {
-	case keywords.DialectClickHouse:
-		// ClickHouse bare identifiers match [a-zA-Z_][0-9a-zA-Z_]*.
-		for i := 0; i < len(name); i++ {
-			if name[i] >= 0x80 || name[i] == '$' {
-				return true
-			}
-		}
-	case keywords.DialectPostgreSQL:
-		// PostgreSQL's col_name_keyword words are valid column names but
-		// cannot start an ordinary function call. Some introduce special
-		// SQL expressions. Upper case already needs quoting for FoldLower.
-		switch name {
-		case "between", "bigint", "bit", "boolean", "char", "character", "coalesce", "dec", "decimal", "exists", "extract", "float", "greatest", "grouping",
-			"inout", "int", "integer", "interval", "json", "json_array", "json_arrayagg", "json_exists", "json_object", "json_objectagg", "json_query", "json_scalar", "json_serialize", "json_table", "json_value",
-			"least", "national", "nchar", "none", "normalize", "nullif", "numeric", "out", "overlay", "position", "precision", "real", "row", "setof", "smallint", "substring", "time", "timestamp",
-			"treat", "trim", "values", "varchar", "xmlattributes", "xmlconcat", "xmlelement", "xmlexists", "xmlforest", "xmlnamespaces", "xmlparse", "xmlpi", "xmlroot", "xmlserialize", "xmltable":
-			return true
+	for i := range len(name) {
+		if name[i] >= utf8.RuneSelf {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // MustStayQuoted reports whether a delimited name must retain its delimiters.
@@ -111,36 +105,4 @@ func isContextualKeywordName(name string) bool {
 func isTOP(s string) bool {
 	return len(s) == 3 && (s[0] == 'T' || s[0] == 't') &&
 		(s[1] == 'O' || s[1] == 'o') && (s[2] == 'P' || s[2] == 'p')
-}
-
-// TableAliasNeedsAS reports whether an implicit alias can instead start a
-// clause or join. The parser records this decision for SQL(), and the
-// formatter makes it again when switching to the target dialect.
-func TableAliasNeedsAS(name string, d keywords.SQLDialect) bool {
-	if len(name) < 3 {
-		return false
-	}
-	if len(name) == 6 && strings.EqualFold(name, "WINDOW") {
-		return true
-	}
-	switch d {
-	case keywords.DialectClickHouse:
-		return IsEngineReserved(name, d)
-	case keywords.DialectSQLServer:
-		return strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT") || IsEngineReserved(name, d)
-	case keywords.DialectDuckDB:
-		return strings.EqualFold(name, "TABLESAMPLE") || strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "POSITIONAL") || strings.EqualFold(name, "SEMI") || strings.EqualFold(name, "ANTI")
-	case keywords.DialectBigQuery:
-		return strings.EqualFold(name, "MATCH_RECOGNIZE")
-	case keywords.DialectRedshift:
-		return strings.EqualFold(name, "MINUS")
-	case keywords.DialectOracle:
-		return strings.EqualFold(name, "MINUS") || strings.EqualFold(name, "MATCH_RECOGNIZE")
-	case keywords.DialectSnowflake:
-		return strings.EqualFold(name, "MINUS") || strings.EqualFold(name, "MATCH_RECOGNIZE") || strings.EqualFold(name, "ASOF") || strings.EqualFold(name, "MATCH_CONDITION") || strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT")
-	case keywords.DialectMySQL, keywords.DialectMariaDB:
-		return strings.EqualFold(name, "STRAIGHT_JOIN") || strings.EqualFold(name, "LOCK") || strings.EqualFold(name, "PROCEDURE") ||
-			d == keywords.DialectMariaDB && (strings.EqualFold(name, "START") || strings.EqualFold(name, "CONNECT"))
-	}
-	return false
 }

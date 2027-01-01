@@ -149,8 +149,8 @@ type dialectProfile struct {
 	supportsBrackets      bool
 	supportsEStrings      bool
 	supportsBackslash     bool
-	// backslashDouble: backslashes also escape bytes inside BigQuery's
-	// double-quoted strings and backtick-quoted identifiers.
+	// backslashDouble: a backslash escapes the next byte inside "..." too
+	// (BigQuery, whose double-quoted text is a string literal).
 	backslashDouble             bool
 	supportsNestedBlockComments bool
 	hashComments                bool
@@ -373,10 +373,6 @@ func splitCore(src string, p dialectProfile, dirs *[]scriptDirective) (out []str
 			continue
 
 		case inBacktick:
-			if c == '\\' && p.backslashDouble && i+1 < len(src) {
-				i += 2
-				continue
-			}
 			if c == '`' {
 				inBacktick = false
 			}

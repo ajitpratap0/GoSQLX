@@ -125,7 +125,7 @@ func TestDDLDialectGates(t *testing.T) {
 		{"ALTER TABLE t ADD CONSTRAINT u UNIQUE (a) NO INHERIT", "...........", "11........."},
 		{"CREATE TABLE c (id, v) AS SELECT 1, 2", "......1....", "11...111.1."},
 		{"CREATE TABLE c (id, v) AS SELECT a, b FROM t", "......1....", "11...111.1."},
-		{"CREATE TABLE c AS TABLE t", "...........", ".11......1."},
+		{"CREATE TABLE c AS TABLE t", "...........", ".1.......1."},
 		{"CREATE TABLE c AS TABLE t WITH NO DATA", "...........", ".1.......1."},
 		{"TRUNCATE ONLY t", "...........", "11........."},
 		{"TRUNCATE TABLE ONLY t", "...........", "11........."},

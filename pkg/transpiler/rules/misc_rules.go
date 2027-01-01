@@ -143,10 +143,6 @@ func ValuesRowsPlain(stmt ast.Statement) error {
 			if x != nil && x.Extras != nil {
 				x.Extras.ValuesRow = false
 			}
-		case *ast.MySQLReplaceStatement:
-			if x != nil {
-				x.ValuesRow = false
-			}
 		}
 		return true
 	})

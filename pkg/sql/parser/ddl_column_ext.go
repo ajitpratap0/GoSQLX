@@ -174,7 +174,7 @@ func (p *Parser) typeWordFollows(prev, first string) bool {
 // '{replica}') are collected by a depth-tracking token collector that
 // round-trips the type string.
 func (p *Parser) parseColumnType() (string, error) {
-	p.formFlags &^= freeFormType
+	p.marks &^= markFreeFormType
 	if p.duckDB() {
 		return p.parseDataType()
 	}
@@ -211,7 +211,7 @@ func (p *Parser) parseColumnType() (string, error) {
 	for {
 		switch {
 		case p.isType(models.TokenTypeLParen) && !argsLast:
-			if p.formFlags&freeFormType != 0 && !p.sqliteSizeArgsFollow() {
+			if p.marks&markFreeFormType != 0 && !p.sqliteSizeArgsFollow() {
 				// SQLite's free-form type takes only (n) or (n, m); anything
 				// else in parentheses is not part of a type, so the column
 				// definition ends here and the caller rejects the rest.
@@ -252,7 +252,7 @@ func (p *Parser) parseColumnType() (string, error) {
 			p.advance()
 			continue
 		case !argsLast && p.sqliteTypeWord():
-			p.formFlags |= freeFormType
+			p.marks |= markFreeFormType
 			typ += " " + p.currentToken.Token.Value
 			prev = strings.ToUpper(p.currentToken.Token.Value)
 			argsLast = false
@@ -277,8 +277,7 @@ func (p *Parser) sqliteTypeWord() bool {
 	switch strings.ToUpper(p.currentToken.Token.Value) {
 	case "GENERATED", "DEFERRABLE", "INITIALLY", "AUTOINCREMENT", "VISIBLE", "INVISIBLE",
 		"SRID", "COMMENT", "CHARSET", "CODEC", "TTL", "MATERIALIZED", "ALIAS", "EPHEMERAL",
-		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL", "ROWGUIDCOL",
-		"FILESTREAM", "MASKED", "COLUMN_SET", "CLUSTERED", "NONCLUSTERED", "COLUMNSTORE":
+		"IDENTITY", "WITHOUT", "ENFORCED", "NOENFORCED", "STORED", "VIRTUAL":
 		return false
 	}
 	return true
@@ -564,12 +563,6 @@ func (p *Parser) parseGeneratedConstraint(c *ast.ColumnConstraint) error {
 		c.Type = "GENERATED ALWAYS AS"
 		return p.parseGeneratedExpression(c, true)
 	}
-	if always && p.dialectTyped == dialect.SQLServer {
-		switch p.wordAt(0) {
-		case "TRANSACTION_ID", "SEQUENCE_NUMBER", "SUSER_SID", "SUSER_SNAME":
-			return p.parseSQLServerGeneratedColumn(c)
-		}
-	}
 	return p.expectedError("IDENTITY, ROW or ( after GENERATED [ALWAYS] AS")
 }
 
@@ -683,8 +676,6 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		p.advance()
 		return true, nil
 
-	case len(t.Value) == len("STORAGE") && p.IsPostgreSQL() && p.isWord("STORAGE"):
-		return p.postgresColumnStorage(c)
 	case p.IsPostgreSQL() && p.isWord("COMPRESSION"):
 		return p.postgresCompression(c)
 	case p.isUnquotedWord("COMPRESSED") && p.dialectAllows(dialect.MariaDB):
@@ -701,8 +692,12 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 		}
 		return true, nil
 
-	case p.isUnquotedWord("SRID") && p.dialectAllows(dialect.MySQL):
-		return true, p.parseSpatialReference(c)
+	case p.isUnquotedWord("SRID") && p.peekTypeAt(1) == models.TokenTypeNumber &&
+		p.dialectAllows(dialect.MySQL, dialect.MariaDB):
+		p.advance() // Consume SRID
+		c.Type, c.Value = "SRID", p.currentToken.Token.Value
+		p.advance()
+		return true, nil
 
 	case p.isUnquotedWord("OPTIONS") && p.peekTypeAt(1) == models.TokenTypeLParen && p.IsBigQuery():
 		// BigQuery: OPTIONS (name = value, ...) on a column.
@@ -747,8 +742,12 @@ func (p *Parser) parseColumnConstraintExt(c *ast.ColumnConstraint) (bool, error)
 			// Redshift writes IDENTITY(seed, step); the arguments are required.
 			return false, p.expectedError("(seed, step) after IDENTITY")
 		}
-		c.Type = "IDENTITY"
-		return true, p.parseCoverageIdentityOptions(c)
+		args, err := p.parseIdentityOptions()
+		if err != nil {
+			return false, err
+		}
+		c.Type, c.Args = "IDENTITY", args
+		return true, nil
 
 	case p.isUnquotedWord("DEFERRABLE") && p.dialectAllows(dialect.PostgreSQL, dialect.SQLite, dialect.Oracle, dialect.Redshift, dialect.Snowflake, dialect.Generic):
 		p.advance()

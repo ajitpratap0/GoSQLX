@@ -50,9 +50,6 @@ func (r *operatorRetargeter) checkEngineForm(e Expression) error {
 		case x.Bare && x.AfterPosition():
 			form, targets = "Snowflake positional column field", " snowflake "
 		case x.Bare:
-			if r.to == "redshift" && redshiftSubscriptedField(x) {
-				return nil
-			}
 			form, targets = "member access on a call result", " "
 		case x.IsCall:
 			// (subquery).value(..) keeps its existing handling.
@@ -114,7 +111,7 @@ func functionFormTargets(x *FunctionCall) (form, targets string) {
 		if k.Keyword == "VARIADIC" {
 			return "VARIADIC argument", " postgresql "
 		}
-		if k.Comma && strings.EqualFold(x.Name, "JSON_TRANSFORM") {
+		if k.Comma {
 			return "JSON_TRANSFORM operation", " "
 		}
 		if k.Keyword == "SIMILAR" {

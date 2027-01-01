@@ -53,9 +53,6 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 	if e := checkPreparedStatement(u, from, to); e != nil {
 		return e
 	}
-	if e := checkVerbatimUtility(u, from, to); e != nil {
-		return e
-	}
 	if e := checkOracleAlterView(u, from, to); e != nil {
 		return e
 	}
@@ -65,49 +62,6 @@ func checkStatementUnit(stmt ast.Statement, from, to keywords.SQLDialect) error 
 		}
 	}
 	return nil
-}
-
-// checkVerbatimUtility refuses commands that only their own engine has and
-// that the parsers of some targets read as an unchecked statement, so the
-// check of the output does not find them.
-func checkVerbatimUtility(u *ast.UtilityStatement, from, to keywords.SQLDialect) *UnsupportedConstructError {
-	construct, hint := "", ""
-	switch u.Kind {
-	case "CREATE CLUSTER", "CREATE CONTROLFILE":
-		construct = "Oracle " + u.Kind
-	case "EXECUTE":
-		if from == dSQLServer && hasWord(u.Text, 1, "AS") {
-			construct, hint = "EXECUTE AS", "set the session role with the target's own command"
-		}
-	case "RENAME":
-		if mysqlFamily(from) && !mysqlFamily(to) && hasWord(u.Text, 1, "USER") {
-			construct, hint = "RENAME USER", "rename the account with the target's ALTER USER command"
-		}
-	case "ALTER FUNCTION", "ALTER PROCEDURE", "ALTER TRIGGER":
-		if sameFamily(from, to) && (to != dRedshift || u.Kind != "ALTER TRIGGER" && renamesOrOwns(u.Text)) ||
-			to == dSnowflake && renamesOrOwns(u.Text) && containsFold(u.Text, "rename") {
-			return nil
-		}
-		construct, hint = u.Kind, "change the routine with the target's own command"
-	}
-	if construct == "" {
-		return nil
-	}
-	return &UnsupportedConstructError{Construct: construct, Pos: u.Pos, Target: to, Hint: hint}
-}
-
-// hasWord reports whether the word of text at index i is word.
-func hasWord(text string, i int, word string) bool {
-	words := sqlWords(text)
-	return i < len(words) && words[i] == word
-}
-
-// renamesOrOwns reports whether an ALTER statement ends in RENAME TO name or
-// OWNER TO name, which are written alike on PostgreSQL and Redshift.
-func renamesOrOwns(text string) bool {
-	words := sqlWords(text)
-	n := len(words)
-	return n >= 5 && words[n-2] == "TO" && (words[n-3] == "RENAME" || words[n-3] == "OWNER")
 }
 
 // checkPreparedStatement checks the SQL-level prepared-statement commands of

@@ -195,9 +195,9 @@ func TestPostgreSQLJSONReturningFormatTree(t *testing.T) {
 	}
 	item := vendorNode[*ast.LiteralValue](t, call.Arguments[0])
 	returning := vendorNode[*ast.KeywordArgument](t, call.Extras.Tail[0])
-	format := vendorNode[*ast.JSONFormat](t, call.Extras.Tail[1])
+	format := vendorNode[*ast.KeywordArgument](t, call.Extras.Tail[1])
 	if item.Type != "int" || item.Value != "1" || returning.Keyword != "RETURNING" || returning.TypeName != "text" ||
-		format.Value != nil || format.Encoding != "" {
+		format.Keyword != "FORMAT JSON" || format.Value != nil || format.TypeName != "" {
 		t.Errorf("unexpected JSON array item or options: item %+v, returning %+v, format %+v", item, returning, format)
 	}
 }

@@ -136,7 +136,6 @@ func PutTokenizer(t *Tokenizer) {
 		// Tokenize call where the configured dialect must persist. The dialect
 		// is a plain field, so restoring it is a single assignment.
 		t.dialect = keywords.DialectPostgreSQL
-		t.postgresOperators = false
 		t.strEscape = sqldialect.StringEscapeStrict
 		t.legacyBigQuery = false
 		// The logger is configuration like the dialect, so it is cleared here
@@ -213,7 +212,6 @@ func (t *Tokenizer) Reset() {
 
 	// Reset position tracking
 	t.pos = NewPosition(1, 0)
-	t.postgresSignsEnd = 0
 
 	// Keep the lineStarts backing array for reuse up to maxRetainedLineStarts
 	// entries; a larger one (an input with many lines) is dropped so the pool

@@ -98,11 +98,6 @@ func (n *LiteralValue) SourcePos() models.Location {
 type StringPieces struct {
 	Texts   []string
 	OnLines bool
-	// DoubleQuoted records the pieces written with MySQL/MariaDB double quotes.
-	DoubleQuoted []bool
-	// BigQueryPrefixes parallels Texts when each chunk has its own introducer.
-	// The entries are "", "r", "b", "rb", or "br".
-	BigQueryPrefixes []string
 }
 
 // FunctionExtras holds dialect aggregate clauses.
@@ -115,30 +110,32 @@ type FunctionExtras struct {
 	// COUNT(ALL x). It is the counterpart of FunctionCall.Distinct.
 	All bool
 	// Approximate is Redshift's APPROXIMATE COUNT(DISTINCT x).
-	Approximate        bool
-	LimitComma         bool // MariaDB aggregate LIMIT offset, count
-	DynamicIdentifier  bool // Snowflake IDENTIFIER(name)(args); name is in Parameters
-	NamedObjectBinding bool // Snowflake TABLE(:name) or IDENTIFIER(:name)
-	// BareName writes Name as is, without quoting it when it is a reserved
-	// word: the BigQuery subscript index arr[OFFSET(i)] names OFFSET, which
-	// no other position accepts unquoted.
-	BareName bool
-	// NullsAfterOrder marks a NullsInside written after the ORDER BY of the
-	// call, its place in DuckDB: first(x ORDER BY y IGNORE NULLS).
-	NullsAfterOrder bool
-	NthValueFrom    NthValueOrigin // explicit FROM FIRST or FROM LAST on NTH_VALUE
-	// FilterBare marks a Filter written without WHERE, as DuckDB allows:
-	// count(*) FILTER (a > 1).
-	FilterBare bool
-	JSONClauses
+	Approximate bool
+	LimitComma  bool // MariaDB aggregate LIMIT offset, count
+	// Tail holds the clauses written after the arguments (and any ORDER BY)
+	// inside the parentheses, as KeywordArgument values: JSON_VALUE(doc, p
+	// RETURNING SIGNED NULL ON EMPTY), JSON_QUERY(.. WITH ARRAY WRAPPER),
+	// JSON_ARRAYAGG(x RETURNING CLOB), JSON_SERIALIZE(doc PRETTY). Empty when
+	// the call has none.
+	Tail []Expression
 	// TypeArgs is the BigQuery type argument list written between a
 	// constructor's name and its arguments, STRUCT<x INT64, y STRING>(1, 'a'),
 	// from "<" to the closing ">". Empty when absent.
 	TypeArgs string
+	// BareName writes Name as is, without quoting it when it is a reserved
+	// word: the BigQuery subscript index arr[OFFSET(i)] names OFFSET, which
+	// no other position accepts unquoted.
+	BareName bool
 	// NullsInside is the BigQuery IGNORE NULLS / RESPECT NULLS written inside
 	// an aggregate's parentheses, after the arguments:
 	// ARRAY_AGG(x IGNORE NULLS). Other values are not written.
 	NullsInside string
+	// NullsAfterOrder marks a NullsInside written after the ORDER BY of the
+	// call, its place in DuckDB: first(x ORDER BY y IGNORE NULLS).
+	NullsAfterOrder bool
+	// FilterBare marks a Filter written without WHERE, as DuckDB allows:
+	// count(*) FILTER (a > 1).
+	FilterBare bool
 	// HavingKind (MAX or MIN) and Having are the BigQuery
 	// ANY_VALUE(x HAVING MAX y) clause; Having is nil when absent.
 	HavingKind string
@@ -165,8 +162,6 @@ type BinaryExtras struct {
 	// LambdaKeyword records a Lambda written in DuckDB's keyword form,
 	// LAMBDA x, y: x + y, instead of (x, y) -> x + y.
 	LambdaKeyword bool
-	// BigQueryXor identifies the bitwise ^ precedence below & and above |.
-	BigQueryXor bool
 }
 
 // rawLiteralExtras, bigQueryLiteralExtras and mysqlLiteralExtras are

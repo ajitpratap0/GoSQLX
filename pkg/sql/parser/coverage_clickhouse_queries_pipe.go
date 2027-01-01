@@ -25,6 +25,7 @@ func (p *Parser) parseClickHouseFromPipe(from *fromFirstClause, pos models.Locat
 	if !p.atPipeOperatorEnd() {
 		return nil, p.expectedError("SELECT or |> after FROM")
 	}
+	p.marks |= markSourceForms
 	q := &ast.PipeQuery{From: from.tables, Joins: from.joins, Pos: pos}
 	return q, p.parsePipeOperators(q)
 }

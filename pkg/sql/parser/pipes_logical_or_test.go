@@ -181,12 +181,8 @@ func TestParser_PipesConcat_OtherDialects_Issue781(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					shape, sql := parsePipesWhere(t, d, tc.where, opts...)
-					want := tc.wantShape
-					if tc.name == "concat_of_sum" && (d == keywords.DialectOracle || d == keywords.DialectSQLite) {
-						want = "(= a (+ (|| b c) 1))"
-					}
-					if shape != want {
-						t.Fatalf("WHERE shape = %s, want %s", shape, want)
+					if shape != tc.wantShape {
+						t.Fatalf("WHERE shape = %s, want %s", shape, tc.wantShape)
 					}
 					if want := "SELECT * FROM t WHERE " + tc.where; sql != want {
 						t.Fatalf("SQL() = %q, want %q", sql, want)

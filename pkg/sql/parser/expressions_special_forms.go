@@ -20,8 +20,10 @@
 package parser
 
 import (
+	"fmt"
 	"strings"
 
+	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
@@ -104,10 +106,6 @@ func specialFormOf(name string) specialForm {
 func (p *Parser) specialFormFor(name string) specialForm {
 	form := specialFormOf(name)
 	switch form {
-	case formNone:
-		if len(name) >= 5 && (name[0]|32 == 'x' || name[2] == '_' || len(name) == len("VALIDATE_CONVERSION")) {
-			return p.jsonXMLForm(name)
-		}
 	case formTreat:
 		if !p.dialectAllows(dialect.Generic, dialect.PostgreSQL, dialect.Oracle) {
 			return formNone
@@ -145,12 +143,10 @@ func (p *Parser) tokenAt(n int) models.TokenWithSpan {
 // parseSpecialFormArgs parses the argument list of a special-form function up
 // to (not including) the closing parenthesis. Plain arguments are separated by
 // commas as usual; keyword-introduced arguments are returned as
-// *ast.KeywordArgument. The arguments go onto the parser's scratch stack, which
-// held base entries before; after an error the caller drops them.
-func (p *Parser) parseSpecialFormArgs(form specialForm, base int) error {
-	if form >= formXMLRoot {
-		return p.parseXMLConversionArgs(form)
-	}
+// *ast.KeywordArgument.
+func (p *Parser) parseSpecialFormArgs(form specialForm) ([]ast.Expression, error) {
+	var args []ast.Expression
+
 	// TRIM(BOTH|LEADING|TRAILING [chars] FROM s)
 	if form == formTrim && (p.isWord("BOTH") || p.isWord("LEADING") || p.isWord("TRAILING")) {
 		ka := &ast.KeywordArgument{Keyword: strings.ToUpper(p.currentToken.Token.Value), Pos: p.currentLocation()}
@@ -158,27 +154,24 @@ func (p *Parser) parseSpecialFormArgs(form specialForm, base int) error {
 		if !p.isType(models.TokenTypeFrom) {
 			v, err := p.parseExpression()
 			if err != nil {
-				return err
+				return nil, err
 			}
 			ka.Value = v
 		}
-		p.exprPushOutOfLine(ka)
-		if err := p.parseKeywordArgs(form, base); err != nil {
-			return err
+		args = append(args, ka)
+		if err := p.parseKeywordArgs(form, &args); err != nil {
+			return nil, err
 		}
 		if !p.isType(models.TokenTypeRParen) {
-			return p.expectedError("FROM or )")
+			return nil, p.expectedError("FROM or )")
 		}
-		return nil
+		return args, nil
 	}
 
 	for {
 		var arg ast.Expression
 		var err error
-		if form == formConvert && len(p.exprScratch) == base+1 && p.mysqlMariaDBCharTypeAhead() {
-			return p.parseMySQLMariaDBConvertCharType()
-		}
-		if form == formPosition && len(p.exprScratch) == base {
+		if form == formPosition && len(args) == 0 {
 			// POSITION(a IN b): IN is the argument separator, so the first
 			// argument is parsed below the comparison level.
 			arg, err = p.parseStringConcatExpression()
@@ -186,30 +179,30 @@ func (p *Parser) parseSpecialFormArgs(form specialForm, base int) error {
 			arg, err = p.parseExpression()
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		p.exprPushOutOfLine(arg)
+		args = append(args, arg)
 
-		if err := p.parseKeywordArgs(form, base); err != nil {
-			return err
+		if err := p.parseKeywordArgs(form, &args); err != nil {
+			return nil, err
 		}
 		if p.isType(models.TokenTypeComma) {
 			p.advance() // Consume ,
 			if p.duckDB() && p.isType(models.TokenTypeRParen) {
-				return nil // substring(s, 2,)
+				return args, nil // substring(s, 2,)
 			}
 			continue
 		}
 		if p.isType(models.TokenTypeRParen) {
-			return nil
+			return args, nil
 		}
-		return p.expectedError(", or )")
+		return nil, p.expectedError(", or )")
 	}
 }
 
 // parseKeywordArgs consumes the keyword-introduced arguments form allows at
-// the current position and pushes them onto the scratch stack.
-func (p *Parser) parseKeywordArgs(form specialForm, base int) error {
+// the current position and appends them to args.
+func (p *Parser) parseKeywordArgs(form specialForm, args *[]ast.Expression) error {
 	for {
 		pos := p.currentLocation()
 		var kw string
@@ -238,7 +231,13 @@ func (p *Parser) parseKeywordArgs(form specialForm, base int) error {
 			}
 		case formConvert:
 			if p.isType(models.TokenTypeUsing) {
-				return p.parseConvertUsing(len(p.exprScratch)-base, pos)
+				p.advance() // Consume USING
+				if !p.isIdentifier() && !p.isType(models.TokenTypeKeyword) {
+					return p.expectedError("character set name after USING")
+				}
+				*args = append(*args, &ast.KeywordArgument{Keyword: "USING", TypeName: p.currentToken.Token.Value, Pos: pos})
+				p.advance() // Consume charset
+				continue
 			}
 		case formParse, formColumnGet, formTreat:
 			if p.isType(models.TokenTypeAs) {
@@ -253,14 +252,14 @@ func (p *Parser) parseKeywordArgs(form specialForm, base int) error {
 				if err != nil {
 					return err
 				}
-				p.exprPushOutOfLine(&ast.KeywordArgument{Keyword: keyword, TypeName: typ, Pos: pos})
+				*args = append(*args, &ast.KeywordArgument{Keyword: keyword, TypeName: typ, Pos: pos})
 				continue
 			}
 			if form == formParse && p.isType(models.TokenTypeUsing) {
 				kw = "USING"
 			}
 		case formListagg:
-			if done, err := p.parseListaggOverflow(); done || err != nil {
+			if done, err := p.parseListaggOverflow(args); done || err != nil {
 				return err
 			}
 		}
@@ -272,7 +271,7 @@ func (p *Parser) parseKeywordArgs(form specialForm, base int) error {
 		if err != nil {
 			return err
 		}
-		p.exprPushOutOfLine(&ast.KeywordArgument{Keyword: kw, Value: v, Pos: pos})
+		*args = append(*args, &ast.KeywordArgument{Keyword: kw, Value: v, Pos: pos})
 	}
 }
 
@@ -283,7 +282,7 @@ func (p *Parser) parseKeywordArgs(form specialForm, base int) error {
 //
 // when the current token starts it. It always reports done, since nothing
 // may follow the clause inside the argument list.
-func (p *Parser) parseListaggOverflow() (bool, error) {
+func (p *Parser) parseListaggOverflow(args *[]ast.Expression) (bool, error) {
 	if !p.isType(models.TokenTypeOn) || !strings.EqualFold(p.peekToken().Token.Value, "OVERFLOW") {
 		return true, nil
 	}
@@ -293,7 +292,7 @@ func (p *Parser) parseListaggOverflow() (bool, error) {
 	switch {
 	case p.isWord("ERROR"):
 		p.advance()
-		p.exprPushOutOfLine(&ast.KeywordArgument{Keyword: "ON OVERFLOW ERROR", Pos: pos})
+		*args = append(*args, &ast.KeywordArgument{Keyword: "ON OVERFLOW ERROR", Pos: pos})
 		return true, nil
 	case p.isWord("TRUNCATE"):
 		p.advance()
@@ -308,7 +307,7 @@ func (p *Parser) parseListaggOverflow() (bool, error) {
 		}
 		ka.Value = v
 	}
-	p.exprPushOutOfLine(ka)
+	*args = append(*args, ka)
 	if p.isType(models.TokenTypeWith) || p.isWord("WITHOUT") {
 		countPos := p.currentLocation()
 		kw := "WITH COUNT"
@@ -320,7 +319,7 @@ func (p *Parser) parseListaggOverflow() (bool, error) {
 			return true, p.expectedError("COUNT")
 		}
 		p.advance() // Consume COUNT
-		p.exprPushOutOfLine(&ast.KeywordArgument{Keyword: kw, Pos: countPos})
+		*args = append(*args, &ast.KeywordArgument{Keyword: kw, Pos: countPos})
 	}
 	return true, nil
 }
@@ -508,6 +507,41 @@ func hasJSONTail(funcName string) bool {
 	return false
 }
 
+// jsonTailAllowed reports whether the SQL/JSON clauses of funcName (see
+// hasJSONTail) are read in the current dialect. Checked against the engines:
+// PostgreSQL 17 and Oracle take them; MySQL takes only JSON_VALUE's
+// RETURNING <cast type> and ON EMPTY / ON ERROR handlers; MariaDB, SQL
+// Server, SQLite and ClickHouse reject them, and Snowflake, BigQuery and
+// Redshift have no such clauses. JSON_TRANSFORM is Oracle's alone.
+func (p *Parser) jsonTailAllowed(funcName string) bool {
+	// Every one of these functions starts with J.
+	if funcName == "" || funcName[0]|0x20 != 'j' {
+		return false
+	}
+	return p.jsonFunctionTailAllowed(funcName)
+}
+
+func (p *Parser) jsonFunctionTailAllowed(funcName string) bool {
+	if p.IsPostgreSQL() && postgresConstructor(funcName) {
+		return true
+	}
+	if equalsUpper(funcName, "JSON_OBJECT") || equalsUpper(funcName, "JSON_ARRAY") {
+		return p.IsOracle() || p.IsSQLServer() && p.sqlServerJSONNullClause()
+	}
+	if !hasJSONTail(funcName) {
+		return false
+	}
+	switch p.dialectTyped {
+	case dialect.Unknown, dialect.Generic, dialect.Oracle:
+		return true
+	case dialect.PostgreSQL:
+		return !equalsUpper(funcName, "JSON_TRANSFORM")
+	case dialect.MySQL:
+		return equalsUpper(funcName, "JSON_VALUE")
+	}
+	return false
+}
+
 // mysqlJSONValueTypes are the cast types MySQL accepts after RETURNING in
 // JSON_VALUE (the CAST target types); INT or VARCHAR(10) are syntax errors.
 var mysqlJSONValueTypes = [...]string{"SIGNED", "UNSIGNED", "CHAR", "NCHAR", "BINARY", "DECIMAL", "DEC",
@@ -526,6 +560,178 @@ func isMySQLJSONValueType(typ string) bool {
 		}
 	}
 	return false
+}
+
+// isJSONTailStart reports whether the current token starts a SQL/JSON
+// function clause: RETURNING type, [WITH|WITHOUT] [CONDITIONAL|UNCONDITIONAL]
+// [ARRAY] WRAPPER, WITH|WITHOUT UNIQUE KEYS, <action> ON EMPTY|ERROR|NULL,
+// PRETTY, ASCII, TRUNCATE, STRICT or FORMAT JSON.
+func (p *Parser) isJSONTailStart() bool {
+	if p.IsSQLServer() {
+		return p.sqlServerJSONNullClause()
+	}
+	t := p.currentToken.Token
+	if t.Quote != 0 || p.isStringLiteral() {
+		return false
+	}
+	if p.IsMySQL() {
+		// MySQL JSON_VALUE: RETURNING type and the ON EMPTY / ON ERROR
+		// handlers (NULL, ERROR, DEFAULT value) only.
+		switch {
+		case p.isWord("RETURNING"), p.isWord("DEFAULT"):
+			return true
+		case p.isWord("ERROR"), p.isWord("NULL"):
+			return p.onHandlerAhead()
+		}
+		return false
+	}
+	switch {
+	case p.isWord("RETURNING"), p.isWord("PRETTY"), p.isWord("ASCII"), p.isWord("TRUNCATE"), p.isWord("STRICT"):
+		return true
+	case p.isWord("FORMAT"):
+		return p.peekValueIs(1, "JSON")
+	case p.isWord("WITH"), p.isWord("WITHOUT"):
+		return p.wrapperClauseLen() > 0 || p.peekValueIs(1, "UNIQUE")
+	case p.isWord("ERROR"), p.isWord("NULL"), p.isWord("EMPTY"), p.isWord("ABSENT"),
+		p.isWord("TRUE"), p.isWord("FALSE"):
+		return p.onHandlerAhead()
+	case p.isWord("DEFAULT"):
+		return true
+	}
+	return false
+}
+
+// onHandlerAhead reports whether the current action word is followed by
+// [ARRAY|OBJECT] ON, as in ERROR ON ERROR or EMPTY ARRAY ON EMPTY.
+func (p *Parser) onHandlerAhead() bool {
+	i := 1
+	if p.isWord("EMPTY") && (p.peekValueIs(1, "ARRAY") || p.peekValueIs(1, "OBJECT")) {
+		i = 2
+	}
+	return p.tokenAt(i).Token.Type == models.TokenTypeOn
+}
+
+// wrapperClauseLen returns the number of tokens in the WITH|WITHOUT
+// [CONDITIONAL|UNCONDITIONAL] [ARRAY] WRAPPER clause at the current token, or
+// 0 when the current tokens are not that clause.
+func (p *Parser) wrapperClauseLen() int {
+	i := 1
+	if w := p.tokenAt(i).Token.Value; strings.EqualFold(w, "CONDITIONAL") || strings.EqualFold(w, "UNCONDITIONAL") {
+		i++
+	}
+	if strings.EqualFold(p.tokenAt(i).Token.Value, "ARRAY") {
+		i++
+	}
+	if strings.EqualFold(p.tokenAt(i).Token.Value, "WRAPPER") {
+		return i + 1
+	}
+	return 0
+}
+
+// parseJSONTailInto parses the JSON function clauses (parseJSONTail) and,
+// when there are any, stores them as fc's Tail extra.
+func (p *Parser) parseJSONTailInto(fc *ast.FunctionCall) error {
+	tail, err := p.parseJSONTail()
+	if err != nil {
+		return err
+	}
+	if len(tail) > 0 {
+		fc.EnsureExtras().Tail = tail
+	}
+	return nil
+}
+
+// parseJSONTail parses the clauses after the arguments of a SQL/JSON function
+// (see isJSONTailStart) into keyword arguments. Parsing stops at the first
+// token that is not a clause.
+func (p *Parser) parseJSONTail() ([]ast.Expression, error) {
+	var out []ast.Expression
+	for p.isJSONTailStart() {
+		pos := p.currentLocation()
+		switch {
+		case p.isWord("RETURNING"):
+			p.advance()
+			typePos := p.currentLocation()
+			typ, err := p.parseDataType()
+			if err != nil {
+				return nil, err
+			}
+			if p.IsMySQL() && !isMySQLJSONValueType(typ) {
+				return nil, goerrors.InvalidSyntaxError(
+					fmt.Sprintf("MySQL JSON_VALUE RETURNING takes a cast type such as SIGNED, CHAR(n) or DECIMAL, not %s", typ),
+					typePos, "")
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: "RETURNING", TypeName: typ, Pos: pos})
+		case p.isWord("FORMAT"):
+			p.advance()
+			p.advance()
+			out = append(out, &ast.KeywordArgument{Keyword: "FORMAT JSON", Pos: pos})
+		case p.isWord("WITH") || p.isWord("WITHOUT"):
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			if n := p.wrapperClauseLen(); n > 0 {
+				for i := 1; i < n; i++ {
+					kw += " " + strings.ToUpper(p.tokenAt(i).Token.Value)
+				}
+				for i := 0; i < n; i++ {
+					p.advance()
+				}
+			} else {
+				p.advance() // WITH / WITHOUT
+				p.advance() // UNIQUE
+				kw += " UNIQUE"
+				if p.isWord("KEYS") {
+					p.advance()
+				}
+				kw += " KEYS"
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+		case p.isWord("DEFAULT"):
+			p.advance()
+			v, err := p.parseExpression()
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: "DEFAULT", Value: v, Pos: pos})
+			if err := p.parseOnTarget(&out); err != nil {
+				return nil, err
+			}
+		case p.isWord("ERROR"), p.isWord("NULL"), p.isWord("EMPTY"), p.isWord("ABSENT"),
+			p.isWord("TRUE"), p.isWord("FALSE"):
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+			if kw == "EMPTY" && (p.isWord("ARRAY") || p.isWord("OBJECT")) {
+				kw += " " + strings.ToUpper(p.currentToken.Token.Value)
+				p.advance()
+			}
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+			if err := p.parseOnTarget(&out); err != nil {
+				return nil, err
+			}
+		default: // PRETTY, ASCII, TRUNCATE, STRICT
+			kw := strings.ToUpper(p.currentToken.Token.Value)
+			p.advance()
+			out = append(out, &ast.KeywordArgument{Keyword: kw, Pos: pos})
+		}
+	}
+	return out, nil
+}
+
+// parseOnTarget parses ON EMPTY | ON ERROR | ON NULL after a handler action
+// and appends it.
+func (p *Parser) parseOnTarget(out *[]ast.Expression) error {
+	pos := p.currentLocation()
+	if !p.isType(models.TokenTypeOn) {
+		return p.expectedError("ON after the JSON handler")
+	}
+	p.advance() // Consume ON
+	for _, w := range [...]string{"EMPTY", "ERROR", "NULL"} {
+		if p.isWord(w) {
+			p.advance()
+			*out = append(*out, &ast.KeywordArgument{Keyword: "ON " + w, Pos: pos})
+			return nil
+		}
+	}
+	return p.expectedError("EMPTY, ERROR or NULL after ON")
 }
 
 // jsonTransformOps are the operation words of Oracle JSON_TRANSFORM.

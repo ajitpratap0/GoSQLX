@@ -39,8 +39,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		scoped := *f
 		scoped.opts.NewlinePerClause = false
 		return c.formatWith(&scoped, e)
-	case *ast.OrderByAll:
-		return f.kw(v.SQL())
 	case *ast.Identifier, *ast.Ident:
 		return exprSQL(e)
 	case *ast.LiteralValue:
@@ -65,14 +63,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			sql = strings.ReplaceAll(sql, lowerSyntax(op), cased)
 		}
 		return sql
-	case *ast.QualifiedSortExpression:
-		copy := *v
-		copy.Expr = c.expr(v.Expr)
-		return c.result(&copy)
-	case *ast.PrefixOperatorExpression:
-		copy := *v
-		copy.Expr = c.expr(v.Expr)
-		return c.result(&copy)
 	case *ast.UnaryExpression:
 		copy := *v
 		copy.Expr = c.expr(v.Expr)
@@ -94,9 +84,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Expr = c.expr(v.Expr)
 		copy.Format = c.expr(v.Format)
 		copy.ConversionDefault = c.expr(v.ConversionDefault)
-		if v.Charset != nil {
-			copy.Charset = &ast.Identifier{Name: c.slot(v.Charset.SQL())}
-		}
 		if !v.TypeAsString {
 			copy.Type = c.slot(lowerDataType(v.Type))
 		}
@@ -133,9 +120,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				copy.Arguments[i] = c.expr(arg)
 			}
 		}
-		if v.Parameters != nil {
-			copy.Parameters = c.exprs(v.Parameters)
-		}
+		copy.Parameters = c.exprs(v.Parameters)
 		copy.Filter = c.expr(v.Filter)
 		copy.OrderBy = c.orders(v.OrderBy)
 		copy.WithinGroup = c.orders(v.WithinGroup)
@@ -146,7 +131,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 				keep.OrderBy = c.orders(keep.OrderBy)
 				x.Keep = &keep
 			}
-			x.JSONClauses = c.jsonClauses(x.JSONClauses)
 			x.Having = c.expr(x.Having)
 			x.Limit = c.expr(x.Limit)
 			x.Offset = c.expr(x.Offset)
@@ -246,16 +230,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Start = c.expr(v.Start)
 		copy.Length = c.expr(v.Length)
 		return c.result(&copy)
-	case *ast.DatetimeDifference:
-		return v.RenderSQL(ast.DDLStyle{Keyword: f.kw, Expr: f.exprSQL})
-	case *ast.IndexKeyExpression:
-		copy := *v
-		copy.Expr = c.expr(v.Expr)
-		return c.result(&copy)
-	case *ast.CollationForExpression:
-		copy := *v
-		copy.Expr = c.expr(v.Expr)
-		return c.result(&copy)
 	case *ast.IntervalExpression:
 		copy := *v
 		copy.ValueExpr = c.expr(v.ValueExpr)
@@ -298,13 +272,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		return c.result(&copy)
 	case *ast.JSONArrayPathExpression:
 		return f.exprSQL(v.Expr) + "[]"
-	case *ast.SQLServerGraphMatch:
-		return v.GraphMatchSQL(f.ddlStyle())
-	case *ast.SQLServerSelectAssignment:
-		copy := *v
-		copy.Variable = c.expr(v.Variable)
-		copy.Value = c.expr(v.Value)
-		return c.result(&copy)
 	case *ast.FieldAccessExpression:
 		if v.DynamicType || v.Subobject || v.AtPath {
 			return v.SQL()
@@ -409,10 +376,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			copy.Root = &ast.ParenthesizedExpression{Expr: copy.Root}
 		}
 		return copy.SQL()
-	case *ast.ObjectWildcardExclusion:
-		return v.RenderSQL(f.ddlStyle())
-	case *ast.ModelMethodCall:
-		return ast.QuoteQualifiedNameDots(v.Model.Name, v.Model.Quote, v.Model.NameDots()) + "!" + exprSQL(c.expr(v.Method))
 	case *ast.ObjectLiteral:
 		copy := *v
 		copy.Wildcard = c.expr(v.Wildcard)
@@ -422,14 +385,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 			copy.Entries[i].Value = c.expr(copy.Entries[i].Value)
 		}
 		return c.result(&copy)
-	case *ast.JSONFormat:
-		copy := *v
-		copy.Value = c.expr(v.Value)
-		return c.result(&copy)
-	case *ast.JSONBehavior:
-		copy := *v
-		copy.Default = c.expr(v.Default)
-		return c.result(&copy)
 	case *ast.JSONObjectEntry:
 		copy := *v
 		copy.Key = c.expr(v.Key)
@@ -438,11 +393,7 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 	case *ast.ClauseArgument:
 		copy := *v
 		copy.Head = c.expr(v.Head)
-		if v.Table != nil {
-			copy.Table = c.jsonTable(v.Table)
-			return c.result(&copy)
-		}
-		// XMLTABLE retains the clause as raw text, including names.
+		// The parser retains this clause as raw text, including names.
 		return copy.SQL()
 	case *ast.DefaultExpr:
 		return "default"
@@ -452,7 +403,6 @@ func (f *nodeFormatter) exprSQL(e ast.Expression) string {
 		copy.Ilike = c.expr(v.Ilike)
 		copy.ExceptPattern = c.expr(v.ExceptPattern)
 		copy.Apply = c.exprs(v.Apply)
-		copy.ExcludeMarks = nil
 		copy.Exclude = make([]string, len(v.Exclude))
 		for i := range v.Exclude {
 			copy.Exclude[i] = c.slot(v.ExcludeSQL(i))

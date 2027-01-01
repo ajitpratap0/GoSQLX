@@ -67,7 +67,7 @@ func sourceSpelling(n Node, reset bool) bool {
 			}
 			set(&e.LimitComma)
 			set(&e.OffsetFirst)
-			if e.DistinctWord != DistinctPlain && e.DistinctWord != SelectAllRows {
+			if e.DistinctWord != DistinctPlain {
 				found = true
 				if reset {
 					e.DistinctWord = DistinctPlain
@@ -143,9 +143,7 @@ func sourceSpelling(n Node, reset bool) bool {
 		if x != nil {
 			set(&x.AmpAnd)
 			set(&x.PostfixNull)
-			if x.NotInline && (x.Extras == nil || x.Extras.Escape == nil) {
-				set(&x.NotInline)
-			}
+			set(&x.NotInline)
 		}
 	case *VariantPath:
 		if x != nil {
@@ -160,20 +158,14 @@ func sourceSpelling(n Node, reset bool) bool {
 			set(&x.ColonEquals)
 		}
 	case *LiteralValue:
-		if x != nil && x.extras != nil {
-			e := x.extras
-			pieces := e.Pieces != nil && e.Pieces.BigQueryPrefixes == nil && e.Prefix != "N" && len(e.Pieces.DoubleQuoted) == 0
-			if pieces || e.BytesFirst {
-				found = true
-				if reset {
-					// The copy shares the literal's unexported extras.
-					extras := *e
-					if pieces {
-						extras.Pieces = nil
-					}
-					extras.BytesFirst = false
-					x.extras = &extras
-				}
+		if x != nil && x.extras != nil && (x.extras.Pieces != nil || x.extras.BytesFirst) {
+			found = true
+			if reset {
+				// Copy on write: a tree copied for rendering shares the
+				// unexported extras with the tree it was copied from.
+				e := *x.extras
+				e.Pieces, e.BytesFirst = nil, false
+				x.extras = &e
 			}
 		}
 	case *TypedLiteral:
@@ -296,10 +288,7 @@ func tableReferenceSpelling(t *TableReference, reset bool) bool {
 	if t == nil {
 		return false
 	}
-	// An explicit AS on JSON_TABLE is part of the row source spelling
-	// we retain when preparing a tree for the formatter.
-	keepAS := t.AliasAS && (t.TableFunc != nil && t.TableFunc.hasJSONTable() ||
-		t.Modifiers != nil && t.Modifiers.WithOffset != nil && t.Modifiers.WithOffset.AliasQuote.BareHash() ||
+	keepAS := t.AliasAS && (t.Modifiers != nil && t.Modifiers.WithOffset != nil && t.Modifiers.WithOffset.AliasQuote.BareHash() ||
 		len(t.Alias) != 0 && t.Alias[0] >= '0' && t.Alias[0] <= '9')
 	found := t.AliasAS && !keepAS
 	if st := t.ForSystemTime; st != nil && st.AfterAlias {

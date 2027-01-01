@@ -139,7 +139,7 @@ func writeProjection(buf *bytes.Buffer, tc *TableConstraint, ifNotExists bool, s
 				}
 			} else {
 				buf.WriteString(" (")
-				st.writeStmt(buf, projection.Query)
+				writeStmt(buf, projection.Query) // on one line, also in ALTER TABLE
 				buf.WriteByte(')')
 			}
 			if len(projection.Settings) > 0 {

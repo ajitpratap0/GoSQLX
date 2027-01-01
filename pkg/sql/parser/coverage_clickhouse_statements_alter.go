@@ -41,6 +41,7 @@ func (p *Parser) parseClickHouseNestedColumnDef(op *ast.AlterTableOperation) err
 	if err != nil {
 		return err
 	}
+	p.marks |= markSourceForms
 	col.Name, col.NameQuote, col.NamePath = name.Name, name.Quote, true
 	col.SetNameDots(name.NameDots())
 	op.ColumnDef = col
@@ -54,10 +55,12 @@ func (p *Parser) parseClickHouseAfterPath() *ast.ColumnPosition {
 		p.seek(saved)
 		return nil
 	}
+	p.marks |= markSourceForms
 	return &ast.ColumnPosition{AfterPath: &name}
 }
 
 func (p *Parser) parseClickHousePartition() (ast.Expression, ast.ClickHousePartitionMode, error) {
+	p.marks |= markSourceForms
 	if !p.isType(models.TokenTypeIn) || p.utilityWord(p.currentPos+1) != "PARTITION" {
 		return nil, ast.CHPartitionValue, nil
 	}
@@ -84,6 +87,7 @@ func (p *Parser) parseClickHouseAlterAction(op *ast.AlterTableOperation, verb st
 			p.advance()
 			p.advance()
 			op.Type = ast.ClickHouseAlterTable
+			p.marks |= markSourceForms
 			op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHResetTableSetting}
 			names, err := p.parseClickHouseSettingNames()
 			op.ClickHouse.Reset = names
@@ -94,6 +98,7 @@ func (p *Parser) parseClickHouseAlterAction(op *ast.AlterTableOperation, verb st
 			p.advance()
 			p.advance()
 			op.Type = ast.ClickHouseAlterTable
+			p.marks |= markSourceForms
 			op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHApplyPatches}
 			part, id, err := p.parseClickHousePartition()
 			op.PartitionExpr, op.PartitionMode = part, id
@@ -103,6 +108,7 @@ func (p *Parser) parseClickHouseAlterAction(op *ast.AlterTableOperation, verb st
 		if verb == "MODIFY" && p.utilityWord(p.currentPos+1) == "SETTING" && p.clickHouseModifyTableSettingHasTail() {
 			p.advance()
 			op.Type = ast.ClickHouseAlterTable
+			p.marks |= markSourceForms
 			op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHModifyTableSetting}
 			settings, err := p.querySettings(true)
 			op.ClickHouse.Settings = settings
@@ -158,6 +164,7 @@ func (p *Parser) parseClickHouseModifyColumn(op *ast.AlterTableOperation, comman
 	}
 	p.advance() // REMOVE, MODIFY or RESET
 	op.Type = ast.ClickHouseAlterTable
+	p.marks |= markSourceForms
 	op.ClickHouse = &ast.ClickHouseAlterFields{Column: &column}
 	x := op.ClickHouse
 	switch command {
@@ -199,6 +206,7 @@ func (p *Parser) parseClickHouseAlterStatistics(op *ast.AlterTableOperation, ver
 	p.advance() // ADD, DROP, CLEAR, MATERIALIZE or MODIFY
 	p.advance() // STATISTICS
 	op.Type = ast.ClickHouseAlterTable
+	p.marks |= markSourceForms
 	op.ClickHouse = &ast.ClickHouseAlterFields{}
 	x := op.ClickHouse
 	switch verb {
@@ -298,6 +306,7 @@ func (p *Parser) parseClickHouseDropNestedColumn(op *ast.AlterTableOperation) (*
 		return nil, err
 	}
 	op.Type = ast.ClickHouseAlterTable
+	p.marks |= markSourceForms
 	op.ClickHouse = &ast.ClickHouseAlterFields{Command: ast.CHDropNestedColumn, Column: &column}
 	return op, nil
 }

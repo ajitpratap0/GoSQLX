@@ -21,7 +21,7 @@ import (
 )
 
 // QueryExpression is a Statement that can appear as the source of INSERT ... SELECT.
-// SELECT, TABLE, set operations and parenthesized queries implement it.
+// Only *SelectStatement and *SetOperation satisfy this interface.
 type QueryExpression interface {
 	Statement
 	queryExpressionNode()
@@ -431,8 +431,6 @@ func (i InsertStatement) Children() []Node {
 // Values represents VALUES clause
 type Values struct {
 	Rows [][]Expression
-	// With scopes a leading WITH clause over this PostgreSQL VALUES query.
-	With *WithClause
 	// RowConstructor reports the MySQL form VALUES ROW(1, 2), ROW(3, 4),
 	// used when VALUES is a query (derived table, set operand, CTE body).
 	RowConstructor bool
@@ -447,9 +445,6 @@ func (v *Values) statementNode()      {}
 func (v Values) TokenLiteral() string { return "VALUES" }
 func (v Values) Children() []Node {
 	children := make([]Node, 0)
-	if v.With != nil {
-		children = append(children, v.With)
-	}
 	for _, row := range v.Rows {
 		children = append(children, nodifyExpressions(row)...)
 	}
@@ -544,7 +539,7 @@ type CreateTableStatement struct {
 func (c *CreateTableStatement) statementNode()      {}
 func (c CreateTableStatement) TokenLiteral() string { return "CREATE TABLE" }
 func (c CreateTableStatement) Children() []Node {
-	children := make([]Node, 0)
+	children := make([]Node, 0, len(c.Columns)+len(c.Constraints)+len(c.Options)+2)
 	for i := range c.Columns {
 		children = append(children, &c.Columns[i])
 	}
@@ -744,17 +739,8 @@ func (c CreateIndexStatement) Children() []Node {
 		children = append(children, &c.Columns[i])
 	}
 	children = appendTableOptionChildren(children, c.Options)
-	if c.Partitioning != nil {
-		children = append(children, c.Partitioning)
-	}
-	for i := range c.PartitionDefs {
-		children = append(children, &c.PartitionDefs[i])
-	}
 	if c.Where != nil {
 		children = append(children, c.Where)
-	}
-	if c.SQLServer != nil {
-		children = c.SQLServer.children(children)
 	}
 	return children
 }
@@ -873,9 +859,8 @@ type MergeAction struct {
 	// InsertRow is the BigQuery INSERT ROW, which inserts every column of
 	// the source row (no Columns or Values).
 	InsertRow  bool
-	AllColumns bool           // Snowflake UPDATE or INSERT ALL
-	Overriding OverridingMode // PostgreSQL INSERT OVERRIDING ... VALUE
-	By         string         // NAME for ALL BY NAME
+	AllColumns bool   // Snowflake UPDATE or INSERT ALL
+	By         string // NAME for ALL BY NAME
 	// Where is the Oracle action predicate: UPDATE SET ... WHERE cond or
 	// INSERT ... VALUES (...) WHERE cond.
 	Where Expression
@@ -884,9 +869,6 @@ type MergeAction struct {
 	// ColumnQuotes records the delimiters of each Columns entry by index
 	// (nil when no column keeps delimiters); see NameQuote.
 	ColumnQuotes []NameQuote
-	// InsertColumnRefs holds Oracle qualified INSERT column names by index
-	// into Columns. A missing or nil entry denotes an unqualified name.
-	InsertColumnRefs []*Identifier
 	// DuckDB holds the parts of an action that only DuckDB has.
 	DuckDB *DuckDBMergeAction
 }
@@ -906,11 +888,6 @@ func (a MergeAction) Children() []Node {
 	}
 	if a.DeleteWhere != nil {
 		children = append(children, a.DeleteWhere)
-	}
-	for _, ref := range a.InsertColumnRefs {
-		if ref != nil {
-			children = append(children, ref)
-		}
 	}
 	if a.DuckDB != nil && a.DuckDB.ErrorMessage != nil {
 		children = append(children, a.DuckDB.ErrorMessage)
@@ -1042,13 +1019,11 @@ type CreateMaterializedViewStatement struct {
 	Query         Statement // The SELECT statement
 	WithData      *bool     // nil = default, true = WITH DATA, false = WITH NO DATA
 	Tablespace    string    // Optional tablespace (PostgreSQL)
-	AccessMethod  *Ident    // PostgreSQL USING table_access_method
 
 	// ViewExtras holds OR REPLACE, the ClickHouse TO target, column
 	// definitions, ENGINE clauses and POPULATE, and the Oracle BUILD /
 	// REFRESH clauses (see ddl_objects.go).
 	ViewExtras
-	CopyGrantsBeforeColumns bool // Snowflake COPY GRANTS before the column list
 	// OrReplace is CREATE OR REPLACE MATERIALIZED VIEW.
 	OrReplace bool
 	// NameQuote records the delimiters of Name, and ColumnQuotes those of
@@ -1070,9 +1045,6 @@ func (c CreateMaterializedViewStatement) Children() []Node {
 	children = appendExprChildren(children, c.ClusterBy)
 	for i := range c.ColumnDefs {
 		children = append(children, &c.ColumnDefs[i])
-	}
-	if c.AccessMethod != nil {
-		children = append(children, c.AccessMethod)
 	}
 	children = appendTableOptionChildren(children, c.EngineOptions)
 	children = appendTableOptionChildren(children, c.Options)
@@ -1116,8 +1088,6 @@ type DropStatement struct {
 	// when none keeps delimiters); see NameQuote.
 	NameQuotes []NameQuote
 	nameDots   []NameDots
-	// IndexOptions holds the MySQL DROP INDEX options in the order written.
-	IndexOptions []TableOption
 	// Settings holds ClickHouse trailing SETTINGS.
 	Settings           []QuerySetting
 	ParameterizedNames []*ClickHouseParameterizedName // sparse, indexed by Names
@@ -1126,25 +1096,10 @@ type DropStatement struct {
 func (d *DropStatement) statementNode()      {}
 func (d DropStatement) TokenLiteral() string { return "DROP " + d.ObjectType }
 func (d DropStatement) Children() []Node {
-	children := appendTableOptionChildren(nil, d.IndexOptions)
-	children = appendSettingValues(children, d.Settings)
+	children := appendSettingValues(nil, d.Settings)
 	for _, name := range d.ParameterizedNames {
 		if name != nil {
 			children = append(children, name)
-		}
-	}
-	if d.SQLServerIndexes == nil {
-		return children
-	}
-	for i := range d.SQLServerIndexes.Targets {
-		x := &d.SQLServerIndexes.Targets[i]
-		if x.Table.Name != "" {
-			children = append(children, &x.Table)
-		}
-		for _, opt := range x.Options {
-			if opt.Placement != nil && opt.Placement.PartitionColumn != nil {
-				children = append(children, opt.Placement.PartitionColumn)
-			}
 		}
 	}
 	return children
@@ -1217,11 +1172,9 @@ func (p PragmaStatement) Children() []Node     { return nil }
 
 // ShowStatement represents MySQL SHOW commands (SHOW TABLES, SHOW DATABASES, SHOW CREATE TABLE x, etc.)
 type ShowStatement struct {
-	ShowType               string // TABLES, DATABASES, CREATE TABLE, COLUMNS, INDEX, etc.
-	ObjectName             string // For SHOW CREATE TABLE x, SHOW COLUMNS FROM x, etc.
-	From                   string // For SHOW ... FROM database
-	ObjectQuote, FromQuote NameQuote
-	ObjectDots             NameDots
+	ShowType   string // TABLES, DATABASES, CREATE TABLE, COLUMNS, INDEX, etc.
+	ObjectName string // For SHOW CREATE TABLE x, SHOW COLUMNS FROM x, etc.
+	From       string // For SHOW ... FROM database
 }
 
 func (s *ShowStatement) statementNode()      {}
@@ -1233,12 +1186,11 @@ type DescribeStatement struct {
 	// Source is what DESCRIBE reads when that is not a named object: a
 	// ClickHouse subquery or table function, or the query id of Snowflake
 	// DESC RESULT (ObjectKind is RESULT).
+	Source    Expression
+	TableName string
+
 	Settings     []QuerySetting // ClickHouse trailing SETTINGS
 	OutputFormat *ClickHouseStatementFormat
-	Source       Expression
-	TableName    string
-	TableQuote   NameQuote
-	TableDots    NameDots
 
 	Keyword    string                 // DESCRIBE, DESC or EXPLAIN as written; "" renders DESCRIBE
 	ObjectKind string                 // object kind written before the name (TABLE, VIEW, STAGE, ...), upper-cased
@@ -1270,9 +1222,6 @@ type ExplainStatement struct {
 	Settings         []QuerySetting // ClickHouse options written before the query
 	InSubquery       bool           // ClickHouse EXPLAIN as a subquery
 	Parens           uint8          // parentheses inside the table subquery's own pair
-	// StructuredOptions holds the options of a PostgreSQL EXPLAIN of a
-	// prepared statement, CREATE TABLE AS, or CREATE MATERIALIZED VIEW.
-	StructuredOptions *ExplainOptions
 }
 
 func (e *ExplainStatement) statementNode()      {}
@@ -1282,11 +1231,6 @@ func (e ExplainStatement) Children() []Node     { return e.appendChildren(nil) }
 func (e *ExplainStatement) appendChildren(children []Node) []Node {
 	children = appendExprChild(children, e.ConnectionID)
 	children = appendSettingValues(children, e.Settings)
-	if e.StructuredOptions != nil {
-		for i := range e.StructuredOptions.Items {
-			children = append(children, &e.StructuredOptions.Items[i])
-		}
-	}
 	if e.Statement != nil {
 		children = append(children, e.Statement)
 	}

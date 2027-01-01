@@ -68,9 +68,7 @@ func renderCreateTableStmt(c *ast.CreateTableStatement, opts ast.FormatOptions) 
 				parts = append(parts, f.kw("PERIOD FOR")+strings.TrimPrefix(c.PeriodDefinitions[i].SQL(), "PERIOD FOR"))
 			},
 			func(i int) { parts = append(parts, tableConstraintSQL(&c.Constraints[i])) })
-		if len(parts) == 0 && c.EmptyColumns {
-			sb.WriteString(" ()")
-		} else if opts.NewlinePerClause {
+		if opts.NewlinePerClause {
 			sb.WriteString(" (\n")
 			f.depth++
 			for i := range parts {

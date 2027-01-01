@@ -157,9 +157,8 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 		tables = append(tables, ref)
 	}
 
-	// JOIN binds to the last comma-separated table, without changing
-	// the first table recorded for the FROM list.
-	joins, err = p.parseJoinClauses(tables[len(tables)-1], joins)
+	// JOIN clauses
+	joins, err = p.parseJoinClauses(firstRef, joins)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -185,7 +184,7 @@ func (p *Parser) parseTableListAndJoins(first *ast.TableReference, joins []ast.J
 			Right: ref,
 			Pos:   joinPos,
 		})
-		if joins, err = p.parseJoinClauses(ref, joins); err != nil {
+		if joins, err = p.parseJoinClauses(firstRef, joins); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -374,10 +373,6 @@ func (p *Parser) parseParenthesizedJoin() (ast.TableReference, []ast.JoinClause,
 		ref, err := p.aliasedJoin([]ast.TableReference{first}, joins)
 		return ref, nil, err
 	}
-	if p.dialectTyped == dialect.PostgreSQL && p.postgresJoinGroupAliasAhead() {
-		ref, err := p.postgresJoinGroupAlias([]ast.TableReference{first}, joins)
-		return ref, nil, err
-	}
 	// The parentheses go back around the group's joins when formatted.
 	if n := len(joins); n > 0 && joins[n-1].CloseParens < 255 {
 		joins[n-1].CloseParens++
@@ -480,7 +475,7 @@ func (p *Parser) parseJoinClauses(firstRef ast.TableReference, joins []ast.JoinC
 
 		// Build left-side reference (synthetic for chained joins)
 		var leftTable ast.TableReference
-		if len(joins) == 0 || joins[len(joins)-1].Comma {
+		if len(joins) == 0 {
 			leftTable = firstRef
 		} else {
 			leftTable = ast.TableReference{
@@ -929,7 +924,10 @@ func (p *Parser) parseWhereClause() (ast.Expression, error) {
 		).WithHint("WHERE clause requires a boolean expression")
 	}
 
-	return p.finishClickHouseExpressionAlias(p.parseExpression())
+	if p.dialectTyped == dialect.ClickHouse {
+		return p.parseClickHouseAliasedExpression()
+	}
+	return p.parseExpression()
 }
 
 // parseGroupByClause parses "GROUP BY <expr> [, ...]" including ROLLUP, CUBE,
@@ -1107,17 +1105,22 @@ func (p *Parser) parseOrderByList() ([]ast.OrderByExpression, error) {
 		}
 
 		if p.isType(models.TokenTypeAsc) {
-			entry.ExplicitAsc = p.duckDB() || p.scope == scopeJSONArray
+			entry.ExplicitAsc = p.duckDB()
 			p.advance()
 		} else if p.isType(models.TokenTypeDesc) {
 			entry.Ascending = false
 			p.advance()
-		} else if p.isType(models.TokenTypeUsing) && p.IsPostgreSQL() {
-			var err error
-			if err = p.readPostgresSortOperator(&entry); err != nil {
+		} else if p.isType(models.TokenTypeUsing) && p.dialect == string(keywords.DialectPostgreSQL) {
+			// PostgreSQL ORDER BY expr USING <op>
+			op := ast.OrderUsingOperatorText(p.peekToken().Token.Value)
+			if op == "" {
+				p.advance() // USING
 				p.orderDrop(base)
-				return nil, err
+				return nil, p.expectedError("sort operator after USING")
 			}
+			p.advance() // USING
+			p.advance() // operator
+			entry.UsingOperator = op
 		}
 
 		nullsFirst, err := p.parseNullsClause()

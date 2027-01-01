@@ -73,7 +73,7 @@ func (k KeywordArgument) Children() []Node {
 
 // keywordArgumentKeywords lists the keywords a KeywordArgument may carry.
 var keywordArgumentKeywords = []string{
-	"DIMENSIONS", "METRICS", "FACTS", "WHERE", "OLD", "NEW",
+	"DIMENSIONS", "METRICS", "FACTS", "WHERE",
 	"VARIADIC", "ABSENT ON NULL", "WITH UNIQUE", "WITHOUT UNIQUE",
 	"CHANGES", "FORCESEEK", "PASSING", "PASSING BY VALUE", "RETURNING CONTENT", "NULL ON EMPTY", "ONLY",
 	"FROM", "FOR", "IN", "PLACING", "USING", "AS",
@@ -85,7 +85,6 @@ var keywordArgumentKeywords = []string{
 	"SIMILAR", "ESCAPE",
 	// JSON function clauses (JSON_VALUE, JSON_QUERY, JSON_ARRAYAGG,
 	// JSON_SERIALIZE, JSON_TRANSFORM).
-	"KEEP QUOTES", "OMIT QUOTES", "KEEP QUOTES ON SCALAR STRING", "OMIT QUOTES ON SCALAR STRING",
 	"RETURNING", "PRETTY", "ASCII", "TRUNCATE", "STRICT", "FORMAT JSON",
 	"WITH UNIQUE KEYS", "WITHOUT UNIQUE KEYS",
 	"ERROR", "NULL", "ABSENT", "EMPTY", "EMPTY ARRAY", "EMPTY OBJECT", "TRUE", "FALSE", "DEFAULT",
@@ -100,9 +99,6 @@ var keywordArgumentKeywords = []string{
 	"IGNORE ON MISSING", "ERROR ON MISSING", "CREATE ON MISSING",
 	"IGNORE ON EXISTING", "ERROR ON EXISTING", "REPLACE ON EXISTING",
 	"IGNORE ON NULL", "ERROR ON NULL", "NULL ON NULL", "REMOVE ON NULL",
-	"DOCUMENT", "CONTENT", "PRESERVE WHITESPACE", "STRIP WHITESPACE", "WELLFORMED",
-	"VERSION", "VERSION NO VALUE", "STANDALONE YES", "STANDALONE NO", "STANDALONE NO VALUE",
-	"ENCODING", "INDENT", "NO INDENT", "SIZE =", "SHOW DEFAULTS", "HIDE DEFAULTS", "ON CONVERSION ERROR",
 	// SQL/XML XMLELEMENT element name: NAME name, Oracle EVALNAME expr and
 	// the [NO]ENTITYESCAPING prefix.
 	"NAME", "EVALNAME", "ENTITYESCAPING NAME", "NOENTITYESCAPING NAME",
@@ -445,10 +441,7 @@ func (s *SystemVariable) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	buf.WriteString("@@")
-	if strings.EqualFold(s.Scope, "error") {
-		buf.WriteString(s.Scope)
-		buf.WriteByte('.')
-	} else if sc := keywordOneOf(s.Scope, systemVariableScopes); sc != "" {
+	if sc := keywordOneOf(s.Scope, systemVariableScopes); sc != "" {
 		buf.WriteString(sc)
 		buf.WriteByte('.')
 	}
@@ -459,22 +452,16 @@ func (s *SystemVariable) writeSQL(buf *bytes.Buffer) {
 	}
 }
 
-// AssignmentExpression assigns a variable in a MySQL/MariaDB expression
-// (@rownum := @rownum + 1) or SQL Server SELECT list (@p = expr).
+// AssignmentExpression is the MySQL/MariaDB user-variable assignment
+// operator used inside expressions: @rownum := @rownum + 1.
 type AssignmentExpression struct {
-	SelectEquals bool
-	Target       Expression
-	Value        Expression
-	Pos          models.Location
+	Target Expression
+	Value  Expression
+	Pos    models.Location
 }
 
-func (a *AssignmentExpression) expressionNode() {}
-func (a AssignmentExpression) TokenLiteral() string {
-	if a.SelectEquals {
-		return "="
-	}
-	return ":="
-}
+func (a *AssignmentExpression) expressionNode()     {}
+func (a AssignmentExpression) TokenLiteral() string { return ":=" }
 func (a AssignmentExpression) Children() []Node {
 	children := make([]Node, 0, 2)
 	if a.Target != nil {
@@ -486,7 +473,7 @@ func (a AssignmentExpression) Children() []Node {
 	return children
 }
 
-// SQL renders the assignment with its original operator.
+// SQL returns "target := value".
 func (a *AssignmentExpression) SQL() string {
 	if a == nil {
 		return ""
@@ -502,9 +489,7 @@ func (a *AssignmentExpression) writeSQL(buf *bytes.Buffer) {
 		return
 	}
 	writeExpr(buf, a.Target)
-	buf.WriteByte(' ')
-	buf.WriteString(a.TokenLiteral())
-	buf.WriteByte(' ')
+	buf.WriteString(" := ")
 	writeExpr(buf, a.Value)
 }
 
@@ -584,7 +569,11 @@ func (f *FunctionCall) appendClauseChildren(children []Node) []Node {
 		children = append(children, f.extrasRO().Keep)
 	}
 	if f.Extras != nil {
-		children = f.Extras.JSONClauses.appendChildren(children)
+		for _, t := range f.Extras.Tail {
+			if t != nil {
+				children = append(children, t)
+			}
+		}
 		if f.Extras.Having != nil {
 			children = append(children, f.Extras.Having)
 		}

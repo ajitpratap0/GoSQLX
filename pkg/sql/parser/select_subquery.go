@@ -90,8 +90,31 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		tableRef = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
 		p.advance() // Consume the file name
 	} else if p.isSnowflakeStageStart() {
-		if err := p.parseCoverageStageInto(&tableRef, isLateral); err != nil {
-			return tableRef, err
+		// Snowflake stage reference: @stage, @db.schema.stage, @~ (user
+		// stage) or @%table (table stage), with an optional /path.
+		// Gated to Snowflake to avoid misinterpreting @variable in other dialects.
+		stageName := p.parseSnowflakeStageName()
+		// Optional /path suffix — consume tokens joined by / until a space boundary.
+		// Slash tokenizes as TokenTypeDiv.
+		for p.isType(models.TokenTypeDiv) {
+			stageName += "/"
+			p.advance()
+			stageName += p.parseStagePathSegment()
+		}
+		tableRef = ast.TableReference{
+			Name:    stageName,
+			Lateral: isLateral,
+			Stage:   true,
+		}
+
+		// Stage may be followed by (FILE_FORMAT => ...) args — use the same
+		// function-call path as FLATTEN/TABLE(...).
+		if p.isType(models.TokenTypeLParen) {
+			funcCall, ferr := p.parseFunctionCall(stageName)
+			if ferr != nil {
+				return tableRef, ferr
+			}
+			tableRef.TableFunc = funcCall
 		}
 	} else if (p.duckDB() || p.IsSnowflake()) && p.isType(models.TokenTypeValues) &&
 		p.peekToken().Token.Type == models.TokenTypeLParen {
@@ -157,11 +180,6 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 		return tableRef, err
 	}
 
-	if p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.postgresAnonymousRecordAhead(&tableRef) {
-		err := p.postgresAnonymousRecord(&tableRef)
-		return tableRef, err
-	}
-
 	// Check for table alias (required for derived tables, optional for regular tables).
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
@@ -176,8 +194,7 @@ func (p *Parser) parseFromTableReference() (ast.TableReference, error) {
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			tableRef.AliasAS = as && (p.tableAliasKeepsAS() || p.sqlServerRowset(&tableRef) || p.keepSharedTableAS() ||
-				tableRef.Modifiers != nil && tableRef.Modifiers.UnpivotObject || tableRef.TableFunc != nil && p.keepJSONAlias(tableRef.TableFunc))
+			tableRef.AliasAS = as && (p.aliasKeepsAS() || p.sqlServerRowset(&tableRef) || p.keepSharedTableAS())
 			tableRef.Alias = p.currentToken.Token.Value
 			tableRef.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -285,8 +302,6 @@ func (p *Parser) setDerivedQuery(ref *ast.TableReference, q ast.Statement) error
 		ref.EnsureModifiers().Values = s
 	case *ast.PipeQuery:
 		ref.EnsureModifiers().Dialect = &ast.DialectTable{Pipe: s}
-	case *ast.TableQuery, *ast.ParenthesizedQuery:
-		ref.EnsureModifiers().Dialect = &ast.DialectTable{Query: s}
 	default:
 		if !p.duckDB() && !(p.dialectTyped == dialect.ClickHouse && isClickHouseExplainQuery(s)) {
 			return p.expectedError("SELECT statement in derived table")
@@ -353,10 +368,6 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 	} else if p.duckDB() && (p.isType(models.TokenTypeSingleQuotedString) || p.isType(models.TokenTypeString)) {
 		ref = ast.TableReference{Name: p.currentToken.Token.Value, Lateral: isLateral, Stage: true, Modifiers: &ast.TableModifiers{Dialect: &ast.DialectTable{File: true}}}
 		p.advance() // Consume the file name
-	} else if p.isSnowflakeStageStart() {
-		if err := p.parseCoverageStageInto(&ref, isLateral); err != nil {
-			return ref, err
-		}
 	} else if p.duckDB() && p.isType(models.TokenTypeValues) && p.peekTypeAt(1) == models.TokenTypeLParen {
 		values, err := p.parseValuesQuery()
 		if err != nil {
@@ -400,11 +411,6 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 		return ref, err
 	}
 
-	if p.isType(models.TokenTypeAs) && p.IsPostgreSQL() && p.postgresAnonymousRecordAhead(&ref) {
-		err := p.postgresAnonymousRecord(&ref)
-		return ref, err
-	}
-
 	// Optional alias.
 	// Guard: in MariaDB, CONNECT followed by BY is a hierarchical query clause, not an alias.
 	// Similarly, START followed by WITH is a hierarchical query seed, not an alias.
@@ -419,7 +425,7 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 			}
 		}
 		if p.isTableAliasToken() && !p.isReservedTopName() {
-			ref.AliasAS = as && (p.tableAliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref) || p.keepSharedTableAS() || ref.TableFunc != nil && p.keepJSONAlias(ref.TableFunc))
+			ref.AliasAS = as && (p.aliasKeepsAS() || p.bigQueryLeftUnnest(joinType, &ref) || p.sqlServerRowset(&ref) || p.keepSharedTableAS())
 			ref.Alias = p.currentToken.Token.Value
 			ref.AliasQuote = p.currentNameQuote()
 			p.advance()
@@ -473,27 +479,11 @@ func (p *Parser) parseJoinedTableRef(joinType string) (ast.TableReference, error
 // parseTableFunctionCall keeps FROM and JOIN function-call references under
 // the same dialect gate and preserves their arguments for AST consumers.
 func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
-	if !p.isType(models.TokenTypeLParen) {
-		if p.isType(models.TokenTypePeriod) && p.dialectTyped == dialect.SQLServer {
-			return p.parseSQLServerXMLNodes(ref)
-		}
+	if !p.isType(models.TokenTypeLParen) || !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
 		return nil
-	}
-	if !p.acceptsTableFunctionCall() || p.isBareTableHintListStart() {
-		return nil
-	}
-	if p.peekTypeAt(1) == models.TokenTypeColon && ref.NameQuote == 0 && p.IsSnowflake() && equalsUpper(ref.Name, "TABLE") {
-		return p.parseCoverageTableBinding(ref)
 	}
 	if p.IsSnowflake() && ref.NameQuote == 0 && equalsUpper(ref.Name, "SEMANTIC_VIEW") {
 		return p.snowflakeSemanticView(ref)
-	}
-	if p.dialectTyped == dialect.SQLServer && ref.NameQuote == 0 && equalsUpper(ref.Name, "PREDICT") && p.wordAt(1) == "MODEL" && p.peekTypeAt(2) == models.TokenTypeEq {
-		return p.parseSQLServerPredict(ref)
-	}
-	if p.dialectTyped == dialect.Oracle && ref.NameQuote == 0 && len(ref.Name) == len("TABLE") &&
-		(p.peekTypeAt(1) == models.TokenTypeSelect || p.peekTypeAt(1) == models.TokenTypeWith) && equalsUpper(ref.Name, "TABLE") {
-		return p.parseCoverageOracleTableSubquery(ref)
 	}
 	call, err := p.parseTableFunctionArguments(ref.Name)
 	if err != nil {
@@ -516,11 +506,6 @@ func (p *Parser) parseTableFunctionCall(ref *ast.TableReference) error {
 		p.advance() // Consume WITH
 		p.advance() // Consume ORDINALITY
 		ref.WithOrdinality = true
-	}
-	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.SQLServer {
-		if err := p.parseSQLServerOpenRowsetSchema(ref); err != nil {
-			return err
-		}
 	}
 	return p.parseOpenXMLColumns(ref)
 }
@@ -602,7 +587,8 @@ func (p *Parser) isBareTableHintToken() bool {
 // Unlike a group at the left-most position of a FROM clause, which
 // parseParenthesizedJoin flattens, the group is kept whole: the ON condition
 // after it may only see the group as a unit, and outer joins inside and
-// outside it do not associate freely.
+// outside it do not associate freely. PostgreSQL, DuckDB and SQLite also
+// permit an alias.
 func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 	p.depth++
 	defer func() { p.depth-- }()
@@ -627,9 +613,6 @@ func (p *Parser) parseJoinGroup() (ast.TableReference, error) {
 
 	if p.duckDB() && len(joins) > 0 && p.duckDBJoinAliasStart() {
 		return p.parseDuckDBJoinAlias(tables, joins)
-	}
-	if p.IsPostgreSQL() && p.postgresJoinGroupAliasAhead() {
-		return p.postgresJoinGroupAlias(tables, joins)
 	}
 	if p.isType(models.TokenTypeAs) || p.isTableAliasToken() && !p.isJoinKeyword() {
 		return p.aliasedJoin(tables, joins)
@@ -664,10 +647,10 @@ func (p *Parser) isSnowflakeStageStartAt() bool {
 			return true
 		case models.TokenTypeMod:
 			name := p.tokenAt(2)
-			return tokensAdjacent(next, &name) && (name.Token.Type == models.TokenTypeIdentifier || name.Token.Quote == '"')
+			return tokensAdjacent(next, &name) && name.Token.Type == models.TokenTypeIdentifier
 		}
 	}
-	return (cur.Token.Type == models.TokenTypeAtSign || cur.Token.Type == models.TokenTypeString || cur.Token.Type == models.TokenTypeSingleQuotedString) && p.coverageStageLocationAhead()
+	return false
 }
 
 // parseSnowflakeStageName consumes the name part of a stage reference that

@@ -17,7 +17,6 @@ package parser
 import (
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 )
 
 func (p *Parser) isClickHouseSchedulerCreate() bool {
@@ -83,6 +82,7 @@ func (p *Parser) parseClickHouseNamedValue() (ast.Expression, error) {
 }
 
 func (p *Parser) parseClickHouseWorkload(head ast.ClickHouseSchedulerObject) (ast.Statement, error) {
+	p.marks |= markSourceForms
 	stmt := &ast.CreateWorkloadStatement{ClickHouseSchedulerObject: head}
 	if p.matchType(models.TokenTypeIn) {
 		var err error
@@ -122,6 +122,7 @@ func (p *Parser) parseClickHouseWorkload(head ast.ClickHouseSchedulerObject) (as
 }
 
 func (p *Parser) parseClickHouseResource(head ast.ClickHouseSchedulerObject) (ast.Statement, error) {
+	p.marks |= markSourceForms
 	stmt := &ast.CreateResourceStatement{ClickHouseSchedulerObject: head}
 	if !p.matchType(models.TokenTypeLParen) {
 		return nil, p.expectedError("( before resource operations")
@@ -183,6 +184,7 @@ func (p *Parser) parseClickHouseExecuteAs() (ast.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.marks |= markSourceForms
 	stmt := &ast.ClickHouseExecuteAsStatement{User: user, Pos: pos}
 	if p.isType(models.TokenTypeEOF) || p.isType(models.TokenTypeSemicolon) {
 		return stmt, nil
@@ -225,20 +227,4 @@ func (p *Parser) isClickHouseResourceOperations() bool {
 		}
 	}
 	return false
-}
-
-func (p *Parser) parseUtilityExecuteAs() (ast.Statement, bool, error) {
-	if p.dialectTyped == dialect.ClickHouse {
-		stmt, err := p.parseClickHouseExecuteAs()
-		return stmt, true, err
-	}
-	if p.dialectTyped == dialect.SQLServer || p.anyEngine() {
-		if principal := p.utilityWord(p.currentPos + 2); (principal == "USER" || principal == "LOGIN") && p.peekTypeAt(3) == models.TokenTypeEq {
-			return p.parseVerbatimArgs("EXECUTE")
-		}
-		if p.peekValueIs(2, "CALLER") && (p.peekTypeAt(3) == models.TokenTypeEOF || p.peekTypeAt(3) == models.TokenTypeSemicolon) {
-			return p.parseVerbatimArgs("EXECUTE")
-		}
-	}
-	return nil, true, p.expectedError("EXECUTE arguments")
 }

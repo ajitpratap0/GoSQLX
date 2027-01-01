@@ -416,8 +416,7 @@ func (p *Parser) parseVectorArgument() (ast.Expression, error) {
 }
 
 func (p *Parser) sqlServerRowset(r *ast.TableReference) bool {
-	return r.SQLServerSource() != nil || r.Modifiers != nil && r.Modifiers.ForPath ||
-		r.TableFunc != nil && p.IsSQLServer() && (equalsUpper(r.TableFunc.Name, "CHANGETABLE") || equalsUpper(r.TableFunc.Name, "OPENXML") || equalsUpper(r.TableFunc.Name, "VECTOR_SEARCH"))
+	return r.TableFunc != nil && p.IsSQLServer() && (equalsUpper(r.TableFunc.Name, "CHANGETABLE") || equalsUpper(r.TableFunc.Name, "OPENXML") || equalsUpper(r.TableFunc.Name, "VECTOR_SEARCH"))
 }
 
 // Dispatch before the cursor utility parser, which otherwise consumes
@@ -435,16 +434,8 @@ func (p *Parser) parseSQLServerCommand() (ast.Statement, error) {
 		}
 		return nil, nil
 	}
-	if p.isUnquotedWord("BEGIN") && p.conversationTimerHeadAt(p.currentPos) {
-		if !p.IsSQLServer() {
-			return nil, p.expectedError("SQL Server BEGIN CONVERSATION TIMER")
-		}
-		return p.parseSQLServerConversationTimer()
-	}
 	if p.IsSQLServer() {
 		switch {
-		case p.isUnquotedWord("COPY") && p.peekTypeAt(1) == models.TokenTypeInto && p.sqlServerCopySourceAhead():
-			return p.parseSQLServerCopy()
 		case p.isUnquotedWord("SEND") && p.peekValueIs(1, "ON"):
 			return p.parseBrokerSend()
 		case p.isUnquotedWord("RECEIVE"):

@@ -92,8 +92,6 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			return p.currentToken.Token.Value, 2, 1
 		}
 		pipePrec, shiftPrec = 2, 2
-	} else if p.dialectTyped == dialect.SQLite {
-		pipePrec, shiftPrec = 2, 2
 	}
 	switch p.currentToken.Token.Type {
 	case models.TokenTypePipe:
@@ -105,14 +103,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		if p.IsSQLServer() {
 			return "", 0, 0
 		}
-		if p.dialectTyped == dialect.BigQuery {
-			return "&", 3, 1
-		}
 		return "&", 2, 1
-	case models.TokenTypeCaret:
-		if p.dialectTyped == dialect.BigQuery {
-			return "^", 2, 1
-		}
 	case models.TokenTypeAtAt:
 		return "@@", 2, 1
 	case models.TokenTypeOverlap:
@@ -127,16 +118,13 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 		return "#", 2, 1
 	case models.TokenTypeCaretAt:
-		if p.pgOperators() {
-			if p.dialectTyped == dialect.PostgreSQL {
-				p.markPostgreSQLForm()
-			}
+		if p.duckDB() {
 			return "^@", 2, 1
 		}
 	case models.TokenTypeTilde, models.TokenTypeTildeAsterisk,
 		models.TokenTypeExclamationMarkTilde, models.TokenTypeExclamationMarkTildeAsterisk:
 		// The other dialects read the match operators as comparisons.
-		if p.pgOperators() {
+		if p.duckDB() {
 			return p.currentToken.Token.Value, 2, 1
 		}
 	case models.TokenTypeLtEq:
@@ -150,7 +138,7 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		switch p.peekTypeAt(1) {
 		case models.TokenTypeLt:
 			if p.nextAdjacent(1) {
-				return "<<", p.warehouseShiftPrecedence(shiftPrec), 2
+				return "<<", shiftPrec, 2
 			}
 		case models.TokenTypeArrow:
 			// a <-> b: the distance operator of pg_trgm and pgvector.
@@ -160,43 +148,26 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 		}
 	case models.TokenTypeGt:
 		if p.peekTypeAt(1) == models.TokenTypeGt && p.nextAdjacent(1) {
-			return ">>", p.warehouseShiftPrecedence(shiftPrec), 2
+			return ">>", shiftPrec, 2
 		}
 	// Single-token forms produced by the tokenizer.
 	case models.TokenTypeShiftLeft:
-		return "<<", p.warehouseShiftPrecedence(shiftPrec), 1
+		return "<<", shiftPrec, 1
 	case models.TokenTypeShiftRight:
-		return ">>", p.warehouseShiftPrecedence(shiftPrec), 1
+		return ">>", shiftPrec, 1
 	case models.TokenTypeSpaceship:
 		if p.pgOperators() {
 			return "<=>", 2, 1
 		}
 	case models.TokenTypeIdentifier:
 		// PostgreSQL's schema-qualified operator: a OPERATOR(pg_catalog.+) b.
-		if p.peekTypeAt(1) == models.TokenTypeLParen && p.isWord("OPERATOR") {
-			if p.dialectTyped == dialect.PostgreSQL {
-				return "OPERATOR", 2, 2
+		if p.peekTypeAt(1) == models.TokenTypeLParen && equalsUpper(p.currentToken.Token.Value, "OPERATOR") &&
+			(p.IsPostgreSQL() || p.isGenericOrUnknownDialect()) {
+			if text, n := p.qualifiedOperator(); n > 0 {
+				return text, 2, n
 			}
-			if p.isGenericOrUnknownDialect() {
-				if text, n := p.qualifiedOperator(); n > 0 {
-					return text, 2, n
-				}
-			}
-		}
-	case models.TokenTypeAtSign:
-		if p.dialectTyped == dialect.PostgreSQL {
-			p.markPostgreSQLForm()
-			return p.currentToken.Token.Value, 2, 1
 		}
 	case models.TokenTypeCustomBinaryOperator:
-		if p.dialectTyped == dialect.PostgreSQL {
-			switch p.currentToken.Token.Value {
-			case "+=", "-=", "/=", "%=", "&=", "|=", "^=":
-				return "", 0, 0 // other dialects' assignments; PostgreSQL has no such operator
-			}
-			p.markPostgreSQLForm()
-			return p.currentToken.Token.Value, 2, 1
-		}
 		switch v := p.currentToken.Token.Value; v {
 		case "<->", "<#>":
 			// PostgreSQL's distance operators (pg_trgm, pgvector's <-> and
@@ -206,8 +177,12 @@ func (p *Parser) bitwiseOperator() (op string, prec, n int) {
 			if p.Capabilities().SupportsDistanceOp || p.duckDB() && v == "<->" {
 				return v, 2, 1
 			}
-		default:
-			return p.vendorSymbolOperator(v)
+		case "@?", "!~~", "!~~*", "<<=", ">>=", "~~", "~~*", "~~~":
+			// PostgreSQL's jsonpath existence, NOT LIKE / NOT ILIKE and
+			// network containment operators. The tokenizer reads them only in
+			// the PostgreSQL dialect (and so in the no-dialect default); like
+			// the other "any other operator" forms they bind at level 2.
+			return v, 2, 1
 		}
 	}
 	return "", 0, 0
@@ -337,8 +312,6 @@ var bitwiseEndTypes = func() *tokenTypeSet {
 // or <=> (see bitwiseOperator).
 func (p *Parser) atBitwiseEnd() bool {
 	switch t := p.currentToken.Token.Type; t {
-	case models.TokenTypeDoubleEq:
-		return true
 	case models.TokenTypeLt, models.TokenTypeGt, models.TokenTypeLtEq:
 		switch p.peekTypeAt(1) {
 		case models.TokenTypeLt, models.TokenTypeGt, models.TokenTypeArrow:
@@ -377,7 +350,7 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.atBitwiseEnd() && !(p.pgOperators() && p.isDuckDBMatchOperator()) {
+	if p.atBitwiseEnd() && !(p.duckDB() && p.isDuckDBMatchOperator()) {
 		return left, nil
 	}
 	if left, err = p.parseArithmeticTail(left); err != nil {
@@ -387,23 +360,6 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 		op, prec, n := p.bitwiseOperator()
 		if n == 0 || prec < minPrec {
 			return left, nil
-		}
-		if op == "OPERATOR" {
-			if left, err = p.postgresQualifiedInfix(left, prec); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		if p.dialectTyped == dialect.PostgreSQL && p.postgresOperatorQuantifier(n) {
-			p.markPostgreSQLForm()
-			for range n {
-				p.advance()
-			}
-			left, err = p.parseQuantifiedComparison(left, op)
-			if err != nil {
-				return nil, err
-			}
-			continue
 		}
 		legacyJSONCast := p.legacyShapes && p.IsPostgreSQL() && p.isJSONOperator()
 		opPos := p.currentLocation()
@@ -416,14 +372,10 @@ func (p *Parser) parseBitwiseExpression(minPrec int) (ast.Expression, error) {
 			return nil, err
 		}
 		binary := &ast.BinaryExpression{
-			Left:       left,
-			Operator:   op,
-			Right:      right,
-			Pos:        opPos,
-			BitwiseXor: op == "^",
-		}
-		if binary.BitwiseXor {
-			binary.Extras = &ast.BinaryExtras{BigQueryXor: true}
+			Left:     left,
+			Operator: op,
+			Right:    right,
+			Pos:      opPos,
 		}
 		left = binary
 		if cast, ok := right.(*ast.CastExpression); legacyJSONCast && ok {
@@ -561,7 +513,7 @@ func (p *Parser) parsePostfixOperators(left ast.Expression) (ast.Expression, err
 			p.advance() // Consume AT
 			p.advance() // Consume TIME
 			p.advance() // Consume ZONE
-			zone, err := p.parseZoneOperand()
+			zone, err := p.parseCastOperand()
 			if err != nil {
 				return nil, err
 			}
@@ -588,6 +540,12 @@ func (p *Parser) isAtTimeZone() bool {
 	return p.peekValueIs(1, "TIME") && p.peekValueIs(2, "ZONE")
 }
 
+// parseCastOperand parses a primary expression with any trailing :: casts,
+// the operand of AT TIME ZONE ('UTC'::text).
+func (p *Parser) parseCastOperand() (ast.Expression, error) {
+	return p.parsePrimaryWithCasts()
+}
+
 // parsePrimaryWithCasts parses a primary expression and the :: casts that
 // follow it, which bind tighter than any operator, prefix signs included. In
 // SQL Server the CLR member access on a call result binds as tightly, so it
@@ -601,9 +559,6 @@ func (p *Parser) parsePrimaryWithCasts() (ast.Expression, error) {
 	operand, err := p.parsePrimaryExpression()
 	if err != nil {
 		return nil, err
-	}
-	if p.isType(models.TokenTypeColon) && p.dialectTyped == dialect.Snowflake {
-		return p.parseVariantOperand(operand)
 	}
 	sqlServerMember := p.IsSQLServer()
 	if sqlServerMember && p.isType(models.TokenTypePeriod) {
@@ -637,13 +592,7 @@ func (p *Parser) parsePostfixCasts(operand ast.Expression) (ast.Expression, erro
 		if err != nil {
 			return nil, err
 		}
-		var interval *ast.IntervalTypeModifier
-		if len(dataType) == len("INTERVAL") && p.IsPostgreSQL() && equalsUpper(dataType, "INTERVAL") {
-			if interval, err = p.postgresIntervalCast(); err != nil {
-				return nil, err
-			}
-		}
-		operand = &ast.CastExpression{Expr: operand, Type: dataType, DoubleColon: true, Interval: interval}
+		operand = &ast.CastExpression{Expr: operand, Type: dataType, DoubleColon: true}
 	}
 	return operand, nil
 }
@@ -787,7 +736,7 @@ func (p *Parser) parseIsKeywordPredicate() string {
 		p.advance() // Consume JSON
 		return p.parseIsJSONOptions(oracleLike)
 	case p.IsPostgreSQL():
-		return p.postgresXMLPredicate()
+		return p.postgresNormalized()
 	}
 	return ""
 }
@@ -962,9 +911,6 @@ func (p *Parser) parseQuantifiedComparison(left ast.Expression, operator string)
 		quantifier = "ALL"
 	default:
 		quantifier = "SOME"
-	}
-	if ast.IsSymbolicQuantified(operator) {
-		p.formFlags |= sourceForms
 	}
 	p.advance() // Consume ANY/ALL/SOME
 

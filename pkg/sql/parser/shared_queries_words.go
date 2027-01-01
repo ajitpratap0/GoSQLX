@@ -92,6 +92,7 @@ func (p *Parser) sharedColumnWord() bool {
 // A keyword in function position must stay bare: "LIKE" and "array"
 // can name different, user-defined functions.
 func (p *Parser) parseSharedName() (ast.Expression, error) {
+	p.marks |= markSourceForms
 	if !p.nextIsLParen() {
 		// Record a reserved word written bare as a column, as for aliases.
 		// ORDER BY ALL also uses Identifier but is a keyword, not a column.

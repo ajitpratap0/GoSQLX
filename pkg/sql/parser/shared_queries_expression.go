@@ -16,7 +16,6 @@ import (
 func (p *Parser) sharedFieldBase(expr ast.Expression) bool {
 	switch x := expr.(type) {
 	case *ast.ArraySubscriptExpression, *ast.ArraySliceExpression:
-		p.formFlags |= sourceForms
 		return p.dialectTyped.SubscriptField()
 	case *ast.FieldAccessExpression:
 		return p.dialectTyped == dialect.Snowflake

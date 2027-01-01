@@ -51,9 +51,6 @@ func (p *Parser) redshiftStatement() (ast.Statement, error) {
 		if (p.peekValueIs(1, "MASKING") || p.peekValueIs(1, "RLS")) && p.peekValueIs(2, "POLICY") {
 			return p.redshiftPolicy()
 		}
-		if p.isType(models.TokenTypeCreate) && p.wordAt(1) == "MODEL" {
-			return p.parseRedshiftCreateModel()
-		}
 		if p.isType(models.TokenTypeCreate) && p.peekValueIs(1, "GROUP") {
 			p.advance()
 			p.advance()
@@ -83,7 +80,6 @@ func (p *Parser) redshiftStatement() (ast.Statement, error) {
 		if p.peekValueIs(1, "USAGE") && p.peekValueIs(2, "ON") && p.peekValueIs(3, "DATASHARE") {
 			return p.redshiftDatashare()
 		}
-		return p.maybeRedshiftIAMGrant()
 	}
 	return nil, nil
 }
@@ -422,9 +418,6 @@ func (p *Parser) redshiftEncoding(op *ast.AlterTableOperation) (bool, error) {
 }
 
 func (p *Parser) redshiftAtAlias(ref *ast.TableReference, as bool) error {
-	if as && p.isType(models.TokenTypeComma) {
-		p.keepRedshiftUnpivotInputAlias(ref)
-	}
 	if !p.isUnquotedWord("AT") {
 		return nil
 	}
@@ -444,7 +437,7 @@ func (p *Parser) isWarehouseTable() bool {
 	if p.scope == scopeFlowStep {
 		return p.isFlowReference()
 	}
-	return p.isUnquotedWord("UNPIVOT") && (p.peekTypeAt(2) == models.TokenTypePeriod || p.peekTypeAt(2) == models.TokenTypeLBracket)
+	return p.isUnquotedWord("UNPIVOT") && p.peekTypeAt(2) == models.TokenTypePeriod
 }
 
 // parseWarehouseTable parses the FROM item isWarehouseTable found into ref.
@@ -456,5 +449,11 @@ func (p *Parser) parseWarehouseTable(ref *ast.TableReference) error {
 		return nil
 	}
 	p.advance() // UNPIVOT
-	return p.parseRedshiftUnpivotObject(ref)
+	object, err := p.parseTableReference()
+	if err != nil {
+		return err
+	}
+	*ref = *object
+	ref.EnsureModifiers().UnpivotObject = true
+	return nil
 }

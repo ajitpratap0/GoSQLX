@@ -62,8 +62,8 @@ func TestTargetParserGaps(t *testing.T) {
 		{`ALTER TABLE users DROP INDEX IF EXISTS idx_name`, []string{"generic", "mysql", "mariadb", "clickhouse"}, []string{}},
 		{`CREATE SEQUENCE s AS BIGINT`, []string{"generic", "postgresql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{"mariadb"}},
 		{`CREATE SEQUENCE dbo.OrderNumbers AS BIGINT START WITH 1000 INCREMENT BY 1`, []string{"generic", "postgresql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{"mariadb"}},
-		{`SELECT tables FROM t`, targetGapDialects, []string{"postgresql", "sqlite"}},
-		{`SELECT tables, Settings['max_threads'] FROM system.query_log LIMIT 1`, []string{"generic", "postgresql", "mysql", "mariadb", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{"postgresql", "sqlite"}},
+		{`SELECT tables FROM t`, []string{"postgresql", "sqlserver", "clickhouse", "sqlite"}, []string{"postgresql", "sqlite"}},
+		{`SELECT tables, Settings['max_threads'] FROM system.query_log LIMIT 1`, []string{"postgresql", "clickhouse", "sqlite"}, []string{"postgresql", "sqlite"}},
 		{`SELECT t.tables AS tables FROM t`, []string{"generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{}},
 		{`CREATE TABLE x (tables INT)`, []string{"generic", "postgresql", "mysql", "mariadb", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{}},
 		{`SELECT a mod FROM t`, []string{"generic", "postgresql", "sqlserver", "oracle", "clickhouse", "sqlite", "snowflake", "bigquery", "redshift"}, []string{}},
@@ -88,7 +88,7 @@ func TestTargetParserGaps(t *testing.T) {
 		{`SELECT 10 DIV 3 MOD 2, -10 DIV 3`, []string{"mysql", "mariadb", "clickhouse"}, []string{"clickhouse"}},
 		{`SELECT x FROM t WHERE (a, b) IN ()`, []string{"clickhouse", "sqlite"}, []string{"clickhouse"}},
 		{`SELECT ILIKE FROM t`, []string{}, []string{}},
-		{`SELECT * FROM t WHERE tables IS NULL`, targetGapDialects, []string{"postgresql", "sqlite"}},
+		{`SELECT * FROM t WHERE tables IS NULL`, []string{"postgresql", "sqlserver", "clickhouse", "sqlite"}, []string{"postgresql", "sqlite"}},
 		// Oracle INSERT .. SET takes only Oracle continuations: no MySQL or
 		// PostgreSQL upsert, no row alias, and RETURNING needs INTO (checked
 		// against Oracle 23ai). VALUES .. ON DUPLICATE KEY keeps main's reading.

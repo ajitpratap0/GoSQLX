@@ -30,6 +30,7 @@ import (
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
 	"github.com/ajitpratap0/GoSQLX/pkg/models"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
 
@@ -245,8 +246,9 @@ func (p *Parser) parseUtilityStatement() (stmt ast.Statement, ok bool, err error
 	if word == "" {
 		return nil, false, nil
 	}
-	if word == "EXECUTE" && p.peekTypeAt(1) == models.TokenTypeAs {
-		return p.parseUtilityExecuteAs()
+	if word == "EXECUTE" && p.dialectTyped == dialect.ClickHouse && p.peekTypeAt(1) == models.TokenTypeAs {
+		stmt, err := p.parseClickHouseExecuteAs()
+		return stmt, true, err
 	}
 	if m, gated := utilityDialects(word); gated && m&p.alterMask() == 0 {
 		return nil, false, nil // not a statement of this dialect
@@ -667,7 +669,7 @@ func (p *Parser) beginIsBlock(next string) bool {
 		// statement opens a block (BEGIN ... [EXCEPTION WHEN ERROR THEN
 		// ...] END). Any other word (BEGIN IMMEDIATE) is left to the
 		// transaction statement, which rejects it.
-		return isBigQueryScriptWord(next) || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen || p.peekTypeAt(2) == models.TokenTypeColon && p.isNamePartAt(p.currentPos+1)
+		return isBigQueryScriptWord(next) || next == "" && p.peekToken().Token.Type == models.TokenTypeLParen
 	}
 	return false
 }
@@ -687,8 +689,8 @@ func (p *Parser) beginTransactionOr(blockErr error) (ast.Statement, bool, error)
 	return nil, true, blockErr
 }
 
-// parseCompoundStatement parses a top-level compound statement of the
-// given kind: in MariaDB IF, WHILE, LOOP, REPEAT, FOR and
+// parseCompoundStatement parses a top-level compound statement kept as
+// written, of the given kind: in MariaDB IF, WHILE, LOOP, REPEAT, FOR and
 // CASE (MariaDB runs them outside a stored program), in BigQuery those and a
 // BEGIN ... END block, optionally labelled (lbl: LOOP ... END LOOP lbl).
 // The statement must close every block it opens; ok is false in the other
@@ -709,7 +711,7 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 			return nil, false, nil
 		}
 	}
-	if !p.compoundStatementClosed(kind) && !(p.IsBigQuery() && kind == "BEGIN" && p.wordAt(1) == "END") {
+	if !p.compoundStatementClosed(kind) {
 		// Not a closed compound statement (a T-SQL IF without THEN, an
 		// unclosed block): left to the caller, which reports it.
 		return nil, false, nil
@@ -718,8 +720,8 @@ func (p *Parser) parseCompoundStatement(kind string) (ast.Statement, bool, error
 		return p.parseMariaDBBlock(kind)
 	}
 	start := p.currentPos
-	stmt, ok, err := p.bigQueryCompound(kind)
-	if p.IsBigQuery() {
+	stmt, ok, err := p.parseVerbatimStatement(kind)
+	if err == nil && p.IsBigQuery() {
 		if bad := p.bigQueryScriptBadToken(start, p.currentPos); bad >= 0 {
 			p.seek(bad)
 			return nil, true, p.expectedError("GoogleSQL script statement")
@@ -772,8 +774,9 @@ func isBigQueryScriptWord(w string) bool {
 // end) that cannot appear in a GoogleSQL script, or -1: a statement that
 // starts with a word isBigQueryScriptWord rejects (NULL;, BEGIN TRY,
 // BEGIN NOT ATOMIC), a PL/SQL := assignment or :name bind variable, or a
-// FOR loop that is not FOR name IN (query). Preserve the diagnostic at the
-// first foreign construct even when parsing stopped later in the block.
+// FOR loop that is not FOR name IN (query). The text of a block is kept as
+// written, so this check is what rejects the procedural code of the other
+// dialects.
 func (p *Parser) bigQueryScriptBadToken(start, end int) int {
 	// caseExpr counts the open CASE expressions, whose THEN and ELSE are
 	// followed by a value rather than a statement; stmtCase the open CASE
@@ -1511,9 +1514,6 @@ func (p *Parser) parseVerbatimStatement(kind string) (ast.Statement, bool, error
 	if err != nil {
 		return nil, true, err
 	}
-	if kind == "DECLARE" && p.foreignGoogleSQLDeclare(start, p.currentPos) {
-		return nil, true, p.expectedError("BigQuery for a variable declaration")
-	}
 	if err := p.verbatimTailError(start, p.currentPos); err != nil {
 		return nil, true, err
 	}
@@ -1720,9 +1720,6 @@ func (p *Parser) parseCallStatementStructured() (*ast.CallStatement, error) {
 	if p.hasLostDelimiter != noted {
 		stmt.SetNameDots(p.recoverNameDots(from))
 	}
-	if p.isType(models.TokenTypeExclamationMark) && p.IsSnowflake() {
-		return p.parseCoverageCallMethod(stmt)
-	}
 	if !p.isType(models.TokenTypeLParen) {
 		stmt.NoParens = true
 	} else {
@@ -1767,9 +1764,6 @@ func (p *Parser) parseShowOrUtility() (ast.Statement, error) {
 	p.advance() // SHOW
 	if p.showTailMissing() {
 		return nil, p.expectedError("object after SHOW")
-	}
-	if p.IsSnowflake() && p.coverageShowTablesAhead() {
-		return p.parseCoverageShowTables()
 	}
 	stmt, err := p.parseShowStatement()
 	if err == nil && p.isType(models.TokenTypeLongArrow) {
@@ -1919,9 +1913,6 @@ func (p *Parser) writeTokenSource(sb *strings.Builder, tok *models.TokenWithSpan
 	case '[':
 		writeDelimited(sb, '[', ']', t.Value)
 		return
-	case models.QuoteBigQueryBacktick:
-		sb.WriteString(ast.QuoteNameWith(t.Value, ast.QuotedName(t.Quote)))
-		return
 	case '`':
 		writeDelimited(sb, '`', '`', t.Value)
 		return
@@ -2062,23 +2053,19 @@ func (p *Parser) isIdentifierAt(i int) bool {
 // it is a delimited identifier ('"', '`' or '['), and 0 for a bare word. A
 // bare digit-leading MySQL name (1col) reports '`' (see digitLeadingQuote).
 func (p *Parser) currentIdentQuote() rune {
-	t := &p.currentToken.Token
-	if t.Type != models.TokenTypeIdentifier {
-		if t.Type == models.TokenTypeDoubleQuotedString {
-			return '"'
-		}
-		return 0
+	if p.isType(models.TokenTypeDoubleQuotedString) {
+		return '"'
 	}
-	if t.Quote != 0 {
-		switch t.Quote {
-		case '`', '[', '"', models.QuoteBigQueryBacktick:
-			return t.Quote
+	switch q := p.currentToken.Token.Quote; q {
+	case '`', '[', '"':
+		if p.isType(models.TokenTypeIdentifier) {
+			return q
 		}
 	}
-	if t.Value == "" || t.Value[0] > '9' {
-		return 0
+	if p.isType(models.TokenTypeIdentifier) {
+		return p.digitLeadingQuote(p.currentToken.Token.Value, 0)
 	}
-	return p.digitLeadingQuote(t.Value, 0)
+	return 0
 }
 
 // isAliasAfterAS reports whether the current token can name a select-list

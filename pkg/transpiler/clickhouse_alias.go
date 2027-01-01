@@ -80,7 +80,6 @@ func (r *aliasResolver) resolveClickHouseAliases(stmt ast.Statement) error {
 }
 
 var selectPtrType = reflect.TypeFor[*ast.SelectStatement]()
-var tableOptionType = reflect.TypeFor[ast.TableOption]()
 
 var identPtrType = reflect.TypeFor[*ast.Identifier]()
 
@@ -145,9 +144,6 @@ func (r *aliasResolver) walk(v reflect.Value, p *reflplan.Plan) error {
 		}
 		return r.afterAliases(s)
 	case reflect.Struct:
-		if p.Type == tableOptionType {
-			return nil // engine arguments: a word is a setting or a name, not a column
-		}
 		if r.forms {
 			r.formNode(v, p.Type)
 		}

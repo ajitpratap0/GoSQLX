@@ -281,8 +281,6 @@ func (r *operatorRetargeter) nestsOutput(v reflect.Value) bool {
 				from = "mysql"
 				if x.XorAtAdditive {
 					from = "sqlserver"
-				} else if x.Extras != nil && x.Extras.BigQueryXor {
-					from = "bigquery"
 				}
 			}
 			return xorFamily(from) != xorFamily(r.to)
@@ -354,12 +352,6 @@ func (r *operatorRetargeter) rewriteConcat(x *BinaryExpression) Expression {
 // rewrite returns the replacement for e, or nil to keep it.
 func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression, error) {
 	switch x := e.(type) {
-	case *AliasedExpression:
-		if x != nil && x.AliasEquals && r.to != "sqlserver" {
-			out := *x
-			out.AliasEquals = false
-			return &out, nil
-		}
 	case *BinaryExpression:
 		if x == nil || x.CustomOp != nil || x.Not {
 			return nil, nil
@@ -420,22 +412,8 @@ func (r *operatorRetargeter) rewrite(e Expression, inOperator bool) (Expression,
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
 		}
-	case *CollateExpression:
-		if collationNeedsParens(x, r.to) {
-			out := *x
-			out.Expr = &ParenthesizedExpression{Expr: x.Expr, Pos: x.Pos}
-			return &out, nil
-		}
-	case *AtTimeZoneExpression:
-		if zoneNeedsParens(x, r.to) {
-			out := *x
-			out.Zone = &ParenthesizedExpression{Expr: x.Zone, Pos: x.Pos}
-			return &out, nil
-		}
-		if r.from != r.to {
-			return nil, r.checkEngineForm(e)
-		}
-	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression, *NextValueForExpression:
+	case *TypedLiteral, *IntervalExpression, *FieldAccessExpression, *StaticMemberExpression,
+		*AtTimeZoneExpression, *NextValueForExpression:
 		if r.from != r.to {
 			return nil, r.checkEngineForm(e)
 		}
@@ -931,9 +909,6 @@ func targetExpressionPrecedence(e Expression, target string) int {
 			return 90
 		}
 	case "||":
-		if target == "oracle" && !binary.PipesOr {
-			return 70
-		}
 		if target == "sqlite" && !binary.PipesOr {
 			return 90
 		}
@@ -944,16 +919,6 @@ func targetExpressionPrecedence(e Expression, target string) int {
 			return 65
 		}
 	case "^", "&", "|":
-		if target == "bigquery" {
-			switch binary.Operator {
-			case "|":
-				return 60
-			case "^":
-				return 61
-			case "&":
-				return 62
-			}
-		}
 		if target == "sqlserver" {
 			return 70
 		}
@@ -966,9 +931,6 @@ func targetExpressionPrecedence(e Expression, target string) int {
 			}
 		}
 	case "<<", ">>":
-		if target == "bigquery" {
-			return 63
-		}
 		if target == "" || target == "mysql" || target == "mariadb" {
 			return 62
 		}
@@ -989,8 +951,6 @@ func (r *operatorRetargeter) rewriteXor(x *BinaryExpression, inOperator bool) (E
 		from = "mysql"
 		if x.XorAtAdditive {
 			from = "sqlserver"
-		} else if x.Extras != nil && x.Extras.BigQueryXor {
-			from = "bigquery"
 		}
 	}
 	if xorFamily(from) == xorFamily(r.to) {
@@ -1027,11 +987,6 @@ func groupOperator(x *BinaryExpression, op string, inOperator, xorAtAdditive boo
 	out.Operator = op
 	out.BitwiseXor = op == "^"
 	out.XorAtAdditive = out.BitwiseXor && xorAtAdditive
-	if out.Extras != nil && out.Extras.BigQueryXor {
-		extras := *out.Extras
-		extras.BigQueryXor = false
-		out.Extras = &extras
-	}
 	out.Left = parenthesizeBinary(out.Left)
 	out.Right = parenthesizeBinary(out.Right)
 	if inOperator {

@@ -44,13 +44,13 @@ func (p *Parser) parseCreateTableName(stmt *ast.CreateTableStatement) error {
 
 func (p *Parser) parseDropName(stmt *ast.DropStatement) error {
 	if p.clickHouseDDLParameterStart() && clickHouseDropWithSettings(stmt.ObjectType) {
-		name, err := p.parseClickHouseDDLName()
-		if err != nil {
-			return err
+		start := p.currentPos
+		if name, err := p.parseClickHouseDDLName(); err == nil {
+			stmt.ParameterizedNames = appendAt(stmt.ParameterizedNames, len(stmt.Names), name)
+			stmt.Names = append(stmt.Names, "")
+			return nil
 		}
-		stmt.ParameterizedNames = appendAt(stmt.ParameterizedNames, len(stmt.Names), name)
-		stmt.Names = append(stmt.Names, "")
-		return nil
+		p.seek(start) // DROP DATABASE @name is kept as text
 	}
 	from, noted := p.currentPos, p.hasLostDelimiter
 	name, quote, err := p.parseQualifiedNameQuoted()
@@ -71,6 +71,7 @@ func (p *Parser) clickHouseDDLParameterStart() bool {
 }
 
 func (p *Parser) parseClickHouseDDLName() (*ast.ClickHouseParameterizedName, error) {
+	p.marks |= markSourceForms
 	name := &ast.ClickHouseParameterizedName{}
 	for {
 		switch {
@@ -80,12 +81,11 @@ func (p *Parser) parseClickHouseDDLName() (*ast.ClickHouseParameterizedName, err
 				return nil, p.expectedError("{name:Identifier}")
 			}
 			param, typ, _ := strings.Cut(raw[1:len(raw)-1], ":")
-			param = strings.TrimSpace(param)
-			if strings.TrimSpace(typ) != "Identifier" || !ast.ValidClickHouseIdentifierParameter(param) {
+			if typ != "Identifier" || !ast.ValidClickHouseIdentifierParameter(param) {
 				return nil, p.expectedError("{name:Identifier}")
 			}
 			name.Parts = append(name.Parts, &ast.ClickHouseIdentifierParameter{Name: param})
-		case p.isIdentifier() || p.isNonReservedKeyword():
+		case p.isIdentifier() || p.isNonReservedKeyword() || len(name.Parts) > 0 && p.isWordToken():
 			name.Parts = append(name.Parts, p.currentColumnIdent())
 		default:
 			return nil, p.expectedError("table name")
@@ -104,7 +104,7 @@ func (p *Parser) parseClickHouseDDLName() (*ast.ClickHouseParameterizedName, err
 // An ordinary table still needs a column list or a source.
 func inferClickHouseTableSchema(stmt *ast.CreateTableStatement) bool {
 	for _, opt := range stmt.Options {
-		if opt.Name != "ENGINE" || opt.ValueKind != ast.TableOptionWord && opt.ValueKind != ast.TableOptionCall {
+		if opt.Name != "ENGINE" || opt.ValueKind != ast.TableOptionWord {
 			continue
 		}
 		name, _, _ := strings.Cut(opt.Value, "(")
@@ -132,6 +132,7 @@ func (p *Parser) parseClickHouseCreateTableSource(stmt *ast.CreateTableStatement
 		}
 		fn.NameQuote = source.Quote
 		fn.SetNameDots(source.NameDots())
+		p.marks |= markSourceForms
 		stmt.EnsureClickHouse().AsFunction = fn
 	} else {
 		if requireFunction {
@@ -148,6 +149,7 @@ func (p *Parser) parseClickHouseEmptyTableSource(stmt *ast.CreateTableStatement)
 	if !p.isType(models.TokenTypeAs) {
 		return p.expectedError("AS after EMPTY")
 	}
+	p.marks |= markSourceForms
 	stmt.EnsureClickHouse().Empty = true
 	if !p.isSubqueryStartType(p.peekTypeAt(1)) {
 		return p.parseClickHouseCreateTableSource(stmt, len(stmt.Columns)+len(stmt.Constraints) > 0)
@@ -170,13 +172,30 @@ func (p *Parser) parseClickHouseColumnStatistics(c *ast.ColumnConstraint) (bool,
 	if !p.matchType(models.TokenTypeRParen) {
 		return false, p.expectedError(") after statistics types")
 	}
+	p.marks |= markSourceForms
 	c.Type, c.Expr = "STATISTICS", &ast.TupleExpression{Expressions: types}
 	return true, nil
 }
 
 func (p *Parser) parseClickHouseProjection(tc *ast.TableConstraint) error {
 	p.advance() // PROJECTION
-	return p.parseClickHouseProjectionBody(tc)
+	start, saved := p.currentPos, p.snapshotState()
+	err := p.parseClickHouseProjectionBody(tc)
+	if err == nil || p.tokens[start+1].Token.Type != models.TokenTypeLParen {
+		return err
+	}
+	// Keep the text of a query that is not modelled, such as
+	// SELECT * APPLY groupUniqArray(100).
+	p.restoreState(saved)
+	p.seek(start)
+	tc.Type, tc.IndexName, tc.IndexNameQuote = "PROJECTION", p.currentToken.Token.Value, p.currentNameQuote()
+	p.advance()
+	text, textErr := p.parseTypeArgsString()
+	if textErr != nil {
+		return err
+	}
+	tc.Text, tc.Exprs = text, nil
+	return nil
 }
 
 func (p *Parser) parseClickHouseProjectionBody(tc *ast.TableConstraint) error {
@@ -186,6 +205,7 @@ func (p *Parser) parseClickHouseProjectionBody(tc *ast.TableConstraint) error {
 	tc.Type = "PROJECTION"
 	tc.IndexName, tc.IndexNameQuote = p.currentToken.Token.Value, p.currentNameQuote()
 	p.advance()
+	p.marks |= markSourceForms
 	projection := &ast.ClickHouseProjection{}
 	var err error
 	switch {
@@ -240,6 +260,7 @@ func (p *Parser) parseClickHouseAddProjection(op *ast.AlterTableOperation) error
 		p.advance()
 		p.advance()
 	}
+	p.marks |= markSourceForms
 	op.Type = ast.AddProjection
 	op.Constraint = &ast.TableConstraint{}
 	if err := p.parseClickHouseProjectionBody(op.Constraint); err != nil {

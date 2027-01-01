@@ -11,6 +11,7 @@ import (
 // sharedPivotColumns uses PivotColumn so both a tuple key and the matching
 // value tuples (and their aliases) remain accessible to the tree walker.
 func (p *Parser) sharedPivotColumns(clause *ast.PivotClause) error {
+	p.marks |= markSourceForms
 	var key ast.Expression
 	width := 1
 	if p.isType(models.TokenTypeLParen) {
@@ -112,6 +113,7 @@ func (p *Parser) sharedPivotColumns(clause *ast.PivotClause) error {
 
 // An Oracle pivot after ON applies to the joined relation, not its right table.
 func (p *Parser) pivotJoinedTable(tables []ast.TableReference, joins []ast.JoinClause) ([]ast.TableReference, []ast.JoinClause, error) {
+	p.marks |= markSourceForms
 	g := &ast.JoinGroup{Tables: tables, Joins: joins, Unwrapped: true}
 	ref := ast.TableReference{Modifiers: &ast.TableModifiers{Group: g}}
 	if err := p.parsePivotSuffix(&ref); err != nil {
@@ -121,6 +123,7 @@ func (p *Parser) pivotJoinedTable(tables []ast.TableReference, joins []ast.JoinC
 }
 
 func (p *Parser) pivotParenthesizedJoin(first ast.TableReference, joins []ast.JoinClause) (ast.TableReference, []ast.JoinClause, error) {
+	p.marks |= markSourceForms
 	g := &ast.JoinGroup{Tables: []ast.TableReference{first}, Joins: joins}
 	ref := ast.TableReference{Modifiers: &ast.TableModifiers{Group: g}}
 	err := p.parsePivotSuffix(&ref)

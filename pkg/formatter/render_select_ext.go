@@ -121,7 +121,7 @@ func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 				sb.WriteString(" ")
 				sb.WriteString(ast.QuoteName(in.CharacterSet))
 			}
-			writeIntoFileOptions(&sb, in.OutfileFieldsKeyword(), in.FieldsOptions, f)
+			writeIntoFileOptions(&sb, "FIELDS", in.FieldsOptions, f)
 			writeIntoFileOptions(&sb, "LINES", in.LinesOptions, f)
 			if in.AndStdout {
 				sb.WriteString(" ")
@@ -157,12 +157,7 @@ func selectIntoSQL(in *ast.SelectInto, f *nodeFormatter) string {
 			sb.WriteString(f.kw("TABLE"))
 			sb.WriteString(" ")
 		}
-		if in.Filegroup == nil {
-			sb.WriteString(ast.QuoteQualifiedName(in.Table))
-		} else {
-			// A style binds its formatter, which would move f to the heap for every SELECT.
-			sb.WriteString(in.SQLServerIntoTableSQL(newNodeFormatter(f.opts).ddlStyle()))
-		}
+		sb.WriteString(ast.QuoteQualifiedName(in.Table))
 	}
 	return sb.String()
 }

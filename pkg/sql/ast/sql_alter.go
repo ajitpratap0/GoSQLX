@@ -101,9 +101,6 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 	}
 	w.str(" ")
 	w.str(QuoteQualifiedNameDots(a.Name, w.st.nq(a.NameQuote), a.NameDots()))
-	if a.InheritStar {
-		w.str("*")
-	}
 	if cluster := alterClusterText(a.OnCluster); cluster != "" {
 		w.str(" ")
 		w.kwStr("ON CLUSTER")
@@ -124,7 +121,7 @@ func (w alterWriter) writeTable(a *AlterStatement) {
 		if !ok || op == nil {
 			continue
 		}
-		if !first && !op.NoComma {
+		if !first {
 			w.str(",")
 		}
 		w.str(w.st.sep())
@@ -178,10 +175,6 @@ func (w alterWriter) columnKeyword(verb string, op *AlterTableOperation) string 
 
 // writeColumnDefs renders the column definition(s) of an ADD / MODIFY.
 func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
-	if len(op.AddedConstraints) > 0 {
-		w.writeAddedElements(op)
-		return
-	}
 	defs := op.ColumnDefs
 	if len(defs) == 0 && op.ColumnDef != nil {
 		defs = []*ColumnDef{op.ColumnDef}
@@ -194,9 +187,6 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 			w.str(", ")
 		}
 		if d != nil {
-			if d.IfNotExists {
-				w.str(w.kw("IF NOT EXISTS "))
-			}
 			w.str(columnDefSQL(d))
 		}
 	}
@@ -209,30 +199,6 @@ func (w alterWriter) writeColumnDefs(op *AlterTableOperation) {
 		}
 		w.str(op.Period.SQL())
 	}
-}
-
-func (w alterWriter) writeAddedElements(op *AlterTableOperation) {
-	w.str("(")
-	index := 0
-	wrote := false
-	for i := 0; i <= len(op.ColumnDefs); i++ {
-		for index < len(op.AddedConstraints) && (i == len(op.ColumnDefs) || int(op.AddedConstraints[index].BeforeColumn) == i+1) {
-			if wrote {
-				w.str(", ")
-			}
-			writeTableConstraint(w.buf, &op.AddedConstraints[index])
-			index++
-			wrote = true
-		}
-		if i < len(op.ColumnDefs) {
-			if wrote {
-				w.str(", ")
-			}
-			w.str(columnDefSQL(op.ColumnDefs[i]))
-			wrote = true
-		}
-	}
-	w.str(")")
 }
 
 // writeColumnPosition renders FIRST / AFTER column.
@@ -315,14 +281,6 @@ func (w alterWriter) writeColumnSub(op *AlterTableOperation) {
 			w.str(" ")
 			w.expr(op.Using)
 		}
-	case AlterColumnSetVisible:
-		w.kwStr("SET VISIBLE")
-	case AlterColumnSetInvisible:
-		w.kwStr("SET INVISIBLE")
-	case AlterColumnSQLServerProperty:
-		if op.SQLServer != nil {
-			w.writeSQLServerColumnProperty(op.SQLServer)
-		}
 	case AlterColumnOther:
 		if op.Keyword == "ENCODE" && isShowWord(op.Encoding) {
 			w.kwStr("ENCODE ")
@@ -362,14 +320,6 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 	}
 	switch op.Type {
-	case RedshiftAlterDistStyle, RedshiftAlterDistKey, RedshiftAlterSortKey:
-		w.writeRedshiftLayout(op)
-	case DropExternalPartition:
-		w.kwStr("DROP ")
-		if op.IfExists {
-			w.kwStr("IF EXISTS ")
-		}
-		w.externalPartitionValues(op.PartitionValues)
 	case AddExternalPartition:
 		w.kwStr("ADD ")
 		if op.IfNotExists {
@@ -386,7 +336,7 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 			w.str(" ")
 			w.kwStr("IF NOT EXISTS")
 		}
-		if op.ColumnDef != nil || len(op.ColumnDefs) > 0 || len(op.AddedConstraints) > 0 {
+		if op.ColumnDef != nil || len(op.ColumnDefs) > 0 {
 			w.str(" ")
 			w.writeColumnDefs(op)
 		}
@@ -487,11 +437,7 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.str(" ")
 		w.str(QuoteColumnNameWith(op.IndexName, w.st.nq(op.IndexNameQuote)))
 	case RenameTable:
-		if op.RenameEquals {
-			w.kwStr("RENAME =")
-		} else {
-			w.kwStr("RENAME TO")
-		}
+		w.kwStr("RENAME TO")
 		w.str(" ")
 		w.str(QuoteQualifiedNameDots(op.NewTableName.Name, w.st.nq(op.NewTableName.Quote), op.NewTableName.NameDots()))
 	case RenameColumn:
@@ -510,8 +456,6 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.kwStr("TO")
 		w.str(" ")
 		w.str(w.identName(op.NewColumnName))
-	case RenamePartition:
-		w.writeOracleRenamePartition(op)
 	case RenameConstraint:
 		w.kwStr("RENAME CONSTRAINT")
 		w.str(" ")
@@ -520,31 +464,9 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.kwStr("TO")
 		w.str(" ")
 		w.str(w.constraintName(op.NewName))
-	case SetConstraintChecking:
-		if x := op.SQLServer; x != nil {
-			if x.Check {
-				w.kwStr("CHECK CONSTRAINT ")
-			} else {
-				w.kwStr("NOCHECK CONSTRAINT ")
-			}
-			if x.AllConstraints {
-				w.kwStr("ALL")
-			} else {
-				for i, name := range op.ExtraNames {
-					if i > 0 {
-						w.str(", ")
-					}
-					w.str(w.constraintName(name))
-				}
-			}
-		}
 	case AlterColumn:
 		w.str(w.columnKeyword("ALTER", op))
 		w.writeColumnTarget(op)
-		if x := op.SQLServer; x != nil && len(x.With) > 0 {
-			w.kwStr(" WITH ")
-			writeSQLServerOptions(w.buf, x.With, w.st, true)
-		}
 		w.writeColumnPosition(op)
 	case ModifyColumn:
 		w.str(w.columnKeyword("MODIFY", op))
@@ -572,24 +494,10 @@ func (w alterWriter) writeOperation(op *AlterTableOperation) {
 		w.writePartitionAction(op)
 	case AlterInMemory, AlterFlashbackArchive:
 		w.writeOracleAlteration(op)
-	case SetTableOption:
-		if o := op.TableOption; o != nil {
-			if name := TableOptionNameText(o.Name); name != "" && OptionRenderable(o) {
-				writeTableOption(w.buf, o, w.kw(name), w.st)
-			}
-		}
 	case SetDefaultCollate:
 		w.kwStr("SET DEFAULT COLLATE")
 		w.str(" ")
 		w.expr(op.DefaultValue)
-	case AlterTableOf:
-		w.kwStr("OF")
-		if op.OfType != nil {
-			w.str(" ")
-			w.str(QuoteQualifiedNameDots(op.OfType.Name, w.st.nq(op.OfType.Quote), op.OfType.NameDots()))
-		}
-	case AlterTableNotOf:
-		w.kwStr("NOT OF")
 	case AlterTableOther:
 		w.writeKeywordText(op.Keyword, op.Text)
 		if op.Conjunction == "AND" || op.Conjunction == "OR" {
@@ -886,12 +794,6 @@ func alterClusterText(c string) string {
 }
 
 func (w alterWriter) externalPartition(values []Expression, location string) {
-	w.externalPartitionValues(values)
-	w.kwStr(" LOCATION ")
-	w.str("'" + strings.ReplaceAll(location, "'", "''") + "'")
-}
-
-func (w alterWriter) externalPartitionValues(values []Expression) {
 	w.kwStr("PARTITION (")
 	for i, e := range values {
 		if i > 0 {
@@ -899,5 +801,6 @@ func (w alterWriter) externalPartitionValues(values []Expression) {
 		}
 		w.expr(e)
 	}
-	w.str(")")
+	w.kwStr(") LOCATION ")
+	w.str("'" + strings.ReplaceAll(location, "'", "''") + "'")
 }

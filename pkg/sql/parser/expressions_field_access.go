@@ -39,10 +39,13 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 		switch {
 		case p.isType(models.TokenTypePeriod) && p.isTupleElementAccess():
 			// ClickHouse tuple element by position: (1, 'a').1
-			var err error
-			if expr, err = p.parseTupleFields(expr, false); err != nil {
-				return nil, err
+			if _, field := expr.(*ast.FieldAccessExpression); !field && p.sharedFieldBase(expr) {
+				p.marks |= markSourceForms
 			}
+			pos := p.currentLocation()
+			p.advance() // Consume .
+			expr = &ast.FieldAccessExpression{Expr: expr, Field: p.currentToken.Token.Value, Pos: pos}
+			p.advance() // Consume the element number
 		case p.isType(models.TokenTypePeriod) && p.isSQLServerMethodCall():
 			// SQL Server method call on a value: (subquery).value('.', 'type')
 			call, err := p.parseMethodCall(expr, false)
@@ -77,7 +80,7 @@ func (p *Parser) parseCompositeIndirection(expr ast.Expression) (ast.Expression,
 				Expr: expr, Field: p.currentToken.Token.Value,
 				Quoted: p.isType(models.TokenTypeDoubleQuotedString), Pos: pos,
 			}
-			if q := p.currentIdentQuote(); q == '`' || q == models.QuoteBigQueryBacktick {
+			if q := p.currentIdentQuote(); q == '`' {
 				field.QuoteStyle = q
 			}
 			expr = field
@@ -365,8 +368,13 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 	properties := 0
 	for p.isType(models.TokenTypePeriod) {
 		switch {
-		case p.isTupleElementAccess() && p.tupleAccessBase(expr):
-			return p.parseTupleFields(expr, true)
+		case p.isTupleElementAccess() && isCallResult(expr, false):
+			pos := p.currentLocation()
+			p.advance() // Consume .
+			for _, elem := range strings.Split(p.currentToken.Token.Value, ".") {
+				expr = &ast.FieldAccessExpression{Expr: expr, Field: elem, Bare: true, Pos: pos}
+			}
+			p.advance() // Consume the element number(s)
 		case p.isSQLServerMethodCall() && isCallResult(expr, true), p.isOracleMethodCall(expr):
 			call, err := p.parseMethodCall(expr, true)
 			if err != nil {
@@ -388,6 +396,7 @@ func (p *Parser) parseCallResultAccess(expr ast.Expression) (ast.Expression, err
 			}
 			p.advance() // Consume the attribute name
 		case p.dialectTyped == dialect.BigQuery && isStructValue(expr), p.IsRedshift() && isSuperPath(expr), p.sharedFieldBase(expr):
+			p.marks |= markSourceForms
 			access, err := p.parseCompositeIndirection(expr)
 			if err != nil {
 				return nil, err

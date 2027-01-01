@@ -15,6 +15,7 @@
 package parser_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
@@ -56,7 +57,9 @@ func TestClickHouseAccessAndSchedulingStatements(t *testing.T) {
 			if len(tree.Statements) != 1 || !tc.check(tree.Statements[0]) {
 				t.Fatalf("unexpected tree: %#v", tree.Statements)
 			}
-			rejectClickHouseStatementElsewhere(t, tc.sql)
+			if !strings.HasPrefix(tc.sql, "EXECUTE") { // kept as text elsewhere
+				rejectClickHouseStatementElsewhere(t, tc.sql)
+			}
 		})
 	}
 }

@@ -69,23 +69,6 @@ func appendChildren(dst []Node, n Node) []Node {
 			return t.appendChildren(dst)
 		}
 
-	case *CopyIntoStatement:
-		if t != nil {
-			return t.appendChildren(dst)
-		}
-
-	case *SnowflakeShowTablesStatement:
-		return t.appendChildren(dst)
-
-	case *JSONTable:
-		return t.appendChildren(dst)
-
-	case *JSONTableColumn:
-		return t.appendChildren(dst)
-
-	case *JSONBehavior:
-		return appendExprChild(dst, t.Default)
-
 	case *FunctionCall:
 		for _, e := range t.Arguments {
 			dst = append(dst, e)
@@ -275,17 +258,11 @@ func appendChildren(dst []Node, n Node) []Node {
 			return dst
 		}
 		dst = append(dst, t.Expr)
-		if t.Charset != nil {
-			dst = append(dst, t.Charset)
-		}
 		if t.ConversionDefault != nil {
 			dst = append(dst, t.ConversionDefault)
 		}
 		if t.Format != nil {
 			dst = append(dst, t.Format)
-		}
-		if t.Interval != nil {
-			dst = append(dst, t.Interval)
 		}
 		return dst
 
@@ -649,21 +626,9 @@ func (t *TableReference) appendChildren(dst []Node) []Node {
 		dst = append(dst, d.Pipe)
 	} else if d.Query != nil {
 		dst = append(dst, d.Query)
-	} else if d.StageLocation != nil {
-		dst = append(dst, d.StageLocation)
-	} else if d.SQLServer != nil {
-		dst = d.SQLServer.children(dst)
 	}
 	if g := t.Modifiers; g != nil && g.Group != nil {
 		dst = append(dst, g.Group)
-	}
-	if t.Modifiers != nil {
-		for _, item := range t.Modifiers.RowsFrom {
-			dst = appendRecordCollationChildren(dst, item.Columns)
-		}
-	}
-	if t.ColumnAliases != nil {
-		dst = appendRecordCollationChildren(dst, t.ColumnAliases)
 	}
 	return dst
 }

@@ -196,10 +196,6 @@ func Parse(s string) Dialect {
 // identifier, or the empty string for Unknown.
 func (d Dialect) String() string { return string(d) }
 
-// SupportsParallelWith reports whether independent DDL statements may run
-// as one PARALLEL WITH query. Keep this rare check out of the cached flags.
-func (d Dialect) SupportsParallelWith() bool { return d == ClickHouse }
-
 // IsValid reports whether d is a recognised dialect (not Unknown).
 func (d Dialect) IsValid() bool {
 	switch d {
@@ -283,9 +279,6 @@ type Capabilities struct {
 	// (PostgreSQL, Oracle, SQLite 3.35+, MariaDB, BigQuery).
 	SupportsReturning bool
 
-	// SupportsDMLTargetHints indicates SQL Server WITH (hint, ...) on UPDATE and DELETE targets.
-	SupportsDMLTargetHints bool
-
 	// SupportsCompoundReturning indicates the SQL Server OUTPUT clause,
 	// which is similar to RETURNING but has different syntax and can emit
 	// into a result set or a table.
@@ -362,32 +355,6 @@ type Capabilities struct {
 	SupportsTableFunction bool
 }
 
-// SupportsGoogleSQLScripting reports support for GoogleSQL routine definitions
-// and procedural statements. Other engines have different block grammars.
-func (d Dialect) SupportsGoogleSQLScripting() bool { return d == BigQuery }
-
-// SupportsNthValueOrigin reports whether NTH_VALUE permits an explicit FROM
-// FIRST or FROM LAST. MySQL implements FROM FIRST only.
-func (d Dialect) SupportsNthValueOrigin(last bool) bool {
-	return d == Oracle || d == Snowflake || (d == MySQL && !last)
-}
-
-// IsMySQLFamily reports whether d implements the common MySQL and MariaDB grammar.
-func (d Dialect) IsMySQLFamily() bool {
-	return d == MySQL || d == MariaDB
-}
-
-// SupportsTableQuery reports whether TABLE name is available in this query
-// position. MariaDB accepts the standalone statement.
-func (d Dialect) SupportsTableQuery(standalone bool) bool {
-	return d == MySQL || standalone && d == MariaDB
-}
-
-// SupportsInlineForeignKey indicates a column constraint with explicit FOREIGN KEY before REFERENCES.
-func (d Dialect) SupportsInlineForeignKey() bool {
-	return d == Snowflake || d == SQLServer
-}
-
 // Capabilities returns the capability matrix for d.
 //
 // For Unknown, the returned Capabilities is the "permissive default": flags
@@ -446,7 +413,6 @@ func (d Dialect) Capabilities() Capabilities {
 			SupportsTop:                   true,
 			SupportsFetchFirst:            true, // 2012+
 			SupportsMerge:                 true,
-			SupportsDMLTargetHints:        true,
 			SupportsCompoundReturning:     true, // OUTPUT clause
 			SupportsBracketQuoting:        true,
 			SupportsDoubleQuoteIdentifier: true, // with QUOTED_IDENTIFIER ON
@@ -597,6 +563,15 @@ func (d Dialect) Capabilities() Capabilities {
 	}
 }
 
+// SupportsPipeQueries reports whether a dialect uses |> to start query steps.
+func (d Dialect) SupportsPipeQueries() bool {
+	return d == BigQuery || d == ClickHouse
+}
+
+// SupportsStatementSettings reports whether the dialect accepts a trailing
+// SETTINGS clause on supported DDL and DML statements.
+func (d Dialect) SupportsStatementSettings() bool { return d == ClickHouse }
+
 // JoinAlias reports whether an alias may name an entire joined table.
 func (d Dialect) JoinAlias() bool {
 	return d == PostgreSQL || d == DuckDB || d == SQLite
@@ -634,24 +609,4 @@ func (d Dialect) SubscriptField() bool {
 		return true
 	}
 	return false
-}
-
-// ZeroBasedSubscripts reports whether a[1] is the second element.
-func (d Dialect) ZeroBasedSubscripts() bool {
-	return d == Snowflake || d == BigQuery || d == Redshift
-}
-
-// SupportsPipeQueries reports whether a dialect uses |> to start query steps.
-func (d Dialect) SupportsPipeQueries() bool {
-	return d == BigQuery || d == ClickHouse
-}
-
-// SupportsStatementSettings reports whether the dialect accepts a trailing
-// SETTINGS clause on supported DDL and DML statements.
-func (d Dialect) SupportsStatementSettings() bool { return d == ClickHouse }
-
-// SupportsJSONPassing reports which engines bind SQL expressions to
-// variables in a SQL/JSON path using PASSING expr AS name.
-func (d Dialect) SupportsJSONPassing() bool {
-	return d == PostgreSQL || d == Oracle
 }

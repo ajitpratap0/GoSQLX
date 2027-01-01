@@ -44,6 +44,7 @@ func (p *Parser) parseClickHouseJSONPath(base ast.Expression) (ast.Expression, e
 				field.Subobject = true
 				p.advance()
 			case models.TokenTypeAtSign:
+				p.marks |= markSourceForms
 				field.AtPath = true
 				p.advance()
 			case models.TokenTypePlaceholder:
@@ -51,6 +52,7 @@ func (p *Parser) parseClickHouseJSONPath(base ast.Expression) (ast.Expression, e
 				if len(v) < 2 || v[0] != '@' {
 					return nil, p.expectedError("JSON path component after .")
 				}
+				p.marks |= markSourceForms
 				field.AtPath, field.Field = true, v[1:]
 				p.advance()
 				base = field
@@ -69,6 +71,7 @@ func (p *Parser) parseClickHouseJSONPath(base ast.Expression) (ast.Expression, e
 			if err := p.countField(&fields); err != nil {
 				return nil, err
 			}
+			p.marks |= markSourceForms
 			base = &ast.JSONArrayPathExpression{Expr: base, Pos: p.currentLocation()}
 			p.advance() // [
 			p.advance() // ]
@@ -86,6 +89,7 @@ func (p *Parser) parseClickHouseJSONPath(base ast.Expression) (ast.Expression, e
 // parseClickHouseJSONArrayPath consumes the close of [] after an identifier
 // path (the subscript parser has already consumed the opening bracket).
 func (p *Parser) parseClickHouseJSONArrayPath(base ast.Expression) (ast.Expression, error) {
+	p.marks |= markSourceForms
 	expr := &ast.JSONArrayPathExpression{Expr: base, Pos: p.tokens[p.currentPos-1].Start}
 	p.advance() // ]
 	return p.parseClickHouseJSONPath(expr)

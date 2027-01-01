@@ -33,7 +33,7 @@ func (p *Parser) markMySQLAdministrativeAlter(u *ast.UtilityStatement, start, en
 	case "ALTER PROCEDURE", "ALTER FUNCTION":
 		u.Administrative = true
 	case "ALTER EVENT":
-		if !u.Unchecked && p.formFlags&skipStatementChecks == 0 {
+		if !u.Unchecked && !p.skipFormChecks {
 			u.Administrative = true
 			return
 		}

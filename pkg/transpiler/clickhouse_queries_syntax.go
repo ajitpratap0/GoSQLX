@@ -15,8 +15,6 @@
 package transpiler
 
 import (
-	"strings"
-
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
 )
@@ -45,62 +43,6 @@ func clickHouseMapSettingsSyntax(settings []ast.QuerySetting) string {
 		}
 	}
 	return ""
-}
-
-// A close after an opener or comma can end a JSON [] step or a tuple.
-// Let the syntax walk decide when a comment intervenes.
-func clickHouseEmptyListSuffix(sql string) bool {
-	for i := 0; i < len(sql); i++ {
-		switch sql[i] {
-		case ' ', '\t', '\r', '\n', '\f', '\v':
-			continue
-		case ')', ']', '/', '-', '#':
-			return true
-		default:
-			return false
-		}
-	}
-	return false
-}
-
-// clickHouseNestedAliasCandidate screens out ordinary SELECT aliases. Quotes with
-// escapes and comments are left for the syntax walk.
-func clickHouseNestedAliasCandidate(prefix string) bool {
-	depth := 0
-	for i := len(prefix) - 1; i >= 0; i-- {
-		c := prefix[i]
-		if depth == 0 && (c|0x20 == 'e' || c|0x20 == 'g' || c|0x20 == 'y') &&
-			(i+1 == len(prefix) || vendorBytes[prefix[i+1]]&vendorWordByte == 0) &&
-			clickHouseAliasedClauseAt(prefix[:i+1]) {
-			return true
-		}
-		switch c {
-		case ')', ']':
-			depth++
-		case '(', '[':
-			if depth == 0 {
-				return true
-			}
-			depth--
-		case '\'', '"', '`':
-			for i--; i >= 0 && prefix[i] != c; i-- {
-				if prefix[i] == '\\' {
-					return true
-				}
-			}
-			if i > 0 && prefix[i-1] == '\\' {
-				return true
-			}
-		case '#':
-			return true
-		case '-', '*', '/':
-			if i > 0 && (prefix[i-1] == '/' && c == '*' || prefix[i-1] == '*' && c == '/' ||
-				prefix[i-1] == '-' && c == '-') {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func clickHousePipeSourceSyntax(q *ast.PipeQuery, to keywords.SQLDialect) string {
@@ -161,39 +103,4 @@ func clickHousePipeTargetSyntax(q *ast.PipeQuery) string {
 		}
 	}
 	return ""
-}
-
-// A FROM that opens a statement or a parenthesized query can stand alone in
-// ClickHouse. WITH and |> are detected independently in the word scan.
-func clickHouseFromStartsQuery(prefix string) bool {
-	prefix = strings.TrimRight(prefix, " \t\n\r\f\v")
-	if prefix == "" {
-		return true
-	}
-	switch prefix[len(prefix)-1] {
-	case '(', ';', '/':
-		return true
-	}
-	return strings.Contains(prefix, "--") || strings.Contains(prefix, "#")
-}
-
-func clickHouseAliasedClauseAt(prefix string) bool {
-	start := len(prefix) - 1
-	for start > 0 && vendorBytes[prefix[start-1]]&vendorWordByte != 0 {
-		start--
-	}
-	switch word := prefix[start:]; len(word) {
-	case 2:
-		return strings.EqualFold(word, "BY")
-	case 5:
-		return strings.EqualFold(word, "WHERE")
-	case 6:
-		return strings.EqualFold(word, "HAVING")
-	case 7:
-		return strings.EqualFold(word, "QUALIFY")
-	case 8:
-		return strings.EqualFold(word, "PREWHERE")
-	default:
-		return false
-	}
 }

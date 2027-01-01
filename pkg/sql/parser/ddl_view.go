@@ -131,12 +131,6 @@ func (p *Parser) parseCreateView(orReplace, temporary, duality bool) (*ast.Creat
 		}
 	}
 
-	if p.isType(models.TokenTypeWith) && p.dialectTyped == dialect.DuckDB {
-		if err := p.duckDBViewOptions(stmt); err != nil {
-			return nil, err
-		}
-	}
-
 	// Expect AS
 	if !p.isType(models.TokenTypeAs) {
 		return nil, p.expectedError("AS")
@@ -342,8 +336,6 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 		}
 	}
 
-	p.parseCoverageViewCopyGrants(stmt)
-
 	// Parse optional column list: names, or ClickHouse typed columns
 	if p.isType(models.TokenTypeLParen) {
 		if clickhouse && p.wordAt(1) != "" && p.tokenAt(2).Token.Type != models.TokenTypeComma &&
@@ -381,12 +373,6 @@ func (p *Parser) parseCreateMaterializedView() (*ast.CreateMaterializedViewState
 			return nil, p.expectedError(")")
 		}
 		p.advance() // Consume )
-	}
-
-	if (p.isType(models.TokenTypeUsing) || p.isType(models.TokenTypeWith)) && p.IsPostgreSQL() {
-		if err := p.postgresMaterializedViewOptions(stmt); err != nil {
-			return nil, err
-		}
 	}
 
 	// Parse optional TABLESPACE

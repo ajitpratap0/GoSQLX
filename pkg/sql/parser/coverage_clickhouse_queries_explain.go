@@ -28,6 +28,7 @@ func (p *Parser) isClickHouseExplain(t models.TokenType) bool {
 // key/value options in a FROM or JOIN subquery.
 func (p *Parser) parseClickHouseExplainSubquery() (ast.Statement, error) {
 	p.advance() // EXPLAIN
+	p.marks |= markSourceForms
 	explain := &ast.ExplainStatement{Keyword: "EXPLAIN", InSubquery: true}
 	switch p.wordAt(0) {
 	case "AST":

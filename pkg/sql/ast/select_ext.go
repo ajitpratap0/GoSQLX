@@ -80,9 +80,8 @@ type SelectExtras struct {
 	// WithBeforeParens reports that the WITH clause was written before the
 	// parentheses Parens counts ("WITH c AS (...) (SELECT ...)").
 	WithBeforeParens bool `astjson:"after=OuterParens"`
-	// DistinctWord preserves a SELECT quantifier spelling: DISTINCTROW
-	// (MySQL, MariaDB), UNIQUE (Oracle), or PostgreSQL's explicit ALL on an
-	// empty target list. DistinctPlain is the zero value.
+	// DistinctWord is the synonym spelled for DISTINCT: DISTINCTROW (MySQL,
+	// MariaDB) or UNIQUE (Oracle); DistinctPlain for DISTINCT.
 	DistinctWord DistinctSynonym `astjson:"after=SelectModifiers"`
 	// SelectAs is the BigQuery SELECT AS STRUCT / SELECT AS VALUE result
 	// shape; JSON writes it after Model.
@@ -229,8 +228,6 @@ const (
 	DistinctRow
 	// DistinctUnique is the Oracle synonym UNIQUE.
 	DistinctUnique
-	// SelectAllRows preserves explicit ALL when a PostgreSQL SELECT has no targets.
-	SelectAllRows
 )
 
 // DistinctSynonymOf returns the DistinctSynonym spelled word
@@ -252,8 +249,6 @@ func (d DistinctSynonym) Keyword() string {
 		return "DISTINCTROW"
 	case DistinctUnique:
 		return "UNIQUE"
-	case SelectAllRows:
-		return "ALL"
 	}
 	return "DISTINCT"
 }
@@ -403,10 +398,6 @@ type SelectInto struct {
 	Kind string
 	// Table is the target table name (Kind TABLE), possibly qualified.
 	Table string
-	// SQL Server filegroup placement and the target delimiters.
-	Filegroup  *SQLServerPlacement
-	TableQuote NameQuote
-	TableDots  NameDots
 	// Temporary is the PostgreSQL TEMP / TEMPORARY / UNLOGGED modifier.
 	Temporary string
 	// TableKeyword records the optional PostgreSQL TABLE keyword.
@@ -422,8 +413,6 @@ type SelectInto struct {
 	// FieldsOptions / LinesOptions are the OUTFILE export options.
 	FieldsOptions []IntoFileOption
 	LinesOptions  []IntoFileOption
-	// ColumnsKeyword preserves COLUMNS as the introducer for FieldsOptions.
-	ColumnsKeyword bool
 	// Trailing records that the clause was written after the FROM ...
 	// clauses (MySQL), rather than right after the select list.
 	Trailing bool
@@ -436,30 +425,6 @@ type SelectInto struct {
 	// COMPRESSION 'type' [LEVEL n] options; nil when absent.
 	Compression      Expression
 	CompressionLevel Expression
-}
-
-// OutfileFieldsKeyword is the spelling of the field section of INTO OUTFILE.
-func (s *SelectInto) OutfileFieldsKeyword() string {
-	if s.ColumnsKeyword {
-		return "COLUMNS"
-	}
-	return "FIELDS"
-}
-
-func releaseSelectInto(in *SelectInto, mode releaseMode) {
-	if in == nil {
-		return
-	}
-	for _, t := range in.Targets {
-		releaseExpression(t, mode)
-	}
-	releaseExpression(in.File, mode)
-	for _, o := range in.FieldsOptions {
-		releaseExpression(o.Value, mode)
-	}
-	for _, o := range in.LinesOptions {
-		releaseExpression(o.Value, mode)
-	}
 }
 
 // IntoFileOption is one OUTFILE export option such as TERMINATED BY ','.
@@ -726,7 +691,18 @@ func releaseSelectExtras(x *SelectExtras, mode releaseMode) {
 	if x.DuckDB != nil {
 		releaseTableSample(x.DuckDB.Sample, mode)
 	}
-	releaseSelectInto(x.Into, mode)
+	if x.Into != nil {
+		for _, t := range x.Into.Targets {
+			releaseExpression(t, mode)
+		}
+		releaseExpression(x.Into.File, mode)
+		for _, o := range x.Into.FieldsOptions {
+			releaseExpression(o.Value, mode)
+		}
+		for _, o := range x.Into.LinesOptions {
+			releaseExpression(o.Value, mode)
+		}
+	}
 	for _, a := range x.InterleavedArrayJoins() {
 		releaseArrayJoin(a.Clause, mode)
 	}
@@ -838,7 +814,7 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 				buf.WriteString(" CHARACTER SET ")
 				writeName(buf, in.CharacterSet)
 			}
-			writeIntoFileOptions(buf, in.OutfileFieldsKeyword(), in.FieldsOptions)
+			writeIntoFileOptions(buf, "FIELDS", in.FieldsOptions)
 			writeIntoFileOptions(buf, "LINES", in.LinesOptions)
 			if in.AndStdout {
 				buf.WriteString(" AND STDOUT")
@@ -866,11 +842,7 @@ func writeSelectInto(buf *bytes.Buffer, in *SelectInto) {
 		if in.TableKeyword {
 			buf.WriteString("TABLE ")
 		}
-		if in.Filegroup == nil {
-			writeQualifiedName(buf, in.Table)
-		} else {
-			in.writeSQLServerIntoTable(buf, DDLStyle{})
-		}
+		writeQualifiedName(buf, in.Table)
 	}
 }
 
@@ -1207,9 +1179,14 @@ func OffsetRowsKeyword(s *SelectStatement) string {
 	return "ROWS"
 }
 
-// OrderUsingOperatorText returns a validated PostgreSQL ORDER BY operator.
+// OrderUsingOperatorText returns op when it is a PostgreSQL ORDER BY ...
+// USING sort operator (<, >, <=, >=) and "" otherwise.
 func OrderUsingOperatorText(op string) string {
-	return postgresSortOperatorText(op)
+	switch op {
+	case "<", ">", "<=", ">=":
+		return op
+	}
+	return ""
 }
 
 // writeInterpolate writes " INTERPOLATE [(col [AS expr], ...)]".

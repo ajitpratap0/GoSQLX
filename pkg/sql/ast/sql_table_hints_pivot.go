@@ -127,15 +127,6 @@ func QuoteUnpivotValueColumn(name string) string {
 	return QuotePivotColumn(name)
 }
 
-// quotePivotForColumn is QuotePivotColumn for the column after FOR, which
-// keeps its delimiters when there is a dot inside them.
-func quotePivotForColumn(name string) string {
-	if strings.IndexByte(name, '.') > 0 && isQuotedPivotIdentifier(name) {
-		return name
-	}
-	return QuotePivotColumn(name)
-}
-
 // pivotColumnNeedsQuoting reports whether writePivotColumn would quote some
 // part of name.
 func pivotColumnNeedsQuoting(name string) bool {

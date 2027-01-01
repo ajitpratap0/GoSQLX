@@ -52,9 +52,6 @@ func replaceTSQLSlot(slot *ast.Statement, slots *[]tsqlControlFlowSlot, trigger 
 	var opaque ast.Statement
 	switch s := (*slot).(type) {
 	case *ast.DeclareStatement:
-		if s.BigQuery {
-			return
-		}
 		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
 	case *ast.SetVariableStatement:
 		opaque = &ast.SetStatement{Name: s.Variable, Text: s.Text, Pos: s.Pos}
@@ -75,9 +72,6 @@ func replaceTSQLSlot(slot *ast.Statement, slots *[]tsqlControlFlowSlot, trigger 
 	case *ast.ContinueStatement:
 		opaque = &ast.UtilityStatement{Kind: ast.StatementKind(s), Text: s.Text, Pos: s.Pos}
 	case *ast.CreateRoutineStatement:
-		if s.BigQuery != nil {
-			return
-		}
 		opaque = &ast.UtilityStatement{Kind: routineKind(s), Text: s.Text, Pos: s.Pos}
 	case *ast.CreateTriggerStatement:
 		if s.TableFirst {

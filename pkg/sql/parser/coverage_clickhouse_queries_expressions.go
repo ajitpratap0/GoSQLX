@@ -29,6 +29,12 @@ func (p *Parser) finishClickHouseExpressionAlias(expr ast.Expression, err error)
 	return p.finishExpressionAlias(expr, err)
 }
 
+// parseClickHouseAliasedExpression is for callers on the recursive path of
+// every dialect, which call it in ClickHouse only and so keep a small frame.
+func (p *Parser) parseClickHouseAliasedExpression() (ast.Expression, error) {
+	return p.finishExpressionAlias(p.parseExpression())
+}
+
 // finishExpressionAlias is finishClickHouseExpressionAlias in ClickHouse.
 func (p *Parser) finishExpressionAlias(expr ast.Expression, err error) (ast.Expression, error) {
 	if err == nil && p.isType(models.TokenTypeAs) {
@@ -45,6 +51,7 @@ func (p *Parser) parseClickHouseExpressionAlias(expr ast.Expression) (ast.Expres
 	if !p.isAliasAfterAS() {
 		return nil, p.expectedError("alias after AS")
 	}
+	p.marks |= markSourceForms
 	alias := &ast.AliasedExpression{
 		Expr: expr, Alias: p.currentToken.Token.Value,
 		AliasQuote: p.aliasNameQuoteOf(p.currentIdentQuote()), Nested: true,
@@ -56,6 +63,7 @@ func (p *Parser) parseClickHouseExpressionAlias(expr ast.Expression) (ast.Expres
 func (p *Parser) parseClickHouseEmptyTuple() (ast.Expression, error) {
 	tuple := ast.GetTupleExpression()
 	p.noteExprDraw(tuple)
+	p.marks |= markSourceForms
 	tuple.EmptyLiteral = true
 	p.advance() // )
 	return p.parseCompositeIndirection(tuple)
@@ -69,6 +77,7 @@ func (p *Parser) parseClickHouseTuple(first ast.Expression) (ast.Expression, err
 	tuple.Expressions = append(tuple.Expressions, first)
 	for p.matchType(models.TokenTypeComma) {
 		if p.isType(models.TokenTypeRParen) {
+			p.marks |= markSourceForms
 			tuple.Single = len(tuple.Expressions) == 1
 			tuple.TrailingComma = !tuple.Single
 			break

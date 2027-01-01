@@ -75,11 +75,7 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 	tok := p.currentToken.Token
 	switch tok.Type {
 	case models.TokenTypeNationalStringLiteral:
-		first := p.currentPos
 		p.advance()
-		if p.dialectTyped.IsMySQLFamily() && p.mysqlMariaDBStringPieceAt(0) {
-			return p.mysqlMariaDBStringPieces(tok.Value, first, "N"), true
-		}
 		lit := p.newStringLiteral(tok.Value)
 		lit.EnsureExtras().Prefix = "N"
 		return lit, true
@@ -129,7 +125,7 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 			return nil, false
 		}
 		next := p.peekToken()
-		if next.Token.Type != models.TokenTypeSingleQuotedString && next.Token.Type != models.TokenTypeDoubleQuotedString {
+		if next.Token.Type != models.TokenTypeSingleQuotedString {
 			return p.parseIntroducedHexLiteral()
 		}
 		if next.Start != p.currentToken.End && !isCharsetName(tok.Value[1:]) {
@@ -139,11 +135,28 @@ func (p *Parser) parsePrefixedStringLiteral() (expr ast.Expression, ok bool) {
 		p.advance() // charset name
 		str := p.currentToken.Token.Value
 		p.advance() // string
-		if next.Token.Type == models.TokenTypeDoubleQuotedString || p.mysqlMariaDBStringPieceAt(0) {
-			return p.mysqlMariaDBStringPieces(str, first, tok.Value), true
+		var pieces []string
+		onLines := false
+		if p.concatsAdjacentStrings() && (p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString)) {
+			// _binary 'a' 'b' introduces the concatenation 'ab'; the
+			// pieces are kept so that formatting writes them as written.
+			var sb strings.Builder
+			sb.WriteString(str)
+			pieces = append(pieces, str)
+			for p.isType(models.TokenTypeString) || p.isType(models.TokenTypeSingleQuotedString) {
+				onLines = onLines || p.currentToken.Start.Line > p.tokens[p.currentPos-1].End.Line
+				sb.WriteString(p.currentToken.Token.Value)
+				pieces = append(pieces, p.currentToken.Token.Value)
+				p.advance()
+			}
+			str = sb.String()
 		}
 		lit := p.newStringLiteralFrom(str, first)
-		lit.EnsureExtras().Prefix = tok.Value
+		x := lit.EnsureExtras()
+		x.Prefix = tok.Value
+		if len(pieces) > 1 {
+			x.Pieces = &ast.StringPieces{Texts: pieces, OnLines: onLines}
+		}
 		return lit, true
 	}
 	return nil, false

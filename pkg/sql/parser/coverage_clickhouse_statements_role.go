@@ -34,6 +34,7 @@ func (p *Parser) parseClickHouseAlterRole(stmt *ast.AlterStatement) (*ast.AlterS
 		p.advance()
 		stmt.IfExists = true
 	}
+	p.marks |= markSourceForms
 	role := &ast.ClickHouseAlterRoleOptions{}
 	for {
 		name, err := p.parseClickHouseNamedValue()

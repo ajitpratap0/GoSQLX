@@ -21,6 +21,7 @@ package parser
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	goerrors "github.com/ajitpratap0/GoSQLX/pkg/errors"
@@ -42,8 +43,11 @@ func (p *Parser) parseTrailingSelectSettings(stmt ast.Statement) error {
 	if target == nil {
 		return goerrors.InvalidSyntaxError("SETTINGS must follow a SELECT", loc, "")
 	}
-	// SETTINGS may be written again after FORMAT; both lists apply.
-	target.Settings = append(target.Settings, settings...)
+	if len(target.Settings) == 0 {
+		target.Settings = settings
+	} else { // SETTINGS may be written again after FORMAT; both lists apply
+		target.Settings = append(target.Settings, settings...)
+	}
 	// Trailing output-format hint: SETTINGS ... FORMAT <name>. Format names
 	// may tokenize as keywords or literals (Values, Null), so any word token
 	// is accepted, using the same rule as setting names. A name is required.
@@ -72,11 +76,13 @@ func (p *Parser) clickHouseQueryTail(stmt ast.Statement) error {
 		op.Tail = &ast.QueryTail{}
 	}
 	if p.isSettingsKeyword() {
+		p.marks |= markSourceForms
 		if op.Tail.Settings, err = p.parseQuerySettingsList(); err != nil {
 			return err
 		}
 	}
 	if p.isFormatClauseStart() {
+		p.marks |= markSourceForms
 		op.Tail.OutputFormat = p.parseFormatClause()
 		if len(op.Tail.Settings) == 0 && p.isSettingsKeyword() { // FORMAT f SETTINGS a = 1
 			op.Tail.Settings, err = p.parseQuerySettingsList()
@@ -117,7 +123,8 @@ func (p *Parser) parseQuerySettingsList() ([]ast.QuerySetting, error) {
 func (p *Parser) querySettings(action bool) ([]ast.QuerySetting, error) {
 	p.advance() // SETTINGS
 
-	var settings []ast.QuerySetting
+	var few [4]ast.QuerySetting // most lists are short: one allocation of their size
+	settings := few[:0]
 	for {
 		if !p.isQuerySettingName() {
 			return nil, p.expectedError("setting name")
@@ -149,7 +156,7 @@ func (p *Parser) querySettings(action bool) ([]ast.QuerySetting, error) {
 
 	// A trailing FORMAT <name> is parsed by the caller
 	// (parseTrailingSelectSettings stores it on the SELECT).
-	return settings, nil
+	return slices.Clone(settings), nil
 }
 
 // isQuerySettingName reports whether the current token can name a ClickHouse

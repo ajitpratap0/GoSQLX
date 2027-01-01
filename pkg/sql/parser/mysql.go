@@ -94,7 +94,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		// Optional FROM database
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			show.From, show.FromQuote = p.currentToken.Token.Value, p.currentNameQuote()
+			show.From = p.currentToken.Token.Value
 			p.advance()
 		}
 	case "DATABASES":
@@ -105,7 +105,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		if p.isType(models.TokenTypeTable) {
 			show.ShowType = "CREATE TABLE"
 			p.advance() // Consume TABLE
-			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseQualifiedName()
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -113,7 +113,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		} else {
 			show.ShowType = "CREATE " + strings.ToUpper(p.currentToken.Token.Value)
 			p.advance()
-			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseQualifiedName()
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "object name")
 			}
@@ -124,7 +124,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseQualifiedName()
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -135,7 +135,7 @@ func (p *Parser) parseShowStatement() (ast.Statement, error) {
 		p.advance()
 		if p.isType(models.TokenTypeFrom) {
 			p.advance()
-			name, err := p.parseMarkedName(&show.ObjectQuote, &show.ObjectDots)
+			name, err := p.parseQualifiedName()
 			if err != nil {
 				return nil, p.qualifiedNameError(err, "table name")
 			}
@@ -162,9 +162,6 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 		if stmt, err := p.parseRedshiftAdministrativeDescription(); stmt != nil || err != nil {
 			return stmt, err
 		}
-	}
-	if keyword == "EXPLAIN" && p.IsPostgreSQL() && p.postgresExtendedExplainAhead() {
-		return p.parsePostgresExtendedExplain()
 	}
 	if p.IsSnowflake() && (keyword == "DESC" || keyword == "DESCRIBE") && p.isUnquotedWord("RESULT") {
 		return p.snowflakeResult(keyword)
@@ -207,15 +204,13 @@ func (p *Parser) parseDescribeStatement(keyword string) (ast.Statement, error) {
 		return p.parseClickHouseDescribe(keyword, kind)
 	}
 
-	var quote ast.NameQuote
-	var dots ast.NameDots
-	name, err := p.parseMarkedName(&quote, &dots)
+	name, err := p.parseQualifiedName()
 	if err != nil {
 		return nil, p.qualifiedNameError(err, "table name")
 	}
 	desc := ast.GetDescribeStatement()
 	p.notePooledDraw()
-	desc.TableName, desc.TableQuote, desc.TableDots = name, quote, dots
+	desc.TableName = name
 	desc.Keyword = keyword
 	desc.ObjectKind = kind
 	if kind == "" && p.alterMask()&dialectMySQLFamily != 0 {

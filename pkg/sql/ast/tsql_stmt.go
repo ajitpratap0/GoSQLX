@@ -90,8 +90,6 @@ type WhileStatement struct {
 
 // DeclareStatement declares variables or a named cursor. Vars and Cursor are exclusive.
 type DeclareStatement struct {
-	// BigQuery shares one type and DEFAULT across Vars, stored on the last name.
-	BigQuery bool
 	StmtSpan
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text   string
@@ -123,7 +121,6 @@ type CursorDecl struct {
 
 // SetVariableStatement assigns a value or cursor to a variable.
 type SetVariableStatement struct {
-	Variables []string // GoogleSQL SET (a, b) = expr, instead of Variable
 	StmtSpan
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text     string
@@ -222,7 +219,6 @@ type CursorOpStatement struct {
 
 // BreakStatement exits a loop.
 type BreakStatement struct {
-	Keyword, Label string // GoogleSQL spelling and optional target
 	StmtSpan
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text string
@@ -230,7 +226,6 @@ type BreakStatement struct {
 
 // ContinueStatement starts the next loop iteration.
 type ContinueStatement struct {
-	Keyword, Label string // GoogleSQL spelling and optional target
 	StmtSpan
 	// Text is the verbatim source for analysis, as in BlockStatement.
 	Text string
@@ -249,10 +244,9 @@ type LabelStatement struct {
 }
 
 // CreateRoutineStatement represents CREATE, CREATE OR ALTER, or ALTER of a
-// SQL Server procedure or function, or a GoogleSQL CREATE routine. The parser reads CREATE TRIGGER as a
+// SQL Server procedure or function. The parser reads CREATE TRIGGER as a
 // CreateTriggerStatement instead.
 type CreateRoutineStatement struct {
-	BigQuery *BigQueryRoutine
 	StmtSpan
 	// Text is the statement's source text; see BlockStatement.Text.
 	Text string
@@ -289,7 +283,6 @@ type CreateRoutineStatement struct {
 // RoutineParam declares a routine parameter and its modifiers. DataType
 // preserves its source spelling, including an AS written before the type.
 type RoutineParam struct {
-	Mode                            string // GoogleSQL procedure IN, OUT, INOUT, or omitted
 	Name                            string
 	DataType                        string
 	Default                         Expression

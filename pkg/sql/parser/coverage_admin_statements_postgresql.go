@@ -69,9 +69,6 @@ func (p *Parser) parseCursorDeclaration() (ast.Statement, bool, error) {
 	if p.dialectTyped == dialect.PostgreSQL || p.dialectTyped == dialect.Redshift {
 		start := p.currentPos
 		stmt, err := p.parseAdministrativeUtility("DECLARE", start, start+1)
-		if err == nil && p.foreignGoogleSQLDeclare(start, p.currentPos) {
-			return nil, true, p.expectedError("BigQuery for a variable declaration")
-		}
 		return stmt, true, err
 	}
 	return p.parseVerbatimArgs("DECLARE")

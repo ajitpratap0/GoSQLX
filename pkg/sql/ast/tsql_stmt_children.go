@@ -158,11 +158,11 @@ func (n CursorOpStatement) Children() []Node {
 }
 
 func (*BreakStatement) statementNode()        {}
-func (n BreakStatement) TokenLiteral() string { return tsqlKeyword(n.Keyword, "BREAK") }
+func (n BreakStatement) TokenLiteral() string { return "BREAK" }
 func (n BreakStatement) Children() []Node     { return nil }
 
 func (*ContinueStatement) statementNode()        {}
-func (n ContinueStatement) TokenLiteral() string { return tsqlKeyword(n.Keyword, "CONTINUE") }
+func (n ContinueStatement) TokenLiteral() string { return "CONTINUE" }
 func (n ContinueStatement) Children() []Node     { return nil }
 
 func (*GotoStatement) statementNode()        {}
@@ -187,11 +187,6 @@ func (n *CreateRoutineStatement) childrenInPlace() []Node {
 	}
 	for _, child := range n.Params {
 		nodes = appendTSQLChild(nodes, child)
-	}
-	if b := n.BigQuery; b != nil {
-		nodes = appendTSQLChild(nodes, b.RemoteConnection)
-		nodes = appendTableOptionChildren(nodes, b.Options)
-		nodes = appendTSQLChild(nodes, b.Expression)
 	}
 	for _, child := range n.Body {
 		nodes = appendTSQLChild(nodes, child)

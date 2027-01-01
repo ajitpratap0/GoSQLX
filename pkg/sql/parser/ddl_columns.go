@@ -86,18 +86,14 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 	dataTypeStr := ""
 	if !attribute && !p.columnTypeOmitted() && !p.isDuckDBUntypedColumn() {
 		var err error
-		if p.dialectTyped == dialect.BigQuery && p.peekTypeAt(1) == models.TokenTypeLt && p.bigQueryAnnotatedColumnTypeAhead() {
-			err = p.parseBigQueryAnnotatedColumnType(colDef)
-		} else {
-			dataTypeStr, err = p.parseColumnType()
-		}
+		dataTypeStr, err = p.parseColumnType()
 		if err != nil {
 			return err
 		}
 	}
 
 	colDef.Name, colDef.Type, colDef.NameQuote = name.Name, dataTypeStr, name.Quotes
-	if dataTypeStr != "" && p.formFlags&freeFormType != 0 {
+	if dataTypeStr != "" && p.marks&markFreeFormType != 0 {
 		colDef.FreeFormType = true
 	}
 
@@ -130,9 +126,6 @@ func (p *Parser) parseColumnOrAttribute(colDef *ast.ColumnDef, attribute bool) e
 		pos := p.currentLocation()
 		var constraint ast.ColumnConstraint
 		ok, err := p.parseColumnConstraint(&constraint)
-		if !ok && err == nil && p.dialectTyped.IsMySQLFamily() {
-			ok, err = p.mysqlMariaDBColumnAttribute(&constraint, dataTypeStr)
-		}
 		if err != nil {
 			return err
 		}
@@ -206,28 +199,18 @@ func (p *Parser) parseColumnConstraintBody(c *ast.ColumnConstraint) (bool, error
 		return ok, err
 	}
 	switch c.Type {
-	case "NULL":
-		if p.dialectTyped == dialect.Oracle {
-			c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
-		}
 	case "PRIMARY KEY", "NOT NULL", "UNIQUE", "CHECK", "REFERENCES":
-		if p.dialectTyped == dialect.SQLServer && c.Keyword == "NONCLUSTERED" && p.isUnquotedWord("HASH") {
-			p.parseSQLServerHashColumnKey(c)
-		}
 		c.Tail, err = p.parseConstraintTail(c.Tail, nil, c.Type, nil)
 		if err != nil {
 			return false, err
 		}
 	}
-	return err == nil, err
+	return true, nil
 }
 
 // parseColumnConstraintKind parses the constraint itself into constraint,
 // without its characteristics (see parseConstraintTail).
 func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bool, error) {
-	if len(p.currentToken.Token.Value) == len("ANNOTATIONS") && p.coverageOracleAnnotationsAhead() {
-		return p.parseCoverageOracleColumnAnnotations(constraint)
-	}
 	if p.IsSnowflake() && p.snowflakeColumnPolicyStart() {
 		return true, p.snowflakeColumnPolicy(constraint)
 	}
@@ -279,11 +262,6 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 	if p.isType(models.TokenTypeUnique) {
 		p.advance() // Consume UNIQUE
 		constraint.Type = "UNIQUE"
-		if p.isType(models.TokenTypeKey) && p.dialectTyped.IsMySQLFamily() {
-			p.advance()
-			constraint.Keyword = "KEY"
-			return true, nil
-		}
 		if kw := p.postgresNullTreatment(); kw != "" {
 			constraint.Keyword = kw
 			return true, nil
@@ -349,11 +327,6 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		return true, nil
 	}
 
-	if p.isType(models.TokenTypeForeign) && p.dialectTyped.SupportsInlineForeignKey() {
-		if err := p.parseCoverageInlineForeignKey(constraint); err != nil {
-			return false, err
-		}
-	}
 	// REFERENCES table(column) - inline foreign key
 	if p.isType(models.TokenTypeReferences) {
 		p.advance() // Consume REFERENCES
@@ -415,18 +388,17 @@ func (p *Parser) parseColumnConstraintKind(constraint *ast.ColumnConstraint) (bo
 		constraint.Type = "AUTO_INCREMENT"
 		constraint.AutoIncrement = true
 		if p.IsSnowflake() {
-			return true, p.parseCoverageIdentityOptions(constraint)
+			args, err := p.parseIdentityOptions()
+			if err != nil {
+				return false, err
+			}
+			constraint.Args = args
 		}
 		return true, nil
 	}
 
 	// Dialect constraints (GENERATED, COMMENT, COLLATE, ON UPDATE, IDENTITY,
 	// DEFERRABLE, ClickHouse column clauses, ...); see ddl_column_ext.go.
-	if p.dialectTyped == dialect.SQLServer {
-		if ok, err := p.parseSQLServerColumnConstraint(constraint); ok || err != nil {
-			return ok, err
-		}
-	}
 	return p.parseColumnConstraintExt(constraint)
 }
 
@@ -676,7 +648,8 @@ func isQuotedTokenType(tok models.Token) bool {
 func (p *Parser) isClauseArgument(funcName string) bool {
 	switch {
 	case equalsUpper(funcName, "JSON_TABLE"):
-		return p.isJSONTableClause()
+		return p.isUnquotedWord("COLUMNS") && p.peekToken().Token.Type == models.TokenTypeLParen &&
+			p.dialectAllows(dialect.MySQL, dialect.MariaDB, dialect.Oracle, dialect.PostgreSQL)
 	case equalsUpper(funcName, "XMLTABLE"):
 		return (p.isUnquotedWord("PASSING") || p.isUnquotedWord("COLUMNS")) &&
 			p.dialectAllows(dialect.Oracle, dialect.PostgreSQL)
@@ -684,26 +657,25 @@ func (p *Parser) isClauseArgument(funcName string) bool {
 	return false
 }
 
-// parseClauseArgument reads JSON_TABLE columns or the XMLTABLE clause.
-func (p *Parser) parseClauseArgument(funcName string, head ast.Expression, argc int) (*ast.ClauseArgument, error) {
-	table := equalsUpper(funcName, "JSON_TABLE")
-	// Stored legacy fingerprints hold the column list as it was written.
-	raw := table && p.legacyShapes && p.isUnquotedWord("COLUMNS") && p.peekTypeAt(1) == models.TokenTypeLParen
-	if table && !raw {
-		return p.jsonTableArgument(head, argc)
-	}
+// parseClauseArgument keeps the clause words after head, up to the ")" that
+// closes the call, as text. For JSON_TABLE that is COLUMNS and its
+// parenthesized list; for XMLTABLE it is PASSING / COLUMNS and everything
+// after them.
+func (p *Parser) parseClauseArgument(funcName string, head ast.Expression) (*ast.ClauseArgument, error) {
 	pos := p.currentLocation()
 	var clause string
-	var err error
-	if raw {
-		p.advance() // COLUMNS
-		clause, err = p.parseTypeArgsString()
-		clause = "COLUMNS " + clause
+	if equalsUpper(funcName, "JSON_TABLE") {
+		p.advance() // Consume COLUMNS
+		cols, err := p.parseTypeArgsString()
+		if err != nil {
+			return nil, err
+		}
+		clause = "COLUMNS " + cols
 	} else {
-		clause, err = p.parseRawUntilClose()
-	}
-	if err != nil {
-		return nil, err
+		var err error
+		if clause, err = p.parseRawUntilClose(); err != nil {
+			return nil, err
+		}
 	}
 	if !ast.IsPlainRawText(clause) {
 		return nil, goerrors.UnsupportedFeatureError(

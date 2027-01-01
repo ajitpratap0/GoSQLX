@@ -31,7 +31,6 @@ import (
 //
 // INTO is optional in MySQL and MariaDB; RETURNING is MariaDB 10.5+.
 func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
-	modifier := p.mysqlMariaDBReplaceModifier()
 	noInto := !p.isType(models.TokenTypeInto)
 	if !noInto {
 		p.advance() // Consume INTO
@@ -49,13 +48,6 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 		dots = p.recoverNameDots(from)
 	}
 
-	var partitions []*ast.Identifier
-	if p.isType(models.TokenTypePartition) && p.dialectTyped.IsMySQLFamily() && p.peekTypeAt(1) == models.TokenTypeLParen {
-		partitions, err = p.parseInsertPartitions()
-		if err != nil {
-			return nil, err
-		}
-	}
 	var columns []ast.Expression
 	emptyColumns := false
 	if p.isType(models.TokenTypeLParen) && !p.isInsertQueryParenStart() {
@@ -70,21 +62,17 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 		values    [][]ast.Expression
 		query     ast.QueryExpression
 		setSyntax bool
-		singular  bool
-		rowForm   bool
-		setColons []bool
 	)
 	switch {
-	case p.isType(models.TokenTypeValues), p.mysqlMariaDBSingularValue():
-		singular = !p.isType(models.TokenTypeValues)
-		p.advance() // VALUES or VALUE
-		values, rowForm, err = p.parseInsertValueRowsForm(p.IsMySQL())
-	case p.isSubqueryStart(), p.isInsertQueryParenStart():
+	case p.isType(models.TokenTypeValues):
+		p.advance() // Consume VALUES
+		values, err = p.parseInsertValueRows()
+	case p.isType(models.TokenTypeSelect), p.isType(models.TokenTypeWith), p.isInsertQueryParenStart():
 		query, err = p.parseInsertQuery()
 	case p.isType(models.TokenTypeSet) && len(columns) == 0:
 		p.advance() // Consume SET
 		var row []ast.Expression
-		columns, row, setColons, err = p.parseInsertSetList()
+		columns, row, err = p.parseInsertSetList()
 		values = [][]ast.Expression{row}
 		setSyntax = true
 	default:
@@ -117,9 +105,5 @@ func (p *Parser) parseReplaceStatement() (ast.Statement, error) {
 	replStmt.SetSyntax = setSyntax
 	replStmt.NoInto, replStmt.EmptyColumnList = noInto, emptyColumns
 	replStmt.Returning = returning
-	if modifier != "" || len(partitions) > 0 || len(setColons) > 0 || singular || rowForm {
-		return &ast.MySQLReplaceStatement{ReplaceStatement: replStmt, Modifier: modifier,
-			Partitions: partitions, SetColons: setColons, SingularValue: singular, ValuesRow: rowForm}, nil
-	}
 	return replStmt, nil
 }

@@ -18,7 +18,7 @@ func (p *Parser) aliasedJoin(tables []ast.TableReference, joins []ast.JoinClause
 		return ref, goerrors.UnsupportedFeatureError("alias after a parenthesized join group", p.currentLocation(), "")
 	}
 	ref.Modifiers = &ast.TableModifiers{Group: &ast.JoinGroup{Tables: tables, Joins: joins}}
-	p.formFlags |= sourceForms
+	p.marks |= markSourceForms
 	ref.AliasAS = p.isType(models.TokenTypeAs)
 	if ref.AliasAS {
 		p.advance()

@@ -211,11 +211,22 @@ WITH p AS PROCEDURE () RETURNS FLOAT LANGUAGE JAVASCRIPT AS $$ return 1; $$ CALL
 WITH p AS PROCEDURE () RETURNS VARCHAR LANGUAGE JAVA RUNTIME_VERSION = '11' PACKAGES = ('com.snowflake:snowpark:latest') IMPORTS = ('@s/p.jar') HANDLER = 'MyClass.run' CALL p()
 WITH p AS PROCEDURE () RETURNS INT LANGUAGE SCALA RUNTIME_VERSION = '2.12' PACKAGES = ('com.snowflake:snowpark:latest') HANDLER = 'P.run' AS $$ object P { def run(): Int = 1 } $$ CALL p()
 INSERT INTO t VALUES (1) ->> INSERT INTO u VALUES (2) ->> SELECT * FROM $1
+SELECT * FROM t PIVOT (SUM(a) FOR t.b IN ('x', 'y'))
+SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY b) DEFAULT ON NULL (0))
+SELECT array_col[0].a, v:a[0].b.c::INT FROM t
+SELECT $1:a, $1.elem, t.$1 FROM @s t
+SELECT x:from, x:select, x:values, x:"a b" FROM t
+SELECT a[0].b[1].c::INT, $2.name FROM @s
+SELECT LIKE(a, 'x%'), ILIKE(a, 'x%', '!') FROM t
+SELECT exclude, rename, a AS group_ FROM t
+SELECT exclude, rename, a LIKE 'x%', b ILIKE 'y%' FROM t
+SELECT x:a[0].from[1].select, $1:from, $2[1].col FROM @s t
+SELECT array_col[0]."a b", array_col[0].a.b FROM t
+SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY t.b) DEFAULT ON NULL (0))
+SELECT LIKE(a, 'x%') AND b LIKE 'y%', ILIKE(a, 'x%', '!') FROM t
 SELECT * FROM SEMANTIC_VIEW(v DIMENSIONS a.b, a.c METRICS a.d, a.e WHERE a.b = 1)
-SELECT * FROM t AS match_recognize CROSS JOIN u
 SELECT -v:k::NUMBER FROM t
 SELECT * FROM a, b JOIN c ON b.id = c.id
-SELECT NTH_VALUE(a, 2) FROM LAST IGNORE NULLS OVER (ORDER BY b) FROM t
 -- Administrative statements
 ALTER TAG t RENAME TO u;
 ALTER MASKING POLICY p RENAME TO q;
@@ -268,59 +279,3 @@ DESC TABLE "Events" TYPE = STAGE;
 DESC TRANSACTION 67890;
 RM @s/incoming PATTERN = '.*[.]csv';
 TRUNCATE MATERIALIZED VIEW IF EXISTS s.v;
-SELECT * FROM t PIVOT (SUM(a) FOR t.b IN ('x', 'y'))
-SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY b) DEFAULT ON NULL (0))
-SELECT array_col[0].a, v:a[0].b.c::INT FROM t
-SELECT $1:a, $1.elem, t.$1 FROM @s t
-SELECT x:from, x:select, x:values, x:"a b" FROM t
-SELECT a[0].b[1].c::INT, $2.name FROM @s
-SELECT LIKE(a, 'x%'), ILIKE(a, 'x%', '!') FROM t
-SELECT exclude, rename, a AS group_ FROM t
-SELECT exclude, rename, a LIKE 'x%', b ILIKE 'y%' FROM t
-SELECT x:a[0].from[1].select, $1:from, $2[1].col FROM @s t
-SELECT array_col[0]."a b", array_col[0].a.b FROM t
-SELECT * FROM t PIVOT (SUM(a) FOR t.b IN (ANY ORDER BY t.b) DEFAULT ON NULL (0))
-SELECT LIKE(a, 'x%') AND b LIKE 'y%', ILIKE(a, 'x%', '!') FROM t
-SELECT * FROM t WHERE x ILIKE ANY ('a%', 'b%') ESCAPE '!';
-SELECT * FROM t CHANGES (INFORMATION => DEFAULT) AT (TIMESTAMP => '2020-01-01'::TIMESTAMP) END (OFFSET => -60);
-SELECT NTH_VALUE(a, 2) FROM LAST IGNORE NULLS OVER (ORDER BY b) FROM t;
-SELECT * FROM t WHERE x NOT LIKE ALL ('a%', 'b%') ESCAPE '!';
-SELECT * FROM t CHANGES (INFORMATION => APPEND_ONLY) BEFORE (STATEMENT => 'query-id') END (TIMESTAMP => CURRENT_TIMESTAMP());
-SELECT NTH_VALUE(a, 2) FROM FIRST RESPECT NULLS OVER (PARTITION BY c ORDER BY b) FROM t;
-CREATE TABLE t (id INT IDENTITY START WITH = 2 INCREMENT BY = 3);
-ALTER TABLE t ADD COLUMN IF NOT EXISTS a INT, IF NOT EXISTS b INT;
-CREATE MATERIALIZED VIEW v COPY GRANTS (a, b) AS SELECT 1, 2;
-SELECT CAST(a AS OBJECT(x INT) RENAME FIELDS) FROM t;
-CREATE TABLE t (a INT FOREIGN KEY REFERENCES u (a));
-CREATE TABLE a LIKE b COPY TAGS;
-CREATE TABLE t (id NUMBER AUTOINCREMENT START 10 INCREMENT BY = -2 NOORDER);
-ALTER TABLE t ADD a INT, IF NOT EXISTS b VARCHAR(10), c INT;
-CREATE OR REPLACE MATERIALIZED VIEW s.v COPY GRANTS ("a.b") AS SELECT 1;
-SELECT CAST(src AS OBJECT("a.b" INT, c VARCHAR) ADD FIELDS) FROM t;
-CREATE TABLE t (a INT CONSTRAINT fk FOREIGN KEY REFERENCES s.u (a) ON DELETE CASCADE);
-CREATE OR REPLACE TABLE s.a LIKE s.b COPY GRANTS COPY TAGS;
-SELECT IDENTIFIER('f')(1);
-SELECT model!PREDICT(INPUT_DATA => {*}) FROM t;
-CALL model!FORECAST(FORECASTING_PERIODS => 3);
-SELECT {t.*}, {* ILIKE 'a%'} FROM t;
-SELECT * FROM TABLE(:b);
-SELECT IDENTIFIER(:func)(x => 1), IDENTIFIER($func)();
-SELECT db.s."Model"!PREDICT(INPUT_DATA => {t.*}) FROM t;
-CALL s.m!FORECAST(FORECASTING_PERIODS => 3, CONFIG_OBJECT => {'k': 1});
-SELECT {s.t.* EXCLUDE (a, b)}, {t.* ILIKE 'a%'} FROM s.t;
-SELECT * FROM t JOIN TABLE(:b) AS v ON t.id = v.id;
-SELECT * FROM @"stage";
-SELECT * FROM '@stage/path' (FILE_FORMAT => 'f');
-SELECT * FROM @ns.%t/path;
-SELECT $1 FROM @db."schema".%"tab.le"/path/file.csv (PATTERN => '.*csv', FILE_FORMAT => 'f');
-SELECT $1 FROM '@~/path with spaces' (PATTERN => '.*');
-SELECT * FROM t JOIN @"stage.with.dots"/path s ON t.x = s.$1;
-SHOW TABLES LIKE 'a%' IN SCHEMA s ->> SELECT * FROM $1;
-CREATE SEMANTIC VIEW v TABLES (t PRIMARY KEY (a)) METRICS (t.c AS COUNT(*));
-SHOW TERSE TABLES HISTORY LIKE 'a%' IN DATABASE d STARTS WITH 'a' LIMIT 10 FROM 'a1' ->> SELECT * FROM $1;
-SHOW TABLES IN ACCOUNT;
-SHOW TABLES IN SCHEMA LIMIT 5;
-SHOW TABLES IN SCHEMA analytics.public;
-SHOW TABLES LIKE 't%' IN APPLICATION PACKAGE p;
-CREATE OR REPLACE SEMANTIC VIEW s.v TABLES (o AS db.s.orders PRIMARY KEY (id) WITH SYNONYMS = ('sales orders'), c AS db.s.customers UNIQUE (id)) RELATIONSHIPS (orders_customer AS o (customer_id) REFERENCES c (id)) FACTS (o.amount AS o.total) DIMENSIONS (c.region AS c.region) METRICS (o.sales AS SUM(o.amount) COMMENT = 'Gross sales') COMMENT = 'Sales metrics';
-SELECT {"T".* EXCLUDE ("MiXeD", "dot.name")} FROM t AS "T";

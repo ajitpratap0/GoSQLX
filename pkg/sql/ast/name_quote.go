@@ -18,8 +18,6 @@ import (
 	"bytes"
 	"strings"
 	"unicode"
-
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
 )
 
 // NameQuote records how a name was delimited in the source, for the names
@@ -63,9 +61,6 @@ const (
 	nameQuoteStyleANSI     NameQuote = 1 << nameQuoteStyleShift
 	nameQuoteStyleBacktick NameQuote = 2 << nameQuoteStyleShift
 	nameQuoteStyleBracket  NameQuote = 3 << nameQuoteStyleShift
-	// BigQuery escaped names use backticks plus the bare-name bit. The
-	// latter also allows a bare dashed project part in a qualified name.
-	nameQuoteStyleBigQuery = nameQuoteStyleBacktick | nameQuoteBareHash
 )
 
 // NameQuoteOf returns a NameQuote that records the delimiter style ('"',
@@ -89,8 +84,6 @@ func (q NameQuote) WithStyle(style rune) NameQuote {
 		q |= nameQuoteStyleANSI
 	case '`':
 		q |= nameQuoteStyleBacktick
-	case models.QuoteBigQueryBacktick:
-		q |= nameQuoteStyleBigQuery
 	case '[':
 		q |= nameQuoteStyleBracket
 	}
@@ -151,8 +144,8 @@ func (q NameQuote) WithWhole() NameQuote { return q | 1<<(nameQuoteMaxParts-1) }
 // other is used when q records none.
 func (q NameQuote) WithParts(other NameQuote) NameQuote {
 	q |= other & nameQuotePartsMask
-	if q&nameQuoteStyleMask == 0 && other.HasStyle() {
-		q = q.WithStyle(other.Style())
+	if q&nameQuoteStyleMask == 0 {
+		q |= other & nameQuoteStyleMask
 	}
 	return q
 }
@@ -176,9 +169,6 @@ func (q NameQuote) HasStyle() bool { return q&nameQuoteStyleMask != 0 }
 func (q NameQuote) Style() rune {
 	switch q & nameQuoteStyleMask {
 	case nameQuoteStyleBacktick:
-		if q&nameQuoteStyleBigQuery == nameQuoteStyleBigQuery && q.HasParts() {
-			return models.QuoteBigQueryBacktick
-		}
 		return '`'
 	case nameQuoteStyleBracket:
 		return '['
@@ -419,9 +409,8 @@ func writeQualifiedNameDots(buf *bytes.Buffer, name string, q NameQuote, d NameD
 	idx := d.partCount(name, 0) - 1
 	for {
 		part, rest, left, more := d.cutPart(name, dots, 0)
-		// SQL Server and Snowflake db..t: the omitted schema is written as
-		// nothing, also after the name took another delimiter style.
-		need := part != "" && nameNeedsQuoting(part, true)
+		// SQL Server db..[t]: the omitted schema is written as nothing.
+		need := part == "" && style != '[' || part != "" && nameNeedsQuoting(part, true)
 		writeNamePart(buf, part, partDelimited(part, q.Part(idx), need, q), style)
 		if !more {
 			return

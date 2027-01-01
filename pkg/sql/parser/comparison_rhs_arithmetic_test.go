@@ -166,12 +166,7 @@ func TestParser_ComparisonRHSArithmetic_Issue596(t *testing.T) {
 		{name: "paren_group_then_mul", where: "a = (1 + 2) * 3", wantShape: "(= a (* (PAREN (+ 1 2)) 3))"},
 		{name: "unary_minus_operand", where: "a = 1 - -2", wantShape: "(= a (- 1 (- 2)))"},
 		{name: "concat_rhs", where: "a = b || 'x' || c", wantShape: "(= a (|| (|| b 'x') c))", dialects: rhs596ConcatDialects},
-		{name: "concat_of_sum", where: "a = b || c + 1", wantShape: "(= a (|| b (+ c 1)))", dialects: []keywords.SQLDialect{
-			keywords.DialectPostgreSQL, keywords.DialectSQLServer, keywords.DialectSnowflake, keywords.DialectClickHouse,
-		}},
-		{name: "concat_of_sum", where: "a = b || c + 1", wantShape: "(= a (+ (|| b c) 1))", dialects: []keywords.SQLDialect{
-			keywords.DialectOracle, keywords.DialectSQLite,
-		}},
+		{name: "concat_of_sum", where: "a = b || c + 1", wantShape: "(= a (|| b (+ c 1)))", dialects: rhs596ConcatDialects},
 
 		// Boolean connectives still bind looser than comparison.
 		{

@@ -158,7 +158,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	}
 
 	// Check for LIKE/ILIKE operator
-	if p.isType(models.TokenTypeLike) || p.isTokenMatch("ILIKE") {
+	if p.isType(models.TokenTypeLike) || strings.EqualFold(p.currentToken.Token.Value, "ILIKE") {
 		operator := p.currentToken.Token.Value
 		// The tokenizer matches keywords after Unicode upper-casing, so LIKE
 		// also arrives as e.g. "lıke" (dotless ı). Store the canonical ASCII
@@ -187,9 +187,30 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 		opPos := p.currentLocation()
 		p.advance() // Consume LIKE/ILIKE
 
-		// Quantified LIKE and ILIKE use a parenthesized pattern list.
+		// Snowflake LIKE ANY / LIKE ALL / ILIKE ANY / ILIKE ALL:
+		//   expr [NOT] LIKE ANY ('pattern1', 'pattern2', ...)
+		//   expr [NOT] ILIKE ALL ('%a%', '%b%')
+		// The ANY/ALL quantifier is followed by a parenthesised tuple.
 		if p.isType(models.TokenTypeAny) || p.isType(models.TokenTypeAll) {
-			return p.parseCoverageQuantifiedLike(left, operator, notPrefix, opPos)
+			quantifier := strings.ToUpper(p.currentToken.Token.Value)
+			operator = strings.ToUpper(operator) + " " + quantifier
+			p.advance() // Consume ANY/ALL
+			// BigQuery also accepts an array via UNNEST.
+			if !p.isType(models.TokenTypeLParen) && !p.isBigQueryUnnest() {
+				return nil, suffixNone, p.expectedError("( after " + quantifier)
+			}
+			tuple, err := p.parsePrimaryExpression()
+			if err != nil {
+				return nil, suffixNone, err
+			}
+			return &ast.BinaryExpression{
+				Left:      left,
+				Operator:  operator,
+				Right:     tuple,
+				Not:       notPrefix,
+				NotInline: notPrefix,
+				Pos:       opPos,
+			}, suffixPredicate, nil
 		}
 
 		// Parse the pattern at the string-concatenation level so arithmetic
@@ -198,7 +219,7 @@ func (p *Parser) parseComparisonSuffix(left ast.Expression, afterComparison bool
 	}
 
 	// Check for REGEXP/RLIKE operator (MySQL)
-	if p.isTokenMatch("REGEXP") || p.isTokenMatch("RLIKE") {
+	if strings.EqualFold(p.currentToken.Token.Value, "REGEXP") || strings.EqualFold(p.currentToken.Token.Value, "RLIKE") {
 		// Canonical ASCII text even for a Unicode case-folded match (the
 		// Kelvin sign K folds to k in RLIKE).
 		operator := "REGEXP"
@@ -333,7 +354,7 @@ func (p *Parser) parseComparisonOperatorSuffix(left ast.Expression, afterCompari
 
 	// Check if this is a comparison binary expression (uses O(1) switch instead of O(n) isAnyType)
 	operator, nTok := p.combinedComparison()
-	if nTok == 0 && p.isComparisonOperator() && !((p.isType(models.TokenTypeTilde) || p.isType(models.TokenTypeExclamationMarkTilde)) && p.splitTildes()) {
+	if nTok == 0 && p.isComparisonOperator() {
 		operator, nTok = p.currentToken.Token.Value, 1
 	}
 	if nTok > 0 {
@@ -479,7 +500,7 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	// SQLite and ClickHouse accept an empty list: a IN () is always false.
 	if p.isType(models.TokenTypeRParen) && (p.IsSQLite() || p.IsClickHouse()) {
 		p.advance() // Consume )
-		return &ast.InExpression{Expr: left, Not: notPrefix, Global: global, Pos: inPos}, nil
+		return &ast.InExpression{Expr: left, Not: notPrefix, Pos: inPos}, nil
 	}
 
 	// Check if this is a subquery (starts with SELECT, WITH or VALUES)
@@ -489,8 +510,10 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 		var err error
 		if isValues {
 			subquery, err = p.parseValuesSubquery()
+		} else if p.isClickHouseExplain(p.currentToken.Token.Type) {
+			subquery, err = p.parseDerivedTableQuery()
 		} else {
-			subquery, err = p.parseScalarQuery()
+			subquery, err = p.subqueryBody(false)
 		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
@@ -518,7 +541,10 @@ func (p *Parser) parseInTail(left ast.Expression, notPrefix, global bool) (ast.E
 	// Parse value list
 	var values []ast.Expression
 	for {
-		value, err := p.finishClickHouseExpressionAlias(p.parseExpression())
+		value, err := p.parseExpression()
+		if p.dialectTyped == dialect.ClickHouse {
+			value, err = p.finishExpressionAlias(value, err)
+		}
 		if err != nil {
 			return nil, goerrors.InvalidSyntaxError(
 				fmt.Sprintf("failed to parse IN value: %v", err),
@@ -698,6 +724,7 @@ func (p *Parser) parseArrayAccessExpression(arrayExpr ast.Expression) (ast.Expre
 	// BigQuery selects a field of the element, arr[OFFSET(0)].name, and may
 	// subscript again after it.
 	if p.IsBigQuery() && p.isType(models.TokenTypePeriod) {
+		p.marks |= markSourceForms
 		return p.parseCompositeIndirection(result)
 	}
 

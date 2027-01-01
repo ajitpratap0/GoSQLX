@@ -28,8 +28,6 @@ package ast
 import (
 	"bytes"
 	"fmt"
-	"github.com/ajitpratap0/GoSQLX/pkg/models"
-	"github.com/ajitpratap0/GoSQLX/pkg/sql/dialect"
 	"sort"
 	"strings"
 	"unicode"
@@ -991,10 +989,7 @@ func customOperatorIsSafe(op *CustomBinaryOperator) bool {
 	}
 	for i, p := range op.Parts {
 		if i == len(op.Parts)-1 {
-			return dialect.IsPostgreSQLOperatorName(p)
-		}
-		if i < len(op.Quotes) && op.Quotes[i].Part(0) {
-			continue
+			return IsOperatorText(p) && !strings.ContainsAny(p, " ()")
 		}
 		if p == "" || !isBareNameChars(p, false) {
 			return false
@@ -1064,7 +1059,7 @@ func isQualifiedOperator(op string) bool {
 	if c := inner[0]; c == '_' || c >= '0' && c <= '9' || c|0x20 >= 'a' && c|0x20 <= 'z' {
 		return false
 	}
-	return dialect.IsPostgreSQLOperatorName(inner)
+	return IsOperatorText(inner)
 }
 
 // writeOperator writes a binary, set or quantified-comparison operator:
@@ -1073,7 +1068,7 @@ func isQualifiedOperator(op string) bool {
 // fails to re-parse rather than changing its meaning. Only a hand-built AST
 // can hold such an operator.
 func writeOperator(buf *bytes.Buffer, op string) {
-	if IsOperatorText(op) || dialect.IsPostgreSQLOperatorName(op) {
+	if IsOperatorText(op) {
 		buf.WriteString(op)
 		return
 	}
@@ -1262,7 +1257,6 @@ var (
 	// writes as bare keyword text (the parser stores NULL, AUTO_INCREMENT and
 	// GENERATED ALWAYS AS ROW START / END; the others in any case).
 	columnConstraintKeywords = []string{
-		"ROWGUIDCOL", "FILESTREAM",
 		"NOT NULL", "NULL", "UNIQUE", "PRIMARY KEY", "AUTO_INCREMENT",
 		"GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END",
 		"INVISIBLE", "VISIBLE", "DEFERRABLE", "NOT DEFERRABLE",
@@ -1291,8 +1285,6 @@ var (
 		// Further MySQL / MariaDB options.
 		"KEY_BLOCK_SIZE", "AVG_ROW_LENGTH", "MAX_ROWS", "MIN_ROWS", "PACK_KEYS",
 		"CHECKSUM", "DELAY_KEY_WRITE", "STATS_PERSISTENT", "STATS_AUTO_RECALC",
-		"CHAR SET", "DEFAULT CHAR SET", "CONNECTION", "SECONDARY_ENGINE", "STORAGE ENGINE",
-		"WITH PARSER", "ENGINE_ATTRIBUTE", "SECONDARY_ENGINE_ATTRIBUTE",
 		"STATS_SAMPLE_PAGES", "COMPRESSION", "ENCRYPTION", "PAGE_CHECKSUM",
 		"TRANSACTIONAL", "INSERT_METHOD", "DATA DIRECTORY", "INDEX DIRECTORY",
 		// PostgreSQL, Oracle and SQL Server storage options.
@@ -1306,16 +1298,15 @@ var (
 		"STRICT", "WITHOUT ROWID",
 		// Snowflake.
 		"DATA_RETENTION_TIME_IN_DAYS", "MAX_DATA_EXTENSION_TIME_IN_DAYS", "CHANGE_TRACKING",
-		"DEFAULT_DDL_COLLATION", "ENABLE_SCHEMA_EVOLUTION", "CLUSTER BY", "COPY GRANTS", "COPY TAGS",
+		"DEFAULT_DDL_COLLATION", "ENABLE_SCHEMA_EVOLUTION", "CLUSTER BY", "COPY GRANTS",
 		// CREATE INDEX options.
 		"NULLS NOT DISTINCT", "NULLS DISTINCT", "ALGORITHM", "LOCK", "LOCAL", "GLOBAL",
-		"ONLINE", "REVERSE", "VISIBLE", "INVISIBLE", "NOSORT", "UNUSABLE", "COMPUTE STATISTICS",
-		"COMPRESS ADVANCED", "COMPRESS ADVANCED LOW", "COMPRESS ADVANCED HIGH", "STORE IN",
+		"ONLINE", "REVERSE", "VISIBLE", "INVISIBLE",
 		// MariaDB.
 		"PAGE_COMPRESSED", "PAGE_COMPRESSION_LEVEL", "ENCRYPTED", "ENCRYPTION_KEY_ID", "IGNORED", "NOT IGNORED",
 		// Oracle physical attributes.
 		"STORAGE", "COMPRESS FOR", "COMPRESS BASIC", "ROW STORE COMPRESS", "COLUMN STORE COMPRESS",
-		"ORGANIZATION EXTERNAL", "REJECT LIMIT", "LOB", "CACHE", "ANNOTATIONS", "ON COMMIT DROP DEFINITION",
+		"ORGANIZATION EXTERNAL", "REJECT LIMIT", "LOB", "CACHE", "ON COMMIT DROP DEFINITION",
 		"ON COMMIT PRESERVE DEFINITION", "READ ONLY", "READ WRITE",
 		// SQL Server filegroups.
 		"ON", "TEXTIMAGE_ON", "FILESTREAM_ON",
@@ -1607,9 +1598,6 @@ func writeDottedIdentifierStyle(buf *bytes.Buffer, name string, style rune) {
 func writeDelimitedIdentifier(buf *bytes.Buffer, name string, style rune) {
 	var open, closing byte
 	switch style {
-	case models.QuoteBigQueryBacktick:
-		writeBigQueryBacktick(buf, name)
-		return
 	case '`':
 		open, closing = '`', '`'
 	case '[':

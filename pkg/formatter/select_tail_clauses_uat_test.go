@@ -67,7 +67,7 @@ func TestSelectTailClausesRoundTrip(t *testing.T) {
 		{keywords.DialectGeneric, `SELECT * FROM (VALUES (1), (2) ORDER BY 1 DESC LIMIT 1) AS v(a)`, `SELECT * FROM (VALUES (1), (2) ORDER BY 1 DESC LIMIT 1) v(a)`},
 		// SQL Server
 		{keywords.DialectSQLServer, `SELECT * FROM t FOR PATH`, `SELECT * FROM t FOR PATH`},
-		{keywords.DialectSQLServer, `SELECT * FROM t FOR PATH AS p`, `SELECT * FROM t FOR PATH AS p`},
+		{keywords.DialectSQLServer, `SELECT * FROM t FOR PATH AS p`, `SELECT * FROM t FOR PATH p`},
 	}
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	for _, tc := range cases {

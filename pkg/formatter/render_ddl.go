@@ -64,13 +64,13 @@ func renderShow(s *ast.ShowStatement, opts ast.FormatOptions) string {
 			sb.WriteString(f.kw("FROM"))
 			sb.WriteString(" ")
 		}
-		sb.WriteString(ast.QuoteQualifiedNameDots(s.ObjectName, f.nq(s.ObjectQuote), s.ObjectDots))
+		sb.WriteString(ast.QuoteQualifiedName(s.ObjectName))
 	}
 	if s.From != "" {
 		sb.WriteString(" ")
 		sb.WriteString(f.kw("FROM"))
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteNameWith(s.From, f.nq(s.FromQuote)))
+		sb.WriteString(ast.QuoteQualifiedName(s.From))
 	}
 	return sb.String()
 }
@@ -91,7 +91,7 @@ func renderDescribe(s *ast.DescribeStatement, opts ast.FormatOptions) string {
 	}
 	if s.TableName != "" {
 		sb.WriteString(" ")
-		sb.WriteString(ast.QuoteQualifiedNameDots(s.TableName, f.nq(s.TableQuote), s.TableDots))
+		sb.WriteString(ast.QuoteQualifiedName(s.TableName))
 	}
 	if s.Filter != "" {
 		sb.WriteString(" ")
@@ -126,12 +126,7 @@ func renderExplain(s *ast.ExplainStatement, opts ast.FormatOptions) string {
 		}
 		sb.WriteString(s.Settings[i].SQL())
 	}
-	if s.StructuredOptions != nil {
-		if options := s.StructuredOptions.SQL(f.kw); options != "" {
-			sb.WriteByte(' ')
-			sb.WriteString(options)
-		}
-	} else if s.Options != "" {
+	if s.Options != "" {
 		sb.WriteString(" ")
 		sb.WriteString(s.Options)
 	}

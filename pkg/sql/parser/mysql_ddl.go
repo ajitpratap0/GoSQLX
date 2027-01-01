@@ -26,8 +26,6 @@ func (p *Parser) mysqlCTASConflict() bool {
 	switch p.peekTypeAt(1) {
 	case models.TokenTypeAs, models.TokenTypeSelect, models.TokenTypeWith, models.TokenTypeLParen:
 		return true
-	case models.TokenTypeTable:
-		return p.dialectTyped.SupportsTableQuery(false)
 	}
 	return false
 }
@@ -38,7 +36,6 @@ func (p *Parser) mysqlBareQuery() bool {
 	}
 	// WITH (options) belongs to the table. Only a CTE starts a query.
 	return p.isType(models.TokenTypeSelect) || p.isInsertQueryParenStart() ||
-		p.isType(models.TokenTypeTable) && p.dialectTyped.SupportsTableQuery(false) ||
 		p.isType(models.TokenTypeWith) && p.peekTypeAt(1) != models.TokenTypeLParen && !p.peekValueIs(1, "SYSTEM")
 }
 

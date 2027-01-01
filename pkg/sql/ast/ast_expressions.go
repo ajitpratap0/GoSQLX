@@ -142,7 +142,7 @@ func (g GroupingSetsExpression) Children() []Node {
 type FunctionCall struct {
 	Name          string
 	Arguments     []Expression // Renamed from Args for consistency
-	Parameters    []Expression // ClickHouse f(params)(args). Non-nil even for f()(args).
+	Parameters    []Expression // ClickHouse parametric aggregates: quantile(0.5)(x) — params before args
 	Over          *WindowSpec  // For window functions
 	Distinct      bool
 	NameQuote     NameQuote           // Delimited parts of Name to keep, as in s."select"(1) (see NameQuote); shares Distinct's padding
@@ -757,7 +757,7 @@ type NamedArgument struct {
 	Bare bool
 	// ColonEquals reports the PostgreSQL name := value spelling.
 	ColonEquals bool
-	Equals      bool // SQL Server VECTOR_SEARCH and DuckDB table function parameters
+	Equals      bool // SQL Server VECTOR_SEARCH parameters
 }
 
 func (n *NamedArgument) expressionNode()     {}
@@ -769,25 +769,15 @@ func (n NamedArgument) Children() []Node {
 	return []Node{n.Value}
 }
 
-// CastObjectFields specifies how CAST maps fields of a Snowflake OBJECT.
-type CastObjectFields uint8
-
-const (
-	CastRenameFields CastObjectFields = iota + 1
-	CastAddFields
-)
-
 // CastExpression represents CAST(expr AS type) or TRY_CAST(expr AS type).
 // Try is set when the expression originated from TRY_CAST (Snowflake / SQL
 // Server / BigQuery), which returns NULL on conversion failure instead of
 // raising an error.
 type CastExpression struct {
-	ConversionDefault Expression  // Oracle DEFAULT ... ON CONVERSION ERROR
-	Charset           *Identifier // Delimited MySQL/MariaDB character set after the type
+	ConversionDefault Expression // Oracle DEFAULT ... ON CONVERSION ERROR
+	Array             bool       // MySQL multi-valued index CAST(... AS type ARRAY)
 	Expr              Expression
 	Type              string
-	Array             bool // MySQL multi-valued index CAST(... AS type ARRAY)
-	CharsetShort      bool // CHARSET instead of CHARACTER SET
 	Try               bool
 	// Safe is set for BigQuery SAFE_CAST(expr AS type), which returns NULL on
 	// conversion failure like TRY_CAST does elsewhere. At most one of Try and
@@ -803,9 +793,6 @@ type CastExpression struct {
 	// dialects that share it), which SQL() writes back as written. Rendering
 	// for another dialect writes CAST(expr AS type) instead.
 	DoubleColon bool
-	// Interval holds the optional field range in a PostgreSQL INTERVAL cast.
-	Interval     *IntervalTypeModifier
-	ObjectFields CastObjectFields // RENAME FIELDS or ADD FIELDS
 }
 
 func (c *CastExpression) expressionNode() {}
@@ -821,18 +808,6 @@ func (c CastExpression) TokenLiteral() string {
 func (c CastExpression) Children() []Node {
 	if c.Expr == nil {
 		return nil
-	}
-	if c.Charset != nil || c.Interval != nil {
-		nodes := []Node{c.Expr}
-		if c.Charset != nil {
-			nodes = append(nodes, c.Charset)
-		}
-		nodes = appendExprChild(nodes, c.ConversionDefault)
-		nodes = appendExprChild(nodes, c.Format)
-		if c.Interval != nil {
-			nodes = append(nodes, c.Interval)
-		}
-		return nodes
 	}
 	if c.ConversionDefault != nil {
 		if c.Format != nil {
@@ -861,9 +836,7 @@ type AliasedExpression struct {
 	AliasBare bool `astjson:"after=AliasLiteral"`
 	// AliasFirst reports DuckDB's prefix form, total: a + b.
 	AliasFirst bool `astjson:"after=AliasBare"`
-	// AliasEquals records SQL Server's prefix form, total = a + b.
-	AliasEquals bool `astjson:"after=AliasFirst"`
-	Nested      bool // ClickHouse AS inside a parenthesized expression or expression list
+	Nested     bool // ClickHouse AS inside a parenthesized expression or expression list
 	// AliasLiteral is the string literal the source wrote as the alias
 	// (AS 'name' in MySQL, MariaDB, SQLite and SQL Server), with its
 	// escaping; Alias holds its value. SQL() writes the literal back.
@@ -936,9 +909,7 @@ func (s SubstringExpression) Children() []Node {
 // Examples: INTERVAL '1 day', INTERVAL '2 hours', INTERVAL '1 year 2 months',
 // and the ANSI qualified forms INTERVAL '1' DAY, INTERVAL '1-2' YEAR TO MONTH.
 type IntervalExpression struct {
-	// Precision is the PostgreSQL precision. Without Qualifier it follows
-	// INTERVAL. With Qualifier it follows the last field, SECOND.
-	Precision     string
+	Precision     string // PostgreSQL INTERVAL(p), empty when omitted (zero is explicit)
 	YearPrecision *uint8 // Oracle leading precision of YEAR(p) [TO MONTH]
 	Value         string // The interval specification string (e.g., '1 day', '2 hours')
 	// Qualifier is the ANSI interval qualifier written after the quoted value,

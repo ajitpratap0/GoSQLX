@@ -54,6 +54,7 @@ func (p *Parser) parseSelectArrayJoins(s *ast.SelectStatement) error {
 	}
 	extras := s.EnsureExtras().EnsureClickHouse()
 	for {
+		p.marks |= markSourceForms
 		extras.ArrayJoins = append(extras.ArrayJoins, ast.ArrayJoinPlacement{
 			Clause: arrayJoin, After: len(s.Joins),
 		})
@@ -115,6 +116,7 @@ func (p *Parser) parseClickHouseStandaloneTotals(s *ast.SelectStatement) {
 	if p.wordAt(1) == "TOTALS" {
 		p.advance() // WITH
 		p.advance() // TOTALS
+		p.marks |= markSourceForms
 		s.EnsureExtras().GroupByModifiers.WithTotals = true
 	}
 }
@@ -128,6 +130,7 @@ func (p *Parser) parseFillStaleness(fill *ast.WithFillClause) error {
 	if err != nil {
 		return err
 	}
+	p.marks |= markSourceForms
 	fill.Staleness = value
 	return nil
 }

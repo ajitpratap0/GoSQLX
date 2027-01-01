@@ -180,7 +180,7 @@ realworld/clickhouse/10_misc_real.sql 28 7a633c7649478e26 = 385b8267fbb6b086 = 7
 realworld/clickhouse/90_review_gaps.sql 2 8ced15365d8e477f = = = = = = = = = = =
 realworld/duckdb/01_analytics.sql 35 19822f314c81d1cf = 1b83134c961ef213 = 19822f314c81d1cf = = = = = = 7abb6acd4c6ab59c
 realworld/duckdb/02_pivot.sql 14 43382c2192d01a5c = = = = = = = = = = =
-realworld/duckdb/03_nested_types.sql 22 d48bc5778539569a 522661e953b5c27d 86de3a8b30e97542 = 4c3d2d027a2373c7 c56fcd0d85199ed5 ccabec581d6e5ddc e5a650b79d42ef88 d48bc5778539569a = ead8785191c2f06d 260396037c75bd88
+realworld/duckdb/03_nested_types.sql 22 d48bc5778539569a ead8785191c2f06d 86de3a8b30e97542 = 4c3d2d027a2373c7 c56fcd0d85199ed5 ccabec581d6e5ddc e5a650b79d42ef88 d48bc5778539569a = ead8785191c2f06d 260396037c75bd88
 realworld/duckdb/04_files_and_ddl.sql 39 35d4513bfb7ac75c = 936dc0c8e474ab0d = e1087c94bfd4f6bf 35d4513bfb7ac75c 552731e6723dc41d 35d4513bfb7ac75c = = = a75584c9ef54e733
 realworld/mariadb/01_app_crud.sql 35 c5b9e4319a12c26c = f61be44312d71b43 = c5b9e4319a12c26c = = 87b2971e828daf1b c5b9e4319a12c26c = = =
 realworld/mariadb/02_reporting.sql 45 b82e0c32c00e28a9 = 834cc043c4251ca7 = b82e0c32c00e28a9 = = = = = = =
@@ -220,7 +220,7 @@ realworld/postgresql/01_app_crud.sql 26 b37af1457c88ad2b = fcc5c84e0ca2ae25 = 84
 realworld/postgresql/02_reporting.sql 28 ac2e2b871fc53476 = 66642a2ef9d6ccea = d061a96a32f76f84 ac2e2b871fc53476 d061a96a32f76f84 ac2e2b871fc53476 = = = =
 realworld/postgresql/03_ddl_migrations.sql 66 92dc1f87fdd8b848 = 9471ea580438205c = f7df1c30936e3039 92dc1f87fdd8b848 eaa54e74f4dbd652 d09dd3b1b3cadd59 0014e3562d3f1208 92dc1f87fdd8b848 = 1296a9f56a29d8d7
 realworld/postgresql/04_window_analytics.sql 22 ad7ba91490aad7bb = 77aada097a0a0b72 = ad7ba91490aad7bb = = = = = = =
-realworld/postgresql/05_dialect_specific.sql 57 0860f091a6a3e641 384d82df2763cb20 38f5993e381188d9 = a7376b36b6c51003 181038fe8b16e509 18a58c0f093d772c 8fbc57ae9190a934 38f5993e381188d9 0860f091a6a3e641 = 60f411735c94b8a5
+realworld/postgresql/05_dialect_specific.sql 57 0860f091a6a3e641 = 38f5993e381188d9 = a7376b36b6c51003 181038fe8b16e509 18a58c0f093d772c 8fbc57ae9190a934 38f5993e381188d9 0860f091a6a3e641 = 60f411735c94b8a5
 realworld/postgresql/06_cte_dml_etl.sql 27 e9c08d125f6f2153 = = = = = = a668c552c6fe778a e9c08d125f6f2153 = = =
 realworld/postgresql/07_admin_ops.sql 45 4b2d03c06b0d4496 = a078ec567fdb3dde = 4b2d03c06b0d4496 = 587eb2ae609b2010 cab22c6e1b70cbb3 4b2d03c06b0d4496 = = =
 realworld/postgresql/08_supabase_rls_misc.sql 29 3eedb7675f86e58d = 7a8e0d1475e9de63 = 905303ba7460ade3 3eedb7675f86e58d 37cb47e3d75e5a8c be679b8e5b251ab2 84aaf18d83bb1a07 be679b8e5b251ab2 fe729546ed5e5216 3eedb7675f86e58d
@@ -230,7 +230,7 @@ realworld/snowflake/02_reporting.sql 27 5819df734f3cc657 = 5a617d5b31c465c8 = 58
 realworld/snowflake/03_ddl_migrations.sql 37 cb34c9d6fac1c673 = 048c4838831a0578 = cb34c9d6fac1c673 = 89ed0416972a1296 181b39f6b22d31d0 cb34c9d6fac1c673 = = =
 realworld/snowflake/04_window_analytics.sql 18 301d70785bc5222a = b7959b07b689f039 = 301d70785bc5222a = = = = = = =
 realworld/snowflake/05_dialect_specific.sql 51 1b4b1d924a4857e2 = f0eb230f67ea49e6 = d51a0a32b1083601 f6ca3d88276e80ca fc2536cdc32c3195 fdb612b8cc1b4d1a f0eb230f67ea49e6 1b4b1d924a4857e2 = 4c169b94efd6c98d
-realworld/snowflake/06_etl_merge.sql 36 7ad1487ff35bfa78 67f1858faa5c3eba 6c43518105b76ebe = 7ad1487ff35bfa78 = = a15c2285c3f5f38e 7ad1487ff35bfa78 = = 6b1a7d4a9acf2773
+realworld/snowflake/06_etl_merge.sql 36 7ad1487ff35bfa78 = 6c43518105b76ebe = 7ad1487ff35bfa78 = = a15c2285c3f5f38e 7ad1487ff35bfa78 = = 6b1a7d4a9acf2773
 realworld/snowflake/07_admin.sql 53 039cdb628be52335 = = = = = = 7e014a99a2ece86e 039cdb628be52335 = = =
 realworld/snowflake/08_pivot_match.sql 23 53e43fc9d4bc21b8 = 5ac6fb8aa05f9a8a = 97f5516a1e2eda7f c0fab095b14073bc 3d885e1380d9423a 53e43fc9d4bc21b8 5ac6fb8aa05f9a8a 53e43fc9d4bc21b8 = =
 realworld/snowflake/09_dbt_models.sql 18 6fb4f92865d59313 = 2d7263c0f8888a33 = 6fb4f92865d59313 = = 23e18a30473a7439 6fb4f92865d59313 = = =
@@ -252,10 +252,10 @@ realworld/sqlserver/01_app_crud.sql 26 57d7f5c2a9d7e33c = edf1c62992469576 = fdc
 realworld/sqlserver/02_reporting.sql 26 adfbe2276f0973ec = 07f5c783f2824f8c e87745a139883078 db171fb301b23a7d adfbe2276f0973ec db171fb301b23a7d adfbe2276f0973ec = = = =
 realworld/sqlserver/03_ddl_migrations.sql 32 8a558b6afca2ec49 = afa02ef02a90e1cd = bfd603174c5f396d 8a558b6afca2ec49 f766a2e39279cc29 8a558b6afca2ec49 825d8f32a3757a6d 13ca084d57502901 8a558b6afca2ec49 =
 realworld/sqlserver/04_window_analytics.sql 17 ad2f955bb505936e = 4ccfc9f6e0a9b425 = ad2f955bb505936e = = = = = = =
-realworld/sqlserver/05_dialect_specific.sql 35 eadfce9d139c7fb4 af114d246f37903e 6633940f2f58e4a6 = a7a927e38edb418c eadfce9d139c7fb4 71bbde77ffc894de 3b4e637b8e4105a8 95b41debe43a3d85 accf09dec7183aeb eadfce9d139c7fb4 =
+realworld/sqlserver/05_dialect_specific.sql 35 eadfce9d139c7fb4 = 6633940f2f58e4a6 = a7a927e38edb418c eadfce9d139c7fb4 71bbde77ffc894de 3b4e637b8e4105a8 95b41debe43a3d85 accf09dec7183aeb eadfce9d139c7fb4 =
 realworld/sqlserver/06_merge_etl.sql 19 4109089f937db142 = 64d8f47409e968a2 = 4109089f937db142 = = = = = = =
 realworld/sqlserver/07_ctes_deep.sql 21 d68774a231e12f2d = b217676fc7af6e01 = d68774a231e12f2d = = b217676fc7af6e01 = = = d68774a231e12f2d
-realworld/sqlserver/08_procs_batches.sql 32 bd0b1d2f65b47030 ea4e8e4a3de66f49 252646cbdc6fb729 = cf32ce48306c0124 bd0b1d2f65b47030 cf32ce48306c0124 bd0b1d2f65b47030 = = = =
+realworld/sqlserver/08_procs_batches.sql 32 bd0b1d2f65b47030 = 252646cbdc6fb729 = cf32ce48306c0124 bd0b1d2f65b47030 cf32ce48306c0124 bd0b1d2f65b47030 = = = =
 realworld/sqlserver/09_admin_dmv.sql 20 302a2e265f646287 = 1fb765d3a535b5c8 = 302a2e265f646287 = = = = = = =
 realworld/sqlserver/10_etl_mixed.sql 30 00c5837391b766d5 = 9be505e882a4a762 b3c594c7b2a32d89 26f774916c2c06ef 00c5837391b766d5 26f774916c2c06ef 00c5837391b766d5 = = = =
 realworld/sqlserver/11_batches_no_semicolons.sql 18 4bb7b0b5c667466c = 2d81d264c148d4e5 = eef17867ca39871b 4bb7b0b5c667466c 7de5bdbc574ba61a 4bb7b0b5c667466c f9b3c2cce8b0333a eb5d68951caa22f6 4bb7b0b5c667466c =

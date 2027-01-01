@@ -334,12 +334,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				*e = LiteralValue{}
 				literalValuePool.Put(e)
 			}
-		case *PartitionOptions:
-			e.Entries = resetTableOptions(e.Entries, mode)
-		case *CharacterSetType:
-			if e.Charset != nil {
-				workQueue = append(workQueue, e.Charset)
-			}
 		case *UnicodeEscapeExpression:
 			if mode == releaseAll {
 				*e = UnicodeEscapeExpression{}
@@ -386,7 +380,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = appendOrderByExprs(workQueue, e.extrasRO().Keep.OrderBy)
 			}
 			if e.Extras != nil {
-				workQueue = append(workQueue, e.Extras.Passing...)
 				for _, t := range e.Extras.Tail {
 					if t != nil {
 						workQueue = append(workQueue, t)
@@ -403,12 +396,12 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				}
 			}
 			if mode == releaseAll {
-				// Only Arguments is reused. A non-nil Parameters slice,
-				// even an empty one, denotes a ClickHouse parameter list.
-				args := e.Arguments
+				// Keep Arguments/Parameters capacity; OrderBy, WithinGroup and
+				// Over are rare and left to the GC.
+				args, params := e.Arguments, e.Parameters
 				clear(args)
-				clear(e.Parameters)
-				*e = FunctionCall{Arguments: args[:0]}
+				clear(params)
+				*e = FunctionCall{Arguments: args[:0], Parameters: params[:0]}
 				functionCallPool.Put(e)
 			}
 
@@ -490,12 +483,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Zone)
 			}
 
-		case *BigQueryColumnType:
-			workQueue = e.releaseChildren(workQueue)
-
-		case *ConflictIndexTerm:
-			workQueue = append(workQueue, e.Expr)
-
 		case *CollateExpression:
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
@@ -527,28 +514,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				workQueue = append(workQueue, e.Else)
 			}
 
-		case *AnnotationsClause:
-			for i := range e.Entries {
-				if value := e.Entries[i].Value; value != nil {
-					workQueue = append(workQueue, value)
-					e.Entries[i].Value = nil
-				}
-			}
-			e.Entries = nil
-
-		case *PartitionExtension:
-			if e.Name != nil {
-				workQueue = append(workQueue, e.Name)
-			}
-			workQueue = append(workQueue, e.ForValues...)
-			*e = PartitionExtension{}
-
-		case *DatetimeDifference:
-			if e.Difference != nil {
-				workQueue = append(workQueue, e.Difference)
-				e.Difference = nil
-			}
-
 		case *ParenthesizedExpression:
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
@@ -556,19 +521,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			e.Expr = nil
 			// ParenthesizedExpression has no dedicated pool; children are freed above
 			// and the node itself is left to the garbage collector.
-
-		case *SQLServerGraphMatch:
-			e.visitExpressions(func(child Expression) { workQueue = append(workQueue, child) })
-			*e = SQLServerGraphMatch{}
-
-		case *SQLServerSelectAssignment:
-			if e.Variable != nil {
-				workQueue = append(workQueue, e.Variable)
-			}
-			if e.Value != nil {
-				workQueue = append(workQueue, e.Value)
-			}
-			*e = SQLServerSelectAssignment{}
 
 		case *FieldAccessExpression:
 			if e.Expr != nil {
@@ -582,9 +534,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			*e = FieldAccessExpression{}
 
 		case *CastExpression:
-			if e.Charset != nil {
-				workQueue = append(workQueue, e.Charset)
-			}
 			if e.ConversionDefault != nil {
 				workQueue = append(workQueue, e.ConversionDefault)
 			}
@@ -598,9 +547,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				*e = CastExpression{}
 				castExprPool.Put(e)
 			}
-
-		case *CollationForExpression:
-			workQueue = append(workQueue, e.Expr)
 
 		case *IntervalExpression:
 			if e.ValueExpr != nil {
@@ -720,15 +666,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			clear(elems)
 			*e = ArrayConstructorExpression{Elements: elems[:0]}
 			arrayConstructorPool.Put(e)
-
-		case *IndexKeyExpression:
-			workQueue = append(workQueue, e.Expr)
-
-		case *PrefixOperatorExpression:
-			workQueue = append(workQueue, e.Expr)
-
-		case *QualifiedSortExpression:
-			workQueue = append(workQueue, e.Expr)
 
 		case *UnaryExpression:
 			if e.Expr != nil {
@@ -854,7 +791,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			clear(e.Apply)
 			e.Apply = e.Apply[:0]
 			e.ApplyBare = 0
-			e.ExcludeMarks = nil
 
 		case *LambdaParameter:
 			if e.Name != nil {
@@ -870,18 +806,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 				}
 			}
 			e.Settings = nil
-		case *ObjectWildcardExclusion:
-			if e.Star != nil {
-				workQueue = append(workQueue, e.Star)
-			}
-			*e = ObjectWildcardExclusion{}
-
-		case *ModelMethodCall:
-			if e.Method != nil {
-				workQueue = append(workQueue, e.Method)
-			}
-			*e = ModelMethodCall{}
-
 		case *ObjectLiteral:
 			if e.Wildcard != nil {
 				workQueue = append(workQueue, e.Wildcard)
@@ -940,44 +864,6 @@ func putExpressionBounded(expr Expression, depth int, mode releaseMode, maxWork,
 			if e.Expr != nil {
 				workQueue = append(workQueue, e.Expr)
 				e.Expr = nil
-			}
-		case *JSONBehavior:
-			if e.Default != nil {
-				workQueue = append(workQueue, e.Default)
-			}
-		case *JSONFormat:
-			if e.Value != nil {
-				workQueue = append(workQueue, e.Value)
-			}
-		case *JSONObjectEntry:
-			workQueue = append(workQueue, e.Key, e.Value)
-		case *JSONTable:
-			if e.PathName != nil {
-				workQueue = append(workQueue, e.PathName)
-			}
-			workQueue = append(workQueue, e.Passing...)
-			workQueue = append(workQueue, e.Tail...)
-			for _, col := range e.Columns {
-				workQueue = append(workQueue, col)
-			}
-		case *JSONTableColumn:
-			if e.Name != nil {
-				workQueue = append(workQueue, e.Name)
-			}
-			workQueue = append(workQueue, e.Options.Tail...)
-			workQueue = append(workQueue, e.Handlers.Tail...)
-			if e.Path != nil {
-				workQueue = append(workQueue, e.Path)
-			}
-			if e.Nested != nil {
-				workQueue = append(workQueue, e.Nested)
-			}
-		case *ClauseArgument:
-			if e.Table != nil {
-				workQueue = append(workQueue, e.Table)
-			}
-			if e.Head != nil {
-				workQueue = append(workQueue, e.Head)
 			}
 		case *KeywordArgument:
 			if e.Value != nil {
@@ -1090,7 +976,7 @@ func appendWindowSpecExprs(q []Expression, w *WindowSpec) []Expression {
 // GetFunctionCall gets a FunctionCall from the pool
 func GetFunctionCall() *FunctionCall {
 	fc := functionCallPool.Get().(*FunctionCall)
-	fc.Parameters = nil
+	fc.Parameters = fc.Parameters[:0]
 	fc.Arguments = fc.Arguments[:0]
 	return fc
 }

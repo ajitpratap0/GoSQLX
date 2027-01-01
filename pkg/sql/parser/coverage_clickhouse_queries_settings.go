@@ -24,6 +24,9 @@ import (
 // operator. The final operand may keep the existing statement-level
 // translation of operational settings.
 func (p *Parser) finishSelectOperandSettings(stmt ast.Statement) error {
+	if !p.isSettingsKeyword() {
+		return nil
+	}
 	sel, ok := stmt.(*ast.SelectStatement)
 	if !ok {
 		return nil
@@ -35,6 +38,7 @@ func (p *Parser) finishSelectOperandSettings(stmt ast.Statement) error {
 		return err
 	}
 	if p.setOperatorPrecedence() != 0 || p.isType(models.TokenTypePipeInput) {
+		p.marks |= markSourceForms
 		sel.EnsureExtras().EnsureClickHouse().LocalSettings = true
 	}
 	return nil
@@ -51,6 +55,7 @@ func (p *Parser) finishNestedQuerySettings(stmt ast.Statement, err error) (ast.S
 			return nil, p.expectedError("FORMAT outside the subquery")
 		}
 		if len(sel.Settings) > 0 {
+			p.marks |= markSourceForms
 			sel.EnsureExtras().EnsureClickHouse().LocalSettings = true
 		}
 	}
@@ -59,6 +64,7 @@ func (p *Parser) finishNestedQuerySettings(stmt ast.Statement, err error) (ast.S
 
 func (p *Parser) parseClickHouseSettingValue() (ast.Expression, error) {
 	if p.isType(models.TokenTypeLBrace) && p.dialectTyped == dialect.ClickHouse {
+		p.marks |= markSourceForms
 		return p.parseObjectLiteral()
 	}
 	return p.parseExpression()
@@ -75,14 +81,22 @@ func (p *Parser) parseInsertFunctionPartition(stmt *ast.InsertStatement) error {
 	if err != nil {
 		return err
 	}
+	p.marks |= markSourceForms
 	stmt.EnsureExtras().FunctionPartitionBy = expr
 	return nil
 }
 
-// A table-function call in FROM may hold what a scalar call may not: DuckDB
-// options (name = value) and the final SETTINGS argument of ClickHouse.
+// parseTableFunctionArguments reads a table function's call, whose arguments
+// may end in a ClickHouse SETTINGS list.
 func (p *Parser) parseTableFunctionArguments(name string) (*ast.FunctionCall, error) {
-	return p.parseFunctionCallArgs(name, true)
+	if p.dialectTyped != dialect.ClickHouse {
+		return p.parseFunctionCall(name)
+	}
+	outer := p.marks & markTableSettings
+	p.marks |= markTableSettings
+	call, err := p.parseFunctionCall(name)
+	p.marks = p.marks&^markTableSettings | outer
+	return call, err
 }
 
 // pushClickHouseFunctionSettings reads the final argument of a table function.
@@ -95,6 +109,7 @@ func (p *Parser) pushClickHouseFunctionSettings() error {
 	if !p.isType(models.TokenTypeRParen) {
 		return p.expectedError(") after table function SETTINGS")
 	}
+	p.marks |= markSourceForms
 	p.exprPushOutOfLine(&ast.FunctionSettingsArgument{Settings: settings, Pos: pos})
 	return nil
 }

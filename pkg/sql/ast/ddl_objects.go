@@ -45,10 +45,6 @@ const (
 	// tokens, string literals and delimited names keeping their
 	// delimiters; renderers write it only when RawClauseIsSafe accepts it.
 	TableOptionText
-	// TableOptionExpression writes a single expression after the name.
-	TableOptionExpression
-	// TableOptionStorage writes Oracle STORAGE parameters from Sub.
-	TableOptionStorage
 )
 
 // OptionParam is one entry of a parenthesized option list: name [= value]
@@ -78,10 +74,6 @@ const (
 	TableOptionString
 	// TableOptionNumber is an unsigned decimal number.
 	TableOptionNumber
-	// TableOptionCall is an engine name with a list of arguments, possibly empty.
-	TableOptionCall
-	// TableOptionNumeric is a PostgreSQL signed or fractional number.
-	TableOptionNumeric
 )
 
 // CreateTableExtras holds the parts of CREATE TABLE beyond the column list.
@@ -91,7 +83,6 @@ type CreateTableExtras struct {
 	OrAlter, UsingTemplate bool              // Snowflake CREATE OR ALTER, USING TEMPLATE (AsQuery)
 	Tags                   *ColumnConstraint // Snowflake [WITH] TAG
 	RowAccess              *PolicyBinding
-	Blockchain             *BlockchainTableOptions
 	OfType                 string     // PostgreSQL typed table or Oracle object table, delimited like the other sources
 	AsConflict             string     // MySQL/MariaDB IGNORE or REPLACE before AS SELECT
 	ClusterName            Expression // Oracle CLUSTER name (columns)
@@ -130,8 +121,6 @@ type CreateTableExtras struct {
 	// AsTableKeyword marks PostgreSQL CREATE TABLE t AS TABLE source, whose
 	// source is AsTable and is written after AS TABLE.
 	AsTableKeyword bool
-	// EmptyColumns records an explicit empty list in CREATE TABLE t ().
-	EmptyColumns bool
 	// SourceQuote records the delimiters of the source table name (Like,
 	// Clone.Source, PartitionOf or AsTable, whichever is set) when they
 	// must be kept (see NameQuote).
@@ -227,9 +216,7 @@ type VectorIndexOptions struct {
 // CreateIndexExtras holds the parts of CREATE INDEX beyond the core. It is
 // embedded in CreateIndexStatement.
 type CreateIndexExtras struct {
-	SQLServer       *SQLServerIndexOptions
 	AllColumns      bool                  // BigQuery SEARCH INDEX ON t(ALL COLUMNS)
-	UsingBeforeOn   bool                  // MySQL/MariaDB USING method before ON
 	Storing         bool                  // BigQuery VECTOR INDEX STORING (columns) uses Include
 	IndexType       Expression            // Oracle domain index
 	IndexParameters Expression            // optional Oracle domain index PARAMETERS literal
@@ -331,17 +318,13 @@ type DropExtras struct {
 	OnTable      string
 	OnTableQuote NameQuote
 	onTableDots  NameDots
-	// SQLServerIndexes supplies per-index options for DROP INDEX.
-	SQLServerIndexes *SQLServerDropIndexes
 	// OnCluster is the ClickHouse ON CLUSTER name.
 	OnCluster string
 	// Purge is Oracle PURGE.
 	Purge bool
 	// Sync is ClickHouse SYNC.
-	Sync    bool
-	NoDelay bool // ClickHouse spelling of SYNC
-	// PluralTables preserves the MySQL/MariaDB spelling DROP TABLES.
-	PluralTables bool
+	Sync         bool
+	NoDelay      bool // ClickHouse spelling of SYNC
 	OutputFormat *ClickHouseStatementFormat
 }
 
@@ -355,7 +338,7 @@ func TruncateStorageText(s string) string { return keywordOneOf(s, truncateStora
 // tableKindKeywords are the CREATE TABLE kind modifiers the renderers write.
 var tableKindKeywords = []string{
 	"TEMP", "TEMPORARY", "GLOBAL TEMPORARY", "LOCAL TEMPORARY", "GLOBAL TEMP",
-	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE", "PRIVATE TEMPORARY", "BLOCKCHAIN",
+	"LOCAL TEMP", "UNLOGGED", "TRANSIENT", "VOLATILE", "PRIVATE TEMPORARY",
 }
 
 // TableKindText returns s when it is a CREATE TABLE kind modifier (TEMP,
@@ -368,7 +351,6 @@ var indexKindKeywords = []string{
 	"SEARCH", "VECTOR",
 	"FULLTEXT", "SPATIAL", "BITMAP", "CLUSTERED", "NONCLUSTERED",
 	"COLUMNSTORE", "CLUSTERED COLUMNSTORE", "NONCLUSTERED COLUMNSTORE",
-	"PRIMARY XML", "XML",
 }
 
 // IndexKindText returns s when it is a CREATE INDEX kind (FULLTEXT,
@@ -420,7 +402,7 @@ func isKeywordWords(s string) bool {
 // take their columns from elsewhere (OF, LIKE, CLONE, PARTITION OF, AS table,
 // AS query) and declares none.
 func (c *CreateTableStatement) HasColumnList() bool {
-	if c.EmptyColumns || len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
+	if len(c.Columns) > 0 || len(c.Constraints) > 0 || len(c.PeriodDefinitions) > 0 {
 		return true
 	}
 	if c.ClickHouse != nil && (c.ClickHouse.ImplicitSchema || c.ClickHouse.AsFunction != nil) {
@@ -515,9 +497,6 @@ func resetCreateTableExtras(x *CreateTableExtras, mode releaseMode) {
 // resetCreateIndexExtras releases the nodes held by x and clears it,
 // keeping the slices' backing arrays.
 func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
-	if x.SQLServer != nil {
-		x.SQLServer.release(mode)
-	}
 	releaseExpression(x.IndexType, mode)
 	releaseExpression(x.IndexParameters, mode)
 	if x.Fulltext != nil {
@@ -526,9 +505,6 @@ func resetCreateIndexExtras(x *CreateIndexExtras, mode releaseMode) {
 	}
 	if x.Vector != nil {
 		releaseExpression(x.Vector.Accuracy, mode)
-	}
-	if x.Partitioning != nil || len(x.PartitionDefs) != 0 {
-		releaseIndexPartitions(x, mode)
 	}
 	*x = CreateIndexExtras{
 		Include: x.Include[:0],
@@ -561,17 +537,6 @@ func resetViewExtras(x *ViewExtras, mode releaseMode) {
 
 // releasePartitionByExtras releases the expressions added to PartitionBy
 // beyond its column list.
-func releaseNestedPartitionOptions(def *PartitionDefinition, mode releaseMode) {
-	for i := range def.SubPartitions {
-		sub := &def.SubPartitions[i]
-		if opts, ok := sub.From.(*PartitionOptions); ok {
-			releaseExpression(opts, mode)
-			sub.From = nil
-		}
-		releaseNestedPartitionOptions(sub, mode)
-	}
-}
-
 func releasePartitionByExtras(pb *PartitionBy, mode releaseMode) {
 	putExpressions(pb.Expressions, mode)
 	releaseExpression(pb.Partitions, mode)
@@ -585,7 +550,6 @@ func releasePartitionByExtras(pb *PartitionBy, mode releaseMode) {
 	pb.Partitions = nil
 	pb.Interval = nil
 	pb.Linear = false
-	pb.Automatic = false
 }
 
 // appendExprChild appends e to children unless it is nil.
@@ -608,7 +572,7 @@ func appendExprChildren(children []Node, list []Expression) []Node {
 // arguments (ENGINE = Distributed(a, b), CLUSTER BY (a, b)).
 func appendTableOptionChildren(children []Node, opts []TableOption) []Node {
 	for i := range opts {
-		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 || opts[i].ValueKind == TableOptionCall || opts[i].Form == TableOptionStorage {
+		if len(opts[i].Args) > 0 || len(opts[i].ValueArgs) > 0 {
 			children = append(children, &opts[i])
 		}
 	}
@@ -647,9 +611,6 @@ func appendEngineChildren(children []Node, e *TableEngineClauses) []Node {
 // time-travel point, the partition bound, the BigQuery PARTITION BY and
 // CLUSTER BY expressions and the ENGINE clauses.
 func (x *CreateTableExtras) appendChildren(children []Node) []Node {
-	if x.Blockchain != nil {
-		children = append(children, x.Blockchain)
-	}
 	if x.ClusterName != nil {
 		children = append(children, x.ClusterName)
 		children = appendExprChildren(children, x.ClusterColumns)

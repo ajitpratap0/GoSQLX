@@ -234,7 +234,7 @@ func (p *Parser) mysqlOJ() (ast.TableReference, []ast.JoinClause, error) {
 	if outer && (joins[0].Type == "LEFT" || joins[0].Type == "RIGHT" || joins[0].Type == "FULL") {
 		joins[0].Type += " OUTER"
 	}
-	p.formFlags |= sourceForms
+	p.marks |= markSourceForms
 	g := &ast.JoinGroup{ODBC: true, Tables: []ast.TableReference{first}, Joins: joins}
 	return ast.TableReference{Modifiers: &ast.TableModifiers{Group: g}}, nil, nil
 }

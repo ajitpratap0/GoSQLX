@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/ast"
 	"github.com/ajitpratap0/GoSQLX/pkg/sql/keywords"
+	"github.com/ajitpratap0/GoSQLX/pkg/sql/parser"
 )
 
 func TestSharedQueryRefusals(t *testing.T) {
@@ -63,14 +65,17 @@ func TestSharedQueryScreen(t *testing.T) {
 		{dPostgres, "SELECT * FROM t, (a JOIN b USING (id)) j", true},
 		{dClickHouse, "SELECT And (a,b)", true},
 		{dClickHouse, "SELECT Or(a,b)", true},
-		{dClickHouse, "SELECT Not(a)", true},
-		{dClickHouse, "SELECT XOR(a,b)", true},
 		{dClickHouse, "SELECT ARRAY(a,b)", true},
 		{dBigQuery, "SELECT ARRAY( (SELECT 1))", true},
 		{dMySQL, "SELECT EXISTS( /* x */ (SELECT 1))", true},
 	} {
-		if got := vendorSyntaxNeeded(tc.sql, tc.d, dSQLServer); got != tc.want {
-			t.Errorf("%s: screen=%v want %v", tc.sql, got, tc.want)
+		tree, err := parser.ParseWithDialect(tc.sql, tc.d)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if got := tree.HasSourceForms(); got != tc.want {
+			t.Errorf("%s: marked=%v want %v", tc.sql, got, tc.want)
+		}
+		ast.ReleaseAST(tree)
 	}
 }

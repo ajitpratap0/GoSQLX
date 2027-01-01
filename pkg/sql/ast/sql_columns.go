@@ -110,39 +110,14 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		buf.WriteString(" ")
 	}
 	switch c.Type {
-	case "ANNOTATIONS":
-		buf.WriteString("ANNOTATIONS ")
-		writeExpr(buf, c.Expr)
-	case BigQueryColumnTypeClause:
-		writeExpr(buf, c.Expr)
 	case "NOT NULL", "UNIQUE", "PRIMARY KEY":
 		buf.WriteString(c.Type)
-		if c.Type == "UNIQUE" && c.Keyword == "KEY" {
-			buf.WriteString(" KEY")
-		}
 		if c.Keyword == "NULLS NOT DISTINCT" || c.Keyword == "NULLS DISTINCT" {
 			buf.WriteString(" " + c.Keyword)
 		}
 		if kw := keywordOneOf(c.Keyword, clusterKeywords); kw != "" && c.Type != "NOT NULL" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
-		}
-		if sqlServerHash(c.Tail) {
-			buf.WriteString(" HASH")
-		}
-	case "KEY", "BINARY", "ASCII", "UNICODE":
-		buf.WriteString(c.Type)
-	case "COLUMN_FORMAT":
-		writeColumnMode(buf, c, "FIXED", "DYNAMIC", "DEFAULT")
-	case "STORAGE":
-		writeColumnMode(buf, c, "DISK", "MEMORY", "DEFAULT", "PLAIN", "EXTERNAL", "EXTENDED", "MAIN")
-	case "MASKED":
-		writeSQLServerMask(buf, c.Expr, DDLStyle{})
-	case "COLUMN_SET":
-		buf.WriteString("COLUMN_SET FOR ALL_SPARSE_COLUMNS")
-	case "INDEX":
-		if index, ok := c.Expr.(*TableConstraint); ok && index.Tail != nil && index.Tail.SQLServer != nil {
-			writeSQLServerInlineIndex(buf, index)
 		}
 	case "DEFAULT":
 		buf.WriteString("DEFAULT ")
@@ -159,11 +134,7 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		if isShowWord(c.Value) {
 			buf.WriteString(c.Value)
 		}
-	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END",
-		"GENERATED ALWAYS AS TRANSACTION_ID START", "GENERATED ALWAYS AS TRANSACTION_ID END",
-		"GENERATED ALWAYS AS SEQUENCE_NUMBER START", "GENERATED ALWAYS AS SEQUENCE_NUMBER END",
-		"GENERATED ALWAYS AS SUSER_SID START", "GENERATED ALWAYS AS SUSER_SID END",
-		"GENERATED ALWAYS AS SUSER_SNAME START", "GENERATED ALWAYS AS SUSER_SNAME END":
+	case "GENERATED ALWAYS AS ROW START", "GENERATED ALWAYS AS ROW END":
 		buf.WriteString(c.Type)
 		if strings.EqualFold(c.Keyword, "HIDDEN") {
 			buf.WriteString(" HIDDEN")
@@ -175,7 +146,7 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		}
 	case "COMPRESSION":
 		if isShowWord(c.Value) {
-			buf.WriteString(c.Type + " " + c.Value)
+			buf.WriteString("COMPRESSION " + c.Value)
 		}
 	case "COMPRESSED":
 		buf.WriteString(c.Type)
@@ -183,9 +154,6 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 			buf.WriteString("=" + c.Value)
 		}
 	case "REFERENCES":
-		if c.Keyword == "FOREIGN KEY" {
-			buf.WriteString("FOREIGN KEY ")
-		}
 		if c.References != nil {
 			buf.WriteString(referenceSQL(c.References))
 		} else {
@@ -216,15 +184,12 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 		writeExpr(buf, c.Expr)
 	case "SRID":
 		buf.WriteString("SRID ")
-		if ValidSRIDLiteral(c.Value) {
+		if isDigits(c.Value) {
 			buf.WriteString(c.Value)
 		}
 	case "IDENTITY":
 		buf.WriteString("IDENTITY")
-		if c.Expr != nil {
-			buf.WriteByte(' ')
-			writeExpr(buf, c.Expr)
-		} else if strings.HasPrefix(c.Args, "(") {
+		if strings.HasPrefix(c.Args, "(") {
 			writeRawArgs(buf, c.Args)
 		} else {
 			writeSpacedArgs(buf, c.Args)
@@ -284,14 +249,6 @@ func writeColumnConstraintBody(buf *bytes.Buffer, c *ColumnConstraint) {
 	}
 }
 
-func writeColumnMode(buf *bytes.Buffer, c *ColumnConstraint, modes ...string) {
-	if mode := keywordOneOf(c.Value, modes); mode != "" {
-		buf.WriteString(c.Type)
-		buf.WriteByte(' ')
-		buf.WriteString(mode)
-	}
-}
-
 // writeAutoIncrement writes AUTO_INCREMENT or, when the source used it,
 // AUTOINCREMENT (SQLite, Snowflake), with the Snowflake START / INCREMENT
 // arguments.
@@ -301,37 +258,7 @@ func writeAutoIncrement(buf *bytes.Buffer, c *ColumnConstraint) {
 	} else {
 		buf.WriteString("AUTO_INCREMENT")
 	}
-	if c.Expr != nil {
-		buf.WriteByte(' ')
-		writeExpr(buf, c.Expr)
-	} else {
-		writeSpacedArgs(buf, c.Args)
-	}
-}
-
-// ValidSRIDLiteral recognizes the unsigned integer spellings the MySQL
-// tokenizer emits, without allowing arbitrary SQL from hand-built nodes.
-func ValidSRIDLiteral(s string) bool {
-	if len(s) > 2 && s[0] == '0' {
-		switch s[1] {
-		case 'x', 'X':
-			for i := 2; i < len(s); i++ {
-				c := s[i]
-				if !(c >= '0' && c <= '9' || c|32 >= 'a' && c|32 <= 'f') {
-					return false
-				}
-			}
-			return true
-		case 'b', 'B':
-			for i := 2; i < len(s); i++ {
-				if s[i] != '0' && s[i] != '1' {
-					return false
-				}
-			}
-			return true
-		}
-	}
-	return isDigits(s)
+	writeSpacedArgs(buf, c.Args)
 }
 
 func isDigits(s string) bool {
@@ -398,17 +325,13 @@ func writeIndexHead(buf *bytes.Buffer, tc *TableConstraint) {
 		buf.WriteString(" ")
 		buf.WriteString(kw)
 	}
-	writeIndexName(buf, tc)
+	if tc.IndexName != "" {
+		buf.WriteString(" ")
+		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
+	}
 	if m := keywordOneOf(tc.Using, indexMethodKeywords); m != "" {
 		buf.WriteString(" USING ")
 		buf.WriteString(m)
-	}
-}
-
-func writeIndexName(buf *bytes.Buffer, tc *TableConstraint) {
-	if tc.IndexName != "" {
-		buf.WriteByte(' ')
-		writeTableAliasQ(buf, tc.IndexName, tc.IndexNameQuote)
 	}
 }
 
@@ -435,13 +358,10 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		buf.WriteString("CONSTRAINT ")
 		writeConstraintNameQ(buf, tc.Name, tc.NameQuote)
 		buf.WriteString(" ")
-	} else if tc.ExplicitConstraint {
-		buf.WriteString("CONSTRAINT ")
 	}
 	switch tc.Type {
 	case "PRIMARY KEY":
 		buf.WriteString("PRIMARY KEY")
-		writeIndexName(buf, tc)
 		if kw := keywordOneOf(tc.Cluster, clusterKeywords); kw != "" {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
@@ -449,9 +369,6 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 		if m := keywordOneOf(tc.Using, indexMethodKeywords); m != "" {
 			buf.WriteString(" USING ")
 			buf.WriteString(m)
-		}
-		if sqlServerHash(tc.Tail) {
-			buf.WriteString(" HASH")
 		}
 		writeKeyPartsOrIndex(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
@@ -466,16 +383,11 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" ")
 			buf.WriteString(kw)
 		}
-		if sqlServerHash(tc.Tail) {
-			buf.WriteString(" HASH")
-		}
 		writeKeyPartsOrIndex(buf, tc)
 		writeConstraintTail(buf, tc.Tail)
 		writeDeferrable(buf, tc)
 	case "FOREIGN KEY":
-		buf.WriteString("FOREIGN KEY")
-		writeIndexName(buf, tc)
-		buf.WriteString(" (")
+		buf.WriteString("FOREIGN KEY (")
 		writeColumnNameListQ(buf, tc.Columns, tc.ColumnQuotes)
 		buf.WriteString(") ")
 		if tc.References != nil {
@@ -517,19 +429,10 @@ func writeTableConstraint(buf *bytes.Buffer, tc *TableConstraint) {
 			buf.WriteString(" FOR ")
 			writeTableAliasQ(buf, d.Column, d.ColumnQuote)
 		}
-		writeConstraintTail(buf, tc.Tail)
 	case "ASSUME":
 		buf.WriteString("ASSUME ")
 		writeExpr(buf, tc.Check)
-	case "CONNECTION":
-		if tc.Tail != nil && tc.Tail.SQLServer != nil && tc.Tail.SQLServer.Connection != nil {
-			writeSQLServerConnection(buf, tc.Tail.SQLServer.Connection)
-		}
 	case "KEY", "INDEX":
-		if tc.Tail != nil && tc.Tail.SQLServer != nil && tc.Tail.SQLServer.InlineIndex {
-			writeSQLServerInlineIndex(buf, tc)
-			return
-		}
 		if tc.Text != "" {
 			writeClickHouseIndex(buf, tc)
 			return

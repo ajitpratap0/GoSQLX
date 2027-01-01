@@ -152,11 +152,6 @@ func refuseDuckDB(sql string, from, to keywords.SQLDialect) error {
 	if from == to || from != keywords.DialectDuckDB && to != keywords.DialectDuckDB || emptyinput.HoldsNoStatements(sql, from) {
 		return nil
 	}
-	if vendorSyntaxNeeded(sql, from, to) || from == dPostgres && postgresVendorSyntaxNeeded(sql) {
-		if err := vendorRefusalBeforeDuckDB(sql, from, to); err != nil {
-			return err
-		}
-	}
 	construct := "translation from DuckDB"
 	if to == keywords.DialectDuckDB {
 		construct = "translation to DuckDB"
@@ -303,15 +298,10 @@ func transpileWithSchema(sql string, from, to keywords.SQLDialect, prefilter boo
 	// src.forms flags the engine-specific expression forms (hasEngineFormWord).
 	retarget := !prefilter || src.ops || src.forms || (rewritesILike(to) && containsILike(sql)) ||
 		retargetsModulo(sql, src, from, to)
-	// The parser marks a tree that holds a form of postgresCoverageSyntax.
-	vendorForms := from != to && (!prefilter || from == dPostgres && tree.HasPostgreSQLForms() && postgresVendorSyntaxNeeded(sql) ||
-		tree.HasSourceForms() || vendorSyntaxNeeded(sql, from, to))
+	// The parser marks a tree that holds a form added with its own node; the
+	// text is only searched for the older BigQuery and ClickHouse forms.
+	vendorForms := from != to && (!prefilter || tree.HasSourceForms() || vendorSyntaxNeeded(sql, from, to))
 	for i, stmt := range tree.Statements {
-		if q, ok := stmt.(*ast.TableQuery); ok && to != dMySQL && to != dGeneric {
-			if s := tableQuerySelect(q); s != nil {
-				stmt, tree.Statements[i] = s, s
-			}
-		}
 		_, describe := stmt.(*ast.DescribeStatement)
 		if vendorForms || from != to && (describe && from == dClickHouse || administrativeVendorCandidate(stmt, from)) {
 			if err := checkVendorSyntax(stmt, from, to); err != nil {

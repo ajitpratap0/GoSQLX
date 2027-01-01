@@ -16,20 +16,18 @@ package parser
 
 import "github.com/ajitpratap0/GoSQLX/pkg/models"
 
-// Leave JSON paths and tuple element accesses out of a qualified name.
-func (p *Parser) clickHouseValueAccess() bool {
-	return p.IsClickHouse() && p.clickHouseValueAhead()
+// Leave JSON path modifiers for the path parser when reading a dotted name.
+func (p *Parser) clickHouseJSONAccess() bool {
+	return p.IsClickHouse() && p.clickHouseJSONAhead()
 }
 
-// clickHouseValueAhead is clickHouseValueAccess past its inline dialect test.
+// clickHouseJSONAhead is clickHouseJSONAccess past its inline dialect test.
 //
 //go:noinline
-func (p *Parser) clickHouseValueAhead() bool {
+func (p *Parser) clickHouseJSONAhead() bool {
 	switch p.peekTypeAt(1) {
 	case models.TokenTypeColon, models.TokenTypeCaret, models.TokenTypeAtSign:
 		return true
-	case models.TokenTypeNumber:
-		return p.tupleChainAhead()
 	case models.TokenTypePlaceholder:
 		v := p.peekToken().Token.Value
 		return len(v) > 1 && v[0] == '@'

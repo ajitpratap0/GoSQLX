@@ -30,7 +30,19 @@ func (p *Parser) parseSnowflakeAllByName(a *ast.MergeAction, clause string) (*as
 func (p *Parser) parseSnowflakeObjectStar(obj *ast.ObjectLiteral) (ast.Expression, error) {
 	star := &ast.Identifier{Name: "*", Pos: p.currentLocation()}
 	p.advance()
-	return p.parseCoverageObjectWildcard(obj, star)
+	var err error
+	obj.Wildcard = star
+	if p.isUnquotedWord("EXCLUDE") {
+		obj.Wildcard, err = p.parseStarModifiers(star)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !p.isType(models.TokenTypeRBrace) {
+		return nil, p.expectedError("} after wildcard")
+	}
+	p.advance()
+	return obj, nil
 }
 
 func (p *Parser) snowflakeArgTail(name string, arg ast.Expression) (ast.Expression, error) {

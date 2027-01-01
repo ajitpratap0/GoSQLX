@@ -243,8 +243,8 @@ type astTail struct {
 	// which keep the full walk, and ReleaseAST clears it before the
 	// container is pooled.
 	noPooledDraws bool
-	postgresForms bool // PostgreSQL forms needing source-syntax checks before translation.
-	sourceForms   bool // the same for forms of several dialects, which need no search of the text
+	// sourceForms: see MarkSourceForms.
+	sourceForms bool
 }
 
 // parserBuiltTail is the tail of a parser-built tree that drew no pooled

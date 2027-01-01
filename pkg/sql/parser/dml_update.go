@@ -44,7 +44,6 @@ func (p *Parser) parseUpdateStatement() (ast.Statement, error) {
 	// ONLY is followed by the table name.
 	if p.nextIsName() && p.isDMLOnly() {
 		x.Only = true
-		p.markPostgreSQLForm()
 		p.advance() // Consume ONLY
 	}
 

@@ -227,7 +227,7 @@ func writePivotIn(w textWriter, p *PivotClause, kw func(string) string) {
 	if len(p.Columns) > 0 {
 		w.WriteString(exprSQL(p.Columns[0].Column))
 	} else {
-		w.WriteString(quotePivotForColumn(p.PivotColumn))
+		w.WriteString(QuotePivotColumn(p.PivotColumn))
 	}
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
@@ -303,7 +303,7 @@ func writeUnpivot(w textWriter, u *UnpivotClause, kw func(string) string) {
 	w.WriteByte(' ')
 	w.WriteString(kw("FOR"))
 	w.WriteByte(' ')
-	w.WriteString(quotePivotForColumn(u.NameColumn))
+	w.WriteString(QuotePivotColumn(u.NameColumn))
 	w.WriteByte(' ')
 	w.WriteString(kw("IN"))
 	w.WriteString(" (")

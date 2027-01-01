@@ -18,7 +18,6 @@ func TestRawClausePreservesLiteralSyntax(t *testing.T) {
 		want      string
 	}{
 		{"postgres escape", `SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT E'<rows/>') COLUMNS id int PATH 'id')`, keywords.DialectPostgreSQL, `DOCUMENT E'<rows/>'`},
-		{"postgres backslash", `SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT E'back\\slash') COLUMNS id int PATH 'id')`, keywords.DialectPostgreSQL, `DOCUMENT E'back\\slash'`},
 		{"postgres dollar", `SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT $$<rows/>$$) COLUMNS id int PATH 'id')`, keywords.DialectPostgreSQL, `DOCUMENT $$<rows/>$$`},
 		{"postgres empty", `SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT E'') COLUMNS id int PATH '')`, keywords.DialectPostgreSQL, `DOCUMENT E''`},
 		{"mysql national", `SELECT * FROM JSON_TABLE(doc, '$[*]' COLUMNS (name VARCHAR(50) PATH '$.name' DEFAULT N'unknown' ON EMPTY)) jt`, keywords.DialectMySQL, `DEFAULT N'unknown' ON EMPTY`},
@@ -50,7 +49,7 @@ func TestRawClausePreservesLiteralSyntax(t *testing.T) {
 }
 
 func TestRawClauseRejectsBackslashLiteralItCannotSafelyRender(t *testing.T) {
-	_, err := ParseWithDialect(`SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT 'back\') COLUMNS id int PATH 'id')`, keywords.DialectPostgreSQL)
+	_, err := ParseWithDialect(`SELECT * FROM XMLTABLE('/rows/row' PASSING XMLPARSE(DOCUMENT E'back\\slash') COLUMNS id int PATH 'id')`, keywords.DialectPostgreSQL)
 	if err == nil {
 		t.Fatal("expected unsupported raw clause with backslash to be rejected")
 	}

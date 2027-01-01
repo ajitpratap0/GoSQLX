@@ -9,13 +9,7 @@ import "strings"
 // or rejected by RetargetOperators with an unknown source dialect. Callers must
 // also inspect its children. It does not allocate or modify the expression.
 func OperatorNeedsRetarget(e Expression, target string) bool {
-	switch x := e.(type) {
-	case *AtTimeZoneExpression:
-		return zoneNeedsParens(x, target)
-	case *CollateExpression:
-		return collationNeedsParens(x, target)
-	case *AliasedExpression:
-		return x != nil && x.AliasEquals && !strings.EqualFold(target, "sqlserver")
+	switch e.(type) {
 	case *BinaryExpression, *UnaryExpression, *UnicodeEscapeExpression, *ObjectLiteral, *ODBCEscape:
 	default:
 		return false
@@ -45,8 +39,6 @@ func OperatorNeedsRetarget(e Expression, target string) bool {
 				source := "mysql"
 				if x.XorAtAdditive {
 					source = "sqlserver"
-				} else if x.Extras != nil && x.Extras.BigQueryXor {
-					source = "bigquery"
 				}
 				if xorFamily(source) != xorFamily(target) {
 					return true
@@ -120,22 +112,4 @@ func retargetExpressionPrecedence(e Expression) int {
 		}
 	}
 	return 6
-}
-
-// PostgreSQL gives COLLATE higher precedence than AT TIME ZONE. Other
-// parsers consume the suffixes from left to right.
-func zoneNeedsParens(x *AtTimeZoneExpression, target string) bool {
-	if x == nil || x.Local {
-		return false
-	}
-	_, ok := x.Zone.(*CollateExpression)
-	return ok && !strings.EqualFold(target, "postgresql")
-}
-
-func collationNeedsParens(x *CollateExpression, target string) bool {
-	if x == nil {
-		return false
-	}
-	z, ok := x.Expr.(*AtTimeZoneExpression)
-	return ok && z != nil && !z.Local && strings.EqualFold(target, "postgresql")
 }

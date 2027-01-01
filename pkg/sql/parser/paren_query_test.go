@@ -553,8 +553,7 @@ func TestParenQuery_UnsupportedTail(t *testing.T) {
 		dialects []string
 		code     string
 	}{
-		// MySQL permits ORDER BY and LIMIT at both query levels.
-		{"(SELECT a FROM t ORDER BY a LIMIT 1) ORDER BY a", []string{"", "generic", "postgresql", "mariadb", "sqlite", "snowflake", "clickhouse"}, string(goerrors.ErrCodeUnsupportedFeature)},
+		{"(SELECT a FROM t ORDER BY a LIMIT 1) ORDER BY a", parenLimitDialects, string(goerrors.ErrCodeUnsupportedFeature)},
 		{"SELECT * FROM (WITH c AS (SELECT 1) INSERT INTO t VALUES (1)) x", parenDialects, ""},
 	}
 	for _, tc := range tests {
